@@ -1,0 +1,6 @@
+# build folders
+build/
+build-*/
+
+# the ssh address of the computer that builds and tests, for tools/remote-test.sh
+tools/remote-test.local
