@@ -234,7 +234,7 @@ TEST_CASE("Menu names the hotkeys")
         WindowWithHotkeys test(std::move(played));
         hotkeys.quick.works = QKeySequence("Meta+B");
         emit hotkeys.changed();
-        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Выйти"});
+        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Завершить Clip"});
         // There is no systemsettings here.
         test.menu(0);
         CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
@@ -246,7 +246,7 @@ TEST_CASE("Menu names the hotkeys")
         static_cast<PlayedHotkeys&>(*test.hotkeys).quick = static_cast<PlayedHotkeys&>(*test.hotkeys).history = {};
         CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
         CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Выйти"});
+        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Завершить Clip"});
         CHECK(test.child("hotkeyHelp")->isVisible());
         CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
     }
