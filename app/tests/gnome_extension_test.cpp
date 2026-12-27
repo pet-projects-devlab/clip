@@ -138,6 +138,7 @@ TEST_CASE("News of GNOME Shell are noticed at once")
     test.send(waiting);
     REQUIRE(test.says("Запись запускается"));
     QTest::qWait(300);
+    CHECK(test.child("recordingState")->width() >= test.child("recordingState")->sizeHint().width()); // all of it can be read
     test.gnome.set(PlayedGnome::Inactive, false);
     test.gnome.tellState();
     CHECK(test.says("Запись не работает: расширение выключено"));

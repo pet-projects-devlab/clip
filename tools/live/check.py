@@ -136,7 +136,8 @@ def recording():
         before = size()
         offer = Offer(platform, '--text', f'formatted {word}', '--html', f'<b>formatted {word}</b>', '--rtf', '{\\rtf1 x}', '--png', '9x9')
         formats = newest().get('formats') if added(before) else None
-        say(note('formatted text without the picture beside it'), formats == ['text/plain;charset=utf-8', 'text/html', 'text/rtf'], formats)
+        # GNOME Shell changes the order.
+        say(note('formatted text without the picture beside it'), sorted(formats or []) == ['text/html', 'text/plain;charset=utf-8', 'text/rtf'], formats)
         offer.close()
 
         before = size()
@@ -159,9 +160,11 @@ def recording():
         # Plasma's own clipboard asks for the mark as well. KWin before 6.6 hides the mark of X11 programs from it, so it
         # asks for the text, once, also without Clip.
         version = [int(part) for part in re.findall(r'\d+', output('kwin_wayland', '--version'))[:2]]
-        of_plasma = 1 if platform == 'xcb' and version and version < [6, 6] else 0
+        of_desktop = 1 if platform == 'xcb' and version and version < [6, 6] else 0
+        if output('pgrep', '-x', 'gnome-shell'):
+            of_desktop = 1  # GNOME Shell keeps one format of every content, also without Clip
         say(note('marked password'), bool(pids('clip-recorder')) and size() == before and 'x-kde-passwordManagerHint' in asked and
-            len([name for name in asked if name != 'x-kde-passwordManagerHint']) <= of_plasma and not in_files(f'hunter{word}'), f'asked for {asked}')
+            len([name for name in asked if name != 'x-kde-passwordManagerHint']) <= of_desktop and not in_files(f'hunter{word}'), f'asked for {asked}')
 
         before = size()
         offer = Offer(platform, '--text', 'x', '--silent', 'text/plain;charset=utf-8')
@@ -597,26 +600,7 @@ def trouble():
     offer.close()
 
 
-def unsupported():
-    """GNOME, for which there is no recorder yet."""
-    start('clip', seconds=4)
-    picture('window-unsupported')
-    offer = Offer('xcb', '--text', 'from an X11 program')
-    time.sleep(2)
-    say('an X11 program is not even asked', offer.close() == [])
-    file = WORK / 'editor.txt'
-    file.write_text('from the editor')
-    editor = start('gnome-text-editor', str(file), seconds=5)
-    keys().press('leftctrl', 'a')
-    keys().press('leftctrl', 'c')
-    time.sleep(2)
-    picture('editor')
-    say('nothing is recorded', size() == 0, titles(3))
-    say('no recorder runs, and clip does', pids('clip-recorder') == [] and len(pids('clip')) == 1)
-    end(editor, 'gnome-text-editor')
-
-
-STEPS = {'unsupported': unsupported, 'trouble': trouble, 'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
+STEPS = {'trouble': trouble, 'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
          'window': window, 'login-before': login_before, 'login-watch': login_watch, 'login-after': login_after}
 if __name__ == '__main__':
     step, names = sys.argv[1], sys.argv[2:]

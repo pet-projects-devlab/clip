@@ -576,9 +576,6 @@ def tray():
         time.sleep(1)
         picture(f'tray-{theme}-menu')
         keys().press('esc')
-        if not ON_PLASMA:  # nothing is recorded there yet
-            say('the menu cannot pause', choose(2) and not wait(paused.exists, 2))
-            break
         say(f'{theme}: the menu pauses', choose(2) and wait(paused.exists, 2))
         pointer().move(*place)
         time.sleep(1.5)

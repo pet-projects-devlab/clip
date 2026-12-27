@@ -2,7 +2,8 @@
 # Checks of Clip in a real desktop session on a test machine.
 #   CLIP_SSH="<command that runs a command in the machine>" tools/live/session.sh <step> [...]
 #   build                 release build in the test container, packed into ~/clip-test/live.tar on the laptop (needs no machine)
-#   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions
+#   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions; then a new
+#                         login, except on GNOME, where Clip has something to say before it
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
 #   programs [NAME...]    copies in real programs: kate kate-x11 dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life [pause]          start at login, crashes, pause, logging out and in; or only the last two
@@ -10,8 +11,9 @@
 #                         back, and is it recorded? OPTIONS for clip-offer, for example: xcb --mark secret
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
-#   unsupported           GNOME: the window says so and nothing is recorded
-#   run FILE [ARGUMENTS]  other checks, such as sources.py; check.py and previews.py lie beside them in the machine
+#   login                 log out and in; what follows is a check of its own, such as "run gnome.py login"
+#   monitor               GNOME: from now on note every 10 s the memory of the Shell and how long it takes to answer
+#   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome.py; check.py, previews.py and sources.py lie beside them in the machine
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
@@ -53,7 +55,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here"/{check,previews}.py "$1"; do
+  for file in "$here"/{check,previews,sources}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -105,8 +107,13 @@ missing=$(ldd /usr/bin/clip /usr/bin/clip-recorder /usr/bin/clip-offer | grep "n
 if command -v rpm >/dev/null; then rpm -q kwin plasma-workspace kf6-kguiaddons qt6-qtbase gnome-shell | grep -v "not installed"
 else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gnome-shell 2>/dev/null; fi
 END
-    log_in_again ;;
-  recording | programs | window | trouble | unsupported) check "$step" "$@" ;;
+    [ -n "$(echo 'pgrep -x gnome-shell' | in_machine)" ] || log_in_again ;;
+  recording | programs | window | trouble) check "$step" "$@" ;;
+  login) log_in_again ;;
+  monitor)
+    { echo "$session"; echo 'sudo systemd-run -q --collect --unit=clip-live-monitor --uid="$(id -u)" --setenv=HOME="$HOME" \
+  --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" --setenv=DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+  python3 ~/clip-live/gnome.py monitor && echo "ok the Shell is watched"'; } | in_machine ;;
   run) [ $# -ge 1 ] || usage; run "$@" ;;
   life)
     [ $# != 0 ] || { check life-login; check life-crash; }
