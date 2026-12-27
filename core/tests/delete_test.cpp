@@ -250,6 +250,31 @@ TEST_CASE("Files shrink after erasing")
     CHECK(listed(*store).size() == 1);
 }
 
+TEST_CASE("Erasing much text is quick")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    QString text;
+    QRandomGenerator random(1);
+    while (text.size() < 1'000'000)
+        text += QString::number(random.generate64(), 36) + u' ';
+    REQUIRE(store->add(textCopy("останется одно")));
+    const qint64 id = valueOf(store->add(textCopy(text)));
+    REQUIRE(store->add(textCopy("останется другое")));
+    QElapsedTimer clock;
+    clock.start();
+
+    REQUIRE(store->erase(valueOf(store->remove({id}))));
+
+    CHECK(clock.elapsed() < 3'000);
+    Query query;
+    query.words = "останется";
+    CHECK(listed(*store, query).size() == 2);
+    REQUIRE(store->add(textCopy("останется третье")));
+    CHECK(listed(*store, query).size() == 3);
+    CHECK_NOTHROW(StoreAccess::database(*store).exec("INSERT INTO entry_search(entry_search, rank) VALUES ('integrity-check', 1)"));
+}
+
 TEST_CASE("Picture of 50 megabytes")
 {
     const HistoryFile file;
