@@ -11,6 +11,13 @@ namespace clip::app {
 class EntryList;
 class ProgramIcons;
 
+enum class Density { Spacious, Compact };
+
+struct RowStyle {
+    Density density = Density::Spacious;
+    bool hasKeys = false; // a column at the end for the keys that choose the rows
+};
+
 // Draws the rows: the heading of a group as the top of its first row, icon, title with marked matches, details.
 class EntryDelegate : public QStyledItemDelegate {
     Q_OBJECT
@@ -18,14 +25,31 @@ public:
     explicit EntryDelegate(const Look& look, QObject* parent = nullptr);
 
     void setLook(const Look& look);
+    void setStyle(const RowStyle& style);
     void setIcons(ProgramIcons& icons) { m_icons = &icons; }
+    // Alt+1 to Alt+0 stand on so many rows from this one on. With 0 none are drawn, but their place stays free.
+    void setKeyRows(int first, int count);
+    QSizeF pictureSize() const; // how large a thumbnail is at most, without its border
+    int rowHeight() const { return m_rowHeight; } // of a text, without a heading
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 
 private:
+    struct Measures { // before scaling
+        int row;
+        int highRow; // with a picture or files
+        int air;     // above and below the two lines together
+        QSize symbol;
+        int sheet; // of a file
+    };
+    const Measures& measures() const;
     void drawSymbol(QPainter& painter, const QRect& area, const EntryList& list, int row) const;
+    void drawKey(QPainter& painter, const QRect& column, int digit) const;
 
     Look m_look;
+    RowStyle m_style;
+    int m_firstKeyRow = 0;
+    int m_keyRows = 0;
     ProgramIcons* m_icons = nullptr; // without them only the names are drawn
     int m_headingHeight = 0;
     int m_rowHeight = 0;

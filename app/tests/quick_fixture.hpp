@@ -10,7 +10,7 @@ class QuickTest : public RecordingWindow {
 public:
     std::unique_ptr<app::QuickWindow> quick;
     int entries = 32;
-    QList<std::pair<qint64, bool>> chosen; // which entry, and whether without formatting
+    QStringList chosen; // the titles of the entries, and whether without formatting
 
     // As in the program after its start.
     void begin()
@@ -30,7 +30,9 @@ public:
         quick = std::make_unique<app::QuickWindow>(*service, scheme, app::Wording(language), clock, window->pictures(), window->files(),
                                                    window->icons(), entries, quickTimings);
         QObject::connect(recording.get(), &app::Recording::saved, quick.get(), &app::QuickWindow::copySaved);
-        QObject::connect(quick.get(), &app::QuickWindow::chosen, quick.get(), [this](qint64 id, bool plain) { chosen << std::pair(id, plain); });
+        QObject::connect(quick.get(), &app::QuickWindow::chosen, quick.get(), [this](qint64 id, bool plain) {
+            chosen << listed().at(listed().rowOf(id)).title + (plain ? " plain" : "");
+        });
     }
     void show()
     {
@@ -64,16 +66,7 @@ public:
     void typeWord(const QString& text) { typeInto(part("quickSearch"), text); }
     void hit(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) { QTest::keyClick(part("quickSearch"), key, modifiers); }
     QPoint middleOf(int row) const { return rows()->visualRect(listed().index(row)).center(); }
-    // The titles of the entries chosen since the last call.
-    QStringList takeChosen()
-    {
-        QStringList titles;
-        for (const auto& [id, plain] : std::exchange(chosen, {})) {
-            const int row = listed().rowOf(id);
-            titles << (row < 0 ? QStringLiteral("not in the list") : listed().at(row).title) + (plain ? " plain" : "");
-        }
-        return titles;
-    }
+    QStringList takeChosen() { return std::exchange(chosen, {}); }
 
     app::QuickWindow::Timings quickTimings;
 };

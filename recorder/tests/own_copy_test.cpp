@@ -26,6 +26,7 @@ public:
         window = std::make_unique<MainWindow>(*service, m_scheme, Wording(Language::English), [] { return QDateTime::currentDateTime(); },
                                               MainWindow::Timings());
         window->attach(*recording);
+        QObject::connect(window.get(), &MainWindow::closed, recording.get(), &Recording::windowClosed, Qt::QueuedConnection);
         window->openHistory();
         window->showFresh();
         REQUIRE(eventually([&] { return window->isUpToDate(); }));

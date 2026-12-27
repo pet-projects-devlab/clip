@@ -202,7 +202,7 @@ TEST_CASE("Search finds more than the list shows")
     prepare(test.file, [](HistoryStore& store) {
         REQUIRE(store.add(textCopy("самая старая находка")));
         for (int i = 2; i <= 1'000; ++i)
-            REQUIRE(store.add(textCopy((i % 6 == 0 && i <= 888 ? "отчёт " : "запись ") + QString::number(i))));
+            REQUIRE(store.add(textCopy((i > 960 ? "акт " : i % 6 == 0 && i <= 888 ? "отчёт " : "запись ") + QString::number(i))));
     });
     test.begin();
     test.show();
@@ -218,9 +218,9 @@ TEST_CASE("Search finds more than the list shows")
     CHECK(test.number() == u"1 запись");
     // More than the list shows, but not more than one page of the store.
     test.part<QLineEdit>("quickSearch")->clear();
-    test.typeWord("отчёт 1");
+    test.typeWord("акт");
     REQUIRE(test.isSettled());
-    CHECK(test.number().startsWith("32 из "));
+    CHECK(test.number() == u"32 из 40");
 }
 
 TEST_CASE("Pictures and files in the small window")
@@ -535,9 +535,9 @@ TEST_CASE("Copy during the choice")
     }
     SECTION("a click chooses what was clicked")
     {
-        QTest::mouseClick(test.rows()->viewport(), Qt::LeftButton, Qt::NoModifier, test.middleOf(3));
-        QTest::mouseClick(test.rows()->viewport(), Qt::LeftButton, Qt::ShiftModifier, test.middleOf(4));
-        CHECK(test.takeChosen() == QStringList{"text 37", "text 36 plain"});
+        const bool plain = GENERATE(false, true);
+        QTest::mouseClick(test.rows()->viewport(), Qt::LeftButton, plain ? Qt::ShiftModifier : Qt::NoModifier, test.middleOf(3));
+        CHECK(test.takeChosen() == QStringList{plain ? "text 37 plain" : "text 37"});
     }
 }
 
@@ -604,6 +604,25 @@ TEST_CASE("Both windows search")
     REQUIRE(test.settled());
     CHECK(test.titles() == named("договор", 7, 1));
     CHECK(eventually([&] { return test.label("count") == u"Найдено 7 из 12"; }));
+}
+
+TEST_CASE("One picture in both windows")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 5; ++i)
+            REQUIRE(store.add(pictureCopy(pngOf({1'500 + i, 1'000}), {1'500 + i, 1'000})));
+    });
+    test.begin();
+    test.window->showFresh();
+    test.quick->open();
+    REQUIRE(test.settled());
+    REQUIRE(test.isSettled());
+    CHECK(eventually([&] { return test.quick->contents().pictureCount() == 5 && test.window->contents().pictureCount() == 5; }));
+    // Only the large one is left when the small window has gone.
+    test.quick->close();
+    CHECK(test.quick->contents().pictureCount() == 0);
+    CHECK(test.window->contents().pictureCount() == 5);
 }
 
 TEST_CASE("Look of the small window")

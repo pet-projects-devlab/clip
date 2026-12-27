@@ -18,6 +18,7 @@ public:
         beforeOpening = [this](app::HistoryService& service) {
             recording = std::make_unique<app::Recording>(service, [this] { return window->isVisible() && !window->isMinimized(); }, settings);
             window->attach(*recording);
+            QObject::connect(window.get(), &app::MainWindow::closed, recording.get(), &app::Recording::windowClosed, Qt::QueuedConnection);
             recording->start();
         };
     }

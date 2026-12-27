@@ -2,6 +2,7 @@
 
 #include "main_window.hpp"
 #include "notification.hpp"
+#include "quick_window.hpp"
 #include "recording.hpp"
 #include "tray.hpp"
 
@@ -43,10 +44,12 @@ signals:
 
 private:
     void openFromTray();
+    bool isWindowVisible() const; // one of them
 
     SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
+    std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
     const Wording m_wording;
     std::unique_ptr<Tray> m_tray; // while it runs

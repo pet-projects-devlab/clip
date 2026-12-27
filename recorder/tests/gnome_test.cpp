@@ -43,6 +43,7 @@ public:
         window = std::make_unique<app::MainWindow>(*service, m_scheme, app::Wording(app::Language::Russian),
                                                    [] { return QDateTime::currentDateTime(); }, app::MainWindow::Timings());
         window->attach(*recording);
+        QObject::connect(window.get(), &app::MainWindow::closed, recording.get(), &app::Recording::windowClosed, Qt::QueuedConnection);
         window->openHistory();
         window->showFresh();
         REQUIRE(eventually([&] { return recording->state() == expected && window->isUpToDate(); }, 10'000));

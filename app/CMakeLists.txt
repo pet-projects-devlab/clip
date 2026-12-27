@@ -49,6 +49,7 @@ add_library(clip_app STATIC
     src/preview_document.cpp
     src/program.cpp
     src/program_icons.cpp
+    src/quick_window.cpp
     src/recording.cpp
     src/recording_text.cpp
     src/row_contents.cpp

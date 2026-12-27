@@ -27,6 +27,18 @@ const Text& reasonOf(StoreError error)
     }
 }
 
+QString Wording::notOpened(StoreError error, const QString& history) const
+{
+    switch (error) {
+    case StoreError::NewerVersion: return (*this)(text::newerVersion);
+    case StoreError::NotClipHistory: return (*this)(text::notClipHistory, history);
+    case StoreError::NoAccess: return (*this)(text::noAccessTo, history);
+    case StoreError::Busy: return (*this)(text::historyBusy);
+    case StoreError::DiskFull: return (*this)(text::diskFull);
+    default: return (*this)(text::cannotOpen);
+    }
+}
+
 QString Wording::operator()(const Text& text) const
 {
     return QString::fromUtf16(m_language == Language::Russian ? text.russian : text.english);

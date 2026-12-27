@@ -286,7 +286,6 @@ void MainWindow::attach(Recording& recording)
     m_recording = &recording;
     connect(&recording, &Recording::changed, this, &MainWindow::showRecording);
     connect(&recording, &Recording::saved, this, &MainWindow::copySaved);
-    connect(this, &MainWindow::closed, &recording, &Recording::windowClosed, Qt::QueuedConnection); // it is still visible
     connect(m_notices, &Notices::dismissed, &recording, [&recording](Notices::Kind kind) {
         if (kind == Notices::Kind::Unrecorded)
             recording.dismissReport();
@@ -680,7 +679,7 @@ void MainWindow::showRowContents()
     QList<EntrySummary> entries;
     for (const int row : m_view->rowsInView())
         entries << m_list->at(row);
-    m_contents.show(entries, (QSizeF(m_look.px(74), m_look.px(50)) * m_view->devicePixelRatioF()).toSize());
+    m_contents.show(entries, (m_delegate->pictureSize() * m_view->devicePixelRatioF()).toSize());
 }
 
 void MainWindow::refreshCounts(HistoryService::Sender sender)
@@ -716,17 +715,7 @@ void MainWindow::showCounts()
 void MainWindow::showPage()
 {
     if (m_state == State::Failed) {
-        const auto message = [&] {
-            switch (m_openingFailure) {
-            case StoreError::NewerVersion: return m_wording(text::newerVersion);
-            case StoreError::NotClipHistory: return m_wording(text::notClipHistory, m_service.path());
-            case StoreError::NoAccess: return m_wording(text::noAccessTo, m_service.path());
-            case StoreError::Busy: return m_wording(text::historyBusy);
-            case StoreError::DiskFull: return m_wording(text::diskFull);
-            default: return m_wording(text::cannotOpen);
-            }
-        };
-        m_message->setText(message());
+        m_message->setText(m_wording.notOpened(m_openingFailure, m_service.path()));
         m_messageButton->setLabel(m_wording(text::tryAgain));
         m_messageButton->setVisible(m_openingFailure != StoreError::NewerVersion && m_openingFailure != StoreError::NotClipHistory);
         m_pages->setCurrentIndex(1);

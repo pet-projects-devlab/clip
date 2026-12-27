@@ -22,6 +22,9 @@ namespace text {
 
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
+inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
+inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
 inline constexpr Text foundOf{u"Найдено %1 из %2", u"Found %1 of %2"};
 inline constexpr Text searching{u"Ищем…", u"Searching…"};
 inline constexpr Counted entries{u"%1 запись", u"%1 записи", u"%1 записей", u"%1 entry", u"%1 entries"};
@@ -248,6 +251,8 @@ inline constexpr Text copiedTooOften{u"Одна из программ менял
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
+inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
+inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};
 inline constexpr Text keyClear{u"очистить поиск", u"clear search"};
 inline constexpr Text keyDelete{u"удалить", u"delete"};
 

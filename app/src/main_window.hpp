@@ -68,6 +68,11 @@ public:
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
     const RowContents& contents() const { return m_contents; }
 
+    // What the small window uses too.
+    ProgramIcons& icons() { return m_icons; }
+    PictureReader& pictures() { return m_pictures; }
+    FileChecker& files() { return m_files; }
+
 signals:
     void closed();
     void quitWanted();

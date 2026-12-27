@@ -45,8 +45,9 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     : m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
-      m_recording(std::make_unique<Recording>(
-          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, settings)),
+      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
+                                            m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
+      m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, settings)),
       m_wording(language)
 {
     m_scheme.followDesktop();
@@ -54,6 +55,19 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
+    connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
+    const auto closed = [this] {
+        if (!isWindowVisible())
+            m_recording->windowClosed();
+    };
+    // While the signals are sent the windows are still visible.
+    connect(m_window.get(), &MainWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+    connect(m_quick.get(), &QuickWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+}
+
+bool ClipApp::isWindowVisible() const
+{
+    return (m_window->isVisible() && !m_window->isMinimized()) || m_quick->isVisible();
 }
 
 ClipApp::~ClipApp()
@@ -130,6 +144,7 @@ void ClipApp::quit()
     if (m_tray)
         m_tray->hide();
     m_window->close();
+    m_quick->close();
     m_recording->finish(5'000);
 }
 
