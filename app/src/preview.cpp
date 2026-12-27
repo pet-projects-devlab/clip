@@ -197,12 +197,9 @@ QWidget* PreviewPane::buildPictureDetails()
         auto* label = new Label({}, 13, &Colours::mute);
         label->setText(m_wording(meaning));
         auto* value = new Label(QString::fromLatin1(name), 14, &Colours::ink);
-        value->setWordWrap(true);
-        QSizePolicy policy = value->sizePolicy();
-        policy.setHorizontalPolicy(QSizePolicy::Ignored);
-        value->setSizePolicy(policy);
+        value->setOneLine();
         columns->addWidget(label, 0, column);
-        columns->addWidget(value, 1, column, Qt::AlignTop);
+        columns->addWidget(value, 1, column);
         columns->setColumnStretch(column++, 1);
         return value;
     };

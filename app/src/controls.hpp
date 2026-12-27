@@ -84,22 +84,26 @@ class Label : public QLabel, public Themed {
 public:
     Label(const QString& name, double size, QColor Colours::* colour, QFont::Weight weight = QFont::Normal, QWidget* parent = nullptr);
     void setColour(QColor Colours::* colour);
+    // Shortens a text that does not fit instead of asking for more room; the tool tip has all of it.
+    void setOneLine();
     void setLook(const Look& look) override;
 
 protected:
     bool event(QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     const double m_size;
     QColor Colours::* m_colour;
     const QFont::Weight m_weight;
+    bool m_isOneLine = false;
     Look m_look;
 };
 
 class Symbol : public QWidget, public Themed {
     Q_OBJECT
 public:
-    Symbol(Icon symbol, QColor Colours::* colour, QWidget* parent = nullptr);
+    Symbol(Icon symbol, QColor Colours::* colour, double size = 18, QWidget* parent = nullptr);
     void setLook(const Look& look) override;
 
 protected:
@@ -107,6 +111,7 @@ protected:
 
 private:
     const Icon m_symbol;
+    const double m_size;
     QColor Colours::* const m_colour;
     Look m_look;
 };

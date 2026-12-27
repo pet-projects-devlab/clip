@@ -21,7 +21,7 @@ public:
 
     // A picture is on its way. It says so only if that takes a moment.
     void expect();
-    void setPicture(const QImage& picture);
+    void setPicture(const QImage& picture); // null if it cannot be shown
     void clear();
 
     bool hasPicture() const { return !m_picture.isNull(); }
@@ -38,6 +38,7 @@ private:
     Look m_look;
     QImage m_picture;
     QPixmap m_reduced; // to the size in which it was drawn last
+    Symbol* m_symbol; // in place of a picture that cannot be shown
     Label* m_note;
     QTimer m_patience;
 };

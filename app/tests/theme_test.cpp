@@ -178,7 +178,9 @@ TEST_CASE("Every text has the colours of the theme")
                 QTest::qWait(20);
                 test.scheme.set(wanted);
             }
-            REQUIRE(eventually([&] { return test.window->isUpToDate() && test.window->isPreviewUpToDate(); }));
+            REQUIRE(eventually([&] {
+                return test.window->isUpToDate() && test.window->isPreviewUpToDate() && test.window->contents().pictureCount() == 1;
+            }));
             QTest::qWait(50);
             int labels = 0;
             for (const Label* label : test.window->findChildren<Label*>()) {

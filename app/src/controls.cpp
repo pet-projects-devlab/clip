@@ -220,6 +220,28 @@ void Label::setLook(const Look& look)
     setPalette(colours);
 }
 
+void Label::setOneLine()
+{
+    m_isOneLine = true;
+    QSizePolicy policy = sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::Ignored);
+    setSizePolicy(policy);
+}
+
+void Label::paintEvent(QPaintEvent* event)
+{
+    const QString shown = m_isOneLine ? fontMetrics().elidedText(text(), Qt::ElideRight, width()) : text();
+    if (m_isOneLine)
+        setToolTip(shown == text() ? QString() : QStringLiteral("<qt>%1</qt>").arg(text().toHtmlEscaped()));
+    if (shown == text()) {
+        QLabel::paintEvent(event);
+        return;
+    }
+    QPainter painter(this);
+    painter.setPen(palette().color(QPalette::WindowText));
+    painter.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, shown);
+}
+
 bool Label::event(QEvent* event)
 {
     const bool isHandled = QLabel::event(event);
@@ -230,15 +252,15 @@ bool Label::event(QEvent* event)
     return isHandled;
 }
 
-Symbol::Symbol(Icon symbol, QColor Colours::* colour, QWidget* parent)
-    : QWidget(parent), m_symbol(symbol), m_colour(colour), m_look(startingLook())
+Symbol::Symbol(Icon symbol, QColor Colours::* colour, double size, QWidget* parent)
+    : QWidget(parent), m_symbol(symbol), m_size(size), m_colour(colour), m_look(startingLook())
 {
 }
 
 void Symbol::setLook(const Look& look)
 {
     m_look = look;
-    setFixedSize(look.px(18), look.px(18));
+    setFixedSize(look.px(m_size), look.px(m_size));
     update();
 }
 

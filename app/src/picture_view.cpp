@@ -18,7 +18,7 @@ QRectF fitted(QSize picture, const QRectF& area, double scale)
 
 PictureView::PictureView(const Wording& wording, QWidget* parent)
     : QWidget(parent), m_wording(wording), m_look(false, QApplication::font()),
-      m_note(new Label(QStringLiteral("pictureNote"), 14, &Colours::mute))
+      m_symbol(new Symbol(Icon::Image, &Colours::mute, 36)), m_note(new Label(QStringLiteral("pictureNote"), 14, &Colours::mute))
 {
     setObjectName(QStringLiteral("picture"));
     setAccessibleName(m_wording(text::kindPicture));
@@ -28,7 +28,9 @@ PictureView::PictureView(const Wording& wording, QWidget* parent)
     rows->setSpacing(m_look.px(10));
     m_note->setAlignment(Qt::AlignCenter);
     m_note->setWordWrap(true);
+    m_symbol->setObjectName(QStringLiteral("pictureSymbol"));
     rows->addStretch();
+    rows->addWidget(m_symbol, 0, Qt::AlignHCenter);
     rows->addWidget(m_note);
     rows->addStretch();
     m_patience.setSingleShot(true);
@@ -45,6 +47,7 @@ void PictureView::clear()
     m_patience.stop();
     m_picture = {};
     m_reduced = {};
+    m_symbol->hide();
     m_note->hide();
     update();
 }
@@ -59,6 +62,11 @@ void PictureView::setPicture(const QImage& picture)
 {
     clear();
     m_picture = picture;
+    if (!picture.isNull())
+        return;
+    m_note->setText(m_wording(text::cannotShowPicture));
+    m_note->show();
+    m_symbol->show();
 }
 
 void PictureView::setLook(const Look& look)

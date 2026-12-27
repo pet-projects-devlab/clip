@@ -1,3 +1,4 @@
+#include "file_fixture.hpp"
 #include "recording_window_fixture.hpp"
 
 #include <QScrollBar>
@@ -238,7 +239,12 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     font.setPixelSize(textSize);
     QApplication::setFont(font);
     RecordingWindow test;
-    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(formattedCopy("договор", "<b>договор</b>"))); });
+    const bool isPicture = GENERATE(false, true);
+    prepare(test.file, [&](HistoryStore& store) {
+        NewEntry picture = pictureCopy(isPicture ? "not a picture" : "", {30'000, 20'000});
+        picture.program = Program{"long", "Очень длинное название программы для обработки фотографий"};
+        REQUIRE(store.add(isPicture ? picture : formattedCopy("договор", "<b>договор</b>")));
+    });
     test.open();
     test.window->resize(test.window->minimumSize());
     QTest::qWait(300);
@@ -253,11 +259,14 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     CHECK(controls.size() > 12);
     for (const QWidget* control : controls) {
         INFO(control->objectName().toStdString() << " " << control->metaObject()->className());
-        CHECK(control->width() >= control->minimumSizeHint().width());
+        const auto* label = qobject_cast<const QLabel*>(control);
+        if (!label || label->wordWrap() || label->sizePolicy().horizontalPolicy() != QSizePolicy::Ignored) // else it is shortened
+            CHECK(control->width() >= control->minimumSizeHint().width());
         CHECK(control->height() >= control->minimumSizeHint().height());
         const QRect area(control->mapTo(test.window.get(), QPoint()), control->size());
         CHECK(test.window->rect().contains(area));
         for (const QWidget* other : controls) {
+            INFO("and " << other->objectName().toStdString());
             if (other != control && !other->isAncestorOf(control) && !control->isAncestorOf(other))
                 CHECK_FALSE(area.intersects(QRect(other->mapTo(test.window.get(), QPoint()), other->size())));
         }
