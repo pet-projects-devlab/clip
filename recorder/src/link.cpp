@@ -195,9 +195,9 @@ void Link::problem(ProblemKind kind)
 void Link::keep(const NewEntry& entry, bool onlyIfNew)
 {
     const Copy copy{++m_lastNumber, onlyIfNew, entry};
-    // While clip is there it keeps the limit, and settles what it drops.
+    // While clip is there it has them too, keeps the same limit and counts what it drops.
     const int dropped = m_copies.add(copy);
-    if (dropped > 0)
+    if (dropped > 0 && m_isClipAway)
         count(ProblemKind::Lost, dropped);
     QMetaObject::invokeMethod(this, [this, copy] { send(copy); }, Qt::QueuedConnection);
 }

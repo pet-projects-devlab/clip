@@ -1,0 +1,302 @@
+#include "recording.hpp"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+#include <QProcess>
+
+namespace clip::app {
+
+using namespace handover;
+
+namespace {
+
+constexpr std::size_t maxWaiting = 1'000;
+constexpr qint64 maxWaitingBytes = 256 * 1024 * 1024;
+constexpr int maxFailures = 3;
+
+qint64 sizeOf(const NewEntry& entry)
+{
+    qint64 size = 0;
+    for (const Format& format : entry.formats)
+        size += format.data.size();
+    for (const FileDetails& file : entry.files)
+        size += file.uri.size();
+    return size;
+}
+
+} // namespace
+
+Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings)
+    : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings))
+{
+    m_server.setSocketOptions(QLocalServer::UserAccessOption);
+    connect(&m_server, &QLocalServer::newConnection, this, &Recording::connected);
+    connect(&m_service, &HistoryService::opened, this, &Recording::historyOpened);
+    m_again.setSingleShot(true);
+    m_again.setInterval(m_settings.saveAgainMs);
+    connect(&m_again, &QTimer::timeout, this, &Recording::saveNext);
+}
+
+Recording::~Recording() = default;
+
+void Recording::start()
+{
+    const QString path = socketPath();
+    QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
+    if (!m_server.listen(path))
+        qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
+}
+
+void Recording::historyOpened(const Result<Opening>& opening)
+{
+    m_isOpening = false;
+    m_isOpen = opening.ok();
+    setTrouble(opening ? std::nullopt : std::optional(opening.error()));
+    if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
+        return; // copies would wait without hope
+    if (!std::exchange(m_isStarted, true))
+        QTimer::singleShot(m_settings.adoptMs, this, &Recording::startRecorder);
+    if (m_isOpen)
+        saveNext();
+    else
+        m_again.start();
+}
+
+void Recording::startRecorder()
+{
+    if (m_connection)
+        return;
+    QProcess recorder;
+    recorder.setProgram(m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
+                                                      : m_settings.recorder);
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    // Never through XWayland, where it would see only a part.
+    environment.insert(QStringLiteral("QT_QPA_PLATFORM"),
+                       qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb") : QStringLiteral("wayland"));
+    recorder.setProcessEnvironment(environment);
+    recorder.startDetached();
+}
+
+void Recording::connected()
+{
+    while (QLocalSocket* socket = m_server.nextPendingConnection()) {
+        auto connection = std::make_unique<Connection>(socket);
+        if (!connection->isOfThisUser())
+            continue;
+        if (m_connection) {
+            m_connection->disconnect(this);
+            m_connection.release()->deleteLater(); // only one recorder can run, so that one has gone
+        }
+        m_connection = std::move(connection);
+        connect(m_connection.get(), &Connection::received, this, [this](const Message& message) {
+            take(message);
+            emit received(message);
+        });
+        connect(m_connection.get(), &Connection::closed, this, [this] { m_connection.release()->deleteLater(); });
+    }
+}
+
+void Recording::take(const Message& message)
+{
+    if (std::holds_alternative<Ping>(message))
+        m_connection->send(Pong{});
+    else
+        std::visit([this](const auto& fields) { take(fields); }, message);
+}
+
+void Recording::take(const Hello& hello)
+{
+    if (hello.pid != m_pid) {
+        m_pid = hello.pid;
+        m_lastNumber = 0;
+        m_triesBefore = m_present.tries;
+    }
+    m_connection->send(m_present);
+}
+
+void Recording::take(const Reading& reading)
+{
+    if (m_present.fingerprint != reading.fingerprint)
+        m_triesBefore = 0;
+    m_present.fingerprint = reading.fingerprint;
+    m_present.keptOut = false;
+}
+
+void Recording::take(const ReadingDone& done)
+{
+    m_present.keptOut = done.result == ReadingResult::KeptOut;
+    if (done.result != ReadingResult::Failed)
+        m_triesBefore = 0;
+    m_present.tries = static_cast<quint8>(done.result == ReadingResult::Failed ? m_triesBefore + 1 : 0);
+}
+
+void Recording::take(const Problem& problem)
+{
+    const int count = static_cast<int>(problem.count);
+    switch (problem.kind) {
+    case ProblemKind::TooLarge: m_report.tooLarge += count; break;
+    case ProblemKind::FormattingLeftOut: m_report.withoutFormatting += count; break;
+    case ProblemKind::NoAnswer: m_report.noAnswer += count; break;
+    case ProblemKind::Loop: m_report.loop = true; break;
+    case ProblemKind::Lost: m_report.lost += count; break;
+    }
+    emit changed();
+}
+
+Recording::Identity Recording::identityOf(const QList<Format>& formats, const QList<FileDetails>& files,
+                                          const std::optional<QSize>& imageSize)
+{
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!files.isEmpty()) {
+        for (const FileDetails& file : files) {
+            hash.addData(file.uri);
+            hash.addData("\n");
+        }
+        return {EntryType::Files, hash.result(), {}};
+    }
+    for (const Format& format : formats) {
+        if (format.name.toLower().startsWith("text/plain")) {
+            hash.addData(format.data);
+            return {EntryType::Text, hash.result(), {}};
+        }
+    }
+    return {EntryType::Image, {}, imageSize};
+}
+
+void Recording::take(const Copy& copy)
+{
+    if (copy.number <= m_lastNumber) {
+        // It comes again after a break. If it does not wait here any more, only the answer was lost.
+        const bool isWaiting = std::ranges::any_of(
+            m_waiting, [&](const Waiting& waiting) { return waiting.pid == m_pid && waiting.number == copy.number; });
+        if (!isWaiting)
+            m_connection->send(Settled{copy.number});
+        return;
+    }
+    m_lastNumber = copy.number;
+    const Identity identity = identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize);
+    if (copy.onlyIfNew && m_lastTaken == identity) {
+        m_connection->send(Settled{copy.number});
+        return;
+    }
+    const bool isUnknown = copy.onlyIfNew && !m_lastTaken; // the history has to say
+    m_lastTaken = identity;
+    m_waiting.push_back({++m_lastId, m_pid, copy.number, isUnknown, copy.entry, sizeOf(copy.entry)});
+    m_waitingBytes += m_waiting.back().size;
+    while (m_waiting.size() > maxWaiting || (m_waitingBytes > maxWaitingBytes && m_waiting.size() > 1))
+        dropOldest();
+    saveNext();
+}
+
+void Recording::dropOldest()
+{
+    settleFirst();
+    ++m_report.lost;
+    emit changed();
+}
+
+void Recording::settleFirst()
+{
+    const Waiting& first = m_waiting.front();
+    if (m_connection && first.pid == m_pid)
+        m_connection->send(Settled{first.number});
+    m_waitingBytes -= first.size;
+    m_waiting.pop_front();
+}
+
+void Recording::saveNext()
+{
+    if (m_isSaving || m_again.isActive())
+        return;
+    if (!m_isOpen) {
+        if (m_trouble && !std::exchange(m_isOpening, true))
+            m_service.open(this, {});
+        return;
+    }
+    if (m_waiting.empty())
+        return;
+    if (m_trouble == StoreError::Damaged) {
+        if (!m_isWindowVisible())
+            replaceDamaged();
+        return;
+    }
+    m_isSaving = true;
+    const Waiting& first = m_waiting.front();
+    if (!first.onlyIfNew) {
+        save(first);
+        return;
+    }
+    m_service.newest(this, [this, first](const Result<std::optional<Entry>>& newest) {
+        if (!newest) {
+            savingDone(first.id, newest.error());
+            return;
+        }
+        const std::optional<Entry>& entry = newest.value();
+        if (entry && identityOf(entry->formats, entry->files, entry->summary.imageSize) ==
+                         identityOf(first.entry.formats, first.entry.files, first.entry.imageSize))
+            savingDone(first.id, StoreError::NothingToSave);
+        else
+            save(first);
+    });
+}
+
+void Recording::save(const Waiting& copy)
+{
+    m_service.add(copy.entry, this, [this, id = copy.id](const Result<qint64>& result) { savingDone(id, result); });
+}
+
+void Recording::savingDone(quint64 id, const Result<qint64>& result)
+{
+    m_isSaving = false;
+    // Too many others may have pushed it out meanwhile.
+    const bool isWaiting = !m_waiting.empty() && m_waiting.front().id == id;
+    if (result || result.error() == StoreError::NothingToSave) {
+        setTrouble({});
+        if (isWaiting)
+            settleFirst();
+        else
+            --m_report.lost;
+        if (result)
+            emit saved();
+        saveNext();
+        return;
+    }
+    switch (result.error()) {
+    case StoreError::Damaged:
+        setTrouble(StoreError::Damaged);
+        saveNext();
+        return;
+    case StoreError::Busy:
+    case StoreError::DiskFull:
+    case StoreError::NoAccess:
+        setTrouble(result.error());
+        break;
+    default:
+        if (isWaiting && ++m_waiting.front().failures == maxFailures) {
+            settleFirst();
+            ++m_report.notSaved;
+            emit changed();
+            saveNext();
+            return;
+        }
+    }
+    m_again.start();
+}
+
+void Recording::replaceDamaged()
+{
+    m_isOpen = false; // until the answer comes, which everybody gets by the signal
+    m_isOpening = true;
+    m_service.replaceDamaged(this, {});
+}
+
+void Recording::setTrouble(std::optional<StoreError> trouble)
+{
+    if (std::exchange(m_trouble, trouble) != trouble)
+        emit changed();
+}
+
+} // namespace clip::app

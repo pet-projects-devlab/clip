@@ -1,0 +1,121 @@
+#pragma once
+
+#include "handover.hpp"
+#include "history_service.hpp"
+
+#include <QLocalServer>
+#include <QTimer>
+
+#include <deque>
+#include <functional>
+#include <memory>
+
+namespace clip::app {
+
+// Takes the copies from clip-recorder and saves them. Whatever cannot be saved now stays in memory and is tried again.
+class Recording : public QObject {
+    Q_OBJECT
+public:
+    struct Settings {
+        QString recorder;           // the program; empty means the one beside this program
+        int adoptMs = 1'000;        // for a recorder that is still running
+        int saveAgainMs = 5'000;
+    };
+
+    // Copies that are not or not completely in the history.
+    struct Report {
+        int tooLarge = 0;
+        int noAnswer = 0;
+        int lost = 0; // too many were waiting
+        int notSaved = 0;
+        int withoutFormatting = 0;
+        bool loop = false;
+        bool operator==(const Report&) const = default;
+    };
+
+    Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings);
+    ~Recording() override;
+
+    // Call it before the history is opened.
+    void start();
+
+    // Why nothing can be saved at the moment.
+    std::optional<StoreError> trouble() const { return m_trouble; }
+    const Report& report() const { return m_report; }
+    int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
+    qint64 recorderPid() const { return m_connection ? m_pid : 0; }
+
+signals:
+    void changed(); // the trouble or the report
+    void saved();
+    // Everything the recorder says.
+    void received(const clip::handover::Message& message);
+
+private:
+    // What is compared to find out whether a content is the one that was taken last.
+    struct Identity {
+        EntryType type = EntryType::Text;
+        QByteArray content;
+        std::optional<QSize> imageSize;
+        bool operator==(const Identity&) const = default;
+    };
+    struct Waiting {
+        quint64 id = 0; // here
+        qint64 pid = 0; // of its recorder, and the number there
+        quint64 number = 0;
+        bool onlyIfNew = false;
+        NewEntry entry;
+        qint64 size = 0;
+        int failures = 0;
+    };
+
+    static Identity identityOf(const QList<Format>& formats, const QList<FileDetails>& files, const std::optional<QSize>& imageSize);
+
+    void historyOpened(const Result<Opening>& opening);
+    void startRecorder();
+    void connected();
+
+    void take(const handover::Message& message);
+    void take(const handover::Hello& hello);
+    void take(const handover::Reading& reading);
+    void take(const handover::ReadingDone& done);
+    void take(const handover::Copy& copy);
+    void take(const handover::Problem& problem);
+    template <class T>
+    void take(const T&) {} // means nothing here
+
+    void saveNext();
+    void save(const Waiting& copy);
+    void savingDone(quint64 id, const Result<qint64>& result);
+    void settleFirst();
+    void dropOldest();
+    void tryAgainLater();
+    void replaceDamaged();
+    void setTrouble(std::optional<StoreError> trouble);
+
+    HistoryService& m_service;
+    const std::function<bool()> m_isWindowVisible;
+    const Settings m_settings;
+
+    QLocalServer m_server;
+    std::unique_ptr<handover::Connection> m_connection;
+    bool m_isStarted = false; // the recorder
+    qint64 m_pid = 0;         // of the recorder that has reported last
+    quint64 m_lastNumber = 0; // the highest one taken from it
+    handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
+    int m_triesBefore = 0;       // of this content, by earlier recorders
+
+    std::deque<Waiting> m_waiting; // the oldest first
+    qint64 m_waitingBytes = 0;
+    quint64 m_lastId = 0;
+    std::optional<Identity> m_lastTaken;
+    bool m_isOpen = false;
+    bool m_isOpening = false; // asked for from here
+    bool m_isSaving = false; // the first one
+    QTimer m_again;
+
+    std::optional<StoreError> m_trouble;
+    Report m_report;
+};
+
+} // namespace clip::app

@@ -42,7 +42,9 @@ private:
 ClipApp::ClipApp(const QString& historyPath, Language language)
     : m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
-                                            MainWindow::Timings()))
+                                            MainWindow::Timings())),
+      m_recording(std::make_unique<Recording>(
+          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, Recording::Settings()))
 {
     m_scheme.followDesktop();
     new Activation(this);
@@ -74,6 +76,7 @@ ClipApp::Start ClipApp::start()
             break;
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
+            m_recording->start();
             m_window->openHistory();
             m_window->showFresh();
             return Start::Running;

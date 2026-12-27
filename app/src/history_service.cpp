@@ -78,7 +78,10 @@ HistoryService::HistoryService(QString path, QObject* parent)
 {
     m_idle.setSingleShot(true);
     m_idle.setInterval(60'000);
-    connect(&m_idle, &QTimer::timeout, this, &HistoryService::rewriteWhenIdle);
+    connect(&m_idle, &QTimer::timeout, this, &HistoryService::rewriteNow);
+    m_rewriteAgain.setSingleShot(true);
+    m_rewriteAgain.setInterval(5'000);
+    connect(&m_rewriteAgain, &QTimer::timeout, this, &HistoryService::rewriteNow);
     m_thread->start();
 }
 
@@ -122,10 +125,16 @@ void HistoryService::post(Lane lane, std::function<void()> run)
     m_wake.notify_one();
 }
 
-void HistoryService::touch()
+void HistoryService::touch(Sender sender)
 {
     m_rewriteStop.request_stop();
-    m_idle.start();
+    if (sender == Sender::User) {
+        m_isTimeToRewrite = false;
+        m_rewriteAgain.stop();
+        m_idle.start();
+    } else if (m_isTimeToRewrite) {
+        m_rewriteAgain.start();
+    }
 }
 
 void HistoryService::dropWaiting(Lane lane)
@@ -139,32 +148,43 @@ void HistoryService::dropWaiting(Lane lane)
 }
 
 template <class T, class Work>
-void HistoryService::ask(Lane lane, QObject* context, Callback<T> callback, Work work)
+void HistoryService::ask(Lane lane, QObject* context, Callback<T> callback, Work work, Sender sender)
 {
-    touch();
+    touch(sender);
     const bool isChange = lane == Lane::Change || lane == Lane::Copy;
     const bool canBeOutdated = lane == Lane::Preview || lane == Lane::Search;
     m_waitingChanges += isChange ? 1 : 0;
     const quint64 number = canBeOutdated ? generation(lane) : 0;
     auto deliver = [=, this, context = QPointer(context), callback = std::move(callback)](const Result<T>& result) {
-        m_idle.start();
-        if (context && (!canBeOutdated || number == generation(lane)))
+        if (sender == Sender::User)
+            m_idle.start();
+        if (context && callback && (!canBeOutdated || number == generation(lane)))
             callback(result);
         if (isChange && --m_waitingChanges == 0)
             emit changesDone();
     };
     // The callback comes back to this thread together with the result, and is also destroyed here.
-    post(lane, [this, deliver = std::move(deliver), work = std::move(work),
-                failure = std::exchange(m_nextFailure, {})]() mutable {
+    const std::optional<StoreError> failure = m_nextFailures.isEmpty() ? std::nullopt : std::optional(m_nextFailures.takeFirst());
+    post(lane, [this, failure, deliver = std::move(deliver), work = std::move(work)]() mutable {
         Result<T> result = failure ? Result<T>(*failure) : work();
         QMetaObject::invokeMethod(
             this, [deliver = std::move(deliver), result = std::move(result)] { deliver(result); }, Qt::QueuedConnection);
     });
 }
 
+template <class Work>
+void HistoryService::askToOpen(QObject* context, Callback<Opening> callback, Work work)
+{
+    ask<Opening>(Lane::Change, this, [this, context = QPointer(context), callback = std::move(callback)](const Result<Opening>& result) {
+        if (context && callback)
+            callback(result);
+        emit opened(result);
+    }, std::move(work));
+}
+
 void HistoryService::open(QObject* context, Callback<Opening> callback)
 {
-    ask<Opening>(Lane::Change, context, std::move(callback), [this]() -> Result<Opening> {
+    askToOpen(context, std::move(callback), [this]() -> Result<Opening> {
         m_store.reset();
         Result<HistoryStore::Opened> opened = HistoryStore::open(m_path);
         if (!opened)
@@ -176,7 +196,7 @@ void HistoryService::open(QObject* context, Callback<Opening> callback)
 
 void HistoryService::replaceDamaged(QObject* context, Callback<Opening> callback)
 {
-    ask<Opening>(Lane::Change, context, std::move(callback), [this]() -> Result<Opening> {
+    askToOpen(context, std::move(callback), [this]() -> Result<Opening> {
         m_store.reset(); // its connection must be gone first
         Result<HistoryStore::Opened> opened = HistoryStore::replaceDamaged(m_path);
         if (!opened)
@@ -261,6 +281,30 @@ void HistoryService::erase(const QList<qint64>& deletions, QObject* context, Cal
     });
 }
 
+void HistoryService::add(const NewEntry& copy, QObject* context, Callback<qint64> callback)
+{
+    ask<qint64>(Lane::Change, context, std::move(callback), [=, this]() -> Result<qint64> {
+        return m_store ? m_store->add(copy) : StoreError::Failed;
+    }, Sender::Recorder);
+}
+
+void HistoryService::newest(QObject* context, Callback<std::optional<Entry>> callback)
+{
+    ask<std::optional<Entry>>(Lane::Change, context, std::move(callback), [this]() -> Result<std::optional<Entry>> {
+        if (!m_store)
+            return StoreError::Failed;
+        const Result<QList<EntrySummary>> page = m_store->page({}, 1);
+        if (!page)
+            return page.error();
+        if (page.value().isEmpty())
+            return std::optional<Entry>();
+        Result<Entry> entry = m_store->entry(page.value().first().id);
+        if (!entry)
+            return entry.error();
+        return std::optional(std::move(entry.value()));
+    }, Sender::Recorder);
+}
+
 void HistoryService::programs(QObject* context, Callback<QList<Program>> callback)
 {
     ask<QList<Program>>(Lane::Other, context, std::move(callback), [this]() -> Result<QList<Program>> {
@@ -268,9 +312,10 @@ void HistoryService::programs(QObject* context, Callback<QList<Program>> callbac
     });
 }
 
-void HistoryService::setIdleTime(int ms)
+void HistoryService::setIdleTime(int ms, int againMs)
 {
     m_idle.setInterval(ms);
+    m_rewriteAgain.setInterval(againMs);
 }
 
 void HistoryService::occupy(std::function<void(HistoryStore*)> action)
@@ -279,14 +324,22 @@ void HistoryService::occupy(std::function<void(HistoryStore*)> action)
     post(Lane::Other, [this, action = std::move(action)] { action(m_store.get()); });
 }
 
-void HistoryService::rewriteWhenIdle()
+void HistoryService::rewriteNow()
 {
+    m_isTimeToRewrite = true;
     // Its own source, so that only what is asked for from now on stops this rewrite.
     m_rewriteStop = std::stop_source();
     post(Lane::Rewrite, [this, stop = m_rewriteStop.get_token()] {
+        if (!m_store || stop.stop_requested())
+            return;
         // If it fails, it stays due, and the next idle time tries again.
-        if (m_store && !stop.stop_requested())
-            static_cast<void>(m_store->rewrite(stop));
+        const Result<void> result = m_store->rewrite(stop);
+        if (result || result.error() != StoreError::Interrupted) {
+            QMetaObject::invokeMethod(this, [this, stop] {
+                if (!stop.stop_requested())
+                    m_isTimeToRewrite = false;
+            }, Qt::QueuedConnection);
+        }
     });
 }
 

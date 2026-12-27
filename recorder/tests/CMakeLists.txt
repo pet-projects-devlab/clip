@@ -1,5 +1,5 @@
 find_package(Catch2 3 REQUIRED)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test Widgets)
 find_package(SQLite3 3.46 REQUIRED)
 include(Catch)
 

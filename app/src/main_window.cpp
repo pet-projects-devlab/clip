@@ -64,6 +64,7 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     m_undoTime.setInterval(m_timings.undoMs);
     connect(&m_undoTime, &QTimer::timeout, this, &MainWindow::endOffer);
     new FocusRing(this);
+    connect(&m_service, &HistoryService::opened, this, &MainWindow::opened);
 
     updateLook();
     resize(m_look.px(1150), m_look.px(750));
@@ -228,7 +229,7 @@ void MainWindow::updateLook()
 
 void MainWindow::openHistory()
 {
-    m_service.open(this, [this](const Result<Opening>& opening) { opened(opening); });
+    m_service.open(this, {}); // the answer comes by the signal, like that of an opening nobody here has asked for
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -241,12 +242,20 @@ void MainWindow::opened(const Result<Opening>& opening)
         return;
     }
     m_state = State::Open;
-    if (opening.value().damagedFile)
+    if (opening.value().damagedFile) {
+        forgetHistory();
         m_notices->show(Notices::Kind::SetAside, m_wording(text::setAside, *opening.value().damagedFile));
+    }
     startSearch();
 }
 
 void MainWindow::startNewHistory()
+{
+    forgetHistory();
+    m_service.replaceDamaged(this, {});
+}
+
+void MainWindow::forgetHistory()
 {
     // What can be undone belongs to the damaged history.
     m_offer = {};
@@ -258,7 +267,6 @@ void MainWindow::startNewHistory()
     m_waitingCopy.reset();
     m_isListFailed = false;
     m_isOutdated = true;
-    m_service.replaceDamaged(this, [this](const Result<Opening>& opening) { opened(opening); });
 }
 
 void MainWindow::reportDamage()

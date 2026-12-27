@@ -58,6 +58,7 @@ public:
 
     const QString& path() const { return m_path; }
 
+    // The result also goes to everybody by the signal opened().
     void open(QObject* context, Callback<Opening> callback);
     void replaceDamaged(QObject* context, Callback<Opening> callback);
 
@@ -76,19 +77,25 @@ public:
     void erase(const QList<qint64>& deletions, QObject* context, Callback<void> callback);
     void programs(QObject* context, Callback<QList<Program>> callback);
 
+    // For recorded copies. They stop a rewrite like everything else, but do not put it off for long.
+    void add(const NewEntry& copy, QObject* context, Callback<qint64> callback);
+    void newest(QObject* context, Callback<std::optional<Entry>> callback);
+
     // Whether a change or a copy is still on its way.
     bool hasWaitingChanges() const { return m_waitingChanges > 0; }
 
-    // How long nothing must be wanted before the history is rewritten.
-    void setIdleTime(int ms);
+    // How long the user must want nothing before the history is rewritten, and how long after the last recorded copy a
+    // rewrite that such a copy has stopped is tried again.
+    void setIdleTime(int ms, int againMs = 5'000);
 
-    // For tests: the next request gets this answer instead of the store's.
-    void failNext(StoreError error) { m_nextFailure = error; }
+    // For tests: the next requests get this answer instead of the store's.
+    void failNext(StoreError error, int count = 1) { m_nextFailures = QList<StoreError>(count, error); }
 
     // For tests: runs a function in the store's thread, after everything more important.
     void occupy(std::function<void(HistoryStore*)> action);
 
 signals:
+    void opened(const clip::Result<clip::app::Opening>& result);
     void changesDone();
 
 private:
@@ -98,19 +105,24 @@ private:
         std::function<void()> run;
     };
 
+    enum class Sender { User, Recorder };
     template <class T, class Work>
-    void ask(Lane lane, QObject* context, Callback<T> callback, Work work);
+    void ask(Lane lane, QObject* context, Callback<T> callback, Work work, Sender sender = Sender::User);
+    template <class Work>
+    void askToOpen(QObject* context, Callback<Opening> callback, Work work);
     void post(Lane lane, std::function<void()> run);
     void dropWaiting(Lane lane);
-    void touch();
-    void rewriteWhenIdle();
+    void touch(Sender sender = Sender::User);
+    void rewriteNow();
     void work();
 
     const QString m_path;
     QTimer m_idle;
+    QTimer m_rewriteAgain;
+    bool m_isTimeToRewrite = false; // the user has wanted nothing for long enough, and it is not done yet
     std::stop_source m_rewriteStop;
     int m_waitingChanges = 0;
-    std::optional<StoreError> m_nextFailure;
+    QList<StoreError> m_nextFailures;
     quint64 m_generations[2] = {}; // of Preview and Search
     quint64& generation(Lane lane) { return m_generations[lane == Lane::Search ? 1 : 0]; }
 

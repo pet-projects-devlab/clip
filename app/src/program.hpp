@@ -1,6 +1,7 @@
 #pragma once
 
 #include "main_window.hpp"
+#include "recording.hpp"
 
 #include <QObject>
 
@@ -40,6 +41,7 @@ private:
     SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
+    std::unique_ptr<Recording> m_recording;
     bool m_isRunning = false;
 };
 

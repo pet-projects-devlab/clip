@@ -147,7 +147,7 @@ TEST_CASE("Damage without a window")
         window.showFresh();
     QString kept;
     for (const QString& name : clip.file.names()) {
-        if (!name.startsWith("history.db") || name.contains("damaged"))
+        if (name.contains(".damaged-"))
             kept = clip.file.folder() + '/' + name;
     }
     REQUIRE_FALSE(kept.isEmpty());
@@ -201,6 +201,7 @@ TEST_CASE("Too many copies wait for the history")
     const Offering offer({"--text", "text", "--loop", "--rapid", "1005", "0"});
     REQUIRE(eventually([&] { return clip.copies.size() == 1'005; }, 60'000));
     CHECK(clip.recording->waitingCopies() == 1'000);
+    QTest::qWait(2'500); // else a copy that is just being saved can still get in although its place is taken
     other.exec("ROLLBACK");
     CHECK(clip.saved(60'000));
     CHECK(clip.titles() == numbered("text", 1'005, 6));

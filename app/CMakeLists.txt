@@ -15,11 +15,12 @@ add_library(clip_app STATIC
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp
+    src/recording.cpp
     src/theme.cpp
     src/wording.cpp
 )
 target_include_directories(clip_app PUBLIC src)
-target_link_libraries(clip_app PUBLIC clip::core Qt6::Widgets Qt6::DBus PRIVATE Qt6::Svg clip_warnings)
+target_link_libraries(clip_app PUBLIC clip::core clip_handover Qt6::Widgets Qt6::DBus PRIVATE Qt6::Svg clip_warnings)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)

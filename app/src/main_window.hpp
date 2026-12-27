@@ -78,6 +78,7 @@ private:
     void selectNear(int row);
     void opened(const Result<Opening>& opening);
     void startNewHistory(); // the damaged file is kept
+    void forgetHistory();   // what is known of the one before
     void reportDamage();
     enum class Reading { List, Preview };
     void reportReadFailure(Reading what, StoreError error, const std::function<void()>& again);
