@@ -14,7 +14,7 @@ namespace clip::app {
 class Notices : public QWidget {
     Q_OBJECT
 public:
-    enum class Kind { SetAside, DamageFound, ReadFailed, ChangeFailed, UndoOffer, Copied };
+    enum class Kind { SetAside, DamageFound, RecorderGone, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied };
 
     struct Action {
         QString label;
@@ -30,6 +30,8 @@ public:
     bool isShown(Kind kind) const;
 
 signals:
+    // By the user.
+    void dismissed(clip::app::Notices::Kind kind);
     // A notice has gone that had the keyboard focus.
     void focusLost();
 

@@ -1,4 +1,5 @@
 #include "clipboard.hpp"
+#include "format_names.hpp"
 
 #include <QMimeData>
 
@@ -21,6 +22,12 @@ const Format* plainTextIn(const Entry& entry)
             found = &format;
     }
     return found;
+}
+
+// So that the recorder does not take it for a new copy.
+void addOwnMark(QMimeData& data)
+{
+    data.setData(QString::fromLatin1(recorder::ownMark), "1");
 }
 
 } // namespace
@@ -46,6 +53,7 @@ std::unique_ptr<QMimeData> clipboardDataOf(const Entry& entry)
     // Many programs only ask for the short name.
     if (const Format* plain = plainTextIn(entry); plain && !data->hasFormat(plainText))
         data->setData(plainText, plain->data);
+    addOwnMark(*data);
     return data;
 }
 
@@ -56,6 +64,7 @@ std::unique_ptr<QMimeData> plainClipboardDataOf(const Entry& entry)
         return nullptr;
     auto data = std::make_unique<QMimeData>();
     data->setData(plainText, plain->data);
+    addOwnMark(*data);
     return data;
 }
 

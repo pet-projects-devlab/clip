@@ -17,6 +17,9 @@ public:
     explicit KguiSource(QObject* parent = nullptr);
     ~KguiSource() override;
 
+    // Whether this session has a clipboard that a program without the keyboard focus can watch.
+    static bool isSupported();
+
     Offer offer() override;
     Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) override;
 

@@ -12,6 +12,9 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     rows->setSpacing(0);
     add(Kind::SetAside, QStringLiteral("setAside"), true, true);
     add(Kind::DamageFound, QStringLiteral("damageFound"), true, false);
+    add(Kind::RecorderGone, QStringLiteral("recorderGone"), true, false);
+    add(Kind::Unrecorded, QStringLiteral("unrecorded"), true, true);
+    add(Kind::CopiedTooOften, QStringLiteral("copiedTooOften"), true, true);
     add(Kind::ReadFailed, QStringLiteral("readFailed"), true, false);
     add(Kind::ChangeFailed, QStringLiteral("changeFailed"), true, true);
     add(Kind::UndoOffer, QStringLiteral("undoOffer"), false, false);
@@ -44,7 +47,10 @@ void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDism
         dismiss->setSymbol(Icon::Close);
         dismiss->setToolTip(m_wording(text::dismiss));
         dismiss->setAccessibleName(m_wording(text::dismiss));
-        connect(dismiss, &Button::clicked, this, [this, kind] { hide(kind); });
+        connect(dismiss, &Button::clicked, this, [this, kind] {
+            hide(kind);
+            emit dismissed(kind);
+        });
         columns->addWidget(dismiss);
     }
     row.timer = new QTimer(this);

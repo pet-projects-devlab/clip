@@ -47,7 +47,9 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
 {
     m_scheme.followDesktop();
     new Activation(this);
+    m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
+    connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
 }
 
 ClipApp::~ClipApp()

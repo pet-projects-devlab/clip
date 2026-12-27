@@ -80,6 +80,29 @@ void Recording::start()
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
 }
 
+Recording::State Recording::state() const
+{
+    if (m_isUnsupported)
+        return State::Unsupported;
+    if (m_isGivenUp || m_trouble)
+        return State::NotWorking;
+    return m_present.paused ? State::Paused : State::On;
+}
+
+void Recording::dismissReport()
+{
+    const bool loop = m_report.loop;
+    m_report = {};
+    m_report.loop = loop;
+    emit changed();
+}
+
+void Recording::dismissLoop()
+{
+    m_report.loop = false;
+    emit changed();
+}
+
 void Recording::setPaused(bool on)
 {
     if (on == m_present.paused)
@@ -149,8 +172,8 @@ void Recording::startRecorder()
     recorder.setProgram(m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
                                                       : m_settings.recorder);
     // Never through XWayland, where it would see only a part.
-    recorder.setArguments({QStringLiteral("-platform"), qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb")
-                                                                                                    : QStringLiteral("wayland")});
+    const QString platform = qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb") : QStringLiteral("wayland");
+    recorder.setArguments({QStringLiteral("-platform"), m_settings.platform.isEmpty() ? platform : m_settings.platform});
     if (recorder.startDetached())
         m_noHello.start();
     else
@@ -215,7 +238,7 @@ void Recording::disconnected()
         startRecorder();
     else if (!m_farewell || m_isOutdated)
         recorderCrashed();
-    else
+    else if (!m_isUnsupported)
         m_isGivenUp = true; // it was asked to end, but not from here
     emit changed();
 }
@@ -249,6 +272,13 @@ void Recording::take(const Hello& hello)
 void Recording::take(const Goodbye& goodbye)
 {
     m_farewell = goodbye.reason;
+}
+
+void Recording::take(const handover::State& state)
+{
+    // "Not working" needs no more than the recorder's end or the next state.
+    if (std::exchange(m_isUnsupported, state.state == RecorderState::Unsupported) != m_isUnsupported)
+        emit changed();
 }
 
 void Recording::take(const Reading& reading)

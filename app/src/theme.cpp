@@ -33,6 +33,7 @@ std::span<const ColourPair> colourPairs()
         {"mute on field", &C::mute, &C::field, false},
         {"onacc on acc", &C::onacc, &C::acc, false},
         {"later on laterbg", &C::later, &C::laterbg, false},
+        {"later on side", &C::later, &C::side, false},
         {"ring on win", &C::acc, &C::win, true},
         {"ring on side", &C::acc, &C::side, true},
         {"ring on accbg", &C::acc, &C::accbg, true},

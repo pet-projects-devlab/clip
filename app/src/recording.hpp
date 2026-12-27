@@ -19,6 +19,7 @@ class Recording : public QObject {
 public:
     struct Settings {
         QString recorder;           // the program; empty means the one beside this program
+        QString platform;           // for it; empty means the one of this session
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
     };
@@ -47,9 +48,14 @@ public:
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
 
+    enum class State { On, Paused, NotWorking, Unsupported };
+    State state() const;
+
     // Why nothing can be saved at the moment.
     std::optional<StoreError> trouble() const { return m_trouble; }
     const Report& report() const { return m_report; }
+    void dismissReport(); // all but the loop
+    void dismissLoop();
     int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
     qint64 recorderPid() const { return m_connection ? m_pid : 0; }
     // It has ended too often, and is not started any more.
@@ -92,6 +98,7 @@ private:
 
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
+    void take(const handover::State& state);
     void take(const handover::Reading& reading);
     void take(const handover::ReadingDone& done);
     void take(const handover::Copy& copy);
@@ -120,6 +127,7 @@ private:
     QTimer m_noHello;
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
+    bool m_isUnsupported = false;
     bool m_isOutdated = false; // it has another version
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it

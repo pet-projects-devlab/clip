@@ -7,12 +7,31 @@
 #include <QCloseEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeData>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
 
 namespace clip::app {
+
+QString reportText(const Recording::Report& report, const Wording& wording)
+{
+    QStringList reasons;
+    int all = 0;
+    for (const auto& [count, words] : {std::pair(report.tooLarge, &text::tooLarge), std::pair(report.noAnswer, &text::noAnswer),
+                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed)}) {
+        all += count;
+        if (count > 0)
+            reasons << wording(*words, wording.number(count));
+    }
+    QStringList sentences;
+    if (all > 0)
+        sentences << wording(text::notRecorded, wording.number(all), reasons.join(QStringLiteral("; ")));
+    if (report.withoutFormatting > 0)
+        sentences << wording(text::recordedWithoutFormatting, wording.number(report.withoutFormatting));
+    return sentences.join(u' ');
+}
 
 MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
@@ -104,7 +123,21 @@ QWidget* MainWindow::buildTop()
     const auto setCountMargin = [this, columns] {
         columns->setContentsMargins(m_look.px(14), 2, m_look.px(m_clearSearch->isHidden() ? 14 : 6), 2);
     };
-    rows->addWidget(field);
+    auto* line = new QHBoxLayout;
+    line->setSpacing(m_look.px(8));
+    line->addWidget(field, 1);
+    m_pause = new Button(Button::Kind::Normal, QStringLiteral("pauseRecording"));
+    connect(m_pause, &Button::clicked, this, [this] { m_recording->setPaused(!m_recording->isPaused()); });
+    m_menu = new Button(Button::Kind::IconOnly, QStringLiteral("menu"));
+    m_menu->setSymbol(Icon::Menu);
+    m_menu->setToolTip(m_wording(text::menu));
+    m_menu->setAccessibleName(m_wording(text::menu));
+    connect(m_menu, &Button::clicked, this, &MainWindow::openMenu);
+    for (Button* button : {m_pause, m_menu}) {
+        button->hide(); // until there is something to record
+        line->addWidget(button);
+    }
+    rows->addLayout(line);
 
     m_filters = new FilterBar(m_wording);
     rows->addWidget(m_filters);
@@ -190,9 +223,18 @@ QWidget* MainWindow::buildStatus()
     auto* columns = new QHBoxLayout(bar);
     columns->setContentsMargins(m_look.px(16), m_look.px(4), m_look.px(16), m_look.px(4));
     columns->setSpacing(m_look.px(6));
+    m_recordingState = new Label(QStringLiteral("recordingState"), 13, &Colours::ink);
+    m_recordingState->hide();
+    columns->addWidget(m_recordingState);
+    columns->addSpacing(m_look.px(10));
     m_status = new Label(QStringLiteral("status"), 13, &Colours::mute);
     columns->addWidget(m_status);
     columns->addStretch();
+    m_hints = new QWidget;
+    columns->addWidget(m_hints);
+    columns = new QHBoxLayout(m_hints);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(m_look.px(6));
     const auto hint = [&](const QStringList& keys, const Text& meaning) {
         for (const QString& key : keys)
             columns->addWidget(new KeyCap(key));
@@ -225,6 +267,74 @@ void MainWindow::updateLook()
         m_isPreviewOutdated = true;
         updatePreview();
     }
+    fitStatus();
+}
+
+void MainWindow::attach(Recording& recording)
+{
+    m_recording = &recording;
+    connect(&recording, &Recording::changed, this, &MainWindow::showRecording);
+    connect(m_notices, &Notices::dismissed, &recording, [&recording](Notices::Kind kind) {
+        if (kind == Notices::Kind::Unrecorded)
+            recording.dismissReport();
+        else if (kind == Notices::Kind::CopiedTooOften)
+            recording.dismissLoop();
+    });
+    for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
+        widget->show();
+    showRecording();
+}
+
+void MainWindow::showRecording()
+{
+    const Recording::State state = m_recording->state();
+    const bool isGivenUp = m_recording->isRecorderGivenUp();
+    const auto words = [&] {
+        switch (state) {
+        case Recording::State::On: return m_wording(text::recordingOn);
+        case Recording::State::Paused: return m_wording(text::recordingPaused);
+        case Recording::State::NotWorking:
+            return m_wording(text::recordingFails, m_wording(isGivenUp ? text::reasonRecorder : reasonOf(*m_recording->trouble())));
+        case Recording::State::Unsupported: break;
+        }
+        const bool isGnome = qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME");
+        return m_wording(isGnome ? text::notOnGnome : text::notOnThisDesktop);
+    };
+    m_recordingState->setText(words());
+    const bool isGood = state == Recording::State::On || state == Recording::State::Paused;
+    m_recordingState->setColour(isGood ? &Colours::ink : &Colours::later);
+    fitStatus();
+
+    const bool isPaused = m_recording->isPaused();
+    const QString action = m_wording(isPaused ? text::resumeRecording : text::pauseRecording);
+    m_pause->setSymbol(isPaused ? Icon::Resume : Icon::Pause);
+    m_pause->setLabel(action);
+    m_pause->setAccessibleName(action);
+    m_pause->setEnabled(state != Recording::State::Unsupported);
+
+    if (isGivenUp && state == Recording::State::NotWorking)
+        m_notices->show(Notices::Kind::RecorderGone, m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.', 0,
+                        {m_wording(text::tryAgain), {}, [this] { m_recording->startRecorderAgain(); }});
+    else
+        m_notices->hide(Notices::Kind::RecorderGone);
+    const QString report = reportText(m_recording->report(), m_wording);
+    if (report.isEmpty())
+        m_notices->hide(Notices::Kind::Unrecorded);
+    else
+        m_notices->show(Notices::Kind::Unrecorded, report);
+    if (m_recording->report().loop)
+        m_notices->show(Notices::Kind::CopiedTooOften, m_wording(text::copiedTooOften));
+    else
+        m_notices->hide(Notices::Kind::CopiedTooOften);
+}
+
+void MainWindow::openMenu()
+{
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
+    const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
+    menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
 }
 
 void MainWindow::openHistory()
@@ -463,6 +573,7 @@ void MainWindow::showCounts()
     const QString total = m_wording.count(text::entries, m_counts->total);
     m_count->setText(isLimited ? m_wording(text::foundOf, m_wording.number(m_counts->found), m_wording.number(m_counts->total)) : total);
     m_status->setText(m_wording(text::entriesAndSize, total, m_wording.size(m_counts->bytes)));
+    fitStatus();
 }
 
 void MainWindow::showPage()
@@ -830,6 +941,18 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent*>(event), watched))
         return true;
     return QWidget::eventFilter(watched, event);
+}
+
+void MainWindow::fitStatus()
+{
+    const int needed = m_recordingState->sizeHint().width() + m_status->sizeHint().width() + m_hints->sizeHint().width();
+    m_hints->setVisible(needed + m_look.px(70) <= width());
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    fitStatus();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)

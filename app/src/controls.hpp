@@ -83,12 +83,14 @@ class Label : public QLabel, public Themed {
     Q_OBJECT
 public:
     Label(const QString& name, double size, QColor Colours::* colour, QFont::Weight weight = QFont::Normal, QWidget* parent = nullptr);
+    void setColour(QColor Colours::* colour);
     void setLook(const Look& look) override;
 
 private:
     const double m_size;
-    QColor Colours::* const m_colour;
+    QColor Colours::* m_colour;
     const QFont::Weight m_weight;
+    Look m_look;
 };
 
 class Symbol : public QWidget, public Themed {

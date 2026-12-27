@@ -114,6 +114,25 @@ inline constexpr Text reasonDiskFull{u"на диске нет места", u"the
 inline constexpr Text reasonDamaged{u"история повреждена", u"the history is damaged"};
 inline constexpr Text reasonUnknown{u"неизвестная ошибка", u"unknown error"};
 
+inline constexpr Text recordingOn{u"Запись включена", u"Recording is on"};
+inline constexpr Text recordingPaused{u"Запись приостановлена", u"Recording is paused"};
+inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
+inline constexpr Text notOnGnome{u"Запись на GNOME пока не поддерживается", u"Recording is not supported on GNOME yet"};
+inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
+inline constexpr Text reasonRecorder{u"программа записи не запускается", u"the recording program does not start"};
+inline constexpr Text pauseRecording{u"Приостановить запись", u"Pause recording"};
+inline constexpr Text resumeRecording{u"Возобновить запись", u"Resume recording"};
+inline constexpr Text menu{u"Меню", u"Menu"};
+inline constexpr Text quit{u"Завершить Clip", u"Quit Clip"};
+inline constexpr Text notRecorded{u"Не записано копий: %1 (%2).", u"Copies not recorded: %1 (%2)."};
+inline constexpr Text tooLarge{u"слишком большие: %1", u"too large: %1"};
+inline constexpr Text noAnswer{u"программа не ответила: %1", u"the program did not answer: %1"};
+inline constexpr Text tooManyWaiting{u"не хватило памяти: %1", u"too many waiting: %1"};
+inline constexpr Text savingFailed{u"ошибка сохранения: %1", u"saving failed: %1"};
+inline constexpr Text recordedWithoutFormatting{u"Без оформления записано: %1.", u"Recorded without formatting: %1."};
+inline constexpr Text copiedTooOften{u"Одна из программ меняла буфер обмена слишком часто, записано только последнее",
+                                     u"A program changed the clipboard too often; only the last content was recorded"};
+
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};

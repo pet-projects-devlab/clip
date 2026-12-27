@@ -6,6 +6,7 @@
 #include "filter_bar.hpp"
 #include "notices.hpp"
 #include "preview.hpp"
+#include "recording.hpp"
 
 #include <QTimer>
 #include <QWidget>
@@ -18,6 +19,9 @@ class QSplitter;
 class QStackedWidget;
 
 namespace clip::app {
+
+// What could not be recorded, in words; empty if there is nothing.
+QString reportText(const Recording::Report& report, const Wording& wording);
 
 class MainWindow : public QWidget {
     Q_OBJECT
@@ -33,6 +37,8 @@ public:
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings);
 
+    // Without it the window shows nothing of recording. Call it before the history is opened.
+    void attach(Recording& recording);
     void openHistory();
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
@@ -43,9 +49,11 @@ public:
 
 signals:
     void closed();
+    void quitWanted();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -88,11 +96,15 @@ private:
     const EntrySummary* selected() const;
     void refreshCounts();
     void showCounts();
+    void showRecording();
+    void fitStatus(); // the hints go when there is no room for them beside the state
+    void openMenu();
     void showPage();
     void select(int row);
     bool handleKey(QKeyEvent* event, QObject* origin);
 
     HistoryService& m_service;
+    QPointer<Recording> m_recording;
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
@@ -150,7 +162,11 @@ private:
     QStackedWidget* m_pages;
     Label* m_message;
     Button* m_messageButton;
+    Button* m_pause;
+    Button* m_menu;
+    Label* m_recordingState;
     Label* m_status;
+    QWidget* m_hints;
     Notices* m_notices;
 };
 

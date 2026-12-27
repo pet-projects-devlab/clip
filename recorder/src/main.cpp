@@ -45,6 +45,11 @@ int main(int argc, char** argv)
     limits.retryMs = handover::timeFor("retry", limits.retryMs);
     limits.changes = handover::timeFor("changes", limits.changes);
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
+        if (!recorder::KguiSource::isSupported()) {
+            link.setState({handover::RecorderState::Unsupported, {}});
+            QMetaObject::invokeMethod(&link, [&link] { link.finish(1'000); }, Qt::QueuedConnection);
+            return;
+        }
         source = std::make_unique<recorder::KguiSource>();
         link.setState({handover::RecorderState::Recording, {}});
         reader = std::make_unique<recorder::Reader>(*source, link, limits);

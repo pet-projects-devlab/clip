@@ -11,6 +11,7 @@
 #include <xcb/xcb.h>
 
 #include <cstdlib>
+#include <typeinfo>
 
 namespace clip::recorder {
 
@@ -71,6 +72,18 @@ KguiSource::KguiSource(QObject* parent)
 }
 
 KguiSource::~KguiSource() = default;
+
+bool KguiSource::isSupported()
+{
+    if (QGuiApplication::platformName() == u"xcb")
+        return true;
+    if (!QGuiApplication::platformName().startsWith(u"wayland"))
+        return false;
+    // Without a protocol for it KGuiAddons falls back to Qt's clipboard, which needs the focus. Older versions tell it
+    // only by the name of the class.
+    const KSystemClipboard& clipboard = *KSystemClipboard::instance();
+    return !QByteArrayView(typeid(clipboard).name()).contains("QtClipboard");
+}
 
 bool KguiSource::isEmpty() const
 {

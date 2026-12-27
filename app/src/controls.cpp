@@ -199,14 +199,21 @@ void KeyCap::paintEvent(QPaintEvent*)
 }
 
 Label::Label(const QString& name, double size, QColor Colours::* colour, QFont::Weight weight, QWidget* parent)
-    : QLabel(parent), m_size(size), m_colour(colour), m_weight(weight)
+    : QLabel(parent), m_size(size), m_colour(colour), m_weight(weight), m_look(startingLook())
 {
     setObjectName(name);
     setTextFormat(Qt::PlainText);
 }
 
+void Label::setColour(QColor Colours::* colour)
+{
+    m_colour = colour;
+    setLook(m_look);
+}
+
 void Label::setLook(const Look& look)
 {
+    m_look = look;
     setFont(look.font(m_size, m_weight));
     QPalette colours = palette();
     colours.setColor(QPalette::WindowText, look.colours().*m_colour);

@@ -140,6 +140,8 @@ TEST_CASE("Unrecorded copies are reported")
     REQUIRE(test.child("unrecorded")->isVisible());
     CHECK_FALSE(test.child("copiedTooOften")->isVisible());
 
+    REQUIRE(test.settled());
+    QTest::qWait(100); // the notice has its place
     test.click("unrecordedDismiss");
     CHECK_FALSE(test.child("unrecorded")->isVisible());
     // The next message does not count the old ones again.

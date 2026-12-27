@@ -65,6 +65,9 @@ const char* fileName(Icon name)
     case Icon::Chevron: return "chevron";
     case Icon::Close: return "close";
     case Icon::Warning: return "warning";
+    case Icon::Pause: return "pause";
+    case Icon::Resume: return "resume";
+    case Icon::Menu: return "menu";
     }
     Q_UNREACHABLE();
 }
