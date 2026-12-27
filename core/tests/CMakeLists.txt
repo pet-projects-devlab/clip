@@ -9,6 +9,7 @@ add_executable(clip_core_tests
     repeat_test.cpp
     rewrite_test.cpp
     search_test.cpp
+    text_match_test.cpp
     trouble_test.cpp
 )
 # The tests also use the internal headers, to prepare and to damage history files.
