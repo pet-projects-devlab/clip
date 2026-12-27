@@ -3,6 +3,7 @@ include(Catch)
 
 add_executable(clip_core_tests
     database_test.cpp
+    open_test.cpp
 )
 # The tests also use the internal headers, to prepare and to damage history files.
 target_include_directories(clip_core_tests PRIVATE ../src)
