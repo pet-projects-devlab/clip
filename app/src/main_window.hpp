@@ -69,11 +69,24 @@ private:
     void clearInput();
     void startSearch();
     // Reads the list again and selects the wanted entry, else the one selected now, or what has taken its place.
+    // A recorded copy has been saved: the list takes it in without moving what the user looks at.
+    void copySaved();
+    void askForNews();
+    void takeNews(const News& news);
+    void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more
+    struct Place { // what the user looks at in the list
+        bool isTop = true;
+        int scrolled = 0;
+        qint64 id = 0; // the first visible entry that will stay where it is
+        int bottom = 0;
+    };
+    Place place(const QList<EntrySummary>& leaving = {}) const;
+    void hold(const Place& place);
     void readAgain(const std::optional<EntrySummary>& wanted = {});
-    void askForList(const std::optional<EntrySummary>& keep);
+    void askForList(const std::optional<EntrySummary>& keep, HistoryService::Sender sender = HistoryService::Sender::User);
     void loadMore();
     void takePage(const ListPage& page, bool isFirst);
-    void updatePreview();
+    void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(bool plain);
     void changePin();
@@ -94,7 +107,7 @@ private:
     void showReadFailure();
     void reportFailure(const Text& sentence, StoreError error);
     const EntrySummary* selected() const;
-    void refreshCounts();
+    void refreshCounts(HistoryService::Sender sender = HistoryService::Sender::User);
     void showCounts();
     void showRecording();
     void fitStatus(); // the hints go when there is no room for them beside the state
@@ -120,6 +133,10 @@ private:
     bool m_isOutdated = true;  // the list belongs to an earlier input
     bool m_isListAsked = false;  // its first page is on its way
     bool m_isListFailed = false; // there is an input, but no result for it
+    bool m_isForNews = false;  // asked for because of recorded copies, so what the user looks at must not move
+    bool m_hasNews = false;    // saved since the list was asked for
+    bool m_areNewsAsked = false; // they are on their way
+    QTimer m_newsPause;        // not more often than this
     bool m_isLoading = false;  // a further page is on its way
     bool m_mustSelect = false; // the entry to select has not been loaded yet
     std::optional<EntrySummary> m_keep; // to be selected again in the list that is on its way

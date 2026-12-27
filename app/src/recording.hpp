@@ -46,6 +46,11 @@ public:
     void setPaused(bool on);
     bool isPaused() const { return m_present.paused; }
 
+    // The damaged file is kept. When a copy waits, this also happens by itself: at once if no window is visible, else
+    // after a time or when the window is closed.
+    void startNewHistory();
+    void windowClosed();
+
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
 
@@ -113,8 +118,6 @@ private:
     void savingDone(quint64 id, const Result<qint64>& result);
     void settleFirst();
     void dropOldest();
-    void tryAgainLater();
-    void replaceDamaged();
     void setTrouble(std::optional<StoreError> trouble);
 
     HistoryService& m_service;
@@ -144,6 +147,7 @@ private:
     bool m_isOpening = false; // asked for from here
     bool m_isSaving = false; // the first one
     QTimer m_again;
+    QTimer m_replace; // the damaged history
 
     std::optional<QDeadlineTimer> m_finish;
     bool m_isOver = false;

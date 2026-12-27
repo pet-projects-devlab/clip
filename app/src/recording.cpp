@@ -51,6 +51,9 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_again.setSingleShot(true);
     m_again.setInterval(m_settings.saveAgainMs);
     connect(&m_again, &QTimer::timeout, this, &Recording::saveNext);
+    m_replace.setSingleShot(true);
+    m_replace.setInterval(m_settings.replaceMs);
+    connect(&m_replace, &QTimer::timeout, this, &Recording::startNewHistory);
 }
 
 Recording::~Recording()
@@ -152,6 +155,7 @@ void Recording::endWhenDone()
 void Recording::historyOpened(const Result<Opening>& opening)
 {
     m_isOpening = false;
+    m_replace.stop();
     m_isOpen = opening.ok();
     setTrouble(opening ? std::nullopt : std::optional(opening.error()));
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
@@ -393,8 +397,10 @@ void Recording::saveNext()
     if (m_waiting.empty())
         return;
     if (m_trouble == StoreError::Damaged) {
-        if (!m_isWindowVisible())
-            replaceDamaged();
+        if (m_finish || !m_isWindowVisible())
+            startNewHistory();
+        else if (!m_replace.isActive())
+            m_replace.start();
         return;
     }
     m_isSaving = true;
@@ -460,11 +466,19 @@ void Recording::savingDone(quint64 id, const Result<qint64>& result)
     m_again.start();
 }
 
-void Recording::replaceDamaged()
+void Recording::startNewHistory()
 {
+    m_replace.stop();
+    if (std::exchange(m_isOpening, true))
+        return; // twice would put the new one aside too
     m_isOpen = false; // until the answer comes, which everybody gets by the signal
-    m_isOpening = true;
     m_service.replaceDamaged(this, {});
+}
+
+void Recording::windowClosed()
+{
+    if (m_trouble == StoreError::Damaged)
+        saveNext();
 }
 
 void Recording::setTrouble(std::optional<StoreError> trouble)

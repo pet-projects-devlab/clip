@@ -180,7 +180,61 @@ void EntryList::reset(const ListPage& firstPage)
     for (const EntrySummary& entry : firstPage.others)
         m_others.push_back(rowFor(entry));
     m_next = firstPage.next;
+    m_newest = -1;
+    noteNewest(firstPage.pinned);
+    noteNewest(firstPage.others);
     endResetModel();
+}
+
+void EntryList::noteNewest(const QList<EntrySummary>& entries)
+{
+    if (!entries.isEmpty()) // the newest comes first
+        m_newest = std::max(m_newest, entries.first().position);
+}
+
+bool EntryList::takeNews(const News& news)
+{
+    // Others that begin on a later page come with it.
+    const bool hasOthers = !m_next || m_next->othersDone || m_next->othersBefore;
+    const auto isNew = [&](const EntrySummary& entry) { return entry.position > m_newest; };
+    const auto mayMissSome = [&](const QList<EntrySummary>& entries) { return entries.size() == News::size && isNew(entries.last()); };
+    if (mayMissSome(news.pinned) || (hasOthers && mayMissSome(news.others)))
+        return false;
+    QList<EntrySummary> entries = news.pinned;
+    if (hasOthers)
+        entries += news.others;
+    entries.removeIf([&](const EntrySummary& entry) { return !isNew(entry); });
+    for (auto entry = entries.crbegin(); entry != entries.crend(); ++entry) // of each group the oldest first
+        putOnTop(*entry);
+    for (const EntrySummary& entry : entries)
+        m_newest = std::max(m_newest, entry.position);
+    return true;
+}
+
+void EntryList::putOnTop(const EntrySummary& entry)
+{
+    Rows& group = entry.pinned ? m_pinned : m_others;
+    const int top = entry.pinned ? 0 : static_cast<int>(m_pinned.size());
+    const int number = rowOf(entry.id);
+    if (number < 0) {
+        beginInsertRows({}, top, top);
+        group.insert(group.begin(), rowFor(entry));
+        endInsertRows();
+        return;
+    }
+    // Moved, so that it stays selected.
+    const bool isMoving = top != number && top != number + 1;
+    if (isMoving)
+        beginMoveRows({}, number, number, {}, top);
+    if (static_cast<std::size_t>(number) < m_pinned.size())
+        m_pinned.erase(m_pinned.begin() + number);
+    else
+        m_others.erase(m_others.begin() + (number - static_cast<std::ptrdiff_t>(m_pinned.size())));
+    group.insert(group.begin(), rowFor(entry));
+    if (isMoving)
+        endMoveRows();
+    const QModelIndex changed = index(rowOf(entry.id));
+    emit dataChanged(changed, changed);
 }
 
 void EntryList::append(const ListPage& page)
@@ -195,6 +249,8 @@ void EntryList::append(const ListPage& page)
     };
     add(m_pinned, page.pinned, m_pinned.size());
     add(m_others, page.others, m_pinned.size() + m_others.size());
+    noteNewest(page.pinned);
+    noteNewest(page.others);
     m_next = page.next;
 }
 

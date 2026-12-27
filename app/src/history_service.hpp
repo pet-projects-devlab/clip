@@ -44,6 +44,13 @@ struct Counts {
     qint64 bytes = 0; // of the history on disk
 };
 
+struct News {
+    static constexpr int size = 20; // of each group at most
+    QList<EntrySummary> pinned;
+    QList<EntrySummary> others;
+    Counts counts;
+};
+
 // The only user of the history. Every call of the store runs in one thread of its own; the callbacks run in the
 // thread of this object, in the order in which the store has done the work, and not at all once their context is gone.
 class HistoryService : public QObject {
@@ -51,6 +58,9 @@ class HistoryService : public QObject {
 public:
     template <class T>
     using Callback = std::function<void(const Result<T>&)>;
+
+    // Who wants something. Only what the user wants puts off the rewriting of the history.
+    enum class Sender { User, Recorder };
 
     explicit HistoryService(QString path, QObject* parent = nullptr);
     // Finishes the waiting changes, drops everything else and waits for the running call.
@@ -65,10 +75,12 @@ public:
     // Without a cursor this drops all earlier lists and counts, also results that have not been delivered yet.
     // `downTo` reads on until the ordinary entries reach this position.
     void list(const Query& query, const Cursor& cursor, QObject* context, Callback<ListPage> callback,
-              std::optional<qint64> downTo = {});
-    void count(const Query& query, QObject* context, Callback<Counts> callback);
+              std::optional<qint64> downTo = {}, Sender sender = Sender::User);
+    void count(const Query& query, QObject* context, Callback<Counts> callback, Sender sender = Sender::User);
+    // The newest matching entries, for a list that is shown already.
+    void news(const Query& query, QObject* context, Callback<News> callback);
     // Drops all earlier ones.
-    void read(qint64 id, QObject* context, Callback<Entry> callback);
+    void read(qint64 id, QObject* context, Callback<Entry> callback, Sender sender = Sender::User);
 
     void copySource(qint64 id, QObject* context, Callback<Entry> callback);
     void setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback);
@@ -105,7 +117,6 @@ private:
         std::function<void()> run;
     };
 
-    enum class Sender { User, Recorder };
     template <class T, class Work>
     void ask(Lane lane, QObject* context, Callback<T> callback, Work work, Sender sender = Sender::User);
     template <class Work>

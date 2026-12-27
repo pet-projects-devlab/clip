@@ -90,7 +90,12 @@ inline constexpr Text setAside{u"История была повреждена. �
                                u"The history was damaged. It is kept in %1, and a new one was started."};
 inline constexpr Text damageFound{u"Часть истории повреждена. Можно начать новую, повреждённый файл сохранится.",
                                   u"Part of the history is damaged. You can start a new one; the damaged file is kept."};
+inline constexpr Text damageWhileRecording{
+    u"Часть истории повреждена. Через 2 минуты или при закрытии окна Clip сам начнёт новую, повреждённый файл сохранится.",
+    u"Part of the history is damaged. In 2 minutes, or when the window is closed, Clip starts a new one by itself; the damaged "
+    u"file is kept."};
 inline constexpr Text startNewHistory{u"Начать новую историю", u"Start a new history"};
+inline constexpr Text startNewHistoryNow{u"Начать новую историю сейчас", u"Start a new history now"};
 inline constexpr Text tryAgain{u"Повторить", u"Try again"};
 
 inline constexpr Text newerVersion{u"История создана более новой версией Clip. Обновите Clip.", u"The history was made by a newer Clip. Update Clip."};

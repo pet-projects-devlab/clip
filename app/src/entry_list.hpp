@@ -49,6 +49,10 @@ public:
     bool putBack(const EntrySummary& entry);
     std::optional<EntrySummary> take(qint64 id);
 
+    // Puts entries that have been recorded since on top of their group; one that is here already moves there. If there
+    // may be more of them than `news` holds, changes nothing and returns false.
+    bool takeNews(const News& news);
+
     // The words of the search, marked by whoever draws the rows.
     void setWords(const QString& words) { m_words = words; }
     const QString& words() const { return m_words; }
@@ -69,6 +73,8 @@ private:
     const Row& row(int number) const;
     QString headingOf(int number) const;
     bool insert(const EntrySummary& entry);
+    void putOnTop(const EntrySummary& entry);
+    void noteNewest(const QList<EntrySummary>& entries);
     void checkDay();
 
     const Wording m_wording;
@@ -76,6 +82,7 @@ private:
     Rows m_pinned;
     Rows m_others;
     std::optional<Cursor> m_next;
+    qint64 m_newest = -1; // the highest position that has been in this list; everything above it is new
     QString m_words;
     QDate m_today;
     QTimer m_midnight;

@@ -68,8 +68,11 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     });
     m_previewDelay.setSingleShot(true);
     m_previewDelay.setInterval(m_timings.previewDelayMs);
-    connect(&m_previewDelay, &QTimer::timeout, this, &MainWindow::updatePreview);
+    connect(&m_previewDelay, &QTimer::timeout, this, [this] { updatePreview(); });
     connect(&m_scheme, &SchemeSource::changed, this, &MainWindow::updateLook);
+    m_newsPause.setSingleShot(true);
+    m_newsPause.setInterval(250);
+    connect(&m_newsPause, &QTimer::timeout, this, &MainWindow::askForNews);
     connect(m_list, &EntryList::dayChanged, this, [this] {
         m_filters->setToday(m_list->today());
         const TimeChoice time = m_filters->filters().time;
@@ -274,6 +277,8 @@ void MainWindow::attach(Recording& recording)
 {
     m_recording = &recording;
     connect(&recording, &Recording::changed, this, &MainWindow::showRecording);
+    connect(&recording, &Recording::saved, this, &MainWindow::copySaved);
+    connect(this, &MainWindow::closed, &recording, &Recording::windowClosed, Qt::QueuedConnection); // it is still visible
     connect(m_notices, &Notices::dismissed, &recording, [&recording](Notices::Kind kind) {
         if (kind == Notices::Kind::Unrecorded)
             recording.dismissReport();
@@ -312,6 +317,8 @@ void MainWindow::showRecording()
     m_pause->setAccessibleName(action);
     m_pause->setEnabled(state != Recording::State::Unsupported);
 
+    if (m_recording->trouble() == StoreError::Damaged)
+        reportDamage();
     if (isGivenUp && state == Recording::State::NotWorking)
         m_notices->show(Notices::Kind::RecorderGone, m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.', 0,
                         {m_wording(text::tryAgain), {}, [this] { m_recording->startRecorderAgain(); }});
@@ -362,7 +369,10 @@ void MainWindow::opened(const Result<Opening>& opening)
 void MainWindow::startNewHistory()
 {
     forgetHistory();
-    m_service.replaceDamaged(this, {});
+    if (m_recording)
+        m_recording->startNewHistory();
+    else
+        m_service.replaceDamaged(this, {});
 }
 
 void MainWindow::forgetHistory()
@@ -381,8 +391,9 @@ void MainWindow::forgetHistory()
 
 void MainWindow::reportDamage()
 {
-    m_notices->show(Notices::Kind::DamageFound, m_wording(text::damageFound), 0,
-                    {m_wording(text::startNewHistory), {}, [this] { startNewHistory(); }});
+    const bool isCopyWaiting = m_recording && m_recording->trouble() == StoreError::Damaged && m_recording->waitingCopies() > 0;
+    m_notices->show(Notices::Kind::DamageFound, m_wording(isCopyWaiting ? text::damageWhileRecording : text::damageFound), 0,
+                    {m_wording(isCopyWaiting ? text::startNewHistoryNow : text::startNewHistory), {}, [this] { startNewHistory(); }});
 }
 
 void MainWindow::reportReadFailure(Reading what, StoreError error, const std::function<void()>& again)
@@ -462,8 +473,11 @@ void MainWindow::readAgain(const std::optional<EntrySummary>& wanted)
     askForList(wanted ? wanted : m_isOutdated || !entry ? m_keep : std::optional(*entry));
 }
 
-void MainWindow::askForList(const std::optional<EntrySummary>& keep)
+void MainWindow::askForList(const std::optional<EntrySummary>& keep, HistoryService::Sender sender)
 {
+    m_isForNews = sender == HistoryService::Sender::Recorder;
+    m_hasNews = false; // it holds them
+    m_areNewsAsked = false; // the service drops them
     m_isOutdated = true;
     m_keep = keep;
     ++m_listNumber;
@@ -493,14 +507,109 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep)
         readingWorks(Reading::List);
         m_shown = m_applied;
         takePage(page.value(), true);
-    }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt);
-    refreshCounts();
+    }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt, sender);
+    refreshCounts(sender);
+}
+
+void MainWindow::copySaved()
+{
+    m_hasNews = true;
+    if (!m_newsPause.isActive())
+        askForNews();
+}
+
+void MainWindow::askForNews()
+{
+    // A hidden window reads everything when it is shown, and a search that is about to start finds them too.
+    if (!m_hasNews || m_areNewsAsked || m_state != State::Open || !isVisible() || m_isListAsked || m_searchDelay.isActive())
+        return;
+    m_newsPause.start();
+    if (m_isListFailed) {
+        askForList(m_keep, HistoryService::Sender::Recorder);
+        return;
+    }
+    if (m_isOutdated)
+        return; // the entry to select is still being looked for
+    m_hasNews = false;
+    m_areNewsAsked = true;
+    m_service.news(m_shown, this, [this](const Result<News>& news) {
+        m_areNewsAsked = false;
+        if (m_isOutdated)
+            return; // the user has gone on typing
+        if (!news)
+            reportReadFailure(Reading::List, news.error(), [this] { readAgain(); });
+        else
+            takeNews(news.value());
+        if (!m_newsPause.isActive())
+            askForNews();
+    });
+}
+
+void MainWindow::takeNews(const News& news)
+{
+    const QList<EntrySummary> entries = news.pinned + news.others;
+    const EntrySummary* before = selected();
+    const std::optional<EntrySummary> selection = before ? std::optional(*before) : std::nullopt;
+    const Place place = this->place(entries);
+    if (!m_list->takeNews(news)) {
+        askForList(selection, HistoryService::Sender::Recorder);
+        return;
+    }
+    copiedAgain(entries);
+    m_view->doItemsLayout(); // also the rows whose heading has gone
+    hold(place);
+    if (!selection)
+        select(m_list->firstToSelect());
+    else if (selected() && selected()->position != selection->position)
+        updatePreview(HistoryService::Sender::Recorder); // it was copied again, perhaps with other formatting
+    showPage();
+    m_counts = news.counts;
+    showCounts();
+}
+
+void MainWindow::copiedAgain(const QList<EntrySummary>& entries)
+{
+    bool isAny = false;
+    for (qsizetype i = m_offer.entries.size() - 1; i >= 0; --i) {
+        if (std::ranges::find(entries, m_offer.entries[i].id, &EntrySummary::id) != entries.end()) {
+            m_offer.entries.removeAt(i);
+            m_offer.deletions.removeAt(i);
+            isAny = true;
+        }
+    }
+    if (isAny)
+        showOffer();
+}
+
+MainWindow::Place MainWindow::place(const QList<EntrySummary>& leaving) const
+{
+    const QScrollBar* bar = m_view->verticalScrollBar();
+    Place place{bar->value() == bar->minimum(), bar->value()};
+    for (int row = m_view->indexAt({m_view->viewport()->width() / 2, 0}).row(); row >= 0 && row < m_list->rowCount(); ++row) {
+        const EntrySummary& entry = m_list->at(row);
+        const bool isLeaving = std::ranges::any_of(
+            leaving, [&](const EntrySummary& other) { return other.id == entry.id && other.position != entry.position; });
+        if (!isLeaving) {
+            place.id = entry.id;
+            place.bottom = m_view->visualRect(m_list->index(row)).bottom(); // its top changes with the heading
+            break;
+        }
+    }
+    return place;
+}
+
+void MainWindow::hold(const Place& place)
+{
+    QScrollBar* bar = m_view->verticalScrollBar();
+    const int row = place.isTop ? -1 : m_list->rowOf(place.id);
+    bar->setValue(row < 0 ? place.scrolled : bar->value() + m_view->visualRect(m_list->index(row)).bottom() - place.bottom);
 }
 
 void MainWindow::takePage(const ListPage& page, bool isFirst)
 {
     const std::optional<bool> waitingCopy = m_waitingCopy;
     const int scrolled = m_view->verticalScrollBar()->value();
+    const std::optional<Place> held = isFirst && m_isForNews && m_keep ? std::optional(place()) : std::nullopt;
     if (isFirst) {
         m_list->setWords(m_shown.words);
         m_list->reset(page);
@@ -510,6 +619,7 @@ void MainWindow::takePage(const ListPage& page, bool isFirst)
             m_view->verticalScrollBar()->setValue(scrolled);
         }
         m_mustSelect = true;
+        copiedAgain(page.pinned + page.others);
     } else {
         m_list->append(page);
     }
@@ -517,6 +627,8 @@ void MainWindow::takePage(const ListPage& page, bool isFirst)
         m_mustSelect = false;
         select(m_keep ? m_list->rowAt(*m_keep) : m_list->firstToSelect());
         m_keep.reset();
+        if (held)
+            hold(*held);
         if (!m_searchDelay.isActive())
             m_isOutdated = false;
         showPage();
@@ -527,6 +639,8 @@ void MainWindow::takePage(const ListPage& page, bool isFirst)
     }
     if (m_mustSelect || (m_list->next() && !m_list->next()->pinnedDone))
         loadMore();
+    if (!m_newsPause.isActive())
+        askForNews(); // saved while the list was on its way
 }
 
 void MainWindow::loadMore()
@@ -546,7 +660,7 @@ void MainWindow::loadMore()
     });
 }
 
-void MainWindow::refreshCounts()
+void MainWindow::refreshCounts(HistoryService::Sender sender)
 {
     m_service.count(m_applied, this, [this](const Result<Counts>& counts) {
         if (counts && m_isListFailed)
@@ -555,7 +669,7 @@ void MainWindow::refreshCounts()
             reportDamage();
         m_counts = counts ? std::optional(counts.value()) : std::nullopt;
         showCounts();
-    });
+    }, sender);
 }
 
 void MainWindow::showCounts()
@@ -609,7 +723,7 @@ const EntrySummary* MainWindow::selected() const
     return current.isValid() ? &m_list->at(current.row()) : nullptr;
 }
 
-void MainWindow::updatePreview()
+void MainWindow::updatePreview(HistoryService::Sender sender)
 {
     m_previewDelay.stop();
     const EntrySummary* entry = selected();
@@ -639,7 +753,7 @@ void MainWindow::updatePreview()
                 m_isPreviewOutdated = false;
                 reportReadFailure(Reading::Preview, read.error(), [this] { updatePreview(); });
             }
-        });
+        }, sender);
     }
 }
 

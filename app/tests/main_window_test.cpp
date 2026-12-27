@@ -1,4 +1,4 @@
-#include "window_fixture.hpp"
+#include "recording_window_fixture.hpp"
 
 #include <QScrollBar>
 
@@ -237,7 +237,7 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     QFont font = before;
     font.setPixelSize(textSize);
     QApplication::setFont(font);
-    WindowTest test;
+    RecordingWindow test;
     prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(formattedCopy("договор", "<b>договор</b>"))); });
     test.open();
     test.window->resize(test.window->minimumSize());

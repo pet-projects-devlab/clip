@@ -71,6 +71,36 @@ Result<Counts> readCounts(HistoryStore& store, const Query& query, const QString
     return Counts{found.value(), total.value(), bytes};
 }
 
+Result<News> readNews(HistoryStore& store, const Query& query, const QString& path)
+{
+    News news;
+    Query pinned = query;
+    pinned.pinnedOnly = true;
+    Result<QList<EntrySummary>> entries = store.page(pinned, News::size);
+    if (!entries)
+        return entries.error();
+    news.pinned = std::move(entries.value());
+    std::optional<qint64> before;
+    for (bool isDone = query.pinnedOnly; !isDone;) {
+        constexpr int limit = 2 * News::size; // pinned ones are among them
+        entries = store.page(query, limit, before);
+        if (!entries)
+            return entries.error();
+        isDone = entries.value().size() < limit;
+        for (const EntrySummary& entry : entries.value()) {
+            before = entry.position;
+            if (!entry.pinned && news.others.size() < News::size)
+                news.others << entry;
+        }
+        isDone = isDone || news.others.size() == News::size;
+    }
+    const Result<Counts> counts = readCounts(store, query, path);
+    if (!counts)
+        return counts.error();
+    news.counts = counts.value();
+    return news;
+}
+
 } // namespace
 
 HistoryService::HistoryService(QString path, QObject* parent)
@@ -207,28 +237,35 @@ void HistoryService::replaceDamaged(QObject* context, Callback<Opening> callback
 }
 
 void HistoryService::list(const Query& query, const Cursor& cursor, QObject* context, Callback<ListPage> callback,
-                          std::optional<qint64> downTo)
+                          std::optional<qint64> downTo, Sender sender)
 {
     if (!cursor.started)
         dropWaiting(Lane::Search);
     ask<ListPage>(Lane::Search, context, std::move(callback), [=, this]() -> Result<ListPage> {
         return m_store ? readPage(*m_store, query, cursor, downTo) : StoreError::Failed;
-    });
+    }, sender);
 }
 
-void HistoryService::count(const Query& query, QObject* context, Callback<Counts> callback)
+void HistoryService::count(const Query& query, QObject* context, Callback<Counts> callback, Sender sender)
 {
     ask<Counts>(Lane::Search, context, std::move(callback), [=, this]() -> Result<Counts> {
         return m_store ? readCounts(*m_store, query, m_path) : StoreError::Failed;
-    });
+    }, sender);
 }
 
-void HistoryService::read(qint64 id, QObject* context, Callback<Entry> callback)
+void HistoryService::news(const Query& query, QObject* context, Callback<News> callback)
+{
+    ask<News>(Lane::Search, context, std::move(callback), [=, this]() -> Result<News> {
+        return m_store ? readNews(*m_store, query, m_path) : StoreError::Failed;
+    }, Sender::Recorder);
+}
+
+void HistoryService::read(qint64 id, QObject* context, Callback<Entry> callback, Sender sender)
 {
     dropWaiting(Lane::Preview);
     ask<Entry>(Lane::Preview, context, std::move(callback), [=, this]() -> Result<Entry> {
         return m_store ? m_store->entry(id) : StoreError::Failed;
-    });
+    }, sender);
 }
 
 void HistoryService::copySource(qint64 id, QObject* context, Callback<Entry> callback)
