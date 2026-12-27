@@ -27,7 +27,7 @@ public:
     ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {});
     ~ClipApp() override;
 
-    enum class Show { Window, Nothing };
+    enum class Show { Window, Quick, Nothing };
     Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
@@ -38,6 +38,8 @@ public:
 
     // Called by a further start.
     void activate(const QString& token);
+    // Opens the small window, or closes it if it is open.
+    void toggleQuick(const QString& token = {});
 
 signals:
     void finished();

@@ -109,18 +109,28 @@ TEST_CASE("Start without a window")
     install.start(CLIP_CMAKE, {"--install", CLIP_BUILD, "--prefix", "/usr"});
     REQUIRE(install.waitForFinished());
     REQUIRE(install.exitCode() == 0);
-    QString entry;
+    QString entry, application;
     for (QDirIterator files(root.path(), {"org.clip.Clip.desktop"}, QDir::Files, QDirIterator::Subdirectories); files.hasNext();) {
-        if (const QString file = files.next(); file.contains("/xdg/autostart/"))
-            entry = file;
+        const QString file = files.next();
+        (file.contains("/xdg/autostart/") ? entry : application) = file;
     }
     REQUIRE_FALSE(entry.isEmpty());
-    QStringList command;
-    for (const QByteArray& line : bytesOf(entry).split('\n')) {
-        if (line.startsWith("Exec="))
-            command = QString::fromUtf8(line.sliced(5)).split(' ');
-    }
-    CHECK(command == QStringList{"clip", "--background"});
+    REQUIRE_FALSE(application.isEmpty());
+    const auto commands = [](const QString& file) {
+        QStringList result;
+        for (const QByteArray& line : bytesOf(file).split('\n')) {
+            if (line.startsWith("Exec="))
+                result << QString::fromUtf8(line.sliced(5));
+        }
+        return result;
+    };
+    // KWin compares the whole path with that of the running program.
+    const QString program = commands(application).value(0);
+    CHECK((program.startsWith('/') && program.endsWith("/bin/clip")));
+    CHECK(commands(application) == QStringList{program, program + " --quick"});
+    CHECK(commands(entry) == QStringList{program + " --background"});
+    if (const QString validator = QStandardPaths::findExecutable("desktop-file-validate"); !validator.isEmpty())
+        CHECK(QProcess::execute(validator, {entry, application}) == 0);
 
     RunningClip clip(RunningClip::Real, {}, root.path() + "/usr/bin");
     CHECK(windowsOf(clip.clips().value(0)) == 0);

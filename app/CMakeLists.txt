@@ -50,6 +50,7 @@ add_library(clip_app STATIC
     src/preview_document.cpp
     src/program.cpp
     src/program_icons.cpp
+    src/quick_place.cpp
     src/quick_window.cpp
     src/recording.cpp
     src/recording_text.cpp
@@ -61,7 +62,7 @@ add_library(clip_app STATIC
 )
 target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
-    PRIVATE Qt6::Svg KF6::WindowSystem PkgConfig::WAYLAND clip_warnings)
+    PRIVATE Qt6::Svg KF6::WindowSystem LayerShellQt::Interface PkgConfig::WAYLAND clip_warnings)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
@@ -71,8 +72,11 @@ add_executable(clip src/main.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)
 
 install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES data/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES data/org.clip.Clip-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME org.clip.Clip.desktop)
+# With the whole path of the program, because KWin up to 6.7 compares it with that of the program that asks for more rights.
+configure_file(data/org.clip.Clip.desktop.in org.clip.Clip.desktop @ONLY)
+configure_file(data/org.clip.Clip-autostart.desktop.in org.clip.Clip-autostart.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.clip.Clip-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME org.clip.Clip.desktop)
 install(FILES data/org.clip.Clip.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 if(CLIP_DEVELOPER_PROGRAMS)

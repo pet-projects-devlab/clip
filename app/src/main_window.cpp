@@ -450,6 +450,17 @@ void MainWindow::showFresh()
     activateWindow();
 }
 
+void MainWindow::showWith(const QString& words)
+{
+    showFresh();
+    if (m_search->text() != words || m_filters->filters() != Filters()) {
+        m_filters->clear();
+        m_search->setText(words);
+        inputChanged(0);
+    }
+    m_search->setFocus();
+}
+
 void MainWindow::clearInput()
 {
     if (m_search->text().isEmpty() && m_filters->filters() == Filters())

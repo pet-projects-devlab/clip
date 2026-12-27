@@ -69,6 +69,7 @@ int field(const QString& id)
         std::fflush(stdout);
     };
     QObject::connect(&field, &QLineEdit::textChanged, qApp, [&](const QString& text) { say("text " + text); });
+    QObject::connect(&field, &QLineEdit::returnPressed, qApp, [&] { say("enter"); });
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp,
                      [&](Qt::ApplicationState state) { say(state == Qt::ApplicationActive ? "active" : "inactive"); });
     field.setWindowTitle(id);

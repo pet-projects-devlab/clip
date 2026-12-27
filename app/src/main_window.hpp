@@ -62,6 +62,8 @@ public:
     void openHistory();
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
+    // The same, but in any case with this search and without filters.
+    void showWith(const QString& words);
     // Whether the list shows the result for the search and the filters as they are now.
     bool isUpToDate() const { return m_state == State::Open && !m_isOutdated; }
     // Whether the preview shows the selected entry.

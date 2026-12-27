@@ -8,5 +8,8 @@ int main(int argc, char** argv)
     clip::handover::switchOffCrashDumps();
     const QApplication app(argc, argv);
     using Show = clip::app::ClipApp::Show;
-    return clip::app::runClip(QApplication::arguments().contains(QStringLiteral("--background")) ? Show::Nothing : Show::Window);
+    const QStringList arguments = QApplication::arguments();
+    return clip::app::runClip(arguments.contains(QStringLiteral("--quick"))          ? Show::Quick
+                                  : arguments.contains(QStringLiteral("--background")) ? Show::Nothing
+                                                                                       : Show::Window);
 }

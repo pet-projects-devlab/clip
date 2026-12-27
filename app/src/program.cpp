@@ -24,6 +24,13 @@ const QString busName = QStringLiteral("org.clip.Clip");
 const QString busPath = QStringLiteral("/org/clip/Clip");
 const QString busInterface = QStringLiteral("org.freedesktop.Application");
 const QString tokenName = QStringLiteral("activation-token");
+const QString quickAction = QStringLiteral("quick");
+
+void takeToken(const QString& token)
+{
+    if (!token.isEmpty())
+        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+}
 
 // What a second start calls: the part of the desktops' common interface that Clip needs.
 class Activation : public QDBusAbstractAdaptor {
@@ -34,6 +41,11 @@ public:
 
 public slots:
     void Activate(const QVariantMap& platformData) { m_program->activate(platformData.value(tokenName).toString()); }
+    void ActivateAction(const QString& name, const QVariantList&, const QVariantMap& platformData)
+    {
+        if (name == quickAction)
+            m_program->toggleQuick(platformData.value(tokenName).toString());
+    }
 
 private:
     ClipApp* const m_program;
@@ -56,6 +68,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
+    connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), &MainWindow::showWith);
     const auto closed = [this] {
         if (!isWindowVisible())
             m_recording->windowClosed();
@@ -104,13 +117,19 @@ ClipApp::Start ClipApp::start(Show show)
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();
+            else if (show == Show::Quick)
+                m_quick->open();
             return Start::Running;
         }
         if (show == Show::Nothing) {
             bus.unregisterObject(busPath);
             return Start::HandedOver;
         }
-        QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface, QStringLiteral("Activate"));
+        const bool isQuick = show == Show::Quick;
+        QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface,
+                                                           isQuick ? QStringLiteral("ActivateAction") : QStringLiteral("Activate"));
+        if (isQuick)
+            call << quickAction << QVariantList();
         call << QVariantMap{{tokenName, qEnvironmentVariable("XDG_ACTIVATION_TOKEN")}};
         const QDBusMessage answer = bus.call(call, QDBus::Block, 5'000);
         if (answer.type() == QDBusMessage::ReplyMessage)
@@ -126,9 +145,14 @@ ClipApp::Start ClipApp::start(Show show)
 
 void ClipApp::activate(const QString& token)
 {
-    if (!token.isEmpty())
-        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+    takeToken(token);
     m_window->showFresh();
+}
+
+void ClipApp::toggleQuick(const QString& token)
+{
+    takeToken(token);
+    m_quick->toggle();
 }
 
 void ClipApp::openFromTray()

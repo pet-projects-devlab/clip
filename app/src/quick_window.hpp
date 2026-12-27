@@ -4,6 +4,7 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "notification.hpp"
+#include "quick_place.hpp"
 #include "row_contents.hpp"
 
 #include <QTimer>
@@ -40,8 +41,7 @@ public:
     // Always begins anew, unless it is open already.
     void open();
     void toggle(); // what its hotkey does
-    // The screen on which it will open, if that is known to be another one than Qt says.
-    void setScreenSize(QSize size) { m_screenSize = size; }
+    void setScreenSize(QSize size) { m_screenSize = size; } // for tests: of the screen on which it will open
     // From a choice until it is closed or has failed.
     bool isBusy() const { return m_isBusy; }
     // Whether the list belongs to what is in the search field.
@@ -54,6 +54,7 @@ public slots:
 signals:
     void closed();
     void chosen(qint64 id, bool plain);
+    void historyWanted(const QString& words); // the whole one, with this search. It is still open then
 
 protected:
     bool event(QEvent* event) override;
@@ -106,6 +107,7 @@ private:
     RowContents m_contents;
     EntryList* m_list;
     EntryDelegate* m_delegate;
+    QuickPlace m_place;
     std::optional<QSize> m_screenSize;
 
     bool m_isOutdated = true;

@@ -9,7 +9,6 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
-#include <QScreen>
 #include <QScrollBar>
 #include <QSignalBlocker>
 
@@ -35,7 +34,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
                          FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.isDark(), QApplication::font()),
       m_icons(icons), m_contents(service, pictures, files), m_list(new EntryList(wording, clock, EntryList::Order::Quick, entries, this)),
-      m_delegate(new EntryDelegate(m_look, this))
+      m_delegate(new EntryDelegate(m_look, this)), m_place(*this)
 {
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -62,6 +61,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
         if (const int row = m_list->rowOf(id); row >= 0)
             m_view->update(m_list->index(row));
     });
+    m_place.look();
     updateLook();
 }
 
@@ -185,8 +185,9 @@ void QuickWindow::updateLook()
 void QuickWindow::layOut()
 {
     const auto px = [this](double size) { return m_look.px(size); };
-    const QSize screen = m_screenSize.value_or(this->screen()->size());
-    setContentsMargins(shadowWidth, shadowWidth, shadowWidth, shadowWidth);
+    const QSize screen = m_screenSize.value_or(m_place.screenSize());
+    const int shadow = m_place.isTransparent() ? shadowWidth : 0;
+    setContentsMargins(shadow, shadow, shadow, shadow);
     m_rows->setContentsMargins(1, 1, 1, 1);
     m_top->layout()->setContentsMargins(px(14) - 1, px(12), px(14) - 1, px(8));
     m_field->setFixedHeight(px(38));
@@ -201,7 +202,7 @@ void QuickWindow::layOut()
             hint->setSpacing(px(5));
     }
 
-    const int around = 2 * shadowWidth;
+    const int around = 2 * shadow;
     const int width = std::min(px(580) + around, screen.width());
     for (QWidget* hint : m_hints)
         hint->show();
@@ -229,7 +230,7 @@ void QuickWindow::paintEvent(QPaintEvent* event)
 {
     const Colours& colours = m_look.colours();
     const QRectF panel = QRectF(contentsRect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    const double radius = m_look.px(12);
+    const double radius = m_place.isTransparent() ? m_look.px(12) : 0;
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     if (!contentsRect().contains(event->rect())) {
@@ -267,6 +268,7 @@ void QuickWindow::open()
         }
         m_number->clear();
         showMessage();
+        m_place.look();
         layOut();
         m_isOutdated = true;
         if (const auto& opening = m_service.lastOpening(); opening && !*opening) {
@@ -277,10 +279,8 @@ void QuickWindow::open()
         } // else it is just being opened, and the signal follows
         updateKeys();
         m_search->setFocus();
+        m_place.show();
     }
-    show();
-    raise();
-    activateWindow();
 }
 
 void QuickWindow::toggle()
@@ -576,6 +576,9 @@ bool QuickWindow::handleKey(const QKeyEvent& event)
     case Qt::Key_Meta:
         return false;
     case Qt::Key_Tab:
+        emit historyWanted(m_search->text()); // first, because only the program with the keyboard may bring a window forward
+        close();
+        return true;
     case Qt::Key_Backtab:
         return true;
     default:
