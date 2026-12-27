@@ -1,5 +1,7 @@
 #include "history_fixture.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+
 using namespace clip;
 using namespace clip::test;
 
@@ -154,4 +156,123 @@ TEST_CASE("Very long queries")
     CHECK(found(*store, shortWords.join(' ').repeated(20)).size() == 1);
     CHECK(found(*store, longWord).size() == 1);
     CHECK(found(*store, longWord + "е").isEmpty());
+}
+
+TEST_CASE("Filters apply together")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    const Program kate{"kate", "Kate"}, firefox{"firefox", "Firefox"};
+    struct Case {
+        QString text;
+        Program program;
+        qint64 time;
+        bool pinned;
+    };
+    const QList<Case> cases{{"https://a.example/договор", kate, 150, true}, // meets all
+                            {"https://a.example/другое", kate, 150, true},
+                            {"C:\\договор", kate, 150, true}, // a text, not a link
+                            {"https://b.example/договор", kate, 150, false},
+                            {"https://c.example/договор", firefox, 150, true},
+                            {"https://d.example/договор", kate, 99, true}};
+    for (const Case& one : cases) {
+        NewEntry copy = textCopy(one.text, one.time);
+        copy.program = one.program;
+        REQUIRE(store->setPinned(valueOf(store->add(copy)), one.pinned));
+    }
+    Query query;
+    query.words = "договор";
+    query.types = {EntryType::Link, EntryType::Files};
+    query.pinnedOnly = true;
+    query.programId = "kate";
+    query.fromMs = 100;
+    query.toMs = 200;
+
+    const QList<EntrySummary> entries = listed(*store, query);
+
+    REQUIRE(entries.size() == 1);
+    CHECK(entries[0].title == cases[0].text);
+    CHECK(valueOf(store->count(query)) == 1);
+
+    query.programId = "unknown";
+    CHECK(listed(*store, query).isEmpty());
+}
+
+TEST_CASE("Time range borders")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    REQUIRE(store->add(textCopy("at the start", 1'000)));
+    REQUIRE(store->add(textCopy("at the end", 2'000)));
+    Query query;
+    query.fromMs = 1'000;
+    query.toMs = 2'000;
+
+    const QList<EntrySummary> entries = listed(*store, query);
+
+    REQUIRE(entries.size() == 1);
+    CHECK(entries[0].title == QStringLiteral("at the start"));
+}
+
+TEST_CASE("Pages with new entries in between")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    QStringList expected;
+    for (int i = 0; i < 25; ++i) {
+        const QString text = QStringLiteral("запись %1").arg(i);
+        REQUIRE(store->add(textCopy(text)));
+        REQUIRE(store->add(textCopy(QStringLiteral("other %1").arg(i))));
+        expected.prepend(text);
+    }
+    Query query;
+    query.words = GENERATE("запись", "за"); // through the index and through the scan
+
+    QStringList read;
+    std::optional<qint64> before;
+    for (const int size : {10, 10, 5, 0}) {
+        const QList<EntrySummary> entries = valueOf(store->page(query, 10, before));
+        REQUIRE(entries.size() == size);
+        for (const EntrySummary& entry : entries) {
+            read << entry.title;
+            before = entry.position;
+        }
+        REQUIRE(store->add(textCopy(QStringLiteral("новая запись %1").arg(size))));
+    }
+
+    CHECK(read == expected);
+}
+
+TEST_CASE("Count of matches")
+{
+    const HistoryFile file;
+    const auto store = historyOf(file, {"договор 1", "договор 2", "до", "https://example.com/договор", "иное"});
+    Query query;
+    CHECK(valueOf(store->count(query)) == 5);
+    query.words = "договор";
+    query.types = {EntryType::Text};
+    CHECK(valueOf(store->count(query)) == 2);
+    CHECK(listed(*store, query).size() == 2);
+    query.words = "до";
+    CHECK(valueOf(store->count(query)) == 3);
+    CHECK(listed(*store, query).size() == 3);
+}
+
+TEST_CASE("List of programs")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    CHECK(valueOf(store->programs()).isEmpty());
+    const Program kate{"kate", "Kate"}, firefox{"firefox", "Firefox"};
+    const auto add = [&](const QString& text, const std::optional<Program>& program) {
+        NewEntry copy = textCopy(text);
+        copy.program = program;
+        REQUIRE(store->add(copy));
+    };
+    add("1", kate);
+    add("2", firefox);
+    add("3", std::nullopt);
+    CHECK(valueOf(store->programs()) == QList<Program>{firefox, kate});
+    add("4", kate);
+    CHECK(valueOf(store->programs()) == QList<Program>{kate, firefox});
 }
