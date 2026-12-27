@@ -5,6 +5,7 @@
 #include <QFontDatabase>
 #include <QMimeData>
 #include <QPainter>
+#include <QSet>
 #include <QStringDecoder>
 #include <QTextBlock>
 #include <QTextList>
@@ -17,34 +18,45 @@ namespace clip::app {
 namespace {
 
 constexpr qsizetype shownCharacters = 100'000;
+constexpr qsizetype longPiece = 2'000;         // without a place to break the line
+constexpr qsizetype shownInLongPieces = 20'000; // Qt's time for one grows with the square of its length
 constexpr qsizetype maxFormattingBytes = 300'000;
 constexpr int maxTables = 500;
-constexpr int maxTableDepth = 8;
+constexpr std::size_t maxTableDepth = 8;
+constexpr qint64 maxCells = 1'000; // those of inner tables count double for every level
+constexpr int maxTags = 20'000;
+constexpr int maxDepth = 100;
+constexpr int maxListItems = 2'000;
+constexpr int maxPictures = 1'000;
 
 // Stands for every picture. Qt's own handler looks for the named file on disk, even if the document has refused it.
 class PictureMark : public QObject, public QTextObjectInterface {
     Q_OBJECT
     Q_INTERFACES(QTextObjectInterface)
 public:
-    PictureMark(const Look& look, QObject* parent) : QObject(parent), m_look(look) {}
+    PictureMark(const Look& look, QObject* parent) : QObject(parent), m_look(look), m_icon(icon(Icon::Image, look.colours().ink)) {}
 
     QSizeF intrinsicSize(QTextDocument*, int, const QTextFormat&) override { return QSizeF(m_look.px(18), m_look.px(18)); }
     void drawObject(QPainter* painter, const QRectF& area, QTextDocument*, int, const QTextFormat&) override
     {
-        icon(Icon::Image, m_look.colours().ink).paint(painter, area.toRect());
+        m_icon.paint(painter, area.toRect());
     }
 
 private:
     const Look m_look;
+    const QIcon m_icon;
 };
 
 // Refuses everything the text asks for. An empty answer would make Qt look on disk itself.
 class ClosedDocument : public QTextDocument {
     Q_OBJECT
 public:
-    explicit ClosedDocument(const Look& look)
+    ClosedDocument() { setUndoRedoEnabled(false); }
+
+    // Only now, with all names of pictures gone, the document gets its layout: before, every step of building it
+    // would be laid out, and Qt's own handler would look for the pictures.
+    void finish(const Look& look)
     {
-        setUndoRedoEnabled(false);
         documentLayout()->registerHandler(QTextFormat::ImageObject, new PictureMark(look, this));
     }
 
@@ -59,20 +71,106 @@ protected:
     }
 };
 
-// Counts tables without parsing, because parsing deep ones is what takes long.
-bool hasTooManyTables(const QString& html)
+// Style sheets mostly set colours and fonts, which are not shown anyway, and make every element slow.
+QString withoutStyleSheets(QString html)
 {
-    int tables = 0, depth = 0;
+    for (qsizetype start = 0; (start = html.indexOf(QStringLiteral("<style"), start, Qt::CaseInsensitive)) >= 0;) {
+        const qsizetype end = html.indexOf(QStringLiteral("</style"), start, Qt::CaseInsensitive);
+        html.remove(start, end < 0 ? html.size() - start : end - start);
+        start += end < 0 ? 0 : 1; // the end tag stays and does no harm
+    }
+    return html;
+}
+
+int spanIn(QStringView tag, QStringView attribute)
+{
+    const qsizetype at = tag.indexOf(attribute, 0, Qt::CaseInsensitive);
+    qint64 value = 0;
+    if (at >= 0) {
+        for (const QChar character : tag.sliced(at + attribute.size()).first(std::min<qsizetype>(tag.size() - at - attribute.size(), 20))) {
+            if (character.isDigit())
+                value = std::min<qint64>(value * 10 + character.digitValue(), 1'000'000);
+            else if (value > 0)
+                break;
+        }
+    }
+    return static_cast<int>(std::max<qint64>(value, 1));
+}
+
+// Estimates without parsing how long parsing and laying out would take. Deep nesting and large tables are what takes
+// Qt seconds or minutes; tags that Qt would not understand are counted as if it did.
+bool isTooComplex(const QString& html)
+{
+    static const QSet<QString> alone{"br", "img", "hr", "input", "meta", "link", "col", "area", "base", "wbr", "embed", "source"};
+    static const QSet<QString> endingThemselves{"p", "li", "td", "th", "tr", "dt", "dd", "option", "thead", "tbody", "tfoot", "colgroup"};
+    struct Table { qint64 row = 0, columns = 0, height = 1, widest = 1, counted = 0; };
+    QStringList open;
+    std::vector<Table> tables;
+    int tags = 0, items = 0, pictures = 0, tableCount = 0;
+    qint64 cells = 0;
+
     for (qsizetype at = html.indexOf(u'<'); at >= 0; at = html.indexOf(u'<', at + 1)) {
-        QStringView tag = QStringView(html).mid(at + 1, 7);
-        const bool isEnd = tag.startsWith(u'/');
-        tag = tag.mid(isEnd ? 1 : 0, 6);
-        if (!tag.startsWith(u"table", Qt::CaseInsensitive) || (tag.size() == 6 && tag[5].isLetterOrNumber()))
+        if (QStringView(html).sliced(at).startsWith(u"<!--")) {
+            const qsizetype end = html.indexOf(QStringLiteral("-->"), at + 4);
+            if (end < 0)
+                break;
+            at = end;
             continue;
-        depth = isEnd ? std::max(depth - 1, 0) : depth + 1;
-        tables += isEnd ? 0 : 1;
-        if (tables > maxTables || depth > maxTableDepth)
+        }
+        const bool isEnd = at + 1 < html.size() && html[at + 1] == u'/';
+        qsizetype nameEnd = at + (isEnd ? 2 : 1);
+        const qsizetype nameStart = nameEnd;
+        while (nameEnd < html.size() && nameEnd - nameStart < 20 && (html[nameEnd].isLetterOrNumber() || html[nameEnd] == u':'))
+            ++nameEnd;
+        const QString name = html.sliced(nameStart, nameEnd - nameStart).toLower();
+        if (name.isEmpty())
+            continue;
+        if (++tags > maxTags)
             return true;
+        const qsizetype tagEnd = html.indexOf(u'>', nameEnd);
+        const QStringView tag = QStringView(html).sliced(nameEnd, (tagEnd < 0 ? html.size() : tagEnd) - nameEnd);
+
+        if (isEnd) {
+            for (qsizetype i = open.size() - 1; i >= 0; --i) {
+                if (open[i] == name) {
+                    if (name == u"table")
+                        tables.pop_back();
+                    open.resize(i);
+                    break;
+                }
+                if (open[i] == u"table")
+                    break; // a cell does not end what stands around its table
+            }
+            continue;
+        }
+        if ((name == u"li" && ++items > maxListItems) || (name == u"img" && ++pictures > maxPictures))
+            return true;
+        if (name == u"table") {
+            tables.emplace_back();
+            if (++tableCount > maxTables || tables.size() > maxTableDepth)
+                return true;
+        } else if (!tables.empty() && (name == u"tr" || name == u"td" || name == u"th")) {
+            Table& table = tables.back();
+            if (name == u"tr") {
+                ++table.row;
+                table.columns = 0;
+            } else {
+                table.columns += spanIn(tag, u"colspan");
+                table.widest = std::max(table.widest, table.columns);
+                table.height = std::max(table.height, std::max<qint64>(table.row, 1) + spanIn(tag, u"rowspan") - 1);
+            }
+            // Every cell is laid out twice, so each level of tables doubles the work of those inside.
+            const qint64 now = table.height * table.widest << (tables.size() - 1);
+            cells += now - table.counted;
+            table.counted = now;
+            if (cells > maxCells)
+                return true;
+        }
+        if (!alone.contains(name) && !endingThemselves.contains(name) && !tag.endsWith(u'/')) {
+            open << name;
+            if (open.size() > maxDepth)
+                return true;
+        }
     }
     return false;
 }
@@ -99,6 +197,27 @@ QString displayable(QString text)
 qint64 charactersIn(const QString& text)
 {
     return text.size() - std::ranges::count_if(text, [](QChar unit) { return unit.isLowSurrogate(); });
+}
+
+// How much of a text is shown. A character outside the basic plane counts as one and is not cut in half.
+qsizetype shownLength(const QString& text)
+{
+    qsizetype characters = 0, piece = 0, inLongPieces = 0;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar unit = text[i];
+        if (unit.isLowSurrogate() && i > 0 && text[i - 1].isHighSurrogate())
+            continue;
+        if (++characters > shownCharacters)
+            return i;
+        const char16_t code = unit.unicode();
+        const bool canBreak = unit.isSpace() || (code >= 0x2e80 && code < 0xd800) || code >= 0xfdd0; // Chinese, borders of tables
+        piece = canBreak ? 0 : piece + 1;
+        if (piece >= longPiece)
+            inLongPieces += piece == longPiece ? longPiece : 1;
+        if (inLongPieces > shownInLongPieces)
+            return i;
+    }
+    return text.size();
 }
 
 class Simplifier {
@@ -293,21 +412,24 @@ Preview previewOf(const Entry& entry, const Look& look)
         QString html;
         if (data.size() <= maxFormattingBytes) {
             QStringDecoder decoder = QStringDecoder::decoderForHtml(data);
-            html = displayable(decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data));
+            html = withoutStyleSheets(displayable(decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data)));
         }
-        if (html.isEmpty() || hasTooManyTables(html)) {
+        if (html.isEmpty() || isTooComplex(html)) {
             preview.isTooComplex = true;
         } else {
-            preview.document = std::make_unique<ClosedDocument>(look);
-            preview.document->setDefaultFont(look.font(15));
-            preview.document->setHtml(html);
+            auto document = std::make_unique<ClosedDocument>();
+            document->setDefaultFont(look.font(15));
+            document->setHtml(html);
             if (plain.isNull())
-                preview.characters = charactersIn(preview.document->toPlainText());
-            if (preview.document->characterCount() - 1 > shownCharacters) {
-                cutAt(*preview.document, shownCharacters);
+                preview.characters = charactersIn(document->toPlainText());
+            const QString shown = document->toRawText();
+            if (const qsizetype end = shownLength(shown); end < shown.size()) {
+                cutAt(*document, static_cast<int>(end));
                 preview.isCut = true;
             }
-            Simplifier(*preview.document, look).run();
+            Simplifier(*document, look).run();
+            document->finish(look);
+            preview.document = std::move(document);
             preview.isFormatted = true;
             return preview;
         }
@@ -315,26 +437,16 @@ Preview previewOf(const Entry& entry, const Look& look)
     if (plain.isNull())
         return preview;
 
-    // The first characters; one outside the basic plane counts as one and is not cut in half.
-    qsizetype end = std::min(plain.size(), shownCharacters);
-    if (preview.characters > shownCharacters) {
-        preview.isCut = true;
-        for (qsizetype more = std::ranges::count_if(QStringView(plain).first(end), [](QChar unit) { return unit.isLowSurrogate(); }); more > 0;) {
-            const QStringView next = QStringView(plain).mid(end, more);
-            end += next.size();
-            more = std::ranges::count_if(next, [](QChar unit) { return unit.isLowSurrogate(); });
-        }
-        if (end < plain.size() && plain[end].isLowSurrogate())
-            ++end;
-    } else {
-        end = plain.size();
-    }
-    preview.document = std::make_unique<ClosedDocument>(look);
-    preview.document->setDefaultFont(look.font(15));
-    preview.document->setDocumentMargin(look.px(16));
-    QTextCursor cursor(preview.document.get());
+    const qsizetype end = shownLength(plain);
+    preview.isCut = end < plain.size();
+    auto document = std::make_unique<ClosedDocument>();
+    document->setDefaultFont(look.font(15));
+    document->setDocumentMargin(look.px(16));
+    QTextCursor cursor(document.get());
     cursor.setBlockFormat(Simplifier::plainBlock(look));
     cursor.insertText(displayable(plain.left(end)));
+    document->finish(look);
+    preview.document = std::move(document);
     return preview;
 }
 

@@ -140,7 +140,20 @@ TEST_CASE("Oversized formatting falls back to plain text")
                           Case{"501 tables", QByteArray("<TABLE><tr><td>x</td></tr></TABLE>").repeated(501), false},
                           Case{"8 deep", nested(8), true}, Case{"9 deep", nested(9), false},
                           Case{"5000 deep", nested(5'000), false},
-                          Case{"not tables", QByteArray("<tablet>x</tablet>").repeated(600), true}}) {
+                          Case{"not tables", QByteArray("<tablet>x</tablet>").repeated(600), true},
+                          // Small enough by the limits above, but Qt would need seconds or minutes for them.
+                          Case{"20001 tags", QByteArray("<p>x").repeated(20'001), false},
+                          Case{"100 elements deep", QByteArray("<div>").repeated(100) + "x", true},
+                          Case{"101 elements deep", QByteArray("<div>").repeated(101) + "x", false},
+                          Case{"end tags that end nothing", QByteArray("<div></b>").repeated(101), false},
+                          Case{"2001 list items", "<ul>" + QByteArray("<li>x").repeated(2'001), false},
+                          Case{"1001 pictures", QByteArray("<img src=x>").repeated(1'001), false},
+                          Case{"1000 cells", "<table><tr>" + QByteArray("<td>x").repeated(1'000), true},
+                          Case{"1001 cells", "<table><tr>" + QByteArray("<td>x").repeated(1'001), false},
+                          Case{"one cell of a million", "<table><tr><td colspan='1000' rowspan=1000>x</table>", false},
+                          Case{"130 cells four deep", nested(3).replace("x", "<table><tr>" + QByteArray("<td>y").repeated(130) + "</table>"), false},
+                          Case{"tags in comments", "<!--" + QByteArray("<w:x>").repeated(500) + "-->x", true},
+                          Case{"style sheet", "<style>" + QByteArray("b{color:red}").repeated(20'000) + "</style><b>x</b>", true}}) {
         INFO(c.name);
         QElapsedTimer clock;
         clock.start();
