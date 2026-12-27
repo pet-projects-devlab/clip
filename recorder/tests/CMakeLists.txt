@@ -5,6 +5,7 @@ include(Catch)
 
 if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
+        desktop_entries_test.cpp
         handover_test.cpp
         life_test.cpp
         limits_test.cpp
