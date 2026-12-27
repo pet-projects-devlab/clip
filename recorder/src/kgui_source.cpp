@@ -17,6 +17,7 @@
 #include <typeinfo>
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 namespace clip::recorder {
 
@@ -31,6 +32,13 @@ wl_display* waylandConnection()
 {
     const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
     return wayland && handover::timeFor("connection", 1) != 0 ? wayland->display() : nullptr;
+}
+
+// Tells one connection from the next. After a crash of KWin Qt connects again, perhaps at the same address in memory.
+quint64 socketOf(wl_display* display)
+{
+    struct stat info {};
+    return display && ::fstat(wl_display_get_fd(display), &info) == 0 ? info.st_ino : 0;
 }
 
 // The process that opened the display; 0 if that cannot be told.
@@ -83,7 +91,7 @@ class KguiSource::ReadingTimes {
 public:
     using Time = ActivePrograms::Time;
 
-    explicit ReadingTimes(wl_display* display) : m_display(display) {}
+    explicit ReadingTimes(wl_display* display) : m_display(display), m_socket(socketOf(display)) {}
     ~ReadingTimes()
     {
         for (const Question& question : m_questions)
@@ -91,6 +99,19 @@ public:
     }
     ReadingTimes(const ReadingTimes&) = delete;
     ReadingTimes& operator=(const ReadingTimes&) = delete;
+
+    // The answers of a connection that has ended never come, and nothing of it may be touched any more. Its few bytes are lost.
+    void useCurrentConnection()
+    {
+        wl_display* const display = waylandConnection();
+        const quint64 socket = socketOf(display);
+        if (!display || socket == m_socket)
+            return;
+        m_display = display;
+        m_socket = socket;
+        m_questions.clear();
+        m_beginning.reset();
+    }
 
     Time from() const { return m_beginning.value_or(std::chrono::steady_clock::now()); }
 
@@ -125,7 +146,8 @@ private:
         times.m_questions.remove_if([&](const Question& other) { return &other == &question; });
     }
 
-    wl_display* const m_display;
+    wl_display* m_display;
+    quint64 m_socket;
     std::optional<Time> m_beginning;
     std::list<Question> m_questions; // without an answer yet
 };
@@ -154,6 +176,8 @@ KguiSource::KguiSource(QObject* parent)
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)
             return;
+        if (m_readingTimes)
+            m_readingTimes->useCurrentConnection();
         const ActivePrograms::Time from = m_readingTimes ? m_readingTimes->from() : ActivePrograms::Time();
         ++m_changes;
         if (m_x11Mark && m_x11Mark->hasNewCopy())
@@ -211,14 +235,18 @@ bool KguiSource::hasChanged()
 
 void KguiSource::readingBegins()
 {
-    if (m_readingTimes)
+    if (m_readingTimes) {
+        m_readingTimes->useCurrentConnection();
         m_readingTimes->begin();
+    }
 }
 
 void KguiSource::readingEnds()
 {
-    if (m_readingTimes)
+    if (m_readingTimes) {
+        m_readingTimes->useCurrentConnection();
         m_readingTimes->end();
+    }
 }
 
 Offer KguiSource::offer()

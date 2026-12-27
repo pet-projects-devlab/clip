@@ -116,7 +116,7 @@ def open_programs():
     (folder / 'editor.txt').write_text('kate ')
     (folder / 'page.html').write_text('<meta charset="utf-8"><title>page</title><style>*{margin:0}textarea{width:99vw;height:98vh}</style>'
                                       '<textarea autofocus>firefox </textarea>')
-    (folder / 'terminal.sh').write_text('n=0; while read -rsn1; do n=$((n+1)); clear; echo "konsole $n"; done')
+    (folder / 'terminal.sh').write_text('n=0; while read -rsn1; do n=$((n+1)); clear; echo "konsole-$n"; done')
     (folder / 'writer.html').write_text('<p>writer 0</p>')
     subprocess.run(['soffice', '--headless', '--convert-to', 'odt', '--outdir', str(folder), str(folder / 'writer.html')], capture_output=True, timeout=120)
     editor = ['kate', '-b', '-n'] if shutil.which('kate') else ['kwrite']
@@ -124,7 +124,7 @@ def open_programs():
                                     (['firefox', '--new-window', f'file://{folder}/page.html'], 12, ('leftmeta', 'right')),
                                     (['soffice', '--norestore', str(folder / 'writer.odt')], 14, None),
                                     (['dolphin', '--select', str(folder / 'files' / 'dolphin-01.txt')], 4, None),
-                                    (['konsole', '-e', 'bash', str(folder / 'terminal.sh')], 4, None)):
+                                    (['konsole', '--fullscreen', '-e', 'bash', str(folder / 'terminal.sh')], 4, None)):
         if not shutil.which(command[0]):
             continue
         check.start(*command, seconds=seconds)
@@ -138,7 +138,7 @@ def open_programs():
 
 def close_programs():
     for name in ('kate', 'kwrite', 'firefox', 'soffice', 'dolphin', 'konsole'):
-        subprocess.run(['pkill', '-u', str(os.getuid()), '-f', f'(^|/){name}'], capture_output=True)
+        subprocess.run(['pkill', '-KILL', '-u', str(os.getuid()), '-f', f'(^|/){name}'], capture_output=True)
     time.sleep(2)
 
 
@@ -161,6 +161,7 @@ def switch(number):
     return way
 
 
+KONSOLE = (30 / 1280, 57 / 800)  # the first word, when it has the whole screen
 TASKS = [(70 + 46 * i) / 1280 for i in range(5)]  # where the buttons are, once nothing is pinned
 
 
@@ -171,7 +172,8 @@ def select(program, number):
     elif program == 'konsole':
         keys().press('x')
         time.sleep(0.2)
-        keys().press('leftctrl', 'leftshift', 'a')
+        pointer().click(*KONSOLE, count=2)
+        time.sleep(0.2)
     else:
         keys().press('leftctrl', 'end')
         keys().type(f'{number} ')
@@ -197,7 +199,7 @@ def copies(wanted=40, name='ordinary copies'):
         way = switch(tries)
         switched = time.monotonic()
         time.sleep(random.uniform(0.3, 1.0))
-        program = active_window()[0].lower()
+        program = active_window()[0].lower().removesuffix('.bin')
         if program not in PROGRAMS:
             print(f'    {way}: {program!r} is active, nothing to copy')
             keys().press('esc')
@@ -311,8 +313,10 @@ def others():
         if 'yakuake' not in active_window()[0]:
             keys().press('f12')
             time.sleep(1.5)
-        keys().type(f'yakuake {stamp}')
-        keys().press('leftctrl', 'leftshift', 'a')
+        keys().type(f'printf yakuake-{stamp}')
+        keys().press('enter')
+        time.sleep(0.5)
+        pointer().click(100 / 1280, 29 / 800, count=2)  # below the command
         named('Yakuake', ['org.kde.yakuake'], lambda: keys().press('leftctrl', 'leftshift', 'c'))
         subprocess.run(['pkill', '-x', 'yakuake'])
         time.sleep(1)
@@ -415,6 +419,8 @@ GREEN, GREY = (0x0b, 0x6e, 0x5b), (0x5b, 0x64, 0x70)
 def find_icon():
     """The middle of Clip's icon in the panel, as parts of the screen."""
     from PIL import Image
+    pointer().move(0.5, 0.5)  # under the pointer it has another colour
+    time.sleep(0.6)
     picture('tray-search')
     try:
         image = Image.open(WORK / 'tray-search.png').convert('RGB')
@@ -435,6 +441,8 @@ def click_icon(button='LEFT', count=1):
     if place:
         pointer().click(*place, button, count)
         time.sleep(0.8)
+    else:
+        print('    the icon was not found, so nothing was clicked')
     return place is not None
 
 
@@ -483,6 +491,7 @@ def forward(ways):
 
 
 def tray():
+    close_programs()
     start_clip()
     say('the icon is in the tray', wait(lambda: find_icon() is not None, 10), find_icon())
     ways = [('left click', click_icon), ('middle click', lambda: click_icon('MIDDLE')), ('menu', lambda: choose(1))]
@@ -589,7 +598,8 @@ def kwin():
     time.sleep(12)
     print(f'    konsole runs: {konsole.poll() is None}; clip {clips} -> {pids("clip")}; recorder {recorders} -> {pids("clip-recorder")}; '
           f'our script is loaded: {kwin_call("/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", "clip-source")}')
-    names_work('names after KWin was replaced')
+    for number in ('first', 'second'):  # after the second one the first reading is over
+        names_work(f'names after KWin was replaced, {number} copy')
 
 
 # ---- before
