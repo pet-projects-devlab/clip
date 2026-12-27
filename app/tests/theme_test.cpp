@@ -1,12 +1,15 @@
 #include "icons.hpp"
 #include "printing.hpp"
 #include "theme.hpp"
+#include "window_fixture.hpp"
 
 #include <QImage>
 
 #include <cmath>
 
+using namespace clip;
 using namespace clip::app;
+using namespace clip::test;
 
 namespace {
 
@@ -61,4 +64,45 @@ TEST_CASE("Icons have the given colour and a sharp size")
         CHECK(drawn > 20);
     }
     CHECK_FALSE(programIcon().pixmap(32).toImage().isNull());
+}
+
+TEST_CASE("Theme follows the desktop")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(formattedCopy("text", "<table border=1><tr><td>text</td></tr></table>"))); });
+    test.open();
+    const auto check = [&](bool dark) {
+        INFO((dark ? "dark" : "light"));
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        QTest::qWait(50);
+        const Colours& colours = coloursOf(dark);
+        const auto countOf = [](QWidget* widget, const QColor& colour) {
+            const QImage image = widget->grab().toImage();
+            int count = 0;
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x)
+                    count += image.pixelColor(x, y) == colour ? 1 : 0;
+            }
+            return count;
+        };
+        for (const bool other : {false, true}) {
+            const Colours& these = coloursOf(other);
+            const bool expected = other == dark;
+            CHECK((countOf(test.window.get(), these.win) > 20'000) == (expected || these.win == colours.field));
+            CHECK((countOf(test.child("previewText"), these.field) > 20'000) == expected);
+            CHECK((countOf(test.child("previewText"), these.ink) > 5) == expected);
+            CHECK((countOf(test.child("previewText"), these.line) > 5) == expected);
+            CHECK((countOf(test.child("pin"), these.ink) > 5) == expected);
+            CHECK((countOf(test.child("chipText"), these.ink) > 5) == expected);
+            CHECK((countOf(test.view(), these.accbg) > 2'000) == expected);
+        }
+        CHECK(test.search()->palette().color(QPalette::Text) == colours.ink);
+    };
+    check(false);
+    test.scheme.set(Qt::ColorScheme::Dark);
+    check(true);
+    test.scheme.set(Qt::ColorScheme::Unknown);
+    check(false);
+    test.scheme.set(Qt::ColorScheme::Dark);
+    check(true);
 }

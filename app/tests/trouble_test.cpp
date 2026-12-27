@@ -1,0 +1,220 @@
+#include "window_fixture.hpp"
+
+#include <QClipboard>
+#include <QFileInfo>
+#include <QTextEdit>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+bool isShown(const WindowTest& test, const char* name) { return test.child(name)->isVisible(); }
+
+QString nameOfKeptFile(const HistoryFile& file)
+{
+    for (const QString& name : file.names()) {
+        if (!name.startsWith("history.db"))
+            return file.folder() + '/' + name;
+    }
+    // Otherwise named after the history, but not one of its own files.
+    for (const QString& name : file.names()) {
+        if (name != u"history.db" && name != u"history.db-wal" && name != u"history.db-shm")
+            return file.folder() + '/' + name;
+    }
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("Damaged history was set aside")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
+    overwrite(test.file.path(), 0, QByteArray(4'096, 'x'));
+    test.open();
+    const QString kept = nameOfKeptFile(test.file);
+    REQUIRE(QFileInfo::exists(kept));
+    CHECK(test.label("message") == u"История пуста");
+    REQUIRE(isShown(test, "setAside"));
+    CHECK(test.label("setAside") == "История была повреждена. Она сохранена в файле " + kept + ", начата новая.");
+    test.type("a");
+    test.press(Qt::Key_Escape);
+    REQUIRE(test.settled());
+    CHECK(isShown(test, "setAside"));
+    test.click("setAsideDismiss");
+    CHECK_FALSE(isShown(test, "setAside"));
+}
+
+TEST_CASE("Damage found while the window is open")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 30; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1 ").arg(i) + QString(20'000, u'x'))));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.press(Qt::Key_Delete); // an offer that belongs to the damaged history
+    REQUIRE(eventually([&] { return isShown(test, "undoOffer") && test.window->isPreviewUpToDate(); }));
+    CHECK_FALSE(isShown(test, "damageFound"));
+    overwrite(test.file.path(), 4'096, QByteArray(bytesOf(test.file.path()).size() - 4'096, '\xff'));
+    test.press(Qt::Key_End);
+    test.view()->setCurrentIndex(test.list().index(20));
+    REQUIRE(eventually([&] { return isShown(test, "damageFound"); }));
+    CHECK(test.label("damageFound") == u"Часть истории повреждена. Можно начать новую, повреждённый файл сохранится.");
+    CHECK(test.list().rowCount() == 29);
+    CHECK(nameOfKeptFile(test.file).isEmpty());
+
+    test.click("damageFoundButton");
+    REQUIRE(eventually([&] { return isShown(test, "setAside") && test.window->isUpToDate(); }));
+    CHECK_FALSE(isShown(test, "damageFound"));
+    CHECK_FALSE(isShown(test, "undoOffer"));
+    CHECK(test.label("message") == u"История пуста");
+    const QString kept = nameOfKeptFile(test.file);
+    REQUIRE(QFileInfo::exists(kept));
+    CHECK(test.label("setAside").contains(kept));
+    std::atomic<bool> works = false;
+    test.service->occupy([&](HistoryStore* store) { works = store && store->add(textCopy("new")).ok(); });
+    CHECK(eventually([&] { return works.load(); }));
+}
+
+TEST_CASE("History cannot be opened")
+{
+    struct Case {
+        const char* name;
+        std::function<void(WindowTest&)> cause;
+        std::function<void(WindowTest&)> remove; // none: trying again would not help
+        QString message;
+    };
+    WindowTest test;
+    std::unique_ptr<OtherProcess> other;
+    const Case cases[] = {
+        {"newer", [](WindowTest& t) { Database(t.file.path(), SQLITE_OPEN_READWRITE).exec("PRAGMA user_version = 99"); }, {},
+         "История создана более новой версией Clip. Обновите Clip."},
+        {"foreign", [](WindowTest& t) {
+             REQUIRE(QFile::remove(t.file.path()));
+             Database(t.file.path(), SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE).exec("CREATE TABLE notes(text)");
+         }, {}, "Файл " + test.file.path() + " не является историей Clip."},
+        {"no access", [](WindowTest& t) { setMode(t.file.path(), 0); }, [](WindowTest& t) { setMode(t.file.path(), 0600); },
+         "Нет доступа к файлу " + test.file.path() + "."},
+        {"busy", [&](WindowTest& t) {
+             other = std::make_unique<OtherProcess>(t.file.path(), "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+             other->begin();
+         }, [&](WindowTest&) { other->finish(); }, "История занята другой программой."},
+        {"full", [](WindowTest& t) { t.beforeOpening = [](HistoryService& service) { service.failNext(StoreError::DiskFull); }; },
+         [](WindowTest&) {}, "На диске нет места."},
+    };
+    const Case& now = cases[GENERATE(0, 1, 2, 3, 4)];
+    INFO(now.name);
+    REQUIRE(::geteuid() != 0);
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
+    now.cause(test);
+    test.create();
+    REQUIRE(eventually([&] { return isShown(test, "message"); }, 10'000));
+    CHECK(test.label("message") == now.message);
+    CHECK(isShown(test, "messageButton") == static_cast<bool>(now.remove));
+    // Nothing happens here as long as there is no history.
+    test.type("a");
+    test.press(Qt::Key_Return);
+    test.press(Qt::Key_Escape);
+    CHECK(test.label("message") == now.message);
+    if (!now.remove)
+        return;
+    CHECK(test.child<QPushButton>("messageButton")->text() == u"Повторить");
+    now.remove(test);
+    test.click("messageButton");
+    REQUIRE(test.settled());
+    CHECK(test.titles() == QStringList{"a"});
+    CHECK_FALSE(isShown(test, "message"));
+}
+
+TEST_CASE("Failed change is reported")
+{
+    WindowTest test;
+    OtherProcess writer(test.file.path(), "BEGIN IMMEDIATE");
+    prepare(test.file, [](HistoryStore& store) {
+        for (const char* text : {"c", "b", "a"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    writer.begin();
+    test.open();
+    test.select("b");
+    const QStringList before = test.titles();
+    test.press(Qt::Key_P, Qt::ControlModifier);
+    REQUIRE(eventually([&] { return isShown(test, "changeFailed"); }));
+    CHECK(test.label("changeFailed") == u"Не удалось закрепить: история занята другой программой");
+    CHECK(test.titles() == before);
+    CHECK(test.selected() == u"b");
+    CHECK_FALSE(test.list().at(1).pinned);
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.label("changeFailed") == u"Не удалось удалить: история занята другой программой"; }));
+    CHECK(test.titles() == before);
+    CHECK(test.selected() == u"b");
+    CHECK_FALSE(isShown(test, "undoOffer"));
+    writer.finish();
+
+    // An undo that fails is offered again.
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return isShown(test, "undoOffer"); }));
+    CHECK_FALSE(isShown(test, "changeFailed"));
+    test.service->failNext(StoreError::Busy);
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    REQUIRE(eventually([&] { return isShown(test, "changeFailed"); }));
+    CHECK(test.label("changeFailed") == u"Не удалось вернуть: история занята другой программой");
+    CHECK(isShown(test, "undoOffer"));
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    CHECK(eventually([&] { return test.titles() == before; }));
+}
+
+TEST_CASE("Failed search is not an empty result")
+{
+    WindowTest test;
+    test.timings.searchingNoticeMs = 20;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("a")));
+        REQUIRE(store.add(textCopy("b")));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    {
+        const Occupied store(*test.service);
+        test.type("a");
+        test.press(Qt::Key_Return); // must not copy anything later
+        test.press(Qt::Key_Escape);
+        test.service->failNext(StoreError::Busy);
+        test.type("a");
+        REQUIRE(eventually([&] { return test.label("count") == u"Ищем…"; }));
+    }
+    REQUIRE(eventually([&] { return isShown(test, "readFailed"); }));
+    CHECK(test.label("readFailed") == u"Не удалось прочитать историю: история занята другой программой.");
+    QTest::qWait(100);
+    CHECK(test.label("count") == u"");
+    CHECK_FALSE(isShown(test, "message"));
+    CHECK(test.titles() == QStringList{"b", "a"});
+    test.click("readFailedButton");
+    REQUIRE(test.settled());
+    CHECK(test.titles() == QStringList{"a"});
+    CHECK_FALSE(isShown(test, "readFailed"));
+    CHECK(eventually([&] { return test.label("count") == u"Найдено 1 из 2"; }));
+}
+
+TEST_CASE("Entry that cannot be read for the preview")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("https://example.com")));
+        REQUIRE(store.add(textCopy("b")));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.service->failNext(StoreError::Busy);
+    test.press(Qt::Key_Down);
+    REQUIRE(eventually([&] { return isShown(test, "readFailed"); }));
+    CHECK(test.label("previewTitle") == u"Ссылка"); // never that of the entry before
+    CHECK_FALSE(isShown(test, "previewText"));
+    test.click("readFailedButton");
+    CHECK(eventually([&] { return isShown(test, "previewText") && !isShown(test, "readFailed"); }));
+    CHECK(test.child<QTextEdit>("previewText")->toPlainText() == u"https://example.com");
+}

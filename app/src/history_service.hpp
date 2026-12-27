@@ -82,6 +82,9 @@ public:
     // How long nothing must be wanted before the history is rewritten.
     void setIdleTime(int ms);
 
+    // For tests: the next request gets this answer instead of the store's.
+    void failNext(StoreError error) { m_nextFailure = error; }
+
     // For tests: runs a function in the store's thread, after everything more important.
     void occupy(std::function<void(HistoryStore*)> action);
 
@@ -107,6 +110,7 @@ private:
     QTimer m_idle;
     std::stop_source m_rewriteStop;
     int m_waitingChanges = 0;
+    std::optional<StoreError> m_nextFailure;
     quint64 m_generations[2] = {}; // of Preview and Search
     quint64& generation(Lane lane) { return m_generations[lane == Lane::Search ? 1 : 0]; }
 

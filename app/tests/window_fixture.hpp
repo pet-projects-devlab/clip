@@ -52,6 +52,7 @@ public:
     app::MainWindow::Timings timings;
     app::Language language = app::Language::Russian;
     app::Clock clock = [] { return QDateTime::currentDateTime(); };
+    std::function<void(app::HistoryService&)> beforeOpening;
     std::unique_ptr<app::HistoryService> service;
     std::unique_ptr<app::MainWindow> window;
 
@@ -65,6 +66,8 @@ public:
     {
         service = std::make_unique<app::HistoryService>(file.path());
         window = std::make_unique<app::MainWindow>(*service, scheme, app::Wording(language), clock, timings);
+        if (beforeOpening)
+            beforeOpening(*service);
         window->openHistory();
         window->showFresh();
         REQUIRE(QTest::qWaitForWindowActive(window.get()));

@@ -154,8 +154,9 @@ void HistoryService::ask(Lane lane, QObject* context, Callback<T> callback, Work
             emit changesDone();
     };
     // The callback comes back to this thread together with the result, and is also destroyed here.
-    post(lane, [this, deliver = std::move(deliver), work = std::move(work)]() mutable {
-        Result<T> result = work();
+    post(lane, [this, deliver = std::move(deliver), work = std::move(work),
+                failure = std::exchange(m_nextFailure, {})]() mutable {
+        Result<T> result = failure ? Result<T>(*failure) : work();
         QMetaObject::invokeMethod(
             this, [deliver = std::move(deliver), result = std::move(result)] { deliver(result); }, Qt::QueuedConnection);
     });
