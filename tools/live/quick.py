@@ -451,7 +451,8 @@ def taken():
     subprocess.run(['kbuildsycoca6'], capture_output=True)
     time.sleep(3)  # KWin looks at most every 1.5 s whether there are new programs
     plasma('doRegister', 'as', '4', name, '_launch', 'Other tool', 'Other tool')
-    combination('_launch', CTRL + ALT + ord('V'), name)
+    # With the marks "in use" and "not what was stored", without which Plasma does not start it before the next login.
+    plasma('setShortcut', 'asaiu', '4', name, '_launch', name, '_launch', '1', str(CTRL + ALT + ord('V')), '6')
     time.sleep(1)
     print(f'    Plasma says: {plasma("getGlobalShortcutsByKey", "i", str(CTRL + ALT + ord("V")))}')
     keys().press(*QUICK)

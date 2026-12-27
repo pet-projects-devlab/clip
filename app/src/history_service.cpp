@@ -183,7 +183,7 @@ void HistoryService::dropWaiting(Lane lane, const QObject* context)
 {
     const auto [generation, isNew] = m_generations.try_emplace({context, lane});
     ++generation->second;
-    if (isNew)
+    if (isNew && context != this) // which outlives its members by a moment
         connect(context, &QObject::destroyed, this, [this, key = generation->first] { m_generations.erase(key); });
     std::deque<Job> dropped; // destroyed after the lock is gone
     const std::scoped_lock lock(m_mutex);
