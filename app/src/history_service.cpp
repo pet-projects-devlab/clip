@@ -103,6 +103,12 @@ Result<News> readNews(HistoryStore& store, const Query& query, const QString& pa
 
 } // namespace
 
+QByteArray pictureOf(const Entry& entry)
+{
+    const auto picture = std::ranges::find_if(entry.formats, [](const Format& format) { return format.name.toLower().startsWith("image/"); });
+    return picture == entry.formats.end() ? QByteArray() : picture->data;
+}
+
 HistoryService::HistoryService(QString path, QObject* parent)
     : QObject(parent), m_path(std::move(path)), m_thread(QThread::create([this] { work(); }))
 {
@@ -266,6 +272,16 @@ void HistoryService::read(qint64 id, QObject* context, Callback<Entry> callback,
     ask<Entry>(Lane::Preview, context, std::move(callback), [=, this]() -> Result<Entry> {
         return m_store ? m_store->entry(id) : StoreError::Failed;
     }, sender);
+}
+
+void HistoryService::rowContents(qint64 id, QObject* context, Callback<RowSource> callback)
+{
+    ask<RowSource>(Lane::Rows, context, std::move(callback), [=, this]() -> Result<RowSource> {
+        const Result<Entry> entry = m_store ? m_store->entry(id) : StoreError::Failed;
+        if (!entry)
+            return entry.error();
+        return RowSource{pictureOf(entry.value()), entry.value().files.first(std::min<qsizetype>(entry.value().files.size(), RowSource::mostFiles))};
+    }, Sender::Recorder);
 }
 
 void HistoryService::copySource(qint64 id, QObject* context, Callback<Entry> callback)

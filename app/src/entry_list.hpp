@@ -1,7 +1,9 @@
 #pragma once
 
 #include "history_service.hpp"
+#include "file_types.hpp"
 #include "icons.hpp"
+#include "row_contents.hpp"
 #include "wording.hpp"
 
 #include <QAbstractListModel>
@@ -16,7 +18,10 @@ using Clock = std::function<QDateTime()>;
 
 // The texts of a row.
 QString rowTitle(const EntrySummary& entry, const Wording& wording);
-QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today);
+// `files` is null as long as nothing but the summary is known.
+QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files = nullptr);
+QString rowState(const EntrySummary& entry, const Wording& wording, const RowFiles* files); // empty if there is nothing to say
+FileType rowFileType(const EntrySummary& entry, const RowFiles* files, qsizetype number);
 Icon rowIcon(const EntrySummary& entry);
 QString pictureFormat(const EntrySummary& entry); // PNG, empty if unknown
 QString programName(const EntrySummary& entry, const Wording& wording);
@@ -25,9 +30,14 @@ QString programName(const EntrySummary& entry, const Wording& wording);
 class EntryList : public QAbstractListModel {
     Q_OBJECT
 public:
-    enum Role { HeadingRole = Qt::UserRole + 1, DetailsRole };
+    enum Role { HeadingRole = Qt::UserRole + 1, DetailsRole, StateRole };
 
     EntryList(Wording wording, Clock clock, QObject* parent = nullptr);
+
+    // Where thumbnails and files of the rows come from. What changes there is for the view to draw again.
+    void setContents(const RowContents& contents) { m_contents = &contents; }
+    const QPixmap* picture(int row) const { return m_contents ? m_contents->picture(at(row).id) : nullptr; }
+    const RowFiles* files(int row) const { return m_contents ? m_contents->files(at(row)) : nullptr; }
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -79,6 +89,7 @@ private:
 
     const Wording m_wording;
     const Clock m_clock;
+    QPointer<const RowContents> m_contents;
     Rows m_pinned;
     Rows m_others;
     std::optional<Cursor> m_next;

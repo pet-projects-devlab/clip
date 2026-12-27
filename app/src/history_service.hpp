@@ -51,6 +51,14 @@ struct News {
     Counts counts;
 };
 
+// What a row in view shows beyond its summary.
+struct RowSource {
+    static constexpr int mostFiles = 200;
+    QByteArray picture; // the first one, as it was offered
+    QList<FileDetails> files;
+};
+QByteArray pictureOf(const Entry& entry);
+
 // The only user of the history. Every call of the store runs in one thread of its own; the callbacks run in the
 // thread of this object, in the order in which the store has done the work, and not at all once their context is gone.
 class HistoryService : public QObject {
@@ -82,6 +90,9 @@ public:
     // Drops all earlier ones.
     void read(qint64 id, QObject* context, Callback<Entry> callback, Sender sender = Sender::User);
 
+    // Behind everything the user waits for; like a recorded copy it does not put off a rewrite for long.
+    void rowContents(qint64 id, QObject* context, Callback<RowSource> callback);
+
     void copySource(qint64 id, QObject* context, Callback<Entry> callback);
     void setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback);
     void remove(const QList<qint64>& ids, QObject* context, Callback<qint64> callback);
@@ -111,7 +122,7 @@ signals:
     void changesDone();
 
 private:
-    enum class Lane { Change, Copy, Preview, Search, Other, Rewrite };
+    enum class Lane { Change, Copy, Preview, Search, Other, Rows, Rewrite };
     struct Job {
         Lane lane;
         std::function<void()> run;

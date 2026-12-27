@@ -7,6 +7,7 @@
 #include "notices.hpp"
 #include "preview.hpp"
 #include "recording.hpp"
+#include "row_contents.hpp"
 
 #include <QTimer>
 #include <QWidget>
@@ -23,6 +24,18 @@ namespace clip::app {
 // What could not be recorded, in words; empty if there is nothing.
 QString reportText(const Recording::Report& report, const Wording& wording);
 
+// What the window needs from outside. Tests and `clip-sample` replace parts of it.
+struct Outside {
+    QString markFolder = runtimeFolder();
+    Decode decode = decodePicture;
+    FreeMemory freeMemory = availableMemory;
+    int decodingLimitMs = 10'000;
+    LookUp lookUp = statFile;
+    Drives drives = readDrives;
+    int slowMs = 2'000;   // a file that has not answered by then could not be checked
+    int staleMs = 30'000; // older states of files are checked again
+};
+
 class MainWindow : public QWidget {
     Q_OBJECT
 public:
@@ -35,7 +48,8 @@ public:
         int undoMs = 10'000;
     };
 
-    MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings);
+    MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+               const Outside& outside = {});
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
@@ -46,12 +60,14 @@ public:
     bool isUpToDate() const { return m_state == State::Open && !m_isOutdated; }
     // Whether the preview shows the selected entry.
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
+    const RowContents& contents() const { return m_contents; }
 
 signals:
     void closed();
     void quitWanted();
 
 protected:
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
@@ -85,6 +101,7 @@ private:
     void readAgain(const std::optional<EntrySummary>& wanted = {});
     void askForList(const std::optional<EntrySummary>& keep, HistoryService::Sender sender = HistoryService::Sender::User);
     void loadMore();
+    void showRowContents();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
@@ -122,6 +139,10 @@ private:
     const Wording m_wording;
     const Timings m_timings;
     Look m_look;
+
+    PictureReader m_pictures;
+    FileChecker m_files;
+    RowContents m_contents;
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;

@@ -287,7 +287,7 @@ void FileChecker::check(const QList<FileDetails>& files, Priority priority, QObj
     }
     static quint64 lastNumber = 0;
     const quint64 number = ++lastNumber;
-    request.timer = std::make_unique<QTimer>();
+    request.timer = std::make_unique<QTimer>(this); // which deletes it if deleteLater() comes too late
     request.timer->setSingleShot(true);
     request.timer->setTimerType(Qt::PreciseTimer);
     connect(request.timer.get(), &QTimer::timeout, this, [this, number] { deliver(number); });

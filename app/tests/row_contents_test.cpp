@@ -28,13 +28,6 @@ QRect areaOf(const QImage& image, const QColor& colour, const QRect& within)
     return found;
 }
 
-int rowOf(const WindowTest& test, const QString& title)
-{
-    const auto row = static_cast<int>(test.titles().indexOf(title));
-    REQUIRE(row >= 0);
-    return row;
-}
-
 QString details(const WindowTest& test, int row) { return test.list().index(row).data(EntryList::DetailsRole).toString(); }
 QString state(const WindowTest& test, int row) { return test.list().index(row).data(EntryList::StateRole).toString(); }
 bool hasPicture(const WindowTest& test, int row) { return test.window->contents().picture(test.list().at(row).id) != nullptr; }
@@ -179,7 +172,7 @@ TEST_CASE("Several files in one row")
     REQUIRE_FALSE(pdf.isEmpty());
     CHECK(word.left() < pdf.left()); // the first at the left,
     CHECK(word.bottom() > pdf.bottom()); // lower
-    CHECK(word.right() > pdf.left()); // and in front
+    CHECK(word.width() > pdf.width()); // and in front, so that it hides a part of the other
     CHECK(state(test, 1).isEmpty());
 }
 

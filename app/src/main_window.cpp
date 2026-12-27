@@ -33,11 +33,15 @@ QString reportText(const Recording::Report& report, const Wording& wording)
     return sentences.join(u' ');
 }
 
-MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings)
+MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+                       const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
-      m_look(scheme.isDark(), QApplication::font()), m_list(new EntryList(wording, clock, this)),
+      m_look(scheme.isDark(), QApplication::font()),
+      m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
+      m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs), m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
+    m_list->setContents(m_contents);
     setWindowTitle(QStringLiteral("Clip"));
     setWindowIcon(programIcon());
 
@@ -173,6 +177,11 @@ QWidget* MainWindow::buildMiddle()
     m_view->setMinimumWidth(m_look.px(300));
     m_view->installEventFilter(this);
     connect(m_view, &EntryView::moreNeeded, this, &MainWindow::loadMore);
+    connect(m_view, &EntryView::rested, this, &MainWindow::showRowContents);
+    connect(&m_contents, &RowContents::changed, this, [this](qint64 id) {
+        if (const int row = m_list->rowOf(id); row >= 0)
+            m_view->update(m_list->index(row)); // its height stays, so nothing is laid out again
+    });
 
     m_splitter = new QSplitter;
     m_splitter->setChildrenCollapsible(false);
@@ -387,6 +396,8 @@ void MainWindow::forgetHistory()
     m_waitingCopy.reset();
     m_isListFailed = false;
     m_isOutdated = true;
+    m_contents.clear(); // the numbers of the entries begin again
+    m_pictures.forgetCrashes();
 }
 
 void MainWindow::reportDamage()
@@ -664,6 +675,14 @@ void MainWindow::loadMore()
     });
 }
 
+void MainWindow::showRowContents()
+{
+    QList<EntrySummary> entries;
+    for (const int row : m_view->rowsInView())
+        entries << m_list->at(row);
+    m_contents.show(entries, (QSizeF(m_look.px(74), m_look.px(50)) * m_view->devicePixelRatioF()).toSize());
+}
+
 void MainWindow::refreshCounts(HistoryService::Sender sender)
 {
     m_service.count(m_applied, this, [this](const Result<Counts>& counts) {
@@ -737,6 +756,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
     };
     if (!entry || entry->type == EntryType::Image)
         readingWorks(Reading::Preview); // nothing has to be read
+    if (!entry || entry->type != EntryType::Files)
+        m_contents.select({}, {});
     if (!entry) {
         m_preview->clear();
         m_isPreviewOutdated = false;
@@ -749,6 +770,7 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
                 return; // it was on its way when the selection changed
             if (read) {
                 readingWorks(Reading::Preview);
+                m_contents.select(read.value().summary, read.value().files);
                 show(read.value());
             } else if (read.error() == StoreError::NotFound) {
                 readAgain();
@@ -859,6 +881,7 @@ void MainWindow::deleteEntry()
     const EntrySummary entry = *current;
     const int row = m_view->currentIndex().row();
     m_list->take(entry.id);
+    m_contents.forget(entry.id);
     m_undoTime.stop(); // it starts again with the last deletion
     if (m_offer.deletions.isEmpty() && m_offer.unconfirmed == 0) {
         m_offer = {};
@@ -1073,10 +1096,18 @@ void MainWindow::resizeEvent(QResizeEvent* event)
     fitStatus();
 }
 
+void MainWindow::changeEvent(QEvent* event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+        m_contents.checkAgain(); // much may have happened to the files meanwhile
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_waitingCopy.reset();
     endOffer();
+    m_contents.clear();
     event->accept();
     emit closed();
 }

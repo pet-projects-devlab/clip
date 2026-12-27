@@ -100,4 +100,17 @@ void drawShape(QPainter& painter, const QRectF& area, const QString& name)
     painter.restore();
 }
 
+void drawChequered(QPainter& painter, const QRectF& area, int square)
+{
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.fillRect(area, QColor(0xff, 0xff, 0xff));
+    for (int row = 0; row * square < area.height(); ++row) {
+        for (int column = row % 2; column * square < area.width(); column += 2)
+            painter.fillRect(QRectF(area.left() + column * square, area.top() + row * square, square, square), QColor(0xe6, 0xeb, 0xe9));
+    }
+    painter.restore();
+}
+
 } // namespace clip::app

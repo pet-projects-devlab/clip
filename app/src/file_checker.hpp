@@ -47,6 +47,7 @@ struct FileNow {
     bool isFolder = false;
     std::optional<qint64> size;
     std::optional<qint64> modifiedMs;
+    bool operator==(const FileNow&) const = default;
 };
 FileNow compare(const FileDetails& atCopyTime, const FileFacts& now);
 

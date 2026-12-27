@@ -42,7 +42,24 @@ QString rowTitle(const EntrySummary& entry, const Wording& wording)
     return entry.title;
 }
 
-QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today)
+FileType rowFileType(const EntrySummary& entry, const RowFiles* files, qsizetype number)
+{
+    if (files && number < files->files.size())
+        return typeOf(placeOf(files->files[number].uri).name, files->isFolder(number));
+    return typeOf(entry.fileCount == 1 ? entry.title : QString(), false);
+}
+
+QString rowState(const EntrySummary& entry, const Wording& wording, const RowFiles* files)
+{
+    const int missing = files ? files->count(FileState::NotFound) : 0;
+    if (missing == 0)
+        return {};
+    if (entry.fileCount == 1)
+        return wording(files->isFolder(0) ? text::stateFolderNotFound : text::stateNotFound);
+    return wording(text::notFoundOf, wording.number(missing), wording.number(entry.fileCount));
+}
+
+QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files)
 {
     const QDateTime moment = copiedAt(entry);
     QStringList details{entry.pinned ? wording.moment(moment, today) : wording.time(moment), programName(entry, wording)};
@@ -50,8 +67,11 @@ QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate toda
         const QString format = pictureFormat(entry);
         details << (format.isEmpty() ? QString() : format + QStringLiteral(", ")) + wording.size(entry.size);
     } else if (entry.type == EntryType::Files) {
-        if (entry.filesSize)
-            details << wording.size(*entry.filesSize);
+        const QString size = entry.filesSize ? wording.size(*entry.filesSize) : QString();
+        if (entry.fileCount == 1)
+            details << wordsOf(rowFileType(entry, files, 0), wording) + (size.isEmpty() ? QString() : QStringLiteral(", ") + size);
+        else if (!size.isEmpty())
+            details << wording(text::sizeTogether, size);
     } else if (entry.formatted && !entry.title.isEmpty()) {
         details << wording(text::formattedMark);
     }
@@ -124,16 +144,22 @@ QVariant EntryList::data(const QModelIndex& index, int role) const
     case Qt::DisplayRole:
         return rowTitle(row.entry, m_wording);
     case DetailsRole:
-        return rowDetails(row.entry, m_wording, m_today);
+        return rowDetails(row.entry, m_wording, m_today, files(index.row()));
+    case StateRole:
+        return rowState(row.entry, m_wording, files(index.row()));
     case HeadingRole: {
         const auto others = static_cast<int>(m_pinned.size());
         const bool first = index.row() == 0 || index.row() == others
             || (index.row() > others && this->row(index.row() - 1).day != row.day);
         return first ? headingOf(index.row()) : QString();
     }
-    case Qt::AccessibleTextRole:
-        return QStringList{headingOf(index.row()), rowTitle(row.entry, m_wording), rowDetails(row.entry, m_wording, m_today)}
-            .join(QStringLiteral(", "));
+    case Qt::AccessibleTextRole: {
+        QStringList parts{headingOf(index.row())};
+        for (const int part : {static_cast<int>(Qt::DisplayRole), static_cast<int>(StateRole), static_cast<int>(DetailsRole)})
+            parts << data(index, part).toString();
+        parts.removeAll(QString());
+        return parts.join(QStringLiteral(", "));
+    }
     default:
         return {};
     }
