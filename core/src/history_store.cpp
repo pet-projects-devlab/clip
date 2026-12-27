@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -295,7 +296,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
 
         auto priv = std::make_unique<Private>(path);
         Database& db = priv->db;
-        sqlite3_busy_timeout(db.handle(), 2000);
+        sqlite3_busy_timeout(db.handle(), Private::busyWaitMs);
         db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
                 " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
         if (isNew) // has no effect, and gives no error, once the write-ahead log is on
@@ -304,7 +305,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
         upgradeSchema(db, steps);
         priv->eraseDeleted(std::nullopt);
         try {
-            priv->cleanUp();
+            priv->cleanUp(Private::busyWaitMs);
         } catch (const SqliteError& error) {
             if (storeError(error) != StoreError::Busy)
                 throw;
@@ -355,7 +356,7 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
 
         if (d->cleanUpPending) {
             try {
-                d->cleanUp();
+                d->cleanUp(0);
             } catch (const SqliteError&) {
                 // The entry is saved. The next save, erase or opening tries again.
             }
@@ -399,7 +400,7 @@ Result<qint64> HistoryStore::remove(const QList<qint64>& ids)
 {
     return d->perform([&] {
         Transaction transaction(d->db);
-        const qint64 deletion = std::max(d->db.number("SELECT max(deletion) FROM entry"), d->lastDeletion) + 1;
+        const qint64 deletion = std::max(d->db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL"), d->lastDeletion) + 1;
         for (const qint64 id : ids)
             d->db.run("UPDATE entry SET deletion = ? WHERE id = ? AND deletion IS NULL", deletion, id);
         transaction.commit();
@@ -417,7 +418,7 @@ Result<void> HistoryStore::erase(qint64 deletion)
 {
     return d->perform([&] {
         d->eraseDeleted(deletion);
-        d->cleanUp();
+        d->cleanUp(Private::busyWaitMs);
     });
 }
 
@@ -443,8 +444,10 @@ void HistoryStore::Private::eraseDeleted(std::optional<qint64> deletion)
     transaction.commit();
 }
 
-void HistoryStore::Private::cleanUp()
+void HistoryStore::Private::cleanUp(int waitMs)
 {
+    sqlite3_busy_timeout(db.handle(), waitMs);
+    const auto restoreWait = qScopeGuard([this] { sqlite3_busy_timeout(db.handle(), busyWaitMs); });
     db.exec("PRAGMA incremental_vacuum");
     Statement checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
     if (checkpoint.step() && checkpoint.integer(0) != 0)

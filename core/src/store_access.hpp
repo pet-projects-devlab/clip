@@ -42,10 +42,11 @@ struct HistoryStore::Private {
     // Deletes the entries of one deletion, or of all, with everything only they used.
     void eraseDeleted(std::optional<qint64> deletion);
     // Gives free pages back and empties the write-ahead log, where erased data may still stand.
-    // Reports Busy if another process reads the history.
-    void cleanUp();
+    // Reports Busy if another process still reads the history after the given time.
+    void cleanUp(int waitMs);
 
     Database db;
+    static constexpr int busyWaitMs = 2'000;
     bool cleanUpPending = true;
     qint64 lastDeletion = 0; // the highest number given since opening
 };
