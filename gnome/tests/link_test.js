@@ -178,6 +178,7 @@ test('Content that changes around a reading', () => together(async (extension, p
     extension.copy({'text/plain': 'x'.repeat(3_000_000)});
     await partner.next();
     const first = partner.begin('text/plain');
+    await sleep(50);
     extension.copy({'text/plain': 'other'});
     const memory = Gio.MemoryOutputStream.new_resizable();
     await call(memory, 'splice_async', 'splice_finish', first.reading, Gio.OutputStreamSpliceFlags.CLOSE_TARGET, 0, null);

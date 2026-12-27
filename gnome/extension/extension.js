@@ -1,8 +1,73 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Tells clip-recorder that the clipboard has changed and passes on the formats it asks for. GNOME shows the clipboard
+// to no ordinary program. All rules are in clip-recorder; here is neither a copy nor a decision about one.
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-export default class ClipExtension extends Extension {
-    enable() {}
+import {Link} from './link.js';
+import {Watcher} from './watcher.js';
 
-    disable() {}
+const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
+
+export default class ClipExtension extends Extension {
+    enable() {
+        const log = text => console.warn(`${this.uuid}: ${text}`);
+        this._selection = global.display.get_selection();
+        this._tracker = Shell.WindowTracker.get_default();
+        this._watcher = new Watcher({
+            mimetypes: () => this._selection.get_mimetypes(CLIPBOARD),
+            isMemory: source => source instanceof Meta.SelectionSourceMemory,
+            app: () => this._activeApp(),
+            now: () => GLib.get_monotonic_time(),
+            log,
+        });
+        this._link = new Link({
+            watcher: this._watcher,
+            transfer: (...values) => this._transfer(...values),
+            version: this.metadata['version-name'] ?? '',
+            log,
+        });
+        this._ownerHandler = this._selection.connect('owner-changed', (_selection, type, source) => {
+            if (type === CLIPBOARD)
+                this._watcher.ownerChanged(source);
+        });
+        this._appHandler = this._tracker.connect('notify::focus-app', () => this._watcher.appChanged());
+        this._watcher.start();
+        this._link.start();
+    }
+
+    disable() {
+        if (this._ownerHandler)
+            this._selection.disconnect(this._ownerHandler);
+        if (this._appHandler)
+            this._tracker.disconnect(this._appHandler);
+        this._ownerHandler = this._appHandler = 0;
+        this._link?.stop();
+        this._watcher?.stop();
+        this._link = this._watcher = this._selection = this._tracker = null;
+    }
+
+    // The name of a program without a desktop entry would be the title of its window, which nobody may learn.
+    _activeApp() {
+        const app = this._tracker.focus_app;
+        if (!app)
+            return null;
+        if (!app.is_window_backed())
+            return {id: app.get_id(), name: app.get_name(), windowClass: null};
+        return {id: '', name: '', windowClass: app.get_windows()[0]?.get_wm_class() ?? ''};
+    }
+
+    _transfer(format, stream, cancellable, done) {
+        this._selection.transfer_async(CLIPBOARD, format, -1, stream, cancellable, (selection, result) => {
+            try {
+                selection.transfer_finish(result);
+                done(null);
+            } catch (error) {
+                done(error);
+            }
+        });
+    }
 }

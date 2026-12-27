@@ -1,4 +1,4 @@
-// Only for the tests: lets them look into the Shell and make it fail. Loaded before Clip's extension.
+// Only for the tests: lets them look into the Shell and make it fail.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -17,7 +17,10 @@ const TEST = `<node><interface name="org.clip.Test1">
 const isClips = () => new Error().stack.includes('clip@devlab.by');
 
 export default class ClipTestHelper extends Extension {
+    // The Shell switches every extension that came later off and on again when it switches one off.
     enable() {
+        if (this._object)
+            return;
         this._handlers = 0;
         this._timers = new Set();
         this._selection = global.display.get_selection(); // kept, or the changes below would be lost
@@ -82,7 +85,17 @@ export default class ClipTestHelper extends Extension {
             throw new Error(`${name} fails for the test`);
         };
     }
-    HideOverview() {
-        Main.overview.hide();
+    // Also right after the start, when the Shell is still about to show it.
+    HideOverviewAsync(_values, invocation) {
+        const timer = setInterval(() => {
+            if (Main.layoutManager._startingUp)
+                return;
+            if (Main.overview.visible) {
+                Main.overview.hide();
+                return;
+            }
+            clearInterval(timer);
+            invocation.return_value(null);
+        }, 50);
     }
 }

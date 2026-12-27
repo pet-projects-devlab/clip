@@ -100,25 +100,24 @@ test('Refill in the Shell', () => withPartner(async (partner, offer) => {
 }));
 
 test('Programs in the Shell', () => withPartner(async (partner, offer) => {
-    const folder = Gio.File.new_for_path(`${GLib.get_user_data_dir()}/applications`);
-    GLib.mkdir_with_parents(folder.get_path(), 0o755);
-    GLib.file_set_contents(`${folder.get_path()}/org.example.Editor.desktop`,
-        '[Desktop Entry]\nType=Application\nName=Invented Editor\nExec=true\n');
-    await sleep(1500); // the Shell looks for new programs a little later
     await askHelper('HideOverview');
     const known = new Program('gjs', '-m', 'window.js', 'org.example.Editor', 'secret title');
     equal(await known.line(), 'shown', 'first window');
-    await sleep(700);
-    await offer({'a/one': '1'});
-    let report = partner.reports.at(-1);
+    let report;
+    const copyFrom = async (id, format) => {
+        await until(async () => {
+            await offer({[format]: '1'});
+            report = partner.reports.at(-1);
+            return report.programId === id;
+        }, `the window of ${id} is active`);
+    };
+    await copyFrom('org.example.Editor', 'a/one');
+    await sleep(600); // the first window alone counts now
+    await copyFrom('org.example.Editor', 'a/again');
     equal([report.programId, report.programName, report.recentIds], ['org.example.Editor', 'Invented Editor', ['org.example.Editor']], 'known program');
     const unknown = new Program('gjs', '-m', 'window.js', 'org.example.Unknown', 'secret title');
     equal(await unknown.line(), 'shown', 'second window');
-    await until(async () => {
-        await offer({'a/two': '2'});
-        report = partner.reports.at(-1);
-        return report.programId === 'org.example.Unknown';
-    }, 'the second window is active');
+    await copyFrom('org.example.Unknown', 'a/two');
     equal(report.programName, 'org.example.Unknown', 'name of a program without a desktop entry');
     unknown.end();
     known.end();
@@ -166,15 +165,19 @@ test('Open files of the Shell', () => withPartner(async (partner, offer) => {
 }));
 
 test('Extension is switched off and on', () => withPartner(async (partner, offer) => {
+    // The helper sees only what the extension does after it has come itself.
+    await setExtension(false);
+    await setExtension(true);
+    await until(() => partner.closed === 1, 'the first connection is closed');
     const [handlers] = await askHelper('Counts');
-    check(handlers > 0, 'the helper sees the handlers of the extension');
+    equal(handlers, 2, 'handlers of the extension');
     await offer({'a/drip': 'abc', 'a/b': 'x'}, {'a/drip': 'drip'});
     const slow = partner.begin('a/drip');
     await sleep(700);
     await setExtension(false);
     equal(await slow.result, 'cancelled', 'the running transfer');
     slow.reading.close(null);
-    await until(() => partner.closed === 1, 'the connection is closed');
+    await until(() => partner.closed === 2, 'the connection is closed');
     equal(await askHelper('Counts'), [0, 0], 'handlers and timers');
     const reports = partner.reports.length;
     const other = await Offer.of({'text/plain': 'while it was off', 'text/html': 'x'});

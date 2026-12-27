@@ -30,6 +30,7 @@ fi
 
 extensions=$XDG_DATA_HOME/gnome-shell/extensions
 mkdir -p "$extensions"
+[ ! -d "$here/programs" ] || cp -r "$here/programs" "$XDG_DATA_HOME/applications"
 cp -r "$here/../extension" "$extensions/clip@devlab.by"
 sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
 enabled="'clip@devlab.by'"
