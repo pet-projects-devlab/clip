@@ -46,7 +46,7 @@ bool opens(QuickClip& clip, const Desktop& desktop, const QString& keys)
     desktop.press({keys});
     const bool isOpen = eventually([&] { return clip.windows().size() == 1; }, 1'000);
     if (isOpen)
-        desktop.press({"esc"});
+        desktop.press({clip.windows().first().isInTaskbar ? "alt+f4" : "esc"});
     CHECK(clip.isOpen(false));
     return isOpen;
 }

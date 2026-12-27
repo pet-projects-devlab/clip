@@ -111,7 +111,9 @@ struct Desktop {
     }
     QStringList session() const
     {
-        return isWayland ? QStringList{"QT_QPA_PLATFORM=wayland", "XDG_CURRENT_DESKTOP=KDE"} : QStringList{"QT_QPA_PLATFORM=xcb", "XDG_CURRENT_DESKTOP="};
+        // On KDE the first copy soon after a login is kept out.
+        return isWayland ? QStringList{"QT_QPA_PLATFORM=wayland", "XDG_CURRENT_DESKTOP=KDE", "CLIP_TEST_TIMES=login=1"}
+                         : QStringList{"QT_QPA_PLATFORM=xcb", "XDG_CURRENT_DESKTOP="};
     }
     QList<Seen> windowsOf(qint64 pid)
     {
@@ -152,6 +154,8 @@ class QuickClip : public RunningClip {
 public:
     QuickClip(Desktop& desktop, const QStringList& texts) : RunningClip(Real, desktop.session()), m_desktop(desktop)
     {
+        if (desktop.isWayland)
+            QTest::qWait(1'000); // until the recorder has begun: what is on the clipboard then is from before the login
         for (const QString& text : texts)
             REQUIRE(records(text));
         CHECK(windows().isEmpty());
