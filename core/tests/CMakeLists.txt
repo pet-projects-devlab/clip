@@ -8,6 +8,7 @@ add_executable(clip_core_tests
     open_test.cpp
     repeat_test.cpp
     search_test.cpp
+    trouble_test.cpp
 )
 # The tests also use the internal headers, to prepare and to damage history files.
 target_include_directories(clip_core_tests PRIVATE ../src)
