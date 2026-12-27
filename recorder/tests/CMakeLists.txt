@@ -7,6 +7,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
         handover_test.cpp
         limits_test.cpp
+        link_test.cpp
         main.cpp
         offer_test.cpp
         reader_test.cpp

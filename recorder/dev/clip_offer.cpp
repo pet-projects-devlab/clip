@@ -122,7 +122,7 @@ Options optionsFrom(QStringList arguments)
             last().way = Way::Drip;
         } else if (option == "--endless") { // the format before it: as fast as it is taken, without end
             last().way = Way::Endless;
-        } else if (option == "--loop") { // each request leads to a new content, numbered as with --rapid
+        } else if (option == "--loop") { // each request leads to a new content, numbered as with --rapid, and at most as many
             options.loop = true;
         } else if (option == "--rapid") { // so many contents after each other, with "text 1", "text 2", ...
             options.rapidCount = value().toInt();
@@ -192,7 +192,7 @@ public:
             const auto now = Clock::now();
             if (m_options.life && now - start > *m_options.life)
                 return 0;
-            if (m_contents.number() < m_options.rapidCount && now >= nextOffer) {
+            if (!m_options.loop && m_contents.number() < m_options.rapidCount && now >= nextOffer) {
                 offer();
                 nextOffer += m_options.rapidTime;
             }
@@ -290,7 +290,7 @@ private:
                 xcb_change_property(m_x, XCB_PROP_MODE_REPLACE, request.requestor, reply.property, m_incremental, 32, 1, &size);
                 m_transfers.push_back({request.requestor, reply.property, request.target, piece.data, piece.way});
             }
-            newOffer = m_options.loop;
+            newOffer = m_options.loop && (m_options.rapidCount == 1 || m_contents.number() < m_options.rapidCount);
         } else {
             reply.property = XCB_ATOM_NONE;
         }

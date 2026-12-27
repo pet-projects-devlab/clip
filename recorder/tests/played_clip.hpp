@@ -10,6 +10,8 @@
 
 #include <map>
 
+#include <sys/resource.h>
+
 namespace clip::test {
 
 // The test in the part of clip: it takes the copies of the real clip-recorder and starts it again after it gave up.
@@ -55,6 +57,10 @@ public:
         environment.insert("CLIP_TEST_TIMES", m_times);
         process->setProcessEnvironment(environment);
         process->setProcessChannelMode(QProcess::ForwardedChannels);
+        process->setChildProcessModifier([] { // as in a system where crash dumps are off, but not for good
+            const rlimit cores{0, 1};
+            ::setrlimit(RLIMIT_CORE, &cores);
+        });
         process->start(CLIP_RECORDER, {});
         REQUIRE(process->waitForStarted());
         m_processes.push_back(std::move(process));
