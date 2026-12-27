@@ -1,6 +1,8 @@
 #include "picture_reader.hpp"
 #include "file_watch.hpp"
 #include "helpers.hpp"
+#include "file_fixture.hpp"
+#include "picture_view.hpp"
 #include "pictures.hpp"
 #include "printing.hpp"
 
@@ -15,6 +17,7 @@
 #include <atomic>
 #include <new>
 
+using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
 
@@ -128,6 +131,35 @@ TEST_CASE("Pictures that cannot be shown")
     CHECK(watch.touched().isEmpty());
     // The pixels are asked for, but there are none.
     CHECK(test.read(pngClaiming(7'000, 7'000)).isNull());
+
+    // In the window each has the icon and the note, and is copied as it is.
+    WindowTest window;
+    std::atomic<int> decodings = 0;
+    window.outside.decode = [&](QImageReader& reader) { ++decodings; return decodePicture(reader); };
+    prepare(window.file, [&](HistoryStore& store) {
+        for (const auto& [name, data] : pictures) {
+            if (!data.isEmpty())
+                REQUIRE(store.add(pictureCopy(data, {9, 9})));
+        }
+    });
+    window.open();
+    const auto count = window.list().rowCount();
+    REQUIRE(count == std::size(pictures) - 1);
+    for (int row = 0; row < count; ++row) {
+        const auto& [name, data] = pictures[count - 1 - row];
+        INFO(name);
+        window.view()->setCurrentIndex(window.list().index(row));
+        REQUIRE(eventually([&] { return window.window->isPreviewUpToDate() && window.child("pictureNote")->isVisible(); }));
+        CHECK(window.label("pictureNote") == u"Эту картинку нельзя показать, но можно скопировать и сохранить.");
+        CHECK(window.child("pictureSymbol")->isVisible());
+        CHECK_FALSE(window.child<PictureView>("picture")->hasPicture());
+        CHECK(window.child("savePicture")->isVisible());
+        window.click("copy");
+        CHECK(eventually([&] { return pasted().value("image/png") == data; }));
+    }
+    CHECK(decodings == 0);
+    CHECK(window.window->contents().pictureCount() == 0);
+    CHECK(watch.touched().isEmpty());
 }
 
 TEST_CASE("Too little memory for a picture")
@@ -169,6 +201,22 @@ TEST_CASE("Crashing picture is tried once")
         CHECK(again.wait() == 0);
         CHECK(again.output() == "7 not shown\n8 shown\n");
     }
+
+    // The window shows it like one that cannot be shown.
+    WindowTest window;
+    window.outside.markFolder = folder.path();
+    prepare(window.file, [](HistoryStore& store) {
+        for (int i = 1; i <= 8; ++i)
+            REQUIRE(store.add(pictureCopy(pngOf({i, 5}), {i, 5})));
+    });
+    window.open();
+    REQUIRE(window.list().at(1).id == 7);
+    window.view()->setCurrentIndex(window.list().index(1));
+    CHECK(eventually([&] { return window.child("pictureNote")->isVisible() && window.label("pictureNote").contains(u"нельзя показать"); }));
+    window.view()->setCurrentIndex(window.list().index(0));
+    CHECK(eventually([&] { return window.child<PictureView>("picture")->hasPicture() && !window.child("pictureNote")->isVisible(); }));
+    CHECK(eventually([&] { return window.window->contents().pictureCount() >= 4; }));
+    CHECK_FALSE(window.window->contents().picture(7));
 
     // A new history counts from the beginning again.
     PictureReader reader(folder.path());
