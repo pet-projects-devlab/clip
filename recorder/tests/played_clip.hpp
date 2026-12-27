@@ -1,0 +1,143 @@
+#pragma once
+
+#include "handover.hpp"
+#include "offer.hpp"
+
+#include <QDir>
+#include <QLocalServer>
+#include <QTemporaryDir>
+
+#include <map>
+
+namespace clip::test {
+
+// The test in the part of clip: it takes the copies of the real clip-recorder and starts it again after it gave up.
+class PlayedClip {
+public:
+    explicit PlayedClip(const QString& times = {}) : m_times(times)
+    {
+        REQUIRE(QDir(m_runtime.path()).mkdir("clip"));
+        listen();
+        startRecorder();
+    }
+    ~PlayedClip()
+    {
+        connection.reset();
+        for (const auto& process : m_processes) {
+            process->kill();
+            process->waitForFinished();
+        }
+    }
+
+    void listen()
+    {
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            connection = std::make_unique<handover::Connection>(m_server.nextPendingConnection());
+            QObject::connect(connection.get(), &handover::Connection::received, connection.get(),
+                             [this](const handover::Message& message) { std::visit([this](const auto& fields) { take(fields); }, message); });
+        });
+        REQUIRE(m_server.listen(m_runtime.path() + "/clip/recorder.sock"));
+    }
+    // As if clip had been killed.
+    void goAway()
+    {
+        m_server.close();
+        m_server.disconnect();
+        connection.reset();
+    }
+
+    void startRecorder()
+    {
+        auto process = std::make_unique<QProcess>();
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("XDG_RUNTIME_DIR", m_runtime.path());
+        environment.insert("CLIP_TEST_TIMES", m_times);
+        process->setProcessEnvironment(environment);
+        process->setProcessChannelMode(QProcess::ForwardedChannels);
+        process->start(CLIP_RECORDER, {});
+        REQUIRE(process->waitForStarted());
+        m_processes.push_back(std::move(process));
+        isReady = false;
+        REQUIRE(eventually([&] { return isReady; }, 10'000));
+    }
+    QProcess& recorder() { return *m_processes.back(); }
+    int starts() const { return static_cast<int>(m_processes.size()); }
+    QString runtime() const { return m_runtime.path(); }
+
+    void settle()
+    {
+        holdsBack = false;
+        for (const quint64 number : std::exchange(m_unsettled, {}))
+            connection->send(handover::Settled{number});
+    }
+
+    QStringList texts() const
+    {
+        QStringList result;
+        for (const handover::Copy& copy : copies)
+            result << QString::fromUtf8(copy.entry.formats.value(0).data);
+        return result;
+    }
+    [[nodiscard]] bool has(const QString& text, int ms = 5'000)
+    {
+        return eventually([&] { return texts().contains(text); }, ms);
+    }
+
+    std::unique_ptr<handover::Connection> connection;
+    QList<handover::Copy> copies;
+    std::map<handover::ProblemKind, int> problems;
+    bool holdsBack = false; // as if the history was locked
+    bool isReady = false;
+    int goodbyes = 0;
+
+private:
+    void take(const handover::Hello& hello)
+    {
+        if (hello.pid != m_pid)
+            m_numbers.clear();
+        m_pid = hello.pid;
+        connection->send(m_welcome);
+    }
+    void take(const handover::State&) { isReady = true; }
+    void take(const handover::Reading& reading)
+    {
+        if (m_welcome.fingerprint != reading.fingerprint)
+            m_welcome.tries = 0;
+        m_welcome.fingerprint = reading.fingerprint;
+    }
+    void take(const handover::ReadingDone&) { m_welcome.tries = 0; }
+    void take(const handover::Copy& copy)
+    {
+        if (m_numbers.contains(copy.number))
+            return;
+        m_numbers << copy.number;
+        copies << copy;
+        if (holdsBack)
+            m_unsettled << copy.number;
+        else
+            connection->send(handover::Settled{copy.number});
+    }
+    void take(const handover::Problem& problem) { problems[problem.kind] += static_cast<int>(problem.count); }
+    void take(const handover::Ping&) { connection->send(handover::Pong{}); }
+    void take(const handover::Goodbye& goodbye)
+    {
+        ++goodbyes;
+        if (goodbye.reason != handover::Farewell::GaveUp)
+            return;
+        ++m_welcome.tries;
+        QTimer::singleShot(0, &m_server, [this] { startRecorder(); });
+    }
+    template <class T>
+    void take(const T&) { FAIL("not a message of a recorder"); }
+
+    const QString m_times;
+    QTemporaryDir m_runtime;
+    QLocalServer m_server;
+    std::vector<std::unique_ptr<QProcess>> m_processes;
+    handover::Welcome m_welcome;
+    qint64 m_pid = 0;
+    QList<quint64> m_numbers;
+    QList<quint64> m_unsettled;
+};
+
+} // namespace clip::test

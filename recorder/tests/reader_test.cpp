@@ -12,55 +12,6 @@ using namespace clip::handover;
 using namespace clip::recorder;
 using namespace clip::test;
 
-namespace {
-
-// A clipboard that answers as the test wants it.
-class MadeClipboard : public ClipboardSource {
-public:
-    struct Answer {
-        QByteArray name;
-        QByteArray data;
-        Outcome outcome = Outcome::Complete;
-    };
-
-    void copy(const QList<Answer>& answers, const Change& change = {})
-    {
-        content = answers;
-        reportChange(change);
-    }
-
-    Offer offer() override
-    {
-        QList<QByteArray> names;
-        for (const Answer& answer : std::as_const(content))
-            names << answer.name;
-        return {offerOutcome, names};
-    }
-    Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer) override
-    {
-        requests << name;
-        const auto answer = std::ranges::find(content, name, &Answer::name);
-        REQUIRE(answer != content.end());
-        const Content result = answer->data.size() > maxBytes ? Content{Outcome::TooLarge, {}} : Content{answer->outcome, answer->data};
-        if (whileReading)
-            std::exchange(whileReading, {})();
-        return result;
-    }
-
-    QList<Answer> content;
-    Outcome offerOutcome = Outcome::Complete;
-    QByteArrayList requests;
-    std::function<void()> whileReading;
-};
-
-class MadeReading : public ReadingNotes {
-public:
-    MadeClipboard clipboard;
-    Reader reader{clipboard, *this};
-};
-
-} // namespace
-
 TEST_CASE("One plain text is taken")
 {
     MadeReading reading;

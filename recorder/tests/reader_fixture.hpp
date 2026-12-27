@@ -59,6 +59,51 @@ public:
     std::unique_ptr<HistoryStore> store = m_file.open();
 };
 
+// A clipboard that answers as the test wants it.
+class MadeClipboard : public recorder::ClipboardSource {
+public:
+    struct Answer {
+        QByteArray name;
+        QByteArray data;
+        recorder::Outcome outcome = recorder::Outcome::Complete;
+    };
+
+    void copy(const QList<Answer>& answers, const recorder::Change& change = {})
+    {
+        content = answers;
+        reportChange(change);
+    }
+
+    recorder::Offer offer() override
+    {
+        QList<QByteArray> names;
+        for (const Answer& answer : std::as_const(content))
+            names << answer.name;
+        return {offerOutcome, names};
+    }
+    recorder::Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer) override
+    {
+        requests << name;
+        const auto answer = std::ranges::find(content, name, &Answer::name);
+        REQUIRE(answer != content.end());
+        const recorder::Content result = answer->data.size() > maxBytes ? recorder::Content{recorder::Outcome::TooLarge, {}} : recorder::Content{answer->outcome, answer->data};
+        if (whileReading)
+            std::exchange(whileReading, {})();
+        return result;
+    }
+
+    QList<Answer> content;
+    recorder::Outcome offerOutcome = recorder::Outcome::Complete;
+    QByteArrayList requests;
+    std::function<void()> whileReading;
+};
+
+class MadeReading : public ReadingNotes {
+public:
+    MadeClipboard clipboard;
+    recorder::Reader reader{clipboard, *this};
+};
+
 // The reader on the test display.
 class DisplayReading : public ReadingNotes {
 public:
