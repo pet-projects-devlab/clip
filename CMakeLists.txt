@@ -26,5 +26,11 @@ if(CLIP_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
+if(CLIP_DEVELOPER_PROGRAMS)
+    # clip-sample is also started on systems with another Qt than the one it was built with. Those whose Qt was built
+    # for indirect access refuse programs with copies of its data, which -fPIE allows and -fPIC does not.
+    add_compile_options(-fPIC)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(app)
