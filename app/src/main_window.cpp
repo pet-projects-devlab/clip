@@ -5,13 +5,17 @@
 #include <QBoxLayout>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QScrollBar>
+#include <QScreen>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
 
 namespace clip::app {
 
@@ -38,7 +42,8 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
       m_look(scheme.isDark(), QApplication::font()),
       m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
-      m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs), m_list(new EntryList(wording, clock, this)),
+      m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
+      m_chooseFile(outside.chooseFile), m_saver(outside.write), m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
     m_list->setContents(m_contents);
@@ -192,6 +197,7 @@ QWidget* MainWindow::buildMiddle()
     connect(m_preview, &PreviewPane::copyWanted, this, &MainWindow::copy);
     connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
     connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
+    connect(m_preview, &PreviewPane::saveWanted, this, &MainWindow::savePicture);
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         m_waitingCopy.reset();
         if (m_isListFailed && !m_searchDelay.isActive())
@@ -397,6 +403,7 @@ void MainWindow::forgetHistory()
     m_isListFailed = false;
     m_isOutdated = true;
     m_contents.clear(); // the numbers of the entries begin again
+    dropPicture();
     m_pictures.forgetCrashes();
 }
 
@@ -749,38 +756,120 @@ const EntrySummary* MainWindow::selected() const
 void MainWindow::updatePreview(HistoryService::Sender sender)
 {
     m_previewDelay.stop();
+    if (!isVisible()) { // it is read when the window is shown
+        m_isPreviewOutdated = true;
+        return;
+    }
     const EntrySummary* entry = selected();
-    const auto show = [this](const Entry& entry) {
-        m_preview->show(entry, m_list->words(), m_list->today());
-        m_isPreviewOutdated = false;
-    };
-    if (!entry || entry->type == EntryType::Image)
-        readingWorks(Reading::Preview); // nothing has to be read
     if (!entry || entry->type != EntryType::Files)
         m_contents.select({}, {});
+    if (!entry || entry->type != EntryType::Image)
+        dropPicture();
     if (!entry) {
+        readingWorks(Reading::Preview); // nothing has to be read
         m_preview->clear();
         m_isPreviewOutdated = false;
-    } else if (entry->type == EntryType::Image) {
-        show({*entry, {}, {}}); // everything to show is known; the picture itself may be large
-    } else {
-        m_service.read(entry->id, this, [this, show, id = entry->id](const Result<Entry>& read) {
-            const EntrySummary* now = selected();
-            if (!now || now->id != id)
-                return; // it was on its way when the selection changed
-            if (read) {
-                readingWorks(Reading::Preview);
-                m_contents.select(read.value().summary, read.value().files);
-                show(read.value());
-            } else if (read.error() == StoreError::NotFound) {
-                readAgain();
-            } else {
-                m_preview->showUnread(*now, m_list->today());
-                m_isPreviewOutdated = false;
-                reportReadFailure(Reading::Preview, read.error(), [this] { updatePreview(); });
-            }
-        }, sender);
+        return;
     }
+    if (entry->type == EntryType::Image) {
+        showPicture(*entry, sender);
+        return;
+    }
+    m_service.read(entry->id, this, [this, id = entry->id](const Result<Entry>& read) {
+        const EntrySummary* now = selected();
+        if (!now || now->id != id)
+            return; // it was on its way when the selection changed
+        if (!read) {
+            previewFailed(*now, read.error());
+            return;
+        }
+        readingWorks(Reading::Preview);
+        m_contents.select(read.value().summary, read.value().files);
+        m_preview->show(read.value(), m_list->words(), m_list->today());
+        m_isPreviewOutdated = false;
+    }, sender);
+}
+
+void MainWindow::previewFailed(const EntrySummary& entry, StoreError error)
+{
+    if (error == StoreError::NotFound) {
+        readAgain();
+        return;
+    }
+    m_preview->showUnread(entry, m_list->today());
+    m_isPreviewOutdated = false;
+    reportReadFailure(Reading::Preview, error, [this] { updatePreview(); });
+}
+
+// The details are known at once; the picture follows. One that is there already stays when only the theme, the day or
+// the time of the copy has changed.
+void MainWindow::showPicture(const EntrySummary& entry, HistoryService::Sender sender)
+{
+    const Large large{entry.id, (QSizeF(screen()->size()) * devicePixelRatioF()).toSize()};
+    const bool isNew = large != m_large;
+    if (isNew)
+        dropPicture();
+    m_preview->show({entry, {}, {}}, m_list->words(), m_list->today(), isNew);
+    m_isPreviewOutdated = false;
+    if (!isNew)
+        return;
+    m_large = large;
+    m_service.read(entry.id, this, [this, large](const Result<Entry>& read) {
+        const EntrySummary* now = selected();
+        if (large != m_large || !now || now->id != large.id)
+            return;
+        if (!read) {
+            m_large = {};
+            previewFailed(*now, read.error());
+            return;
+        }
+        readingWorks(Reading::Preview);
+        m_pictures.read({large.id, pictureOf(read.value()), large.box, true}, this, [this](const QImage& picture) { m_preview->setPicture(picture); });
+    }, sender);
+}
+
+void MainWindow::dropPicture()
+{
+    m_large = {};
+    m_pictures.cancelAll(this);
+    m_preview->dropPicture();
+}
+
+void MainWindow::savePicture()
+{
+    const EntrySummary* entry = selected();
+    if (m_isOutdated || !entry || entry->type != EntryType::Image)
+        return;
+    m_service.copySource(entry->id, this, [this](const Result<Entry>& read) {
+        if (!read) {
+            reportFailure(text::pictureNotSaved, read.error());
+            return;
+        }
+        const EntrySummary& summary = read.value().summary;
+        const QByteArray data = pictureOf(read.value());
+        const QString suffix = pictureExtension(data, summary.imageFormat);
+        const QString moment = QDateTime::fromMSecsSinceEpoch(summary.lastCopiedMs).toString(QStringLiteral("yyyy-MM-dd HH-mm"));
+        QString folder = m_saveFolder;
+        if (folder.isEmpty() || !QFileInfo(folder).isDir())
+            folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        if (folder.isEmpty())
+            folder = QDir::homePath();
+        m_chooseFile(this, folder + u'/' + m_wording(text::pictureName, moment) + u'.' + suffix, suffix, [this, data](const QString& path) {
+            m_saveFolder = QFileInfo(path).path();
+            m_saver.save(path, data, [this, name = QFileInfo(path).fileName()](PictureSaver::Result result) {
+                if (result == PictureSaver::Result::Saved) {
+                    m_notices->hide(Notices::Kind::ChangeFailed);
+                    m_notices->show(Notices::Kind::Saved, m_wording(text::pictureSaved, name), m_timings.failureNoticeMs);
+                    return;
+                }
+                const Text& reason = result == PictureSaver::Result::NoAccess ? text::reasonNoFileAccess
+                    : result == PictureSaver::Result::DiskFull               ? text::reasonDiskFull
+                                                                             : text::reasonWriting;
+                m_notices->hide(Notices::Kind::Saved);
+                m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)), m_timings.failureNoticeMs);
+            });
+        });
+    });
 }
 
 void MainWindow::copy(bool plain)
@@ -882,6 +971,8 @@ void MainWindow::deleteEntry()
     const int row = m_view->currentIndex().row();
     m_list->take(entry.id);
     m_contents.forget(entry.id);
+    if (m_large.id == entry.id)
+        dropPicture();
     m_undoTime.stop(); // it starts again with the last deletion
     if (m_offer.deletions.isEmpty() && m_offer.unconfirmed == 0) {
         m_offer = {};
@@ -1096,6 +1187,14 @@ void MainWindow::resizeEvent(QResizeEvent* event)
     fitStatus();
 }
 
+bool MainWindow::event(QEvent* event)
+{
+    const bool isHandled = QWidget::event(event);
+    if (event->type() == QEvent::DevicePixelRatioChange && m_large.id != 0)
+        updatePreview(); // the picture is needed in another size
+    return isHandled;
+}
+
 void MainWindow::changeEvent(QEvent* event)
 {
     QWidget::changeEvent(event);
@@ -1108,6 +1207,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     m_waitingCopy.reset();
     endOffer();
     m_contents.clear();
+    m_previewDelay.stop();
+    dropPicture();
+    m_isPreviewOutdated = true;
     event->accept();
     emit closed();
 }

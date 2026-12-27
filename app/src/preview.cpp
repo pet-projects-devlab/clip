@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QGridLayout>
 #include <QScrollBar>
 
 namespace clip::app {
@@ -70,19 +71,6 @@ std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
     return document;
 }
 
-std::unique_ptr<QTextDocument> pictureDetails(const EntrySummary& entry, const Wording& wording, const Look& look)
-{
-    QStringList lines;
-    if (entry.imageSize)
-        lines << wording(text::pictureSize, QString::number(entry.imageSize->width()), QString::number(entry.imageSize->height()));
-    if (const QString format = pictureFormat(entry); !format.isEmpty())
-        lines << wording(text::pictureFormat, format);
-    lines << wording(text::dataSize, wording.size(entry.size));
-    auto document = emptyDocument(look);
-    QTextCursor(document.get()).insertText(lines.join(u'\n'));
-    return document;
-}
-
 std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, const Wording& wording, const Look& look)
 {
     auto document = emptyDocument(look);
@@ -123,8 +111,10 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
       m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)),
       m_pin(new Button(Button::Kind::IconOnly, QStringLiteral("pin"))),
       m_delete(new Button(Button::Kind::IconOnly, QStringLiteral("delete"))), m_frame(new FieldFrame), m_text(new PreviewView),
+      m_picture(new PictureView(wording)), m_pictureDetails(buildPictureDetails()),
       m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
-      m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain")))
+      m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain"))),
+      m_save(new Button(Button::Kind::Normal, QStringLiteral("savePicture")))
 {
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
@@ -167,6 +157,10 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     inside->addWidget(m_text);
     m_frame->setField(m_text);
     rows->addWidget(m_frame, 1);
+    rows->addWidget(m_picture, 1);
+    rows->addWidget(m_pictureDetails);
+    m_picture->hide();
+    m_pictureDetails->hide();
     rows->addWidget(m_note);
     rows->addStretch(0);
 
@@ -177,13 +171,66 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     m_copyPlain->hide();
     connect(m_copy, &Button::clicked, this, [this] { emit copyWanted(false); });
     connect(m_copyPlain, &Button::clicked, this, [this] { emit copyWanted(true); });
+    m_save->setLabel(m_wording(text::saveAs));
+    m_save->setSymbol(Icon::Save);
+    m_save->hide();
+    connect(m_save, &Button::clicked, this, &PreviewPane::saveWanted);
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(m_look.px(10));
     buttons->addWidget(m_copy);
     buttons->addWidget(m_copyPlain);
+    buttons->addWidget(m_save);
     buttons->addStretch();
     rows->addLayout(buttons);
     m_note->hide();
+}
+
+QWidget* PreviewPane::buildPictureDetails()
+{
+    auto* details = new QWidget;
+    auto* columns = new QGridLayout(details);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setHorizontalSpacing(m_look.px(12));
+    columns->setVerticalSpacing(m_look.px(2));
+    int column = 0;
+    const auto add = [&](const Text& meaning, const char* name) {
+        auto* label = new Label({}, 13, &Colours::mute);
+        label->setText(m_wording(meaning));
+        auto* value = new Label(QString::fromLatin1(name), 14, &Colours::ink);
+        value->setWordWrap(true);
+        QSizePolicy policy = value->sizePolicy();
+        policy.setHorizontalPolicy(QSizePolicy::Ignored);
+        value->setSizePolicy(policy);
+        columns->addWidget(label, 0, column);
+        columns->addWidget(value, 1, column, Qt::AlignTop);
+        columns->setColumnStretch(column++, 1);
+        return value;
+    };
+    m_dimensions = add(text::labelDimensions, "pictureDimensions");
+    m_format = add(text::labelFormat, "pictureFormat");
+    m_data = add(text::labelData, "pictureData");
+    m_program = add(text::labelProgram, "pictureProgram");
+    return details;
+}
+
+void PreviewPane::showPictureDetails(const EntrySummary& entry)
+{
+    const QString unknown = QStringLiteral("—");
+    m_dimensions->setText(entry.imageSize ? QStringLiteral("%1 × %2").arg(entry.imageSize->width()).arg(entry.imageSize->height()) : unknown);
+    const QString format = shortened(pictureFormat(entry), 20);
+    m_format->setText(format.isEmpty() ? unknown : format);
+    m_data->setText(m_wording.size(entry.size));
+    m_program->setText(shortened(programName(entry, m_wording), 100));
+}
+
+void PreviewPane::setPicture(const QImage& picture)
+{
+    m_picture->setPicture(picture);
+}
+
+void PreviewPane::dropPicture()
+{
+    m_picture->clear();
 }
 
 void PreviewPane::setLook(const Look& look)
@@ -202,13 +249,23 @@ void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
     m_document = std::move(document); // the view needs the old one until here
 }
 
-void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
+void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bool expectPicture)
 {
     const EntrySummary& summary = entry.summary;
+    const bool isPicture = summary.type == EntryType::Image;
+    if (!isPicture)
+        m_picture->clear();
+    else if (expectPicture)
+        m_picture->expect();
+    m_picture->setVisible(isPicture);
+    m_pictureDetails->setVisible(isPicture);
+    m_save->setVisible(isPicture);
     QStringList details = originOf(summary, m_wording, today);
     QStringList notes;
-    if (summary.type == EntryType::Image) {
-        setDocument(pictureDetails(summary, m_wording, m_look));
+    if (isPicture) {
+        details.removeLast(); // the program stands below the picture
+        setDocument(nullptr);
+        showPictureDetails(summary);
     } else if (summary.type == EntryType::Files) {
         setDocument(fileDetails(entry.files, m_wording, m_look));
         mark(words);
@@ -243,6 +300,9 @@ void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& deta
 void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 {
     setDocument(nullptr);
+    m_picture->clear();
+    for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
+        widget->hide();
     showHeading(entry, originOf(entry, m_wording, today));
     m_note->hide();
     m_copyPlain->hide();
@@ -251,6 +311,9 @@ void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 void PreviewPane::clear()
 {
     setDocument(nullptr);
+    m_picture->clear();
+    for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
+        widget->hide();
     m_title->clear();
     m_details->clear();
     m_note->hide();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "controls.hpp"
+#include "picture_view.hpp"
 #include "preview_document.hpp"
 #include "wording.hpp"
 
@@ -12,7 +13,10 @@ class PreviewPane : public Area {
 public:
     explicit PreviewPane(const Wording& wording, QWidget* parent = nullptr);
 
-    void show(const Entry& entry, const QString& words, QDate today);
+    // Of a picture entry only the summary is needed. `expectPicture`: another picture than the one shown now follows.
+    void show(const Entry& entry, const QString& words, QDate today, bool expectPicture = false);
+    void setPicture(const QImage& picture);
+    void dropPicture();
     void clear();
     // Only what the list knows about it, because the rest could not be read.
     void showUnread(const EntrySummary& entry, QDate today);
@@ -26,8 +30,11 @@ signals:
     void copyWanted(bool plain);
     void pinWanted();
     void deleteWanted();
+    void saveWanted();
 
 private:
+    QWidget* buildPictureDetails();
+    void showPictureDetails(const EntrySummary& entry);
     void showHeading(const EntrySummary& entry, const QStringList& details);
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -41,9 +48,16 @@ private:
     Button* m_delete;
     FieldFrame* m_frame;
     PreviewView* m_text;
+    PictureView* m_picture;
+    QWidget* m_pictureDetails;
+    Label* m_dimensions;
+    Label* m_format;
+    Label* m_data;
+    Label* m_program;
     Label* m_note;
     Button* m_copy;
     Button* m_copyPlain;
+    Button* m_save;
 };
 
 } // namespace clip::app

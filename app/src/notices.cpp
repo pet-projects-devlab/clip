@@ -19,6 +19,7 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::ChangeFailed, QStringLiteral("changeFailed"), true, true);
     add(Kind::UndoOffer, QStringLiteral("undoOffer"), false, false);
     add(Kind::Copied, QStringLiteral("copied"), false, false);
+    add(Kind::Saved, QStringLiteral("saved"), false, true);
 }
 
 void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed)
@@ -34,6 +35,9 @@ void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDism
         columns->addWidget(new Symbol(Icon::Warning, &Colours::later));
     row.message = new Label(name, 14, isWarning ? &Colours::later : &Colours::ink);
     row.message->setWordWrap(true);
+    QSizePolicy policy = row.message->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::Ignored); // a long name must not make the window wider
+    row.message->setSizePolicy(policy);
     row.message->setTextInteractionFlags(Qt::TextSelectableByMouse); // to copy the name of the kept file
     columns->addWidget(row.message, 1);
     row.button = new Button(Button::Kind::Normal, name + QStringLiteral("Button"));

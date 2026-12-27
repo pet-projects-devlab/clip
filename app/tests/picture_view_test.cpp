@@ -5,7 +5,8 @@
 #include "window_fixture.hpp"
 
 #include <QDirIterator>
-#include <QPainter>
+#include <QStandardPaths>
+#include <QThread>
 
 #include <atomic>
 #include <cerrno>
@@ -28,18 +29,17 @@ void showPicture(WindowTest& test, int row)
 
 QImage shot(const WindowTest& test) { return large(test)->grab().toImage(); }
 
-// Every file below the folders in which Clip could leave something.
-QStringList everyFile(const QString& except)
+// Every file below the folders in which Clip could leave something. The system keeps its list of fonts there too.
+QSet<QString> everyFile(const QString& except)
 {
-    QStringList files;
+    QSet<QString> files;
     for (const QString& folder : {QDir::homePath(), runtimeFolder(), QDir::tempPath()}) {
         QDirIterator each(folder, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
         while (each.hasNext()) {
-            if (const QString file = each.next(); !file.startsWith(except))
+            if (const QString file = each.next(); !file.startsWith(except) && !file.contains(u"/fontconfig/"))
                 files << file;
         }
     }
-    files.sort();
     return files;
 }
 
@@ -224,11 +224,11 @@ TEST_CASE("Failed saving is reported")
     test.outside.chooseFile = chooser.choose();
     std::atomic<int> writeError = 0;
     test.outside.write = [&](int file, const void* data, std::size_t size) -> ssize_t {
-        if (writeError != 0) {
-            const ssize_t part = ::write(file, data, std::min<std::size_t>(size, 10));
-            if (std::exchange(writeError, -writeError) > 0)
-                return part; // the beginning still fits
-            errno = -writeError;
+        if (const int error = writeError; error > 0) {
+            writeError = -error;
+            return ::write(file, data, std::min<std::size_t>(size, 10)); // the beginning still fits
+        } else if (error < 0) {
+            errno = -error;
             return -1;
         }
         return ::write(file, data, size);
@@ -288,7 +288,7 @@ TEST_CASE("Thumbnails leave nothing behind")
         for (int i = 0; i < 4; ++i)
             REQUIRE(store.add(pictureCopy(pngOf({300 + i, 200}), {300 + i, 200})));
     });
-    const QStringList before = everyFile(test.file.folder());
+    const QSet<QString> before = everyFile(test.file.folder());
     test.open();
     showPicture(test, 0);
     REQUIRE(eventually([&] { return test.window->contents().pictureCount() == 4; }));
@@ -303,7 +303,7 @@ TEST_CASE("Thumbnails leave nothing behind")
     QTest::qWait(300);
     CHECK(test.window->contents().pictureCount() == 0);
     CHECK_FALSE(large(test)->hasPicture());
-    CHECK(everyFile(test.file.folder()) == before);
+    CHECK((everyFile(test.file.folder()) - before).values() == QStringList());
     test.window->showFresh();
     CHECK(eventually([&] { return large(test)->hasPicture() && test.window->contents().pictureCount() == 3; }));
 }
@@ -339,6 +339,7 @@ TEST_CASE("New history drops the pictures of the damaged one")
     REQUIRE(mark.open(QIODevice::WriteOnly));
     test.open();
     showPicture(test, 0);
+    REQUIRE(eventually([&] { return test.window->contents().pictureCount() == 1; })); // nothing else is asked for
     test.service->failNext(StoreError::Damaged);
     test.type("x");
     REQUIRE(eventually([&] { return test.child("damageFound")->isVisible(); }));

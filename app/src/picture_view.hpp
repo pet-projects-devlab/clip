@@ -1,0 +1,45 @@
+#pragma once
+
+#include "controls.hpp"
+#include "wording.hpp"
+
+#include <QImage>
+#include <QPixmap>
+#include <QTimer>
+
+namespace clip::app {
+
+// Where a picture is drawn: as large as the area allows, but never more than one pixel of the screen for one of its own.
+// `scale` is the number of pixels in a unit of the desktop.
+QRectF fitted(QSize picture, const QRectF& area, double scale);
+
+// Shows a whole picture in a frame, or says why there is none.
+class PictureView : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit PictureView(const Wording& wording, QWidget* parent = nullptr);
+
+    // A picture is on its way. It says so only if that takes a moment.
+    void expect();
+    void setPicture(const QImage& picture);
+    void clear();
+
+    bool hasPicture() const { return !m_picture.isNull(); }
+    const QImage& picture() const { return m_picture; }
+    QRectF pictureArea() const;
+
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    const Wording m_wording;
+    Look m_look;
+    QImage m_picture;
+    QPixmap m_reduced; // to the size in which it was drawn last
+    Label* m_note;
+    QTimer m_patience;
+};
+
+} // namespace clip::app

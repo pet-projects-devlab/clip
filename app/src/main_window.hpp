@@ -5,6 +5,7 @@
 #include "entry_list.hpp"
 #include "filter_bar.hpp"
 #include "notices.hpp"
+#include "picture_saver.hpp"
 #include "preview.hpp"
 #include "recording.hpp"
 #include "row_contents.hpp"
@@ -34,6 +35,8 @@ struct Outside {
     Drives drives = readDrives;
     int slowMs = 2'000;   // a file that has not answered by then could not be checked
     int staleMs = 30'000; // older states of files are checked again
+    ChooseFile chooseFile = askForFile;
+    WriteSome write = writeSome;
 };
 
 class MainWindow : public QWidget {
@@ -67,6 +70,7 @@ signals:
     void quitWanted();
 
 protected:
+    bool event(QEvent* event) override;
     void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -104,6 +108,10 @@ private:
     void showRowContents();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
+    void showPicture(const EntrySummary& entry, HistoryService::Sender sender);
+    void dropPicture();
+    void previewFailed(const EntrySummary& entry, StoreError error);
+    void savePicture();
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(bool plain);
     void changePin();
@@ -143,6 +151,17 @@ private:
     PictureReader m_pictures;
     FileChecker m_files;
     RowContents m_contents;
+    const ChooseFile m_chooseFile;
+    PictureSaver m_saver;
+    QString m_saveFolder; // the last one the user chose
+
+    // The large picture that is shown or on its way, and for which size of the screen.
+    struct Large {
+        qint64 id = 0;
+        QSize box;
+        bool operator==(const Large&) const = default;
+    };
+    Large m_large;
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;

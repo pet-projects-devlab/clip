@@ -15,6 +15,8 @@ add_library(clip_app STATIC
     src/main_window.cpp
     src/notices.cpp
     src/picture_reader.cpp
+    src/picture_saver.cpp
+    src/picture_view.cpp
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp

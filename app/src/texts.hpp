@@ -60,9 +60,6 @@ inline constexpr Text kindLink{u"Ссылка", u"Link"};
 inline constexpr Text kindPicture{u"Картинка", u"Picture"};
 inline constexpr Text kindFile{u"Файл", u"File"};
 inline constexpr Text kindFiles{u"Файлы", u"Files"};
-inline constexpr Text pictureSize{u"Размеры: %1 × %2", u"Dimensions: %1 × %2"};
-inline constexpr Text pictureFormat{u"Формат: %1", u"Format: %1"};
-inline constexpr Text dataSize{u"Размер: %1", u"Size: %1"};
 
 // Types of files, by their names.
 inline constexpr Text typeWord{u"документ Word", u"Word document"};
@@ -107,6 +104,7 @@ inline constexpr Text dismiss{u"Закрыть сообщение", u"Dismiss"};
 inline constexpr Text labelDimensions{u"Размеры", u"Dimensions"};
 inline constexpr Text labelFormat{u"Формат", u"Format"};
 inline constexpr Text labelData{u"Объём", u"Size"};
+inline constexpr Text labelProgram{u"Программа", u"Program"};
 inline constexpr Text loading{u"Загружается…", u"Loading…"};
 inline constexpr Text cannotShowPicture{u"Эту картинку нельзя показать, но можно скопировать и сохранить.", u"This picture cannot be shown, but it can be copied and saved."};
 inline constexpr Text labelFolder{u"Папка", u"Folder"};
