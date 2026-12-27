@@ -356,6 +356,36 @@ def others():
         subprocess.run(['pkill', '-x', 'konsole'])
 
 
+def screenshots():
+    """What a screenshot is called while Kate is active: with Spectacle's window and with a chosen area. Only noted."""
+    editor = 'kate' if shutil.which('kate') else 'kwrite'
+    check.start(*([editor, '-b', '-n'] if editor == 'kate' else [editor]), seconds=5)
+
+    def drag():
+        mouse, codes = pointer(), pointer().codes
+        mouse.move(0.3, 0.3)
+        for x, value in ((0.3, 1), (0.6, 0)):
+            mouse.move(x, 0.3 if value else 0.6)
+            mouse.device.write(codes.EV_KEY, codes.BTN_LEFT, value)
+            mouse.device.syn()
+            time.sleep(0.3)
+    for name, options, before in (('its window', ['-f'], lambda: None), ('a chosen area', ['-r'], drag)):
+        subprocess.run(['pkill', '-x', 'spectacle'])
+        before_order, heard = order(), len(said())
+        spectacle = subprocess.Popen(['spectacle', *options], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(5)
+        before()
+        time.sleep(0.5)
+        print(f'    active before the copy: {active_window()[0]!r}')
+        keys().press('leftctrl', 'c')
+        came = wait(lambda: order() != before_order, 5)
+        time.sleep(0.5)
+        print(f'    Spectacle with {name}: {newest() if came else "no copy came"}, {said()[heard:]}')
+        spectacle.kill()
+        time.sleep(1)
+    subprocess.run(['pkill', '-KILL', '-x', editor])
+
+
 def present():
     """What was on the clipboard before Clip started is no new copy: no name, and no trouble with it."""
     for number in range(2):
@@ -635,7 +665,7 @@ def prepare():
     if shutil.which('dnf'):
         command = ['dnf', 'install', '-y', '-q', 'python3-gobject', 'python3-pillow', 'at-spi2-core', 'konsole', 'yakuake', 'xterm', 'flatpak', 'kf6-kwindowsystem']
     else:
-        plasma = ['konsole', 'dolphin', 'xterm', 'libreoffice-writer', 'libreoffice-kf6', 'firefox-esr'] if ON_PLASMA else []
+        plasma = ['konsole', 'dolphin', 'xterm', 'libreoffice-writer', 'libreoffice-kf6', 'firefox-esr', 'kde-spectacle'] if ON_PLASMA else []
         command = ['env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'python3-gi', 'python3-pil',
                    'gir1.2-atspi-2.0', 'at-spi2-core', 'libkf6windowsystem6', *plasma]
     done = subprocess.run(['sudo', *command], capture_output=True, text=True)
@@ -656,7 +686,7 @@ def prepare():
     picture('prepared')
 
 
-STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'start-center': start_center, 'present': present, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
+STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'start-center': start_center, 'present': present, 'screenshots': screenshots, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
          'tray': tray, 'extension': extension, 'kwin': kwin}
 if __name__ == '__main__':
     step, arguments = sys.argv[1], sys.argv[2:]
