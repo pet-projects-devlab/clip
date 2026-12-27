@@ -136,15 +136,20 @@ KguiSource::KguiSource(QObject* parent)
     if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
         m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
-    } else if (wl_display* display = waylandConnection()) {
+    } else {
+        wl_display* const display = waylandConnection();
         // Wayland tells the present content like a change. It must not be taken for one: it may have been kept out
         // before. The first round trip asks for the clipboard, the second one brings its content.
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; display && i < 2; ++i)
             wl_display_roundtrip(display);
         m_x11Mark = std::make_unique<X11Mark>();
         m_x11Change = m_changes; // who copied the present content cannot be known
-        m_readingTimes = std::make_unique<ReadingTimes>(display);
-        m_programs = std::make_unique<KWinPrograms>(compositorOf(display));
+        if (display) {
+            m_readingTimes = std::make_unique<ReadingTimes>(display);
+            m_programs = std::make_unique<KWinPrograms>(compositorOf(display));
+        } else {
+            std::fprintf(stderr, "clip-recorder: copies get no program name: built for another version of Qt\n");
+        }
     }
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)
@@ -193,7 +198,7 @@ void KguiSource::deliver()
     change.changes = std::exchange(m_undelivered, 0);
     if (m_programs)
         change.findProgram = m_programs->ask(m_from);
-    else // later, because it may have to read desktop entries, and the program may close meanwhile
+    else if (m_x11Programs) // later, because it may have to read desktop entries, and the program may close meanwhile
         change.findProgram = [this, windows = m_x11Windows] { return m_x11Programs->find(windows); };
     reportChange(change);
 }
