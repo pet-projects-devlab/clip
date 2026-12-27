@@ -140,7 +140,7 @@ def recording():
         offer.close()
 
         before = size()
-        width = 41 if platform == 'wayland' else 42
+        width = 100 + int(time.time()) % 1000  # another one in each run
         offer = Offer(platform, '--png', f'{width}x30')
         entry = newest() if added(before) else {}
         say(note('picture'), (entry.get('width'), entry.get('height')) == (width, 30))
@@ -156,7 +156,8 @@ def recording():
         offer = Offer(platform, '--text', f'hunter{word}', '--mark', 'secret')
         time.sleep(1.5)
         asked = offer.close()
-        say(note('marked password'), bool(pids('clip-recorder')) and size() == before and asked == ['x-kde-passwordManagerHint'] and
+        # Plasma's own clipboard asks for the mark as well.
+        say(note('marked password'), bool(pids('clip-recorder')) and size() == before and set(asked) == {'x-kde-passwordManagerHint'} and
             not in_files(f'hunter{word}'), f'asked for {asked}')
 
         before = size()
@@ -219,6 +220,25 @@ class Keyboard:
             self.press({' ': 'space', '-': 'minus'}.get(letter, letter))
 
 
+def right_click(x, y):
+    """At a place given as a part of the screen's width and height."""
+    from evdev import AbsInfo, UInput, ecodes
+    whole = AbsInfo(0, 0, 32767, 0, 0, 0)
+    mouse = UInput({ecodes.EV_KEY: [ecodes.BTN_LEFT, ecodes.BTN_RIGHT], ecodes.EV_ABS: [(ecodes.ABS_X, whole), (ecodes.ABS_Y, whole)]},
+                   name='clip-live-mouse')
+    time.sleep(1.5)
+    mouse.write(ecodes.EV_ABS, ecodes.ABS_X, int(x * 32767))
+    mouse.write(ecodes.EV_ABS, ecodes.ABS_Y, int(y * 32767))
+    mouse.syn()
+    time.sleep(0.2)
+    for value in (1, 0):
+        mouse.write(ecodes.EV_KEY, ecodes.BTN_RIGHT, value)
+        mouse.syn()
+        time.sleep(0.1)
+    time.sleep(1)
+    mouse.close()
+
+
 keyboard = None
 
 
@@ -245,7 +265,12 @@ def start(*command, seconds=6):
 def end(process, *names):
     process.terminate()
     for name in names:
-        subprocess.run(['pkill', '-u', str(os.getuid()), '-f', name])
+        for pid in output('pgrep', '-u', str(os.getuid()), '-f', name).split():
+            if int(pid) != os.getpid():  # its own arguments may have the name
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
     time.sleep(2)
 
 
@@ -277,13 +302,19 @@ def office(name, html, kind):
     return str(WORK / f'{name}.{kind}')
 
 
-def kate():
+def kate_on_x11():
+    kate('xcb', 'Kate on X11')
+
+
+def kate(platform='wayland', name='Kate'):
+    os.environ['QT_QPA_PLATFORM'] = platform
     file = WORK / 'kate.py'
-    file.write_text('def договор():\n    return 45  # invented\n')
+    file.write_text(f'def договор():\n    return {time.time():.0f}  # invented\n')
     process = start('kate', '-b', '-n', str(file))
+    del os.environ['QT_QPA_PLATFORM']
     keys().press('leftctrl', 'a')
-    copied('Kate: text')
-    closed('Kate', process, 'kate')
+    copied(f'{name}: text')
+    closed(name, process, 'kate')
 
 
 def dolphin():
@@ -342,9 +373,7 @@ def firefox():
     copied('Firefox: address')
     end(process, 'firefox')
     process = start('firefox', '--new-window', f'file://{WORK}/picture.png', seconds=10)
-    keys().press('tab')
-    keys().press('leftshift', 'f10')
-    time.sleep(1)
+    right_click(0.5, 0.525)  # the middle of the page
     entry = copied('Firefox: picture', 'y')
     say('Firefox: its size', (entry.get('width'), entry.get('height')) == (120, 80))
     closed('Firefox', process, 'firefox')
@@ -393,7 +422,7 @@ def focus():
     end(second, 'dolphin')
 
 
-PROGRAMS = {'kate': kate, 'dolphin': dolphin, 'writer': writer, 'calc': calc, 'firefox': firefox, 'keepassxc': keepassxc, 'keepassxc-x11': keepassxc_on_x11, 'focus': focus}
+PROGRAMS = {'kate': kate, 'kate-x11': kate_on_x11, 'dolphin': dolphin, 'writer': writer, 'calc': calc, 'firefox': firefox, 'keepassxc': keepassxc, 'keepassxc-x11': keepassxc_on_x11, 'focus': focus}
 
 # ---- the life of the two programs
 
@@ -466,17 +495,21 @@ def life_pause():
     say('the button pauses', wait(paused.exists, 2))
     picture('paused')
     before = size()
-    offer = Offer('wayland', '--text', 'copied during the pause')
-    time.sleep(1.5)
-    say('nothing is read during the pause', offer.close() == [] and size() == before)
+    def requests():
+        offer = Offer('wayland', '--text', 'copied during the pause')
+        time.sleep(1.5)
+        return offer.close()
+    paused_requests = requests()
+    say('nothing is recorded during the pause', size() == before)
     for name in ('clip', 'clip-recorder'):
         for pid in pids(name):
             os.kill(pid, signal.SIGKILL)
     time.sleep(1)
+    others = requests()  # Plasma's own clipboard reads too
+    say('Clip asks for nothing during the pause', not pids('clip-recorder') and paused_requests == others, f'{paused_requests}, without Clip {others}')
     start_from_menu()
-    offer = Offer('wayland', '--text', 'copied during the pause')
-    time.sleep(1.5)
-    say('the pause outlasts both programs', bool(pids('clip-recorder')) and offer.close() == [] and size() == before)
+    again = requests()
+    say('the pause outlasts both programs', bool(pids('clip-recorder')) and again == others and size() == before, again)
     # For after the login.
     (WORK / 'before.txt').write_text(f'{size()}\n{" ".join(map(str, pids("clip") + pids("clip-recorder")))}\n{os.environ.get("XDG_SESSION_ID")}\n')
 

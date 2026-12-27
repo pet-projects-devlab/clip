@@ -28,7 +28,7 @@ TEST_CASE("Offered formats and requests are listed")
         names.removeAll("TARGETS"); // Qt adds these two
         names.removeAll("application/x-qt-image");
         CHECK(names == QStringList{"text/plain;charset=utf-8", "text/html", "text/rtf", "image/png", "text/uri-list",
-                                            "own/name", "x-kde-passwordManagerHint"});
+                                            "own/name", "x-kde-passwordManagerHint", "text/plain"}); // the last one is UTF8_STRING
         CHECK(offer.requests().isEmpty()); // looking at the names is no request
         CHECK(data.data("text/plain;charset=utf-8") == "Договор");
         CHECK(data.data("text/html") == "<b>x</b>");

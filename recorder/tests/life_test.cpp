@@ -160,3 +160,54 @@ TEST_CASE("End of the session is not a crash")
         display.waitForFinished();
     }
 }
+
+TEST_CASE("Content put back at the login")
+{
+    // As Plasma does it: without a mark, sometimes before and sometimes after Clip starts.
+    const QString kde = "XDG_CURRENT_DESKTOP=KDE";
+    const auto restart = [](RunningClip& clip) {
+        for (const qint64 pid : clip.clips() + clip.recorders())
+            ::kill(static_cast<pid_t>(pid), SIGKILL);
+        clip.process.waitForFinished();
+        REQUIRE(eventually([&] { return (clip.clips() + clip.recorders()).isEmpty(); }));
+        clip.start();
+    };
+    SECTION("before Clip starts, and it stays out")
+    {
+        Offering restored({"--text", "from the session before"});
+        RunningClip clip(RunningClip::Real, {kde});
+        QTest::qWait(500);
+        restart(clip);
+        QTest::qWait(500);
+        CHECK(restored.requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+        CHECK(clip.records("new")); // also within the 10 seconds
+    }
+    SECTION("after Clip has started, once")
+    {
+        RunningClip clip(RunningClip::Real, {kde});
+        QTest::qWait(300);
+        Offering restored({"--text", "from the session before"});
+        QTest::qWait(500);
+        CHECK(restored.requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+        CHECK(clip.records("new"));
+    }
+    SECTION("later than 10 seconds it is a copy")
+    {
+        RunningClip clip(RunningClip::Real, {kde, "CLIP_TEST_TIMES=login=500"});
+        QTest::qWait(1'000);
+        CHECK(clip.records("first copy"));
+    }
+    SECTION("not after a restart in the same session")
+    {
+        RunningClip clip(RunningClip::Real, {kde});
+        restart(clip);
+        CHECK(clip.records("first copy"));
+    }
+    SECTION("not on another desktop")
+    {
+        RunningClip clip(RunningClip::Real, {"XDG_CURRENT_DESKTOP=XFCE"});
+        CHECK(clip.records("first copy"));
+    }
+}

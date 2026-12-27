@@ -173,6 +173,8 @@ public:
         m_selection = options.primary ? xcb_atom_t(XCB_ATOM_PRIMARY) : atom("CLIPBOARD");
         m_targets = atom("TARGETS");
         m_incremental = atom("INCR");
+        m_utf8Text = atom("text/plain;charset=utf-8");
+        m_utf8String = atom("UTF8_STRING");
     }
     ~X11Offer() { xcb_disconnect(m_x); }
 
@@ -270,12 +272,15 @@ private:
         reply.property = request.property ? request.property : request.target;
 
         bool newOffer = false;
+        const bool isAlias = request.target == m_utf8String && !m_atoms.contains(m_utf8String);
         if (request.target == m_targets) {
             QList<xcb_atom_t> names{m_targets};
             names += m_atoms;
+            if (m_atoms.contains(m_utf8Text) && !m_atoms.contains(m_utf8String))
+                names << m_utf8String; // as every X11 program does; KWin asks for no other name
             xcb_change_property(m_x, XCB_PROP_MODE_REPLACE, request.requestor, reply.property, XCB_ATOM_ATOM, 32,
                                 static_cast<uint32_t>(names.size()), names.constData());
-        } else if (const auto index = m_atoms.indexOf(request.target); index >= 0) {
+        } else if (const auto index = m_atoms.indexOf(isAlias ? m_utf8Text : request.target); index >= 0) {
             const Piece& piece = m_pieces.at(index);
             say(piece.name);
             if (piece.way == Way::Silent)
@@ -332,6 +337,8 @@ private:
     xcb_atom_t m_selection = 0;
     xcb_atom_t m_targets = 0;
     xcb_atom_t m_incremental = 0;
+    xcb_atom_t m_utf8Text = 0;
+    xcb_atom_t m_utf8String = 0;
     QList<Piece> m_pieces;
     QList<xcb_atom_t> m_atoms;
     std::list<Transfer> m_transfers;

@@ -4,8 +4,8 @@
 #   build                 release build in the test container, packed into ~/clip-test/live.tar on the laptop (needs no machine)
 #   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
-#   programs [NAME...]    copies in real programs: kate dolphin writer calc firefox keepassxc keepassxc-x11 focus
-#   life                  start at login, crashes, pause, logging out and in
+#   programs [NAME...]    copies in real programs: kate kate-x11 dolphin writer calc firefox keepassxc keepassxc-x11 focus
+#   life [pause]          start at login, crashes, pause, logging out and in; or only the last two
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
 #   unsupported           GNOME: the window says so and nothing is recorded
@@ -33,7 +33,8 @@ fi
 
 read -ra remote <<< "${CLIP_SSH:?the command that runs a command in the machine}"
 # Everything goes through the standard input, so nothing has to be quoted for the shells on the way.
-in_machine() { "${remote[@]}" bash -s; }
+# A function is read to its end before it runs, so no command in it can take the rest of the script for its input.
+in_machine() { { echo 'main() {'; cat; echo '}'; echo 'main </dev/null'; } | "${remote[@]}" bash -s; }
 
 # Commands started over SSH do not have the environment of the desktop session.
 session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
@@ -49,13 +50,12 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() {
   { echo 'mkdir -p ~/clip-live; cat > ~/clip-live/check.py <<"END OF CHECK"'; cat "$here/check.py"; echo 'END OF CHECK'; } | in_machine
-  { echo "$session"; printf 'exec </dev/null; set -o pipefail; python3 -u ~/clip-live/check.py'; printf ' %q' "$@"
+  { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/check.py'; printf ' %q' "$@"
     echo ' 2>&1 | tee -a ~/clip-live/results.txt'; } | in_machine
 }
 # Logs out as a user does; the login manager logs in again by itself, or after a restart.
 log_in_again() {
   { echo "$session"; cat <<'END'
-exec </dev/null
 old=$(pgrep -xo -u "$(id -u)" 'plasmashell|gnome-shell')
 # Which of the programs that ran before the logout are there 4 seconds after it.
 left() { sleep 4; for p in $clips; do ps -o pid=,comm= -p "$p"; done > ~/clip-live/between.txt; }
@@ -80,9 +80,8 @@ END
 case $step in
   prepare)
     [ $# = 1 ] || usage
-    "${remote[@]}" 'cat > /tmp/clip-live.tar' < "$1" || exit
+    { echo 'base64 -d > /tmp/clip-live.tar <<END'; base64 "$1"; echo END; } | in_machine || exit
     in_machine <<'END'
-exec </dev/null
 if command -v dnf >/dev/null; then
   sudo dnf install -y -q qt6-qtbase-gui qt6-qtwayland qt6-qtsvg kf6-kguiaddons libxcb libwayland-client python3-evdev \
     wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
@@ -103,8 +102,7 @@ END
     log_in_again ;;
   recording | programs | window | trouble | unsupported) check "$step" "$@" ;;
   life)
-    check life-login
-    check life-crash
+    [ $# != 0 ] || { check life-login; check life-crash; }
     check life-pause
     log_in_again
     check life-after ;;
