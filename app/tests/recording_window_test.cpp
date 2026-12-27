@@ -1,6 +1,6 @@
 #include "helpers.hpp"
 #include "program.hpp"
-#include "window_fixture.hpp"
+#include "recording_window_fixture.hpp"
 
 #include <QDBusConnection>
 #include <QMenu>
@@ -11,50 +11,6 @@ using namespace clip;
 using namespace clip::app;
 using namespace clip::handover;
 using namespace clip::test;
-
-namespace {
-
-// The window with its recording; the test plays the recorder.
-class RecordingWindow : public WindowTest {
-public:
-    explicit RecordingWindow(const QString& program = QStringLiteral("/nonexistent"))
-    {
-        qputenv("XDG_RUNTIME_DIR", m_runtime.path().toUtf8());
-        settings.recorder = program;
-        settings.adoptMs = 60'000;
-        settings.saveAgainMs = 100;
-        beforeOpening = [this](HistoryService& service) {
-            recording = std::make_unique<Recording>(service, [this] { return window->isVisible() && !window->isMinimized(); }, settings);
-            window->attach(*recording);
-            recording->start();
-        };
-    }
-    void connectRecorder(RecorderState state = RecorderState::Recording)
-    {
-        auto* socket = new QLocalSocket;
-        socket->connectToServer(socketPath());
-        REQUIRE(socket->waitForConnected());
-        recorder = std::make_unique<Connection>(socket);
-        QObject::connect(recorder.get(), &Connection::received, recorder.get(), [this](const Message& message) { received << message; });
-        recorder->send(Hello{protocolVersion, 4'000'000});
-        recorder->send(State{state, {}});
-        REQUIRE(eventually([&] { return !received.isEmpty(); }));
-    }
-    void copy(const QString& text) { recorder->send(Copy{++m_number, false, textCopy(text, QDateTime::currentMSecsSinceEpoch())}); }
-    [[nodiscard]] bool says(const QString& state) { return eventually([&] { return label("recordingState") == state; }); }
-    QString buttonName() const { return child("pauseRecording")->accessibleName(); }
-
-    Recording::Settings settings;
-    std::unique_ptr<Recording> recording;
-    std::unique_ptr<Connection> recorder;
-    QList<Message> received;
-
-private:
-    QTemporaryDir m_runtime;
-    quint64 m_number = 0;
-};
-
-} // namespace
 
 TEST_CASE("Pausing and resuming in the window")
 {

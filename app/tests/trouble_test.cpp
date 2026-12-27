@@ -1,4 +1,4 @@
-#include "window_fixture.hpp"
+#include "recording_window_fixture.hpp"
 
 #include <QClipboard>
 #include <QFileInfo>
@@ -7,6 +7,7 @@
 
 using namespace clip;
 using namespace clip::app;
+using namespace clip::handover;
 using namespace clip::test;
 
 namespace {
@@ -50,7 +51,8 @@ TEST_CASE("Damaged history was set aside")
 
 TEST_CASE("Damage found while the window is open")
 {
-    WindowTest test;
+    RecordingWindow test;
+    test.settings.replaceMs = 300;
     prepare(test.file, [](HistoryStore& store) {
         for (int i = 0; i < 30; ++i)
             REQUIRE(store.add(textCopy(QString("entry %1 ").arg(i) + QString(20'000, u'x'))));
@@ -65,6 +67,7 @@ TEST_CASE("Damage found while the window is open")
     test.view()->setCurrentIndex(test.list().index(20));
     REQUIRE(eventually([&] { return isShown(test, "damageFound"); }));
     CHECK(test.label("damageFound") == u"Часть истории повреждена. Можно начать новую, повреждённый файл сохранится.");
+    QTest::qWait(600); // no copy waits, so Clip does nothing by itself
     CHECK(test.list().rowCount() == 29);
     CHECK(nameOfKeptFile(test.file).isEmpty());
 
@@ -79,6 +82,59 @@ TEST_CASE("Damage found while the window is open")
     std::atomic<bool> works = false;
     test.service->occupy([&](HistoryStore* store) { works = store && store->add(textCopy("new")).ok(); });
     CHECK(eventually([&] { return works.load(); }));
+}
+
+TEST_CASE("Clip goes on by itself after damage")
+{
+    CHECK(Recording::Settings().replaceMs == 120'000);
+    RecordingWindow test;
+    test.settings.replaceMs = 1'500;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 30; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1 ").arg(i) + QString(20'000, u'x'))));
+    });
+    test.open();
+    test.connectRecorder();
+    std::atomic<bool> isForgotten = false;
+    test.service->occupy([&](HistoryStore* store) {
+        StoreAccess::database(*store).exec("PRAGMA shrink_memory");
+        isForgotten = true;
+    });
+    REQUIRE(eventually([&] { return isForgotten.load(); }));
+    overwrite(test.file.path(), 4'096, QByteArray(bytesOf(test.file.path()).size() - 4'096, '\xff'));
+    test.copy("after the damage");
+    REQUIRE(eventually([&] { return isShown(test, "damageFound"); }));
+    CHECK(test.label("damageFound") == u"Часть истории повреждена. Через 2 минуты или при закрытии окна Clip сам начнёт новую, "
+                                       u"повреждённый файл сохранится.");
+    CHECK(test.says("Запись не работает: история повреждена"));
+    QTest::qWait(500);
+    CHECK(test.recording->waitingCopies() == 1);
+    CHECK(nameOfKeptFile(test.file).isEmpty());
+    CHECK(test.list().rowCount() == 30);
+
+    SECTION("when the time is over") {}
+    SECTION("when the button is pressed") { test.click("damageFoundButton"); }
+    SECTION("when the window is closed")
+    {
+        test.window->close();
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 0; }, 800));
+        test.window->showFresh();
+    }
+    SECTION("when Clip is quit")
+    {
+        QSignalSpy finished(test.recording.get(), &Recording::finished);
+        test.window->close();
+        test.recording->finish(5'000);
+        test.recorder->send(Goodbye{});
+        test.recorder->close();
+        REQUIRE(eventually([&] { return finished.size() == 1; }));
+        test.window->showFresh();
+    }
+    REQUIRE(eventually([&] { return isShown(test, "setAside") && test.settled() && test.titles().size() == 1; }));
+    CHECK(test.titles() == QStringList{"after the damage"});
+    CHECK_FALSE(isShown(test, "damageFound"));
+    CHECK(test.label("setAside").contains(nameOfKeptFile(test.file)));
+    CHECK_FALSE(test.recording->trouble());
 }
 
 TEST_CASE("History cannot be opened")

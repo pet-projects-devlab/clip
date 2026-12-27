@@ -12,6 +12,7 @@ add_executable(clip_app_tests
     helpers.cpp
     history_service_test.cpp
     keyboard_test.cpp
+    live_list_test.cpp
     main.cpp
     main_window_test.cpp
     preview_document_test.cpp

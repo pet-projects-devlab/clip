@@ -1,0 +1,188 @@
+#include "recording_window_fixture.hpp"
+
+#include <QScrollBar>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+const qint64 yesterday = QDateTime::currentDateTime().addDays(-1).toMSecsSinceEpoch();
+
+void fill(HistoryStore& store)
+{
+    for (int i = 1; i <= 60; ++i)
+        REQUIRE(store.add(textCopy(QString("entry %1").arg(i), yesterday)));
+}
+
+QString heading(const WindowTest& test, int row)
+{
+    return test.list().index(row).data(EntryList::HeadingRole).toString();
+}
+
+// Where the rows are that can be seen.
+QMap<QString, int> places(const WindowTest& test)
+{
+    QMap<QString, int> result;
+    for (int row = 0; row < test.list().rowCount(); ++row) {
+        const QRect area = test.view()->visualRect(test.list().index(row));
+        if (area.intersects(test.view()->viewport()->rect()))
+            result[test.list().at(row).title] = area.top();
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("New copy while the window is open")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    SECTION("the list is scrolled")
+    {
+        test.select("entry 30");
+        QTest::qWait(100);
+        test.view()->verticalScrollBar()->setValue(test.view()->verticalScrollBar()->value() + 7);
+        const auto before = places(test);
+        REQUIRE(before.size() > 5);
+        REQUIRE_FALSE(before.contains("entry 60"));
+        QElapsedTimer clock;
+        clock.start();
+        test.copy("new");
+        CHECK(eventually([&] { return test.list().at(0).title == u"new"; }, 1'000));
+        CHECK(clock.elapsed() <= 1'000);
+        CHECK(places(test) == before);
+        CHECK(test.selected() == u"entry 30");
+        CHECK(eventually([&] { return test.label("count") == u"61 запись"; }));
+        CHECK(test.window->isPreviewUpToDate());
+        CHECK(places(test) == before);
+    }
+    SECTION("the list stands at its top")
+    {
+        test.copy("new");
+        CHECK(eventually([&] { return places(test).contains("new"); }, 1'000));
+        CHECK(test.selected() == u"entry 60");
+    }
+    SECTION("more at once than are asked for")
+    {
+        for (int i = 1; i <= 45; ++i)
+            test.copy("new " + QString::number(i));
+        CHECK(eventually([&] { return test.list().rowCount() >= 100 && test.titles().first() == u"new 45"; }));
+        CHECK(test.selected() == u"entry 60");
+        REQUIRE(test.titles().size() >= 45);
+        for (int i = 0; i < 45; ++i)
+            CHECK(test.titles()[i] == "new " + QString::number(45 - i));
+        CHECK(test.titles()[45] == u"entry 60");
+    }
+    CHECK(heading(test, 0).startsWith("Сегодня, "));
+    const auto older = test.titles().indexOf("entry 60");
+    CHECK(heading(test, static_cast<int>(older)).startsWith("Вчера, "));
+    CHECK(test.titles().removeDuplicates() == 0);
+}
+
+TEST_CASE("First copy in an empty history")
+{
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    REQUIRE(test.child("message")->isVisible());
+    test.copy("first");
+    CHECK(eventually([&] { return test.titles() == QStringList{"first"} && test.selected() == u"first"; }, 1'000));
+    CHECK_FALSE(test.child("message")->isVisible());
+    CHECK(eventually([&] { return test.window->isPreviewUpToDate(); }));
+}
+
+TEST_CASE("New copy during a search")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    test.searchFor("entry 5");
+    const auto before = test.titles().size(); // 5, 15, 25, 35, 45 and 50 to 59
+    REQUIRE(before == 15);
+    test.copy("something else");
+    test.copy("entry 500");
+    CHECK(eventually([&] { return test.titles().value(0) == u"entry 500"; }, 1'000));
+    CHECK(test.titles().size() == before + 1);
+    CHECK(eventually([&] { return test.label("count") == u"Найдено 16 из 62"; }));
+
+    // Also one that is saved while the list is on its way.
+    {
+        const Occupied busy(*test.service);
+        test.type("0");
+        test.copy("entry 5000");
+        QTest::qWait(test.timings.searchDelayMs + 100);
+    }
+    CHECK(eventually([&] { return test.titles() == QStringList{"entry 5000", "entry 500", "entry 50"}; }));
+}
+
+TEST_CASE("Repeated copy moves its entry")
+{
+    RecordingWindow test;
+    prepare(test.file, [](HistoryStore& store) {
+        fill(store);
+        REQUIRE(store.setPinned(valueOf(store.add(textCopy("pinned", yesterday))), true));
+        REQUIRE(store.setPinned(valueOf(store.add(textCopy("pinned later", yesterday))), true));
+    });
+    test.open();
+    test.connectRecorder();
+    test.select("entry 58");
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.copy(formattedCopy("entry 58", "<b>entry 58</b>", QDateTime::currentMSecsSinceEpoch()));
+    CHECK(eventually([&] { return test.titles().value(2) == u"entry 58"; }, 1'000));
+    CHECK(test.titles().count("entry 58") == 1);
+    CHECK(test.titles().size() == 62);
+    CHECK(heading(test, 2).startsWith("Сегодня, "));
+    CHECK(heading(test, 3).startsWith("Вчера, "));
+    CHECK(test.selected() == u"entry 58");
+    CHECK(eventually([&] { return test.child("copyPlain")->isVisible(); })); // the preview knows the new formatting
+
+    test.copy("pinned");
+    CHECK(eventually([&] { return test.titles().value(0) == u"pinned"; }, 1'000));
+    CHECK(test.titles().value(1) == u"pinned later");
+    CHECK(test.titles().count("pinned") == 1);
+    CHECK(test.selected() == u"entry 58");
+}
+
+TEST_CASE("Deleted entry that is copied again")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    test.select("entry 59");
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+    test.copy("entry 59");
+    REQUIRE(eventually([&] { return test.titles().value(0) == u"entry 59"; }, 1'000));
+    CHECK_FALSE(test.child("undoOffer")->isVisible()); // there is nothing left to undo
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    QTest::qWait(300);
+    CHECK_FALSE(test.child("changeFailed")->isVisible());
+    CHECK(test.titles().count("entry 59") == 1);
+    CHECK(test.titles().size() == 60);
+    REQUIRE(eventually([&] { return test.label("count") == u"60 записей"; }));
+}
+
+TEST_CASE("Window answers during many copies")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    QTest::qWait(200);
+    PauseMeter meter;
+    for (int i = 1; i <= 100; ++i) {
+        test.copy("quick " + QString::number(i));
+        QTest::qWait(10);
+    }
+    CHECK(eventually([&] { return test.titles().value(0) == u"quick 100"; }));
+    CHECK(test.label("count") == u"160 записей");
+    CHECK(meter.longestMs() <= 100);
+    CAPTURE(meter.longestMs());
+    CHECK(test.selected() == u"entry 60");
+}

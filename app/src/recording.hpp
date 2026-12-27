@@ -22,6 +22,7 @@ public:
         QString platform;           // for it; empty means the one of this session
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
+        int replaceMs = 120'000; // until a damaged history is replaced although the window is open
     };
 
     // Copies that are not or not completely in the history.
