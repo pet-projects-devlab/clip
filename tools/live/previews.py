@@ -6,6 +6,7 @@ which of them is active is read through the desktop's interface for screen reade
 import contextlib
 import os
 import pathlib
+import re
 import shutil
 import signal
 import sqlite3
@@ -86,7 +87,8 @@ def programs():
     desktop = screen_reader().get_desktop(0)
     for i in range(desktop.get_child_count()):
         with contextlib.suppress(Exception):
-            if program := desktop.get_child_at_index(i):
+            program = desktop.get_child_at_index(i)
+            if program and name_of(program) != 'plasma-keyboard':  # always says that it is active
                 yield program
 
 
@@ -126,15 +128,13 @@ class Sample:
     def folders(self):
         return set(pathlib.Path('/tmp').glob('clip-sample-*')) - self.before
 
-    def program(self):
-        return next((program for program in programs() if name_of(program) == 'clip-sample'), None)
-
     def is_active(self):
         return active_window()[0] == 'clip-sample'
 
     def find(self, text, *states):
-        program = self.program()
-        return program and next((item for item in parts(program) if text in name_of(item) and has(item, 'SHOWING', *states)), None)
+        # With Qt's theme for GTK there are two programs of this name, one for each of the toolkits.
+        return next((item for program in programs() if name_of(program) == 'clip-sample' for item in parts(program)
+                     if text in name_of(item) and has(item, 'SHOWING', *states)), None)
 
     def shows(self, text):
         return self.find(text) is not None
@@ -185,11 +185,14 @@ def prepare():
     else:
         subprocess.run(['sudo', 'apt-get', 'update', '-qq'], capture_output=True)
         command = ['env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'python3-gi',
-                   'gir1.2-atspi-2.0', 'at-spi2-core', 'sshfs', 'openssh-server', 'libreoffice-writer', 'libreoffice-gtk3', 'xdg-utils', 'nautilus']
+                   'gir1.2-atspi-2.0', 'at-spi2-core', 'sshfs', 'openssh-server', 'libreoffice-writer', 'libreoffice-gtk3', 'xdg-utils', 'nautilus',
+                   'qt6-gtk-platformtheme']  # without it Qt shows a dialog of its own
     done = subprocess.run(['sudo', *command], capture_output=True, text=True)
     say('the other programs are installed', done.returncode == 0, done.stderr.strip()[-300:])
+    shutil.rmtree(FILES, ignore_errors=True)
     make_files()
-    say('the files are there', len(list(FILES.iterdir())) == 7, ', '.join(sorted(file.name for file in FILES.iterdir())))
+    names = sorted(file.name for file in FILES.iterdir() if not file.name.startswith('.'))
+    say('the files are there', len(names) == 7, ', '.join(names))
     for command in (['xdg-open', '--version'], [FILE_MANAGER, '--version'], ['soffice', '--version'], ['sshfs', '--version']):
         print(f'    {command[0]}: {(output(*command) or "?").splitlines()[0]}')
     for kind in ('application/pdf', 'inode/directory', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'):
@@ -321,10 +324,11 @@ def network():
     near = WORK / 'Рядом.txt'
     near.write_text('Выдуманный текст\n')
     # The server without the SSH connection in between, so nothing about logins has to be changed.
+    # And without any cache, which would answer in its place.
     serve = WORK / 'serve.sh'
     serve.write_text('#!/bin/sh\nfor server in /usr/libexec/openssh/sftp-server /usr/lib/openssh/sftp-server; do [ ! -x $server ] || exec $server; done\n')
     serve.chmod(0o755)
-    subprocess.run(['sshfs', f'127.0.0.1:{source}', str(mounted), '-o', f'ssh_command={serve}'], capture_output=True, timeout=20)
+    subprocess.run(['sshfs', f'127.0.0.1:{source}', str(mounted), '-o', f'ssh_command={serve},dir_cache=no,attr_timeout=0,entry_timeout=0'], capture_output=True, timeout=20)
     if not say('the folder is mounted', os.path.ismount(mounted), output('findmnt', '-n', '-o', 'FSTYPE', str(mounted))):
         return
     server = [int(pid) for pid in output('pgrep', '-u', str(os.getuid()), '-x', 'sftp-server').split()]
@@ -359,14 +363,20 @@ def network():
 
 
 def scale_to(factor):
+    """On a screen of 1920 x 1200: at 200 percent a smaller one has no room for the smallest window."""
     if ON_PLASMA:
-        screen = output('sh', '-c', "kscreen-doctor -o | sed 's/\\x1b\\[[0-9;]*m//g' | awk '/^Output/ { print $3; exit }'")
-        done = subprocess.run(['kscreen-doctor', f'output.{screen}.scale.{factor}'], capture_output=True, text=True)
+        shown = output('sh', '-c', "kscreen-doctor -o | sed 's/\\x1b\\[[0-9;]*m//g'")
+        screen = re.search(r'Output: \S+ (\S+)', shown)[1]
+        mode = re.search(r'(\d+):1920x1200@', shown)[1]
+        done = subprocess.run(['kscreen-doctor', f'output.{screen}.mode.{mode}', f'output.{screen}.scale.{factor}'], capture_output=True, text=True)
     else:
-        screen = output('sh', '-c', "gdctl show | awk '/Monitor / { print $3; exit }'")
-        done = subprocess.run(['gdctl', 'set', '--logical-monitor', '--primary', '--scale', str(factor), '--monitor', screen], capture_output=True, text=True)
+        shown = output('gdctl', 'show', '--modes')
+        screen = re.search(r'Monitor (\S+)', shown)[1]
+        mode = re.search(r'1920x1200@[\d.]+', shown)[0]
+        done = subprocess.run(['gdctl', 'set', '--logical-monitor', '--primary', '--scale', str(factor), '--monitor', screen, '--mode', mode],
+                              capture_output=True, text=True)
     time.sleep(3)
-    return done.returncode == 0, f'{screen} {done.stderr.strip()[-200:]}'
+    return done.returncode == 0, f'{screen}, mode {mode} {done.stderr.strip()[-200:]}'
 
 
 def scaling():
