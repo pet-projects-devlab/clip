@@ -88,6 +88,8 @@ struct HistoryStore::Private {
     void rewrite(const std::stop_token& stop);
     void writeCopy(const QString& copy, const std::stop_token& stop);
     void checkCopy(const QString& copy, const std::stop_token& stop);
+    // Returns whether the history's search index was damaged; it is then made again.
+    bool repairIndex(const std::stop_token& stop);
     void exchange(const QString& copy, qint64 othersBefore);
     static void removeUnfinishedCopy(const QString& path);
     void reached(RewriteStep step)

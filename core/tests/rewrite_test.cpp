@@ -9,10 +9,28 @@
 #include <stop_token>
 #include <thread>
 
+#include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 
 using namespace clip;
 using namespace clip::test;
+
+namespace {
+
+int syncError = 0; // what `sync_file_range` fails with
+
+} // namespace
+
+// Takes the place of the C library's function, because a disk that fails cannot be had here.
+extern "C" int sync_file_range(int file, off64_t offset, off64_t count, unsigned int flags)
+{
+    if (syncError != 0) {
+        errno = syncError;
+        return -1;
+    }
+    return static_cast<int>(::syscall(SYS_sync_file_range, file, offset, count, flags));
+}
 
 namespace {
 
@@ -230,6 +248,12 @@ TEST_CASE("Failed rewrite changes nothing")
         REQUIRE(::setrlimit(RLIMIT_FSIZE, &low) == 0);
         expected = StoreError::Failed;
     }
+    SECTION("disk error while the copy is synced")
+    {
+        store = filled(file);
+        syncError = EIO;
+        expected = StoreError::Failed;
+    }
     SECTION("damaged copy")
     {
         damageCopy([=] { overwrite(copy, 40'960, QByteArray(40'960, '\xff')); });
@@ -255,6 +279,7 @@ TEST_CASE("Failed rewrite changes nothing")
 
     const auto failed = store->rewrite();
     REQUIRE(::setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    syncError = 0;
 
     CHECK(errorOf(failed) == expected);
     CHECK(valueOf(store->isRewriteDue()));
@@ -270,25 +295,64 @@ TEST_CASE("Failed rewrite changes nothing")
     CHECK(file.names() == ordinaryNames);
 }
 
+TEST_CASE("Syncing in pieces is not supported")
+{
+    const HistoryFile file;
+    const auto store = filled(file);
+    syncError = ENOSYS;
+    const auto result = store->rewrite();
+    syncError = 0;
+    CHECK(result);
+}
+
+TEST_CASE("Rewrite repairs a damaged search index")
+{
+    // In the middle of the index, where neither opening nor most searches meet it.
+    const HistoryFile file;
+    const auto store = filled(file);
+    const QList<EntrySummary> before = listed(*store);
+    Database& db = StoreAccess::database(*store);
+    db.exec("UPDATE entry_search_data SET block = zeroblob(length(block)) WHERE id = (SELECT id FROM entry_search_data"
+            " WHERE id > 10 ORDER BY id LIMIT 1 OFFSET (SELECT count(*) / 2 FROM entry_search_data))");
+    const char* const checkIndex = "INSERT INTO entry_search(entry_search, rank) VALUES ('integrity-check', 1)";
+    REQUIRE_THROWS(db.exec(checkIndex));
+
+    CHECK(store->rewrite());
+
+    CHECK_FALSE(valueOf(store->isRewriteDue()));
+    CHECK_NOTHROW(db.exec(checkIndex));
+    CHECK(listed(*store) == before);
+    CHECK(foundTexts(*store) == before.size());
+    CHECK(file.names() == ordinaryNames);
+}
+
 TEST_CASE("History that cannot be opened after a rewrite")
 {
     const HistoryFile file;
     const auto store = filled(file);
     const QList<EntrySummary> before = listed(*store);
     const QString away = file.path() + ".away";
+    StoreError expected = StoreError::NoAccess;
     StoreAccess::onRewriteStep(*store, [&](RewriteStep step) {
         if (step != RewriteStep::Renamed)
             return;
         SECTION("no access") { setMode(file.path(), 0); }
         SECTION("missing") { REQUIRE(QFile::rename(file.path(), away)); }
+        SECTION("damaged")
+        {
+            REQUIRE(QFile::copy(file.path(), away));
+            overwrite(file.path(), 100, QByteArray(3'996, '\xff'));
+            expected = StoreError::Damaged;
+        }
         SECTION("empty")
         {
             REQUIRE(QFile::copy(file.path(), away));
             REQUIRE(QFile::resize(file.path(), 0));
+            expected = StoreError::Damaged;
         }
     });
 
-    CHECK_FALSE(store->rewrite());
+    CHECK(errorOf(store->rewrite()) == expected);
     CHECK_FALSE(store->page({}, 10));
     CHECK_FALSE(store->add(textCopy("too early")));
 

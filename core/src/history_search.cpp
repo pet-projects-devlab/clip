@@ -121,7 +121,7 @@ bool HistoryStore::Private::isIndexDamage(const SqliteError& error)
 {
     if (error.code == SQLITE_CORRUPT_VTAB)
         return true;
-    if ((error.code & 0xff) != SQLITE_CORRUPT)
+    if ((error.code & 0xff) != SQLITE_CORRUPT || !db.isOpen())
         return false;
     // With a damaged structure record the index cannot even be opened, which gives the general code.
     try {

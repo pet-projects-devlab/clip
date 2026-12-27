@@ -264,34 +264,54 @@ TEST_CASE("performance with 100000 entries")
     const qint64 memory = memoryMb("VmHWM") - memoryBefore;
     report.line(QStringLiteral("whole rewrite: %1 ms, %2 MB more memory, limit 100 MB").arg(wholeMs).arg(memory));
     CHECK(memory < 100);
-    double longest = 0;
-    int stopped = 0;
-    for (int moment = 0; moment < 16; ++moment) {
+    const auto askToStop = [&](int moments, qint64 durationMs, const std::function<void()>& prepare) {
+        double longest = 0;
+        int stopped = 0;
+        for (int moment = 0; moment < moments; ++moment) {
+            prepare();
+            std::stop_source stop;
+            std::atomic<qint64> askedNs{0};
+            QElapsedTimer clock;
+            clock.start();
+            std::jthread window([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(durationMs * moment / (moments - 1)));
+                askedNs = clock.nsecsElapsed();
+                stop.request_stop();
+            });
+            const bool finished = store->rewrite(stop.get_token()).ok();
+            const qint64 endNs = clock.nsecsElapsed();
+            window.join();
+            stopped += finished ? 0 : 1;
+            longest = std::max(longest, static_cast<double>(endNs - askedNs) / 1e6);
+        }
+        report.line(QStringLiteral("asked to stop at %1 moments: %2 times stopped, longest wait %3 ms, limit 500 ms")
+                        .arg(moments).arg(stopped).arg(longest, 0, 'f', 1));
+        CHECK(stopped > 0);
+        CHECK(longest <= 500);
+    };
+    askToStop(16, wholeMs, makeDue);
+    const auto damageIndex = [&] {
         makeDue();
-        std::stop_source stop;
-        std::atomic<qint64> askedNs{0};
-        QElapsedTimer clock;
-        clock.start();
-        std::jthread window([&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(wholeMs * moment / 15));
-            askedNs = clock.nsecsElapsed();
-            stop.request_stop();
-        });
-        const bool finished = store->rewrite(stop.get_token()).ok();
-        const qint64 endNs = clock.nsecsElapsed();
-        window.join();
-        stopped += finished ? 0 : 1;
-        longest = std::max(longest, static_cast<double>(endNs - askedNs) / 1e6);
-    }
-    report.line(QStringLiteral("asked to stop at 16 moments: %1 times stopped, longest wait %2 ms, limit 500 ms")
-                    .arg(stopped).arg(longest, 0, 'f', 1));
-    CHECK(stopped > 0);
-    CHECK(longest <= 500);
+        StoreAccess::database(*store).exec(
+            "UPDATE entry_search_data SET block = zeroblob(length(block)) WHERE id = (SELECT id FROM entry_search_data"
+            " WHERE id > 10 ORDER BY id LIMIT 1 OFFSET (SELECT count(*) / 2 FROM entry_search_data))");
+    };
+    damageIndex();
+    whole.start();
+    REQUIRE(store->rewrite());
+    const qint64 repairMs = whole.elapsed();
+    report.line(QStringLiteral("rewrite that repairs a damaged search index: %1 ms").arg(repairMs));
+    askToStop(5, repairMs, damageIndex);
     CHECK(valueOf(store->count({})) == entries);
 
     QList<qint64> many;
     for (const EntrySummary& entry : valueOf(store->page({}, 2'000)))
         many << entry.id;
+    REQUIRE(store->remove(many));
+    report.line(QStringLiteral("searchable text of the 2000 newest entries: %1 KB")
+                    .arg(StoreAccess::database(*store).number("SELECT sum(octet_length(folded)) FROM entry_text"
+                                                              " WHERE entry_id IN (SELECT id FROM entry WHERE deletion IS NOT NULL)") / 1'000));
+    REQUIRE(store->restore(StoreAccess::database(*store).number("SELECT max(deletion) FROM entry")));
     once("erase 2000 entries", [&] { REQUIRE(store->erase(valueOf(store->remove(many)))); });
     for (const EntrySummary& entry : valueOf(store->page({}, entryCount * 2)))
         many << entry.id;

@@ -70,8 +70,12 @@ void syncFile(const QString& path, const std::stop_token& stop)
     const off_t size = QFileInfo(path).size();
     for (off_t start = 0; start < size; start += piece) {
         throwIfStopped(stop);
-        ::sync_file_range(file.number(), start, piece,
-                          SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+        const int failed = ::sync_file_range(file.number(), start, piece,
+                                             SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+        if (failed && (errno == ENOSYS || errno == EINVAL || errno == ESPIPE))
+            break; // not supported here
+        if (failed) // must not be passed over: `fsync` does not report the same error again
+            throw systemError();
     }
     throwIfStopped(stop);
     file.sync(); // only this one gives the guarantee
@@ -124,9 +128,20 @@ void HistoryStore::Private::rewrite(const std::stop_token& stop)
     });
 
     const qint64 othersBefore = db.number("PRAGMA data_version");
-    writeCopy(copy, stop);
-    reached(RewriteStep::Copied);
-    checkCopy(copy, stop);
+    const auto makeCopy = [&] {
+        writeCopy(copy, stop);
+        reached(RewriteStep::Copied);
+        checkCopy(copy, stop);
+    };
+    try {
+        makeCopy();
+    } catch (StoreError error) {
+        // The copy also has the damage of the history's own search index, which can be repaired.
+        if (error != StoreError::CopyRejected || !repairIndex(stop))
+            throw;
+        removeUnfinishedCopy(path);
+        makeCopy();
+    }
     reached(RewriteStep::Checked);
     syncFile(copy, stop);
     reached(RewriteStep::Synced);
@@ -166,6 +181,20 @@ void HistoryStore::Private::checkCopy(const QString& copy, const std::stop_token
     }
 }
 
+bool HistoryStore::Private::repairIndex(const std::stop_token& stop)
+{
+    const Stoppable stoppable(db, stop);
+    try {
+        db.exec("INSERT INTO entry_search(entry_search) VALUES ('integrity-check')");
+        return false;
+    } catch (const SqliteError& error) {
+        if (!isIndexDamage(error))
+            throw;
+    }
+    rebuildIndex();
+    return true;
+}
+
 void HistoryStore::Private::exchange(const QString& copy, qint64 othersBefore)
 {
     // Leaving the write-ahead log writes it back completely and removes it. A log that stayed would be applied
@@ -180,7 +209,9 @@ void HistoryStore::Private::exchange(const QString& copy, qint64 othersBefore)
     };
     const auto replace = [&] {
         const Descriptor folder(QFileInfo(path).path(), O_RDONLY | O_DIRECTORY);
-        folder.sync();
+        folder.sync(); // the log must be gone for good before the new file is there
+        // Closed last, because what another program writes between this and the exchange would be lost.
+        db.close();
         reached(RewriteStep::Closed);
         if (::rename(QFile::encodeName(copy).constData(), QFile::encodeName(path).constData()) != 0)
             throw systemError();
@@ -191,7 +222,6 @@ void HistoryStore::Private::exchange(const QString& copy, qint64 othersBefore)
     std::exception_ptr failure;
     try {
         leaveLog();
-        db.close();
         replace();
     } catch (...) {
         failure = std::current_exception();
