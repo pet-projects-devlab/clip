@@ -66,6 +66,7 @@ struct Welcome {
     quint8 tries = 0;       // how often it was tried
     bool keptOut = false;
     bool isReported = false; // that it could not be read, or not completely
+    bool isLogin = false;    // the desktop may put back what the last session had on the clipboard
     bool operator==(const Welcome&) const = default;
 };
 struct Settled { // saved, or given up for good

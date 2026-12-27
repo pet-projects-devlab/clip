@@ -21,6 +21,7 @@ public:
     struct Settings {
         QString recorder;           // the program; empty means the one beside this program
         QString platform;           // for it; empty means the one of this session
+        bool isSessionStart = false; // on a desktop that puts back what the last session had on the clipboard
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
@@ -141,6 +142,7 @@ private:
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
+    bool m_isLogin = false;      // until the first content after it has come
     int m_triesBefore = 0;       // of this content, by earlier recorders
     std::optional<handover::Stage> m_reading; // that has not ended
 

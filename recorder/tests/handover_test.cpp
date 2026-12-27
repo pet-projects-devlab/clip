@@ -64,7 +64,7 @@ TEST_CASE("Hand-over messages survive the way")
     small.formats = {{"text/plain", QByteArray(3'000'000, 'x')}}; // arrives in many pieces
 
     const QList<Message> messages{Hello{1, 4711},
-                                  Welcome{1, true, "fingerprint", 2, true, true},
+                                  Welcome{1, true, "fingerprint", 2, true, true, true},
                                   State{RecorderState::NotWorking, "a-reason"},
                                   Reading{"fingerprint", Stage::Content, true},
                                   ReadingDone{ReadingResult::Failed},

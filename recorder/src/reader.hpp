@@ -33,6 +33,7 @@ struct Limits {
     int quietMs = 200;
     int loopEndMs = 60'000;
     int fileDetailsMs = 500;
+    int loginMs = 10'000; // in which the first content after a login is the desktop's
 };
 
 // Decides what is taken from an offered content.
@@ -54,6 +55,8 @@ private:
     void readNow(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
     // `known` is what clip knows of the content that was there at the start; null for a change.
     void read(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
+    // Whether the desktop has put it back at the login. True at most once.
+    bool isFromLastSession(const Change& change, bool isPresent);
     bool isLoop(const Change& change);
     // What the mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
@@ -64,6 +67,7 @@ private:
     const Limits m_limits;
     const FileLookup m_lookUp;
     std::atomic<bool> m_isPaused = false;
+    std::optional<QDeadlineTimer> m_login; // until the first content after a login has come
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.
     bool m_hasFailed = false;

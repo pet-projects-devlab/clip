@@ -31,12 +31,19 @@ qint64 sizeOf(const NewEntry& entry)
 // Notes that outlast this program, but not the session, whose number is all that they hold.
 enum class Note {
     Paused,
-    KeptOut // the clipboard may still hold what was copied during a pause
+    KeptOut, // the clipboard may still hold what was copied during a pause, or in the last session
+    Started
 };
 
 QString fileOf(Note note)
 {
-    return QFileInfo(socketPath()).path() + (note == Note::Paused ? QStringLiteral("/paused") : QStringLiteral("/kept-out"));
+    const QString folder = QFileInfo(socketPath()).path();
+    switch (note) {
+    case Note::Paused: return folder + QStringLiteral("/paused");
+    case Note::KeptOut: return folder + QStringLiteral("/kept-out");
+    case Note::Started: break;
+    }
+    return folder + QStringLiteral("/started");
 }
 
 void setNote(Note note, bool on)
@@ -45,7 +52,7 @@ void setNote(Note note, bool on)
     if (!on)
         file.remove();
     else if (!file.open(QIODevice::WriteOnly) || file.write(qgetenv("XDG_SESSION_ID")) < 0)
-        qWarning("clip: the pause will not outlast this program: %s", qPrintable(file.errorString()));
+        qWarning("clip: nothing can be noted for the next start: %s", qPrintable(file.errorString()));
 }
 
 bool hasNote(Note note)
@@ -96,6 +103,8 @@ void Recording::start()
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     m_present.paused = hasNote(Note::Paused);
     m_present.keptOut = m_present.paused || hasNote(Note::KeptOut);
+    m_present.isLogin = m_isLogin = m_settings.isSessionStart && !hasNote(Note::Started);
+    setNote(Note::Started, true);
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
@@ -291,6 +300,7 @@ void Recording::take(const Hello& hello)
     if (std::exchange(m_isGivenUp, false))
         emit changed();
     m_connection->send(m_present);
+    m_present.isLogin = false; // for the first recorder only
     // After an update the old one is still running. It hands over what it has and makes room.
     m_isOutdated = hello.version != protocolVersion;
     if (m_isOutdated || m_finish)
@@ -330,6 +340,8 @@ void Recording::take(const ReadingDone& done)
     if (m_present.paused)
         return;
     m_present.keptOut = done.result == ReadingResult::KeptOut;
+    if (std::exchange(m_isLogin, false) && m_present.keptOut)
+        setNote(Note::KeptOut, true);
     if (done.result == ReadingResult::Failed) {
         tryFailed();
     } else {

@@ -157,6 +157,8 @@ void Reader::begin(const Welcome& known)
 {
     if (known.paused)
         m_isPaused = true;
+    if (known.isLogin)
+        m_login.emplace(m_limits.loginMs);
     if (!m_isPaused)
         readNow({}, QDateTime::currentDateTimeUtc(), &known);
 }
@@ -237,10 +239,23 @@ bool Reader::isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline)
     return mark.outcome == Outcome::Complete && mark.data.trimmed().replace('\0', "") != "secret";
 }
 
+bool Reader::isFromLastSession(const Change& change, bool isPresent)
+{
+    const std::optional<QDeadlineTimer> login = std::exchange(m_login, {});
+    // With more than one change this content is a later one.
+    return login && (isPresent || (!login->hasExpired() && change.changes == 1));
+}
+
 void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome* known)
 {
     const bool onlyIfNew = known != nullptr;
     const Offer offer = m_source.offer();
+    if (!offer.names.isEmpty() && isFromLastSession(change, onlyIfNew)) {
+        m_hasFailed = false;
+        m_listener.readingBegins(fingerprintOf(offer.names), Stage::Mark, QDeadlineTimer(m_limits.readingMs), onlyIfNew);
+        m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);
+        return;
+    }
     const bool isRefill = change.refill || offer.names.contains(refillMark);
     if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew))
         return;

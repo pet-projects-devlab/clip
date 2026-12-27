@@ -43,6 +43,7 @@ int main(int argc, char** argv)
     recorder::Limits limits;
     limits.readingMs = handover::timeFor("reading", limits.readingMs);
     limits.retryMs = handover::timeFor("retry", limits.retryMs);
+    limits.loginMs = handover::timeFor("login", limits.loginMs);
     limits.changes = handover::timeFor("changes", limits.changes);
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
         if (!recorder::KguiSource::isSupported()) {

@@ -129,7 +129,9 @@ int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
     if (language == Language::Russian && ofQt.load(QStringLiteral("qtbase_ru"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
         QCoreApplication::installTranslator(&ofQt);
 
-    ClipApp program(defaultHistoryPath(), language);
+    Recording::Settings settings;
+    settings.isSessionStart = show == ClipApp::Show::Nothing && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");
+    ClipApp program(defaultHistoryPath(), language, settings);
     switch (program.start(show)) {
     case ClipApp::Start::HandedOver:
         return 0;
