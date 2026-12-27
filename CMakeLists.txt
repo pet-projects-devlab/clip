@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.25)
+project(Clip VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# Clip has no C++ modules, and ccache cannot store the scanning steps.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+option(CLIP_WERROR "Treat compiler warnings as errors" OFF)
+option(CLIP_SANITIZE "Check memory, undefined behaviour and leaks at run time" OFF)
+option(CLIP_PERFORMANCE_TESTS "Build the performance tests" OFF)
+
+include(CTest)
+
+# Warning flags shared by every target of the project.
+add_library(clip_warnings INTERFACE)
+target_compile_options(clip_warnings INTERFACE -Wall -Wextra -Wpedantic)
+if(CLIP_WERROR)
+    target_compile_options(clip_warnings INTERFACE -Werror)
+endif()
+
+if(CLIP_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_subdirectory(core)
