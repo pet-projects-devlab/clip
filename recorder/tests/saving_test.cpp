@@ -277,3 +277,42 @@ TEST_CASE("Too many copies wait for the history")
     CHECK(clip.titles() == numbered("text", 1'005, 6));
     CHECK(clip.recording->report().lost == 5);
 }
+
+TEST_CASE("Copy whose second try brings nothing is reported once")
+{
+    qputenv("CLIP_TEST_TIMES", "reading=1500,retry=700");
+    ClipRecording clip;
+    const auto noAnswer = [&] { return clip.recording->report().noAnswer; };
+    const auto killRecorder = [&] { REQUIRE(::kill(static_cast<pid_t>(clip.recording->recorderPid()), SIGKILL) == 0); };
+    Offering offer({"--text", "never", "--drip"});
+    REQUIRE(eventually([&] { return offer.requests().size() == 1; }));
+    SECTION("given up twice, and then another one with the same formats")
+    {
+        REQUIRE(eventually([&] { return offer.requests().size() == 2; }, 10'000));
+        QTest::qWait(2'500);
+        CHECK(noAnswer() == 1);
+        Offering another({"--text", "never either", "--drip"});
+        CHECK(eventually([&] { return another.requests().size() == 2; }, 10'000)); // it has a second try too
+        QTest::qWait(2'500);
+        CHECK(noAnswer() == 2);
+    }
+    SECTION("the recorder crashes, then gives up")
+    {
+        killRecorder();
+        REQUIRE(eventually([&] { return offer.requests().size() == 2; }, 10'000));
+        QTest::qWait(2'500);
+        CHECK(noAnswer() == 1);
+    }
+    SECTION("the recorder crashes twice")
+    {
+        killRecorder();
+        REQUIRE(eventually([&] { return offer.requests().size() == 2; }, 10'000));
+        killRecorder();
+        CHECK(eventually([&] { return noAnswer() == 1; }));
+        QTest::qWait(1'500);
+        CHECK(noAnswer() == 1);
+    }
+    qunsetenv("CLIP_TEST_TIMES");
+    CHECK(offer.requests().size() == 2);
+    CHECK(clip.listed().isEmpty());
+}
