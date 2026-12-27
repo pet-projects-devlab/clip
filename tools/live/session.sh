@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Checks of Clip in a real desktop session on a test machine.
+#   CLIP_SSH="<command that runs a command in the machine>" tools/live/session.sh <step> [...]
+#   build                 release build in the test container, packed into ~/clip-test/live.tar on the laptop (needs no machine)
+#   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions
+#   recording             everything clip-offer can offer, as a Wayland and as an X11 program
+#   programs [NAME...]    copies in real programs: kate dolphin writer calc firefox keepassxc
+#   life                  start at login, crashes, pause, logging out and in
+#   window [NAME...]      what the window does beside other programs, with pictures to look at
+#   shots FOLDER          fetch the pictures and the results
+# Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
+# Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
+# /dev/uinput after prepare.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+usage() { sed -n '2,/^set /{/^#/p}' "$0" >&2; exit 64; }
+step=${1-}; [ -n "$step" ] || usage; shift
+
+if [ "$step" = build ]; then
+  cd "$here/../.." || exit
+  exec tools/remote-test.sh --exec bash -c '
+    set -e
+    cmake -S /src --preset release -B /build/live -DCMAKE_INSTALL_PREFIX=/usr -DCLIP_PERFORMANCE_TESTS=OFF -DBUILD_TESTING=OFF >/dev/null
+    cmake --build /build/live | tail -n 1
+    rm -rf /build/live-root
+    DESTDIR=/build/live-root cmake --install /build/live >/dev/null
+    install -D /build/live/recorder/clip-offer /build/live-root/usr/bin/clip-offer
+    tar -cf /build/live.tar -C /build/live-root .
+    tar -tf /build/live.tar | grep -v "/$"'
+fi
+
+read -ra remote <<< "${CLIP_SSH:?the command that runs a command in the machine}"
+# Everything goes through the standard input, so nothing has to be quoted for the shells on the way.
+in_machine() { "${remote[@]}" bash -s; }
+
+# Commands started over SSH do not have the environment of the desktop session.
+session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+while read -r line; do case $line in WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_*=*|KDE_*=*|QT_*=*|LANG=*) export "$line";; esac
+done < <(systemctl --user show-environment)
+# The number of the session is known to its programs only.
+shell=$(pgrep -xo -u "$(id -u)" plasmashell || pgrep -xo -u "$(id -u)" gnome-shell) &&
+  while IFS= read -r -d "" line; do case $line in XDG_*=*) export "$line";; esac; done <"/proc/$shell/environ"
+mkdir -p ~/clip-live
+'
+check() {
+  { echo 'mkdir -p ~/clip-live; cat > ~/clip-live/check.py <<"END OF CHECK"'; cat "$here/check.py"; echo 'END OF CHECK'; } | in_machine
+  { echo "$session"; printf 'exec </dev/null; set -o pipefail; python3 -u ~/clip-live/check.py'; printf ' %q' "$@"
+    echo ' 2>&1 | tee -a ~/clip-live/results.txt'; } | in_machine
+}
+# Logs out as a user does; the login manager logs in again by itself, or after a restart.
+log_in_again() {
+  { echo "$session"; cat <<'END'
+exec </dev/null
+old=$(pgrep -xo -u "$(id -u)" 'plasmashell|gnome-shell')
+# Which of the programs that ran before the logout are there 4 seconds after it.
+left() { sleep 4; for p in $clips; do ps -o pid=,comm= -p "$p"; done > ~/clip-live/between.txt; }
+new() { local now; now=$(pgrep -xo -u "$(id -u)" 'plasmashell|gnome-shell') && [ "$now" != "$old" ]; }
+clips=$(pgrep -u "$(id -u)" -x 'clip|clip-recorder' | xargs)
+gone=
+if pgrep -x plasmashell >/dev/null; then busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown logout
+else busctl --user call org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager Logout u 2; fi >/dev/null 2>&1
+for i in $(seq 160); do
+  [ -n "$gone" ] || pgrep -xo -u "$(id -u)" 'plasmashell|gnome-shell' >/dev/null || { gone=$i; left; }
+  new && break
+  [ "$i" -ne 40 ] || sudo systemctl restart display-manager
+  sleep 0.5
+done
+[ -n "$gone" ] || left
+new || { echo "FAILED the session did not start again"; exit 1; }
+sleep 12
+END
+  } | in_machine
+}
+
+case $step in
+  prepare)
+    [ $# = 1 ] || usage
+    "${remote[@]}" 'cat > /tmp/clip-live.tar' < "$1" || exit
+    in_machine <<'END'
+exec </dev/null
+if command -v dnf >/dev/null; then
+  sudo dnf install -y -q qt6-qtbase-gui qt6-qtwayland qt6-qtsvg kf6-kguiaddons libxcb libwayland-client python3-evdev \
+    wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
+elif command -v apt-get >/dev/null; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 \
+    libqt6sql6-sqlite python3-evdev wl-clipboard 2>&1 | tail -n 3
+fi
+echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
+sudo modprobe uinput; sudo chmod 666 /dev/uinput
+sudo tar -xf /tmp/clip-live.tar -C / --no-same-owner --keep-directory-symlink
+missing=$(ldd /usr/bin/clip /usr/bin/clip-recorder /usr/bin/clip-offer | grep "not found")
+[ -z "$missing" ] && echo "ok the build starts here" || { echo "FAILED missing libraries:"; echo "$missing"; }
+. /etc/os-release; echo "system: $PRETTY_NAME"
+if command -v rpm >/dev/null; then rpm -q kwin plasma-workspace kf6-kguiaddons qt6-qtbase gnome-shell | grep -v "not installed"
+else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gnome-shell 2>/dev/null; fi
+END
+    log_in_again ;;
+  recording | programs | window) check "$step" "$@" ;;
+  life)
+    check life-login
+    check life-crash
+    check life-pause
+    log_in_again
+    check life-after ;;
+  shots)
+    [ $# = 1 ] || usage
+    mkdir -p "$1"
+    echo 'tar -c -C ~/clip-live --exclude=check.py .' | in_machine | tar -x -C "$1" ;;
+  *) usage ;;
+esac
