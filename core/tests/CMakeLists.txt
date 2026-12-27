@@ -15,3 +15,10 @@ target_include_directories(clip_core_tests PRIVATE ../src)
 target_link_libraries(clip_core_tests PRIVATE clip::core clip_warnings SQLite::SQLite3 Catch2::Catch2WithMain)
 
 catch_discover_tests(clip_core_tests)
+
+if(CLIP_PERFORMANCE_TESTS)
+    add_executable(clip_performance_tests performance_test.cpp)
+    target_include_directories(clip_performance_tests PRIVATE ../src)
+    target_link_libraries(clip_performance_tests PRIVATE clip::core clip_warnings SQLite::SQLite3 Catch2::Catch2WithMain)
+    catch_discover_tests(clip_performance_tests)
+endif()
