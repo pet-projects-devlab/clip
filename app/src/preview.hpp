@@ -14,11 +14,16 @@ public:
 
     void show(const Entry& entry, const QString& words, QDate today);
     void clear();
+    void setPinned(bool pinned);
+    // Copies the text that is marked in the preview. False if there is none.
+    bool copySelection();
 
     void setLook(const Look& look) override;
 
 signals:
     void copyWanted(bool plain);
+    void pinWanted();
+    void deleteWanted();
 
 private:
     void setDocument(std::unique_ptr<QTextDocument> document);
@@ -29,6 +34,8 @@ private:
     std::unique_ptr<QTextDocument> m_document;
     Label* m_title;
     Label* m_details;
+    Button* m_pin;
+    Button* m_delete;
     FieldFrame* m_frame;
     PreviewView* m_text;
     Label* m_note;

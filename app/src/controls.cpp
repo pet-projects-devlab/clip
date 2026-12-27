@@ -105,7 +105,7 @@ void Button::paintEvent(QPaintEvent*)
         back = colours.accbg;
     if (isChecked())
         border = colours.acc;
-    if (m_kind != Kind::IconOnly || isActive) {
+    if (m_kind != Kind::IconOnly || isActive || isChecked()) {
         painter.setPen(QPen(border, 1));
         painter.setBrush(back);
         const double radius = m_kind == Kind::Chip ? height() / 2.0 - 0.5 : m_look.px(8);
@@ -242,6 +242,72 @@ void Area::setLook(const Look& look)
 void Area::paintEvent(QPaintEvent*)
 {
     QPainter(this).fillRect(rect(), m_shown);
+}
+
+FocusRing::FocusRing(QWidget* window) : QWidget(window), m_look(startingLook())
+{
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    hide();
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) { follow(now); });
+}
+
+void FocusRing::setLook(const Look& look)
+{
+    m_look = look;
+    update();
+}
+
+void FocusRing::follow(QWidget* focused)
+{
+    if (m_button) {
+        for (QWidget* widget = m_button; widget && widget != window(); widget = widget->parentWidget())
+            widget->removeEventFilter(this);
+    }
+    m_button = qobject_cast<Button*>(focused);
+    if (m_button && m_button->window() != window())
+        m_button = nullptr;
+    // It also moves when something around it moves.
+    for (QWidget* widget = m_button; widget && widget != window(); widget = widget->parentWidget())
+        widget->installEventFilter(this);
+    place();
+}
+
+void FocusRing::place()
+{
+    setVisible(m_button && m_button->isVisible());
+    if (!m_button)
+        return;
+    setGeometry(QRect(m_button->mapTo(window(), QPoint()), m_button->size()).adjusted(-3, -3, 3, 3));
+    raise();
+}
+
+bool FocusRing::eventFilter(QObject* watched, QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::Move:
+    case QEvent::Resize:
+    case QEvent::Show:
+    case QEvent::Hide:
+        QMetaObject::invokeMethod(this, &FocusRing::place, Qt::QueuedConnection);
+        break;
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void FocusRing::paintEvent(QPaintEvent*)
+{
+    if (!m_button)
+        return;
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(m_look.colours().acc, 2));
+    // Round where the button is round.
+    const bool isChip = static_cast<Button*>(m_button.data())->isRound();
+    const double radius = isChip ? height() / 2.0 - 1 : m_look.px(8) + 2;
+    painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius, radius);
 }
 
 FieldFrame::FieldFrame(QWidget* parent) : QWidget(parent), m_look(startingLook()) {}

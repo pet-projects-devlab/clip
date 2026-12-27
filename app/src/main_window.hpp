@@ -25,6 +25,7 @@ public:
         int previewDelayMs = 50;
         int copiedNoticeMs = 2'000;
         int failureNoticeMs = 10'000;
+        int undoMs = 10'000;
     };
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings);
@@ -64,6 +65,14 @@ private:
     void updatePreview();
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(bool plain);
+    void changePin();
+    void deleteEntry();
+    void deletionDone(const Result<qint64>& deletion, const EntrySummary& entry, quint64 offer);
+    void showOffer();
+    void undo();
+    void endOffer(); // the deleted entries are erased for good
+    void showSaid(); // that something has been copied
+    void selectNear(int row);
     void reportFailure(const Text& sentence, StoreError error);
     const EntrySummary* selected() const;
     void refreshCounts();
@@ -82,11 +91,25 @@ private:
     bool m_isOutdated = true;  // the list belongs to an earlier input
     bool m_isLoading = false;  // a further page is on its way
     bool m_mustSelect = false; // the entry to select has not been loaded yet
+    std::optional<EntrySummary> m_keep; // to be selected again in the list that is on its way
     Query m_applied;           // what the list shows
     std::optional<Counts> m_counts;
     bool m_isPreviewOutdated = true;
     QTimer m_previewDelay;
     std::optional<bool> m_waitingCopy; // whether plain
+
+    // Deletions that can be undone together.
+    struct Offer {
+        QList<qint64> deletions;
+        QList<EntrySummary> entries;
+        int unconfirmed = 0;
+        bool isUndoWanted = false; // as soon as all are confirmed
+        bool isSameList = true;    // the entries can be put back into the list as it is
+        bool isSameSearch = true;
+    };
+    Offer m_offer;
+    quint64 m_offerNumber = 0;
+    QTimer m_undoTime;
     QTimer m_searchDelay;
     QTimer m_searchingNotice;
     bool m_isSlow = false;

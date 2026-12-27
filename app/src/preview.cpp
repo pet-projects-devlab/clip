@@ -114,7 +114,9 @@ std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, cons
 PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
       m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
-      m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)), m_frame(new FieldFrame), m_text(new PreviewView),
+      m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)),
+      m_pin(new Button(Button::Kind::IconOnly, QStringLiteral("pin"))),
+      m_delete(new Button(Button::Kind::IconOnly, QStringLiteral("delete"))), m_frame(new FieldFrame), m_text(new PreviewView),
       m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
       m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain")))
 {
@@ -133,7 +135,23 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     heading->setSpacing(m_look.px(4));
     heading->addWidget(m_title);
     heading->addWidget(m_details);
-    rows->addLayout(heading);
+    m_pin->setSymbol(Icon::Pin);
+    m_pin->setCheckable(true);
+    m_delete->setSymbol(Icon::Trash);
+    m_delete->setToolTip(m_wording(text::remove) + QStringLiteral(" (Del)"));
+    m_delete->setAccessibleName(m_wording(text::remove));
+    connect(m_pin, &Button::clicked, this, [this] {
+        m_pin->setChecked(!m_pin->isChecked()); // whoever pins says how it is
+        emit pinWanted();
+    });
+    connect(m_delete, &Button::clicked, this, &PreviewPane::deleteWanted);
+    auto* top = new QHBoxLayout;
+    top->setSpacing(m_look.px(4));
+    top->addLayout(heading, 1);
+    top->addWidget(m_pin, 0, Qt::AlignTop);
+    top->addWidget(m_delete, 0, Qt::AlignTop);
+    rows->addLayout(top);
+    setPinned(false);
 
     m_text->setObjectName(QStringLiteral("previewText"));
     m_text->setAccessibleName(m_wording(text::kindText));
@@ -202,6 +220,7 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
     }
     if (summary.searchableInPart)
         notes << m_wording(text::searchableInPart);
+    setPinned(summary.pinned);
     m_title->setText(kindOf(summary, m_wording));
     m_details->setText(details.join(QStringLiteral(" · ")));
     m_note->setText(notes.join(u'\n'));
@@ -215,6 +234,22 @@ void PreviewPane::clear()
     m_title->clear();
     m_details->clear();
     m_note->hide();
+}
+
+void PreviewPane::setPinned(bool pinned)
+{
+    const QString meaning = m_wording(pinned ? text::unpin : text::pin);
+    m_pin->setChecked(pinned);
+    m_pin->setToolTip(meaning + QStringLiteral(" (Ctrl+P)"));
+    m_pin->setAccessibleName(meaning);
+}
+
+bool PreviewPane::copySelection()
+{
+    if (!m_text->textCursor().hasSelection())
+        return false;
+    m_text->copy();
+    return true;
 }
 
 void PreviewPane::mark(const QString& words)

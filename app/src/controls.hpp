@@ -5,6 +5,7 @@
 
 #include <QFrame>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 
 #include <optional>
@@ -33,6 +34,8 @@ public:
     void setSymbol(Icon symbol) { m_symbol = symbol; }
     void setTrailingSymbol(Icon symbol) { m_trailing = symbol; }
     void setKey(const QString& key) { m_key = key; } // the key that does the same
+
+    bool isRound() const { return m_kind == Kind::Chip; }
 
     void setLook(const Look& look) override;
     QSize sizeHint() const override;
@@ -116,6 +119,25 @@ protected:
 private:
     QColor Colours::* const m_colour;
     QColor m_shown;
+};
+
+// Surrounds the button that has the keyboard focus. The other controls show the focus themselves.
+class FocusRing : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit FocusRing(QWidget* window);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    void follow(QWidget* focused);
+    void place();
+
+    QPointer<QWidget> m_button;
+    Look m_look;
 };
 
 // A rounded frame; it shows the focus of the field inside.

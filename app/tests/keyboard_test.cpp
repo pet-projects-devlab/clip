@@ -27,6 +27,7 @@ TEST_CASE("Keys before the result")
         REQUIRE(store.add(textCopy("договор 2")));
         REQUIRE(store.add(textCopy("другое")));
     });
+    QApplication::clipboard()->clear();
     test.open();
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     const bool isRunning = GENERATE(false, true); // else it has not even started
@@ -80,7 +81,7 @@ TEST_CASE("Whole work without a mouse")
     // Tab reaches every control once and comes back.
     QList<QWidget*> expected;
     for (QWidget* widget : test.window->findChildren<QWidget*>()) {
-        if (widget->isVisible() && widget->isEnabled() && widget->focusPolicy().testFlag(Qt::TabFocus) && !widget->focusProxy())
+        if (widget->isVisible() && widget->isEnabled() && (widget->focusPolicy() & Qt::TabFocus) && !widget->focusProxy())
             expected << widget;
     }
     CHECK(expected.size() >= 16);
@@ -150,6 +151,10 @@ TEST_CASE("Focus is visible")
         QTest::qWait(30);
         return test.window->grab().toImage();
     };
+    // Round corners are smoothed, so a pixel may be a trace lighter.
+    const auto isRing = [&](const QColor& colour) {
+        return std::abs(colour.red() - ring.red()) + std::abs(colour.green() - ring.green()) + std::abs(colour.blue() - ring.blue()) < 60;
+    };
     // The middle of its right edge.
     const auto edgeOf = [&](const char* name) {
         QWidget* widget = test.child(name);
@@ -175,7 +180,7 @@ TEST_CASE("Focus is visible")
         const QPoint edge = edgeOf(name);
         int width = 0, longest = 0;
         for (int x = edge.x() - 12; x <= edge.x() + 6; ++x) {
-            const bool isNew = after.pixelColor(x, edge.y()) == ring && before.pixelColor(x, edge.y()) != ring;
+            const bool isNew = isRing(after.pixelColor(x, edge.y())) && !isRing(before.pixelColor(x, edge.y()));
             width = isNew ? width + 1 : 0;
             longest = std::max(longest, width);
         }

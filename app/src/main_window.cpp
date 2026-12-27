@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
 
@@ -57,6 +58,11 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
         updatePreview(); // it names the day
     });
     m_filters->setToday(m_list->today());
+
+    m_undoTime.setSingleShot(true);
+    m_undoTime.setInterval(m_timings.undoMs);
+    connect(&m_undoTime, &QTimer::timeout, this, &MainWindow::endOffer);
+    new FocusRing(this);
 
     updateLook();
     resize(m_look.px(1150), m_look.px(750));
@@ -131,6 +137,8 @@ QWidget* MainWindow::buildMiddle()
     m_preview->setMinimumWidth(m_look.px(300));
     m_splitter->addWidget(m_preview);
     connect(m_preview, &PreviewPane::copyWanted, this, &MainWindow::copy);
+    connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
+    connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         m_waitingCopy.reset();
         m_isPreviewOutdated = true;
@@ -244,25 +252,29 @@ void MainWindow::startSearch()
     m_searchDelay.stop();
     if (m_state != State::Open)
         return; // starts when the history is open
+    m_offer.isSameSearch = false;
     askForList({});
 }
 
 void MainWindow::readAgain()
 {
-    if (!isUpToDate())
-        return; // a new list is on its way
+    if (m_state != State::Open || m_searchDelay.isActive())
+        return; // a new list comes anyway
     const EntrySummary* entry = selected();
-    m_isOutdated = true;
-    askForList(entry ? std::optional(*entry) : std::nullopt);
+    // One that is on its way may be from before the reason for reading again.
+    askForList(m_isOutdated || !entry ? m_keep : std::optional(*entry));
 }
 
 void MainWindow::askForList(const std::optional<EntrySummary>& keep)
 {
+    m_isOutdated = true;
+    m_keep = keep;
+    m_offer.isSameList = false;
     m_isLoading = false; // the service drops it
     m_isSlow = false;
     m_searchingNotice.start();
     m_applied = queryFor(m_search->text(), m_filters->filters(), m_list->today());
-    m_service.list(m_applied, {}, this, [this, keep](const Result<ListPage>& page) {
+    m_service.list(m_applied, {}, this, [this](const Result<ListPage>& page) {
         m_searchingNotice.stop();
         m_isSlow = false;
         if (!page)
@@ -271,8 +283,6 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep)
         showCounts();
         // While the user goes on typing, the result is shown but is not what is wanted.
         takePage(page.value(), true);
-        if (keep)
-            select(m_list->rowAt(*keep));
     }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt);
     refreshCounts();
 }
@@ -280,17 +290,23 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep)
 void MainWindow::takePage(const ListPage& page, bool isFirst)
 {
     const std::optional<bool> waitingCopy = m_waitingCopy;
+    const int scrolled = m_view->verticalScrollBar()->value();
     if (isFirst) {
         m_list->setWords(m_applied.words);
         m_list->reset(page);
         m_view->scrollToTop();
+        if (m_keep) {
+            m_view->doItemsLayout();
+            m_view->verticalScrollBar()->setValue(scrolled);
+        }
         m_mustSelect = true;
     } else {
         m_list->append(page);
     }
-    if (m_mustSelect && (m_list->hasOthers() || !m_list->next())) {
+    if (m_mustSelect && (m_keep || m_list->hasOthers() || !m_list->next())) {
         m_mustSelect = false;
-        select(m_list->firstToSelect());
+        select(m_keep ? m_list->rowAt(*m_keep) : m_list->firstToSelect());
+        m_keep.reset();
         if (!m_searchDelay.isActive())
             m_isOutdated = false;
         showPage();
@@ -408,8 +424,171 @@ void MainWindow::copy(bool plain)
         }
         QApplication::clipboard()->setMimeData(data.release());
         m_notices->hide(Notices::Kind::ChangeFailed);
-        m_notices->show(Notices::Kind::Copied, m_wording(text::copied), m_timings.copiedNoticeMs);
+        showSaid();
     });
+}
+
+void MainWindow::showSaid()
+{
+    m_notices->show(Notices::Kind::Copied, m_wording(text::copied), m_timings.copiedNoticeMs);
+}
+
+void MainWindow::selectNear(int row)
+{
+    if (m_list->rowCount() == 0 && m_list->next()) {
+        readAgain(); // the rest is not loaded yet
+        return;
+    }
+    select(std::min(row, m_list->rowCount() - 1));
+    showPage();
+}
+
+// The window shows a change at once and takes it back if the store refuses it.
+void MainWindow::changePin()
+{
+    const EntrySummary* entry = selected();
+    if (m_isOutdated || !entry)
+        return;
+    const qint64 id = entry->id;
+    const bool pinned = !entry->pinned;
+    const auto apply = [this, id](bool pinned) {
+        const int row = m_list->rowOf(id);
+        if (row < 0)
+            return;
+        const bool wasSelected = m_view->currentIndex().row() == row;
+        const bool isListed = m_list->setPinned(id, pinned, m_applied.pinnedOnly);
+        if (wasSelected)
+            selectNear(isListed ? m_list->rowOf(id) : row);
+    };
+    const EntrySummary before = *entry;
+    apply(pinned);
+    m_preview->setPinned(selected() && selected()->pinned);
+    const bool wasLoading = m_isLoading;
+    m_service.setPinned(id, pinned, this, [this, before, id, pinned, wasLoading, apply](const Result<void>& done) {
+        if (!done) {
+            if (m_list->rowOf(id) >= 0) {
+                apply(before.pinned);
+            } else if (!m_isOutdated && m_list->putBack(before)) { // it had left the list
+                select(m_list->rowOf(id));
+                showPage();
+            }
+            m_preview->setPinned(selected() && selected()->pinned);
+            reportFailure(pinned ? text::pinFailed : text::unpinFailed, done.error());
+            return;
+        }
+        m_notices->hide(Notices::Kind::ChangeFailed);
+        if (wasLoading)
+            readAgain(); // the page that was on its way may miss the entry
+        else if (m_applied.pinnedOnly)
+            refreshCounts();
+    });
+}
+
+void MainWindow::deleteEntry()
+{
+    const EntrySummary* current = selected();
+    if (m_isOutdated || !current)
+        return;
+    const EntrySummary entry = *current;
+    const int row = m_view->currentIndex().row();
+    m_list->take(entry.id);
+    m_undoTime.stop(); // it starts again with the last deletion
+    if (m_offer.deletions.isEmpty() && m_offer.unconfirmed == 0)
+        m_offer = {}; // from here on it matters whether the list changes
+    ++m_offer.unconfirmed;
+    m_service.remove({entry.id}, this, [this, entry, offer = m_offerNumber](const Result<qint64>& deletion) {
+        deletionDone(deletion, entry, offer);
+    });
+    selectNear(row);
+}
+
+void MainWindow::deletionDone(const Result<qint64>& deletion, const EntrySummary& entry, quint64 offer)
+{
+    if (offer != m_offerNumber) { // the window was closed meanwhile
+        if (deletion)
+            m_service.erase({deletion.value()}, this, [](const Result<void>&) {});
+        return;
+    }
+    --m_offer.unconfirmed;
+    if (deletion) {
+        m_offer.deletions << deletion.value();
+        m_offer.entries << entry;
+        m_notices->hide(Notices::Kind::ChangeFailed);
+        refreshCounts();
+    } else {
+        if (!m_isOutdated && m_list->putBack(entry)) {
+            select(m_list->rowOf(entry.id));
+            showPage();
+        }
+        reportFailure(text::removeFailed, deletion.error());
+    }
+    showOffer();
+    if (m_offer.isUndoWanted)
+        undo();
+}
+
+void MainWindow::showOffer()
+{
+    const auto count = m_offer.deletions.size();
+    if (count == 0) {
+        m_notices->hide(Notices::Kind::UndoOffer);
+        return;
+    }
+    m_notices->show(Notices::Kind::UndoOffer,
+                    count == 1 ? m_wording(text::entryDeleted) : m_wording(text::entriesDeleted, m_wording.number(count)), 0,
+                    {m_wording(text::undo), QStringLiteral("Ctrl+Z"), [this] { undo(); }});
+    if (m_offer.unconfirmed == 0)
+        m_undoTime.start();
+}
+
+void MainWindow::undo()
+{
+    if (m_offer.unconfirmed > 0) {
+        m_offer.isUndoWanted = true;
+        return;
+    }
+    if (m_offer.deletions.isEmpty())
+        return;
+    m_undoTime.stop();
+    const Offer offer = std::exchange(m_offer, {});
+    ++m_offerNumber;
+    m_notices->hide(Notices::Kind::UndoOffer);
+    // A list that is asked for from now on has the entries again.
+    const bool canPutBack = offer.isSameList && !m_isOutdated && !m_isLoading;
+    if (!canPutBack && offer.isSameSearch && !m_isOutdated)
+        m_keep = offer.entries.last();
+    m_service.restore(offer.deletions, this, [this, offer, canPutBack](const Result<int>& restored) {
+        if (!restored) {
+            // Offered again, together with what has been deleted meanwhile.
+            m_offer.deletions = offer.deletions + m_offer.deletions;
+            m_offer.entries = offer.entries + m_offer.entries;
+            showOffer();
+            reportFailure(text::restoreFailed, restored.error());
+            return;
+        }
+        if (restored.value() < offer.deletions.size())
+            reportFailure(text::restoreFailed, StoreError::NotFound); // reads the list again
+        else if (canPutBack && !m_isOutdated) {
+            for (const EntrySummary& entry : offer.entries)
+                m_list->putBack(entry);
+            if (const int row = m_list->rowOf(offer.entries.last().id); row >= 0)
+                select(row);
+            showPage();
+            refreshCounts();
+        } else {
+            readAgain();
+        }
+    });
+}
+
+void MainWindow::endOffer()
+{
+    m_undoTime.stop();
+    const Offer offer = std::exchange(m_offer, {});
+    ++m_offerNumber;
+    m_notices->hide(Notices::Kind::UndoOffer);
+    if (!offer.deletions.isEmpty())
+        m_service.erase(offer.deletions, this, [](const Result<void>&) {}); // what fails is done at the next one or at opening
 }
 
 void MainWindow::reportFailure(const Text& sentence, StoreError error)
@@ -430,6 +609,7 @@ void MainWindow::select(int row)
 bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 {
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const bool isInSearchText = origin == m_search;
     if (modifiers == Qt::NoModifier) {
         switch (event->key()) {
         case Qt::Key_Escape:
@@ -439,6 +619,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Enter:
             if (!event->isAutoRepeat())
                 copy(false);
+            return true;
+        case Qt::Key_Delete:
+            if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
+                return false; // it edits the text
+            deleteEntry();
             return true;
         case Qt::Key_Up:
         case Qt::Key_Down:
@@ -459,12 +644,33 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
             copy(true);
         return true;
     }
-    if (modifiers == Qt::ControlModifier && event->key() == Qt::Key_F) {
+    if (modifiers != Qt::ControlModifier)
+        return false;
+    switch (event->key()) {
+    case Qt::Key_F:
         m_search->setFocus();
         m_search->selectAll();
         return true;
+    case Qt::Key_P:
+        if (!event->isAutoRepeat())
+            changePin();
+        return true;
+    case Qt::Key_C:
+        if (isInSearchText && m_search->hasSelectedText())
+            return false;
+        if (m_preview->copySelection())
+            showSaid();
+        else if (!event->isAutoRepeat())
+            copy(false);
+        return true;
+    case Qt::Key_Z:
+        if (m_offer.deletions.isEmpty() && m_offer.unconfirmed == 0)
+            return false; // then it is the text's own undo
+        undo();
+        return true;
+    default:
+        return false;
     }
-    return false;
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
@@ -477,6 +683,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_waitingCopy.reset();
+    endOffer();
     event->accept();
     emit closed();
 }

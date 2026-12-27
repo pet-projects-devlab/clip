@@ -44,8 +44,7 @@ QStringList stored(WindowTest& test, bool pinnedOnly = false)
     Query query;
     query.pinnedOnly = pinnedOnly;
     test.service->occupy([&](HistoryStore* store) {
-        for (const EntrySummary& entry : store->page(query, 1'000).value())
-            result << entry.title;
+        result = titles(valueOf(store->page(query, 1'000)));
         done = true;
     });
     REQUIRE(eventually([&] { return done.load(); }));
