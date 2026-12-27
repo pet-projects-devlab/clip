@@ -72,8 +72,9 @@ TEST_CASE("Picture under a wrong name")
         CHECK(image.size() == QSize(40, 30));
         CHECK(std::abs(image.pixelColor(20, 15).red() - 200) < 10);
     }
-    const QByteArray gif("GIF89a\x02\0\x03\0\x80\0\0\0\0\0\xff\0\0,\0\0\0\0\x02\0\x03\0\0\x02\x03\x84\x51\x05\0;", 38);
+    const QByteArray gif = bytesOf("GIF89a\x02\0\x03\0\x80\0\0" "\0\0\0\xff\0\0" ",\0\0\0\0\x02\0\x03\0\0" "\x02\x04\x4c\x12\x11\x05\0;");
     CHECK(test.read(gif).size() == QSize(2, 3));
+    CHECK(test.read(gif).pixelColor(1, 2) == QColor(Qt::red));
     CHECK(pictureFormatOf(gif) == PictureFormat::Gif);
     CHECK(pictureFormatOf(encoded(filled({4, 3}, Qt::red), "jpg")) == PictureFormat::Jpeg);
     CHECK(pictureFormatOf(webp()) == PictureFormat::Unknown);

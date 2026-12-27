@@ -5,9 +5,11 @@
 #include <QImageWriter>
 #include <QtEndian>
 
-#include <array>
-
 namespace clip::test {
+
+// With all zeros inside.
+template <std::size_t size>
+QByteArray bytesOf(const char (&text)[size]) { return QByteArray(text, size - 1); }
 
 inline QByteArray encoded(const QImage& image, const char* format, bool isProgressive = false)
 {
@@ -56,14 +58,14 @@ inline QByteArray jpegOfManyPasses(QSize size, int passes)
 // With the mark of a camera that was held upright: to be turned by 90 degrees.
 inline QByteArray turnedJpeg(QSize size)
 {
-    static constexpr char mark[] = "\xff\xe1\x00\x22" "Exif\0\0" "II\x2a\0\x08\0\0\0" "\x01\0" "\x12\x01\x03\0\x01\0\0\0\x06\0\0\0" "\0\0\0\0";
-    return encoded(filled(size, Qt::blue), "jpg").insert(2, QByteArray(mark, sizeof mark - 1));
+    const QByteArray mark = bytesOf("\xff\xe1\x00\x22" "Exif\0\0" "II\x2a\0\x08\0\0\0" "\x01\0" "\x12\x01\x03\0\x01\0\0\0\x06\0\0\0" "\0\0\0\0");
+    return encoded(filled(size, Qt::blue), "jpg").insert(2, mark);
 }
 
 // The beginning of a WebP picture, with its size.
 inline QByteArray webp()
 {
-    return QByteArray("RIFF\x1a\0\0\0WEBPVP8L\x0d\0\0\0\x2f\0\0\0\x10\x07\x10\x11\x11\x88\x88\xfe\x07\0", 34);
+    return bytesOf("RIFF\x1a\0\0\0WEBPVP8L\x0d\0\0\0\x2f\0\0\0\x10\x07\x10\x11\x11\x88\x88\xfe\x07\0");
 }
 
 } // namespace clip::test
