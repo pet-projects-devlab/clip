@@ -1,0 +1,126 @@
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QSet>
+#include <QSize>
+#include <QString>
+
+#include <optional>
+#include <utility>
+#include <variant>
+
+namespace clip {
+
+// The values are stored in the history file.
+enum class EntryType { Text = 1, Link = 2, Image = 3, Files = 4 };
+
+enum class StoreError {
+    NothingToSave,
+    NotFound,
+    DiskFull,
+    Busy,
+    NoAccess,
+    Damaged,
+    NewerVersion,
+    NotClipHistory,
+    Failed
+};
+
+// A value, or the reason why there is none.
+template <class T>
+class [[nodiscard]] Result {
+public:
+    Result(T value) : m_content(std::in_place_index<0>, std::move(value)) {}
+    Result(StoreError error) : m_content(std::in_place_index<1>, error) {}
+
+    bool ok() const { return m_content.index() == 0; }
+    explicit operator bool() const { return ok(); }
+    T& value() { return std::get<0>(m_content); }
+    const T& value() const { return std::get<0>(m_content); }
+    StoreError error() const { return std::get<1>(m_content); }
+
+private:
+    std::variant<T, StoreError> m_content;
+};
+
+template <>
+class [[nodiscard]] Result<void> {
+public:
+    Result() = default;
+    Result(StoreError error) : m_error(error) {}
+
+    bool ok() const { return !m_error; }
+    explicit operator bool() const { return ok(); }
+    StoreError error() const { return m_error.value(); }
+
+private:
+    std::optional<StoreError> m_error;
+};
+
+// One format of a copy, under the name in which the program offered it.
+struct Format {
+    QByteArray name;
+    QByteArray data;
+    bool operator==(const Format&) const = default;
+};
+
+// A copied file: its address and what was known about it at copy time.
+struct FileDetails {
+    QByteArray uri; // percent-encoded
+    std::optional<bool> isFolder;
+    std::optional<qint64> size;
+    std::optional<qint64> modifiedMs;
+    bool operator==(const FileDetails&) const = default;
+};
+
+struct Program {
+    QString id;
+    QString name;
+    bool operator==(const Program&) const = default;
+};
+
+struct NewEntry {
+    QList<Format> formats;
+    QList<FileDetails> files;
+    std::optional<Program> program;
+    std::optional<QSize> imageSize;
+    qint64 copiedAtMs = 0; // UTC
+};
+
+struct EntrySummary {
+    qint64 id = 0;
+    qint64 position = 0; // grows with every copy; the newest entry has the highest
+    EntryType type = EntryType::Text;
+    bool formatted = false;
+    bool pinned = false;
+    bool searchableInPart = false; // only the beginning of a very long text is searchable
+    QString title;
+    std::optional<Program> program;
+    qint64 firstCopiedMs = 0;
+    qint64 lastCopiedMs = 0;
+    qint64 size = 0; // of the entry's own formats
+    std::optional<QSize> imageSize;
+    QByteArray imageFormat; // name of the first picture format, empty if there is none
+    int fileCount = 0;
+    std::optional<qint64> filesSize; // sum of the known sizes
+    bool operator==(const EntrySummary&) const = default;
+};
+
+struct Entry {
+    EntrySummary summary;
+    QList<Format> formats;
+    QList<FileDetails> files;
+};
+
+// Everything given must apply; what is empty does not limit.
+struct Query {
+    QString words;
+    QSet<EntryType> types;
+    bool pinnedOnly = false;
+    std::optional<QString> programId;
+    std::optional<qint64> fromMs; // time of the latest copy, included
+    std::optional<qint64> toMs;   // excluded
+};
+
+} // namespace clip

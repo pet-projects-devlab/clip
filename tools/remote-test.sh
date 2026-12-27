@@ -91,6 +91,8 @@ on_laptop() {                # on_laptop <checkout key> <uploaded tree> <variant
 
 in_container() {             # in_container <variant> <what...>
   export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime
+  # The address sanitizer would lower the core limit from 1 to 0, and crashes would reach the laptop again.
+  export ASAN_OPTIONS=disable_coredump=0
   mkdir -p "$HOME"; mkdir -pm 700 "$XDG_RUNTIME_DIR"
   [ "$2" != --exec ] || { shift 2; exec "$@"; }
   # Test discovery starts the test programs during the build, so the build needs the display too.
