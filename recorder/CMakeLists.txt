@@ -25,6 +25,7 @@ add_library(clip_recorder_lib STATIC
     src/reader.cpp
     src/waiting_copies.cpp
     src/x11_mark.cpp
+    src/x11_program.cpp
 )
 target_include_directories(clip_recorder_lib PUBLIC src)
 target_link_libraries(clip_recorder_lib PUBLIC clip_handover clip_desktop_entries Qt6::Gui PRIVATE Qt6::DBus KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)

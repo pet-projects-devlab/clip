@@ -1,4 +1,5 @@
 #include "kwin_programs.hpp"
+#include "process.hpp"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -8,7 +9,6 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QStandardPaths>
 #include <QTimer>
@@ -24,7 +24,6 @@ namespace {
 
 constexpr int callMs = 2'000;
 constexpr int loadAttempts = 6;
-constexpr int readAgainMs = 5'000;
 constexpr qsizetype longestText = 200;
 
 const QString kwin = QStringLiteral("org.kde.KWin");
@@ -111,7 +110,7 @@ public:
 
     void begin()
     {
-        readEntries();
+        m_kinds.emplace();
         m_bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, m_busName);
         if (!m_bus.isConnected() || !m_bus.registerVirtualObject(reportPath, this))
             return giveUp("no connection to the D-Bus session bus");
@@ -127,6 +126,7 @@ public:
 
     void ask(ActivePrograms::Time from, const std::shared_ptr<Answer>& answer)
     {
+        const ActivePrograms::Time asked = now();
         QString owner;
         {
             const std::scoped_lock lock(m_shared->mutex);
@@ -136,15 +136,23 @@ public:
                                                                  QStringLiteral("Ping"));
         // KWin's reports and this answer come over one connection, so with the answer every earlier report is here.
         auto* const watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(ping, m_times.answerMs), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, from, answer] {
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, from, asked, answer] {
             watcher->deleteLater();
             FoundProgram found;
+            const char* why = nullptr;
             {
                 const std::scoped_lock lock(m_shared->mutex);
-                found = m_shared->programs.find(from, now());
+                found = m_shared->programs.find(from, now(), &why);
             }
-            if (watcher->isError())
+            if (watcher->isError()) {
                 found.program.reset();
+                why = "KWin did not answer";
+            }
+            if (m_isTelling) {
+                const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(now() - asked).count();
+                std::fprintf(stderr, "clip-recorder: source: %s (%s), KWin answered after %.1f ms\n",
+                             found.program ? qUtf8Printable(found.program->id) : "unknown", why, static_cast<double>(waited) / 1'000);
+            }
             answer->give(found);
         });
     }
@@ -286,17 +294,9 @@ private:
         std::fprintf(stderr, "clip-recorder: copies get no program name: %s\n", why);
     }
 
-    void readEntries()
-    {
-        m_entries = DesktopEntries::read();
-        m_sinceEntries.start();
-    }
     void take(ActivePrograms::Time time, const WindowReport& window)
     {
-        if (window.isWindow && !m_entries.find(window.desktopFile, window.windowClass) && m_sinceEntries.hasExpired(readAgainMs)
-            && m_entries.isOutdated())
-            readEntries();
-        const auto [kind, program] = kindOf(window, m_entries);
+        const auto [kind, program] = m_kinds->of(window);
         const std::scoped_lock lock(m_shared->mutex);
         m_shared->programs.add(time, kind, program);
         if (!m_shared->isWorking.exchange(true))
@@ -308,8 +308,8 @@ private:
     const std::shared_ptr<Shared> m_shared;
     const QString m_busName;
     QDBusConnection m_bus;
-    DesktopEntries m_entries;
-    QElapsedTimer m_sinceEntries;
+    const bool m_isTelling = handover::timeFor("sources", 0) != 0; // for checks in real sessions
+    std::optional<WindowKinds> m_kinds; // read in the thread
     QString m_owner; // of KWin's name
     bool m_isOurs = false; // it is the KWin of this session
     int m_life = 0; // counts the owners

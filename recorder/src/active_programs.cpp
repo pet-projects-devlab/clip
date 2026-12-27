@@ -14,6 +14,7 @@ constexpr auto uncertainty = 50ms; // a program may copy and close at once
 constexpr auto afterPlasma = 500ms; // an older entry may have been chosen in a popup
 constexpr auto betweenWindows = 100ms; // KWin 6.3 reports "no window" at every change
 constexpr auto kept = 15s;
+constexpr int readAgainMs = 5'000;
 
 bool isOfPlasma(const QString& name)
 {
@@ -36,9 +37,13 @@ void ActivePrograms::add(Time time, Kind kind, const Program& program)
         m_reports.pop_front();
 }
 
-FoundProgram ActivePrograms::find(Time from, Time to) const
+FoundProgram ActivePrograms::find(Time from, Time to, const char** why) const
 {
     FoundProgram found;
+    const auto decide = [&](const char* rule) {
+        if (why)
+            *why = rule;
+    };
     std::vector<Report> reports; // without a short "no window"
     for (std::size_t i = 0; i < m_reports.size() && m_reports[i].time <= to; ++i) {
         const Report& report = m_reports[i];
@@ -58,15 +63,23 @@ FoundProgram ActivePrograms::find(Time from, Time to) const
     for (std::size_t i = 0; i < reports.size(); ++i) {
         const Report& report = reports[i];
         const Time end = i + 1 < reports.size() ? reports[i + 1].time : Time::max();
-        if (report.kind == Kind::Plasma && end > from - afterPlasma)
+        if (report.kind == Kind::Plasma && end > from - afterPlasma) {
+            decide("a window of Plasma was active");
             return found;
+        }
         if (end <= from - uncertainty)
             continue;
-        const bool isFirst = !only;
-        if (report.kind != Kind::Program || (isFirst ? report.time > from - uncertainty : report.program.id != only->program.id))
+        if (report.kind != Kind::Program) {
+            decide(report.kind == Kind::None ? "no window was active" : report.kind == Kind::Lost ? "KWin has gone" : "a window without a program was active");
             return found;
+        }
+        if (only ? report.program.id != only->program.id : report.time > from - uncertainty) {
+            decide("the active program changed");
+            return found;
+        }
         only = &report;
     }
+    decide(only ? "active" : "nothing was reported");
     if (only)
         found.program = only->program;
     return found;
@@ -86,6 +99,20 @@ std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& window, cons
     }
     const std::optional<Program> program = entries.programFor(window.desktopFile, window.windowClass);
     return program ? std::pair(Kind::Program, *program) : std::pair(Kind::Nameless, Program());
+}
+
+void WindowKinds::read()
+{
+    m_entries = DesktopEntries::read();
+    m_sinceReading.start();
+}
+
+std::pair<ActivePrograms::Kind, Program> WindowKinds::of(const WindowReport& window)
+{
+    if (window.isWindow && !m_entries.find(window.desktopFile, window.windowClass) && m_sinceReading.hasExpired(readAgainMs)
+        && m_entries.isOutdated())
+        read();
+    return kindOf(window, m_entries);
 }
 
 } // namespace clip::recorder

@@ -287,7 +287,15 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
     NewEntry entry;
-    entry.program = change.program;
+    // At most once, and only when the program that copied may close: finding its name can take a moment.
+    auto nameProgram = [&, isNamed = false]() mutable {
+        if (std::exchange(isNamed, true))
+            return;
+        if (isRefill) // the desktop made it, while another window may have been active
+            entry.program = m_failedProgram;
+        else
+            entry.program = change.findProgram ? change.findProgram().program : change.program;
+    };
     entry.copiedAtMs = copiedAt.toMSecsSinceEpoch();
     qint64 left = m_limits.bytes;
     bool hasAnswer = true;
@@ -359,8 +367,10 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         return;
     }
     const bool isMade = hasPlainText || !entry.files.isEmpty() || hasPicture;
-    if (isMade)
+    if (isMade) {
+        nameProgram();
         m_listener.readSoFar(soFar());
+    }
 
     // Then its formatting.
     const bool hasHtml = take(choice.html);
@@ -369,6 +379,10 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     // If all of them are empty, the program has probably closed.
     if (!isMade && (!hasAnswer || (hasEmptyAnswer && taken.empty() && !isBlankOffered && !isTooLarge))) {
         m_hasFailed = !onlyIfNew && !names.contains(passwordMark);
+        if (m_hasFailed) {
+            nameProgram();
+            m_failedProgram = entry.program;
+        }
         m_listener.problem(ProblemKind::NoAnswer);
         end(ReadingResult::Failed);
         return;
@@ -392,6 +406,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         end(ReadingResult::Nothing);
         return;
     }
+    nameProgram();
     end(ReadingResult::Taken);
 }
 

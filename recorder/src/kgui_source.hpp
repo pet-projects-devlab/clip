@@ -1,7 +1,9 @@
 #pragma once
 
 #include "clipboard_source.hpp"
+#include "kwin_programs.hpp"
 #include "x11_mark.hpp"
+#include "x11_program.hpp"
 
 #include <QObject>
 
@@ -26,6 +28,7 @@ public:
 
 private:
     class OwnerWatch;
+    class ReadingTimes;
 
     bool isEmpty() const; // at the change that is handled now
     bool hasChanged();    // since the last offer
@@ -34,8 +37,13 @@ private:
     KSystemClipboard* const m_clipboard;
     const bool m_isX11;
     std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
+    std::unique_ptr<X11Programs> m_x11Programs; // on X11
+    FoundProgram m_x11Found; // of the last undelivered change
     std::unique_ptr<X11Mark> m_x11Mark; // on Wayland
     bool m_isMarkedOnX11 = false; // the last offer
+    std::unique_ptr<ReadingTimes> m_readingTimes; // on Wayland
+    std::unique_ptr<KWinPrograms> m_programs; // on Wayland
+    ActivePrograms::Time m_from; // the first undelivered change was made then or later
     int m_undelivered = 0;
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer

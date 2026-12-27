@@ -71,6 +71,7 @@ private:
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.
     bool m_hasFailed = false;
+    std::optional<Program> m_failedProgram; // that copied it, for the refill
     std::deque<std::pair<QDeadlineTimer, int>> m_lastSecond; // changes, until when they count
     bool m_isLoop = false;
     bool m_wasReadInLoop = false; // the present or last content

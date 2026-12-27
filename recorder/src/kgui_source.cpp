@@ -1,5 +1,6 @@
 #include "kgui_source.hpp"
 #include "format_names.hpp"
+#include "process.hpp"
 
 #include <KSystemClipboard>
 
@@ -8,11 +9,14 @@
 #include <QGuiApplication>
 #include <QMimeData>
 
-#include <wayland-client-core.h>
+#include <wayland-client.h>
 #include <xcb/xcb.h>
 
 #include <cstdlib>
+#include <list>
 #include <typeinfo>
+
+#include <sys/socket.h>
 
 namespace clip::recorder {
 
@@ -21,6 +25,16 @@ namespace {
 // KGuiAddons and Qt give up after 1 s and 5 s without data and then return nothing, as for empty data.
 constexpr qint64 silenceOnWayland = 900;
 constexpr qint64 silenceOnX11 = 4'500;
+
+// The process that opened the display; 0 if that cannot be told.
+qint64 compositorOf(wl_display* display)
+{
+    ucred peer{};
+    socklen_t size = sizeof peer;
+    if (::getsockopt(wl_display_get_fd(display), SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0)
+        peer.pid = 0;
+    return handover::timeFor("compositor", peer.pid); // the tests can name another one
+}
 
 } // namespace
 
@@ -35,7 +49,8 @@ public:
         m_selectionEvent = xfixes && xfixes->present ? xfixes->first_event : 0;
         qApp->installNativeEventFilter(this);
     }
-    bool hasOwner() const { return m_hasOwner; }
+    bool hasOwner() const { return !m_owner || *m_owner != XCB_NONE; } // not known yet: Qt told of a change
+    uint32_t owner() const { return m_owner.value_or(XCB_NONE); }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
     {
@@ -46,13 +61,85 @@ public:
         };
         const auto* event = static_cast<const SelectionEvent*>(message);
         if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent)
-            m_hasOwner = event->owner != XCB_NONE;
+            m_owner = event->owner;
         return false;
     }
 
 private:
     uint8_t m_selectionEvent = 0;
-    bool m_hasOwner = true;
+    std::optional<uint32_t> m_owner;
+};
+
+// Since when a change may have been made that is received now. Changes wait while a content is read. So a reading's
+// beginning is kept until the compositor has answered a question from after it: then all changes from before are here.
+class KguiSource::ReadingTimes {
+public:
+    using Time = ActivePrograms::Time;
+
+    // From the beginning of a reading to its end.
+    class Reading {
+    public:
+        explicit Reading(ReadingTimes* times) : m_times(times)
+        {
+            if (m_times)
+                m_times->begin();
+        }
+        ~Reading()
+        {
+            if (m_times)
+                m_times->end();
+        }
+        Reading(const Reading&) = delete;
+        Reading& operator=(const Reading&) = delete;
+
+    private:
+        ReadingTimes* const m_times;
+    };
+
+    explicit ReadingTimes(wl_display* display) : m_display(display) {}
+    ~ReadingTimes()
+    {
+        for (const Question& question : m_questions)
+            wl_callback_destroy(question.callback);
+    }
+    ReadingTimes(const ReadingTimes&) = delete;
+    ReadingTimes& operator=(const ReadingTimes&) = delete;
+
+    Time from() const { return m_beginning.value_or(std::chrono::steady_clock::now()); }
+
+private:
+    struct Question {
+        ReadingTimes* times;
+        wl_callback* callback;
+        std::optional<Time> next; // when the first reading after it began
+    };
+
+    void begin()
+    {
+        const Time now = std::chrono::steady_clock::now();
+        m_beginning = m_beginning.value_or(now);
+        for (Question& question : m_questions)
+            question.next = question.next.value_or(now);
+    }
+    void end()
+    {
+        Question& question = m_questions.emplace_back(this, wl_display_sync(m_display));
+        static constexpr wl_callback_listener listener{&ReadingTimes::answered};
+        wl_callback_add_listener(question.callback, &listener, &question);
+        wl_display_flush(m_display);
+    }
+    static void answered(void* data, wl_callback* callback, uint32_t)
+    {
+        const Question& question = *static_cast<const Question*>(data);
+        ReadingTimes& times = *question.times;
+        times.m_beginning = question.next;
+        wl_callback_destroy(callback);
+        times.m_questions.remove_if([&](const Question& other) { return &other == &question; });
+    }
+
+    wl_display* const m_display;
+    std::optional<Time> m_beginning;
+    std::list<Question> m_questions; // without an answer yet
 };
 
 KguiSource::KguiSource(QObject* parent)
@@ -60,6 +147,7 @@ KguiSource::KguiSource(QObject* parent)
 {
     if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
+        m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
     } else if (const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
         // Wayland tells the present content like a change. It must not be taken for one: it may have been kept out
         // before. The first round trip asks for the clipboard, the second one brings its content.
@@ -67,18 +155,25 @@ KguiSource::KguiSource(QObject* parent)
             wl_display_roundtrip(wayland->display());
         m_x11Mark = std::make_unique<X11Mark>();
         m_x11Change = m_changes; // who copied the present content cannot be known
+        m_readingTimes = std::make_unique<ReadingTimes>(wayland->display());
+        m_programs = std::make_unique<KWinPrograms>(compositorOf(wayland->display()));
     }
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)
             return;
+        const ActivePrograms::Time from = m_readingTimes ? m_readingTimes->from() : ActivePrograms::Time();
         ++m_changes;
         if (m_x11Mark && m_x11Mark->hasNewCopy())
             m_x11Change = m_changes;
         if (isEmpty())
             return; // a program has closed; that is no copy, and a refill may follow
+        if (m_x11Programs)
+            m_x11Found = m_x11Programs->find(m_ownerWatch->owner());
         // Later, because a reading must not begin inside the handling of the display's events.
-        if (m_undelivered++ == 0)
+        if (m_undelivered++ == 0) {
+            m_from = from;
             QMetaObject::invokeMethod(this, &KguiSource::deliver, Qt::QueuedConnection);
+        }
     });
 }
 
@@ -108,6 +203,10 @@ void KguiSource::deliver()
 {
     Change change;
     change.changes = std::exchange(m_undelivered, 0);
+    if (m_programs)
+        change.findProgram = m_programs->ask(m_from);
+    change.program = m_x11Found.program;
+    change.possible = m_x11Found.possible;
     reportChange(change);
 }
 
@@ -119,6 +218,7 @@ bool KguiSource::hasChanged()
 
 Offer KguiSource::offer()
 {
+    const ReadingTimes::Reading reading(m_readingTimes.get());
     m_offered = m_changes;
     m_isMarkedOnX11 = false;
     const QMimeData* data = m_clipboard->mimeData(QClipboard::Clipboard);
@@ -145,6 +245,7 @@ Offer KguiSource::offer()
 
 Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline)
 {
+    const ReadingTimes::Reading reading(m_readingTimes.get());
     if (deadline.hasExpired())
         return {Outcome::NoAnswer, {}};
     if (hasChanged())
