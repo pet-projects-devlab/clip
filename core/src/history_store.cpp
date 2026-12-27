@@ -397,7 +397,9 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
             db.run("DELETE FROM entry_format WHERE entry_id = ?", id);
             db.run("DELETE FROM entry_file WHERE entry_id = ?", id);
         }
-        db.run("UPDATE entry SET position = (SELECT max(position) + 1 FROM entry), last_copied_at = ?2, program_id = ?3,"
+        db.run("UPDATE entry SET position = (SELECT max(position) + 1 FROM entry), last_copied_at = ?2,"
+               // An unknown program does not replace a known one.
+               " program_id = CASE WHEN ?3 IS NULL AND deletion IS NULL THEN program_id ELSE ?3 END,"
                " type = ?4, formatted = ?5, title = ?6, size = ?7, image_width = ?8, image_height = ?9,"
                " searchable_in_part = ?10,"
                // A deleted entry comes back as a new one.
