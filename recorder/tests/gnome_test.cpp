@@ -65,8 +65,10 @@ TEST_CASE("Copies on GNOME are recorded")
 
     qint64 before = QDateTime::currentMSecsSinceEpoch();
     const Offering text({"--text", "Договор № 45", "--html", "<b>Договор № 45</b>", "--rtf", "{\\rtf1 45}"});
-    const Entry first = isNewest(EntryType::Text, before);
-    CHECK((first.formats == QList<Format>{{textName.toUtf8(), "Договор № 45"}, {"text/html", "<b>Договор № 45</b>"}, {"text/rtf", "{\\rtf1 45}"}}));
+    Entry first = isNewest(EntryType::Text, before);
+    std::ranges::sort(first.formats, {}, &Format::name); // Mutter has an order of its own
+    CHECK(names(first.formats) == QByteArrayList{"text/html", textName.toUtf8(), "text/rtf"});
+    CHECK((first.formats == QList<Format>{{"text/html", "<b>Договор № 45</b>"}, {textName.toUtf8(), "Договор № 45"}, {"text/rtf", "{\\rtf1 45}"}}));
 
     before = QDateTime::currentMSecsSinceEpoch();
     const Offering picture({"--png", "300x200"});
@@ -118,8 +120,12 @@ TEST_CASE("Large picture on GNOME")
     QElapsedTimer clock;
     clock.start();
     const Offering offer({"--png", "10x10", "--size", "63"});
+    REQUIRE(eventually([&] { return !shell.requests().isEmpty(); }));
+    const qint64 asked = clock.elapsed();
+    REQUIRE(eventually([&] { return !clip.results.isEmpty(); }, 12'000));
+    const qint64 read = clock.elapsed() - asked;
     REQUIRE(eventually([&] { return !clip.listed().isEmpty(); }, 12'000));
-    WARN("63 MB from the copy to the history: " << clock.elapsed() << " ms");
+    WARN("63 MB: read in " << read << " ms, in the history after " << clock.elapsed() << " ms");
     const QByteArray data = clip.newest().formats.value(0).data;
     CHECK(data.size() == 63 * 1024 * 1024);
     CHECK((data == data.left(1'000).leftJustified(data.size(), ' ')));
@@ -227,7 +233,7 @@ TEST_CASE("Programs active just before the copy")
         shell.activate(programs[0]);
         QTest::qWait(800);
         const auto before = changes.size();
-        shell.ask("ActivateInTurn", {QStringList{programs[1], programs[2]}, 100});
+        shell.ask("ActivateInTurn", {QStringList{programs[1], programs[2]}, 60});
         QTest::qWait(ms);
         offer.copy();
         REQUIRE(eventually([&] { return changes.size() == before + 1; }));
@@ -235,7 +241,7 @@ TEST_CASE("Programs active just before the copy")
         changes.back().possible.sort();
         return changes.back().possible;
     };
-    CHECK(copyAfter(20) == programs);
+    CHECK(copyAfter(120) == programs);
     CHECK(copyAfter(800) == QStringList{programs[2]});
 }
 
