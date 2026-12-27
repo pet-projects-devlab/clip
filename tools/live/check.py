@@ -231,6 +231,12 @@ class Keyboard:
                 time.sleep(0.03)
         time.sleep(0.1)
 
+    def hold(self, name, seconds):
+        for value in (1, 0):
+            self.device.write(self.codes.EV_KEY, self.codes.ecodes['KEY_' + name.upper()], value)
+            self.device.syn()
+            time.sleep(seconds if value else 0.1)
+
     def type(self, text):
         for letter in text:
             self.press({' ': 'space', '-': 'minus'}.get(letter, letter))

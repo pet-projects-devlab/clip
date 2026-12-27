@@ -70,14 +70,6 @@ def clipboard():
     return subprocess.run(['timeout', '3', 'wl-paste', '-n'], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
 
 
-def hold(name, seconds):
-    code = keys().codes.ecodes['KEY_' + name.upper()]
-    for value in (1, 0):
-        keys().device.write(keys().codes.EV_KEY, code, value)
-        keys().device.syn()
-        time.sleep(seconds if value else 0.1)
-
-
 def offer(*options):
     copy = Offer('wayland', *options)
     time.sleep(0.25)
@@ -218,7 +210,7 @@ def choose(rounds='10'):
             keys().press(*QUICK)
             keys().type('wort12')
             wait(lambda: is_typed('wort12'), 3)
-            hold('enter', 2)
+            keys().hold('enter', 2)
             wait(program.is_active, 2)
         text = program.text()
         say(f'{name}: nothing but its own letters' + (', Enter was held once' if name == names[0] else ''), text == program.expected,
