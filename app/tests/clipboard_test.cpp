@@ -50,7 +50,8 @@ TEST_CASE("Copy with all formats")
     for (const Format& format : rich)
         CHECK(found.value(QString::fromLatin1(format.name)) == format.data);
     CHECK(found.value("text/plain") == rich[0].data);
-    CHECK(withoutUsual(found.keys()).size() == 3);
+    CHECK(found.value("application/x-clip-entry") == "1"); // so that Clip does not record it
+    CHECK(withoutUsual(found.keys()).size() == 4);
     CHECK(eventually([&] { return !test.child("copied")->isVisible(); }));
     CHECK(test.window->isVisible());
 
@@ -79,7 +80,7 @@ TEST_CASE("Copy without formatting")
     REQUIRE(says(test, "copied", "Скопировано"));
     const auto found = pasted();
     CHECK(found.value("text/plain") == rich[0].data);
-    CHECK(withoutUsual(found.keys()).isEmpty());
+    CHECK(withoutUsual(found.keys()) == QStringList{"application/x-clip-entry"});
 
     // There is nothing to leave out here.
     test.press(Qt::Key_Down);
@@ -118,6 +119,7 @@ TEST_CASE("Copied files are never cut")
     CHECK(found.value("text/uri-list").trimmed() == "file:///a%20b.txt\r\nfile:///c");
     CHECK(found.value("x-special/gnome-copied-files") == "copy\nfile:///a%20b.txt\nfile:///c");
     CHECK_FALSE(found.contains("application/x-kde-cutselection"));
+    CHECK(found.contains("application/x-clip-entry"));
 }
 
 TEST_CASE("Failed copy leaves the clipboard alone")

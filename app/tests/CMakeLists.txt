@@ -17,6 +17,7 @@ add_executable(clip_app_tests
     preview_document_test.cpp
     preview_test.cpp
     program_test.cpp
+    recording_window_test.cpp
     texts_test.cpp
     theme_test.cpp
     trouble_test.cpp

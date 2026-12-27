@@ -49,7 +49,7 @@ TEST_CASE("Contrast of text and focus")
 TEST_CASE("Icons have the given colour and a sharp size")
 {
     for (const Icon name : {Icon::Text, Icon::Link, Icon::Image, Icon::File, Icon::Search, Icon::Pin, Icon::Clock, Icon::Copy,
-                            Icon::Trash, Icon::Chevron, Icon::Close, Icon::Warning}) {
+                            Icon::Trash, Icon::Chevron, Icon::Close, Icon::Warning, Icon::Pause, Icon::Resume, Icon::Menu}) {
         const QImage image = icon(name, QColor(200, 0, 0)).pixmap(QSize(24, 24), 2.0).toImage();
         INFO("icon " << static_cast<int>(name));
         CHECK(image.size() == QSize(48, 48));

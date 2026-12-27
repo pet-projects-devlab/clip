@@ -11,6 +11,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         link_test.cpp
         main.cpp
         offer_test.cpp
+        own_copy_test.cpp
         pause_test.cpp
         reader_test.cpp
         running_clip.cpp
