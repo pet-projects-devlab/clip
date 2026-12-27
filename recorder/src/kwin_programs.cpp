@@ -1,0 +1,371 @@
+#include "kwin_programs.hpp"
+
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusError>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusServiceWatcher>
+#include <QDBusVirtualObject>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
+
+namespace clip::recorder {
+
+namespace {
+
+constexpr int callMs = 2'000;
+constexpr int loadAttempts = 6;
+constexpr int readAgainMs = 5'000;
+constexpr qsizetype longestText = 200;
+
+const QString kwin = QStringLiteral("org.kde.KWin");
+const QString scriptName = QStringLiteral("clip-source");
+const QString reportPath = QStringLiteral("/org/clip/ActiveWindow");
+const QString reportInterface = QStringLiteral("org.clip.ActiveWindow");
+
+std::atomic<int> s_connections = 0;
+
+ActivePrograms::Time now()
+{
+    return std::chrono::steady_clock::now();
+}
+
+// It tells nothing but the program: no title, no process.
+QByteArray scriptFor(const QString& receiver)
+{
+    return QStringLiteral(R"(function report(w) {
+    callDBus("%1", "%2", "%3", "Report",
+        w ? "window" : "none", w ? String(w.desktopFileName) : "", w ? String(w.resourceClass) : "",
+        w ? String(w.skipTaskbar) : "false", w ? String(w.desktopWindow) : "false");
+}
+workspace.windowActivated.connect(report);
+report(workspace.activeWindow);
+)").arg(receiver, reportPath, reportInterface).toUtf8();
+}
+
+QString scriptPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QStringLiteral("/clip/source.js");
+}
+
+qint64 parentOf(qint64 pid)
+{
+    QFile file(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray line = file.readAll(); // "<pid> (<name>) <state> <parent> ...", and the name may hold anything
+    return line.mid(line.lastIndexOf(')') + 2).split(' ').value(1).toLongLong();
+}
+
+QDBusMessage scripting(const QString& owner, const QString& method, const QVariantList& values = {})
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(owner, QStringLiteral("/Scripting"), QStringLiteral("org.kde.kwin.Scripting"), method);
+    call.setArguments(values);
+    return call;
+}
+
+} // namespace
+
+struct KWinPrograms::Shared {
+    std::mutex mutex;
+    ActivePrograms programs;
+    std::atomic<bool> isWorking = false;
+    QString owner; // of KWin's name, if it is the one of this session; else empty
+};
+
+class KWinPrograms::Worker : public QDBusVirtualObject {
+public:
+    struct Answer {
+        std::mutex mutex;
+        std::condition_variable isThere;
+        std::optional<FoundProgram> found;
+
+        void give(const FoundProgram& value)
+        {
+            {
+                const std::scoped_lock lock(mutex);
+                found = value;
+            }
+            isThere.notify_all();
+        }
+    };
+
+    Worker(qint64 compositorPid, const Times& times, std::shared_ptr<Shared> shared, const QString& busName)
+        : m_compositorPid(compositorPid), m_times(times), m_shared(std::move(shared)),
+          m_busName(busName), m_bus(busName)
+    {
+    }
+    ~Worker() override
+    {
+        QFile::remove(scriptPath());
+    }
+
+    void begin()
+    {
+        readEntries();
+        m_bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, m_busName);
+        if (!m_bus.isConnected() || !m_bus.registerVirtualObject(reportPath, this))
+            return giveUp("no connection to the D-Bus session bus");
+        auto* const watcher = new QDBusServiceWatcher(kwin, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
+                [this](const QString&, const QString&, const QString& owner) { ownerIs(owner); });
+        // Asked after the watching has begun, so no change is missed. Without an owner it is an error.
+        call(busCall(QStringLiteral("GetNameOwner"), kwin), [this](const QDBusMessage& reply) {
+            if (reply.type() == QDBusMessage::ReplyMessage)
+                ownerIs(reply.arguments().value(0).toString());
+        });
+    }
+
+    void ask(ActivePrograms::Time from, const std::shared_ptr<Answer>& answer)
+    {
+        QString owner;
+        {
+            const std::scoped_lock lock(m_shared->mutex);
+            owner = m_shared->owner;
+        }
+        const QDBusMessage ping = QDBusMessage::createMethodCall(owner, QStringLiteral("/"), QStringLiteral("org.freedesktop.DBus.Peer"),
+                                                                 QStringLiteral("Ping"));
+        // KWin's reports and this answer come over one connection, so with the answer every earlier report is here.
+        auto* const watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(ping, m_times.answerMs), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, from, answer] {
+            watcher->deleteLater();
+            FoundProgram found;
+            {
+                const std::scoped_lock lock(m_shared->mutex);
+                found = m_shared->programs.find(from, now());
+            }
+            if (watcher->isError())
+                found.program.reset();
+            answer->give(found);
+        });
+    }
+
+    QString introspect(const QString&) const override { return {}; }
+    bool handleMessage(const QDBusMessage& message, const QDBusConnection& bus) override
+    {
+        const ActivePrograms::Time time = now(); // of the arrival, or later
+        if (message.type() != QDBusMessage::MethodCallMessage)
+            return false;
+        if (m_owner.isEmpty() || !m_isOurs || message.service() != m_owner) {
+            bus.send(message.createErrorReply(QDBusError::AccessDenied, QStringLiteral("Only KWin may call this.")));
+            return true;
+        }
+        if (message.interface() != reportInterface || message.member() != u"Report" || message.signature() != u"sssss")
+            return false;
+        const QVariantList values = message.arguments();
+        const auto text = [&](int i) {
+            const QString value = values.at(i).toString();
+            return value.size() > longestText ? QString() : value;
+        };
+        take(time, {.desktopFile = text(1), .windowClass = text(2), .isHiddenFromTaskbar = text(3) == u"true",
+                    .isDesktop = text(4) == u"true", .isWindow = text(0) == u"window"});
+        if (message.isReplyRequired())
+            bus.send(message.createReply());
+        return true;
+    }
+
+private:
+    static QDBusMessage busCall(const QString& method, const QString& name)
+    {
+        QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+                                                           QStringLiteral("org.freedesktop.DBus"), method);
+        call.setArguments({name});
+        return call;
+    }
+
+    // What follows is left out when KWin has a new owner by then.
+    template <class Then>
+    void call(const QDBusMessage& message, Then then)
+    {
+        auto* const watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, callMs), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, then, life = m_life] {
+            watcher->deleteLater();
+            if (life == m_life)
+                then(watcher->reply());
+        });
+    }
+    template <class Then>
+    void after(int ms, Then then)
+    {
+        QTimer::singleShot(ms, this, [this, then, life = m_life] {
+            if (life == m_life)
+                then();
+        });
+    }
+
+    void ownerIs(const QString& owner)
+    {
+        if (owner == m_owner)
+            return;
+        ++m_life;
+        m_isOurs = false;
+        QFile::remove(scriptPath());
+        {
+            const std::scoped_lock lock(m_shared->mutex);
+            if (!m_owner.isEmpty())
+                m_shared->programs.add(now(), ActivePrograms::Kind::Lost);
+            m_shared->isWorking = false;
+            m_shared->owner.clear();
+        }
+        m_owner = owner;
+        if (owner.isEmpty())
+            return;
+        call(busCall(QStringLiteral("GetConnectionUnixProcessID"), owner), [this](const QDBusMessage& reply) {
+            const qint64 pid = reply.type() == QDBusMessage::ReplyMessage ? reply.arguments().value(0).toLongLong() : 0;
+            // Plasma's kwin_wayland_wrapper opens the display and starts KWin.
+            if (pid <= 0 || (pid != m_compositorPid && parentOf(pid) != m_compositorPid))
+                return giveUp("KWin on this bus shows another session");
+            m_isOurs = true;
+            {
+                const std::scoped_lock lock(m_shared->mutex);
+                m_shared->owner = m_owner;
+            }
+            load(true);
+        });
+    }
+
+    void load(bool mayRepeat)
+    {
+        // One that a killed recorder has left behind.
+        call(scripting(m_owner, QStringLiteral("unloadScript"), {scriptName}), [this, mayRepeat](const QDBusMessage&) {
+            QFile file(scriptPath());
+            QDir().mkdir(QFileInfo(file).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            file.remove(); // the permissions count only for a new file
+            const QByteArray script = scriptFor(m_bus.baseService());
+            if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner)
+                || file.write(script) != script.size() || !file.flush())
+                return giveUp("the script for KWin cannot be written");
+            loadFile(mayRepeat, loadAttempts);
+        });
+    }
+    void loadFile(bool mayRepeat, int attempts)
+    {
+        call(scripting(m_owner, QStringLiteral("loadScript"), {scriptPath(), scriptName}), [this, mayRepeat, attempts](const QDBusMessage& reply) {
+            bool isNumber = false;
+            const int number = reply.arguments().value(0).toInt(&isNumber);
+            if (reply.type() != QDBusMessage::ReplyMessage || !isNumber)
+                return giveUp("KWin does not load the script");
+            if (number >= 0)
+                return run(mayRepeat, number);
+            if (attempts == 1) // the name is still taken
+                return giveUp("KWin does not load the script");
+            after(m_times.loadAgainMs, [this, mayRepeat, attempts] { loadFile(mayRepeat, attempts - 1); });
+        });
+    }
+    void run(bool mayRepeat, int number)
+    {
+        // The answers prove nothing, because the number may belong to another script. Only a report does.
+        m_bus.asyncCall(QDBusMessage::createMethodCall(m_owner, QStringLiteral("/Scripting/Script%1").arg(number),
+                                                       QStringLiteral("org.kde.kwin.Script"), QStringLiteral("run")), callMs);
+        after(m_times.reportMs, [this, mayRepeat] {
+            if (m_shared->isWorking)
+                return;
+            m_bus.asyncCall(scripting(m_owner, QStringLiteral("start")), callMs); // runs every script that does not run yet
+            after(m_times.reportMs, [this, mayRepeat] {
+                if (m_shared->isWorking)
+                    return;
+                if (mayRepeat)
+                    load(false);
+                else
+                    giveUp("the script in KWin reports nothing");
+            });
+        });
+    }
+    void giveUp(const char* why)
+    {
+        QFile::remove(scriptPath());
+        std::fprintf(stderr, "clip-recorder: copies get no program name: %s\n", why);
+    }
+
+    void readEntries()
+    {
+        m_entries = DesktopEntries::read();
+        m_sinceEntries.start();
+    }
+    void take(ActivePrograms::Time time, const WindowReport& window)
+    {
+        if (window.isWindow && !m_entries.find(window.desktopFile, window.windowClass) && m_sinceEntries.hasExpired(readAgainMs)
+            && m_entries.isOutdated())
+            readEntries();
+        const auto [kind, program] = kindOf(window, m_entries);
+        const std::scoped_lock lock(m_shared->mutex);
+        m_shared->programs.add(time, kind, program);
+        if (!m_shared->isWorking.exchange(true))
+            QFile::remove(scriptPath());
+    }
+
+    const qint64 m_compositorPid;
+    const Times m_times;
+    const std::shared_ptr<Shared> m_shared;
+    const QString m_busName;
+    QDBusConnection m_bus;
+    DesktopEntries m_entries;
+    QElapsedTimer m_sinceEntries;
+    QString m_owner; // of KWin's name
+    bool m_isOurs = false; // it is the KWin of this session
+    int m_life = 0; // counts the owners
+};
+
+KWinPrograms::KWinPrograms(qint64 compositorPid, const Times& times)
+    : m_times(times), m_busName(QStringLiteral("clip-source-%1").arg(++s_connections)), m_shared(std::make_shared<Shared>()),
+      m_worker(new Worker(compositorPid, times, m_shared, m_busName))
+{
+    m_worker->moveToThread(&m_thread);
+    QObject::connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    m_thread.start();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->begin(); }, Qt::QueuedConnection);
+}
+
+KWinPrograms::~KWinPrograms()
+{
+    // First the thread, so that nothing is loaded after the unloading.
+    m_thread.quit();
+    m_thread.wait();
+    // Over the same connection, so KWin gets this after everything the thread has sent.
+    if (!m_shared->owner.isEmpty())
+        QDBusConnection(m_busName).call(scripting(m_shared->owner, QStringLiteral("unloadScript"), {scriptName}), QDBus::Block, m_times.endMs);
+    QDBusConnection::disconnectFromBus(m_busName);
+}
+
+bool KWinPrograms::isWorking() const
+{
+    return m_shared->isWorking;
+}
+
+std::function<FoundProgram()> KWinPrograms::ask(ActivePrograms::Time from)
+{
+    const auto known = [shared = m_shared, from] { // without an answer
+        const std::scoped_lock lock(shared->mutex);
+        FoundProgram found = shared->programs.find(from, now());
+        found.program.reset();
+        return found;
+    };
+    if (!isWorking())
+        return known;
+    const auto answer = std::make_shared<Worker::Answer>();
+    const ActivePrograms::Time end = now() + std::chrono::milliseconds(m_times.answerMs);
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, from, answer] { worker->ask(from, answer); }, Qt::QueuedConnection);
+    return [answer, end, known] {
+        std::unique_lock lock(answer->mutex);
+        if (answer->isThere.wait_until(lock, end, [&] { return answer->found.has_value(); }))
+            return *answer->found;
+        lock.unlock();
+        return known();
+    };
+}
+
+void KWinPrograms::occupy(std::function<void()> action)
+{
+    QMetaObject::invokeMethod(m_worker, std::move(action), Qt::QueuedConnection);
+}
+
+} // namespace clip::recorder

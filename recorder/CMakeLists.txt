@@ -1,4 +1,4 @@
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core DBus Gui Network)
 find_package(KF6GuiAddons 6.13 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xfixes)
@@ -18,14 +18,16 @@ target_link_libraries(clip_desktop_entries PUBLIC clip::core Qt6::Core PRIVATE c
 
 # Reads the clipboard and hands every copy to clip.
 add_library(clip_recorder_lib STATIC
+    src/active_programs.cpp
     src/kgui_source.cpp
+    src/kwin_programs.cpp
     src/link.cpp
     src/reader.cpp
     src/waiting_copies.cpp
     src/x11_mark.cpp
 )
 target_include_directories(clip_recorder_lib PUBLIC src)
-target_link_libraries(clip_recorder_lib PUBLIC clip_handover clip_desktop_entries Qt6::Gui PRIVATE KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
+target_link_libraries(clip_recorder_lib PUBLIC clip_handover clip_desktop_entries Qt6::Gui PRIVATE Qt6::DBus KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
 
 add_executable(clip-recorder src/main.cpp)
 target_link_libraries(clip-recorder PRIVATE clip_recorder_lib clip_warnings)

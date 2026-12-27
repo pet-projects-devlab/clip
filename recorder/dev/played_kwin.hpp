@@ -2,6 +2,7 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QDBusVirtualObject>
 #include <QFile>
 #include <QRegularExpression>
@@ -49,14 +50,16 @@ public:
             QMetaObject::invokeMethod(m_scripting, [busy] { QThread::sleep(busy); }, Qt::QueuedConnection);
     }
 
-    QStringList calls() const { return m_scripting->under([&] { return m_scripting->calls; }); }
-    QByteArray script() const { return m_scripting->under([&] { return m_scripting->script; }); }
-    QFile::Permissions permissions() const { return m_scripting->under([&] { return m_scripting->permissions; }); }
-    QString receiver() const { return m_scripting->under([&] { return m_scripting->receiver; }); }
-
 private:
     class Scripting : public QDBusVirtualObject {
     public:
+        template <class Action>
+        auto under(Action action) const
+        {
+            const std::scoped_lock lock(m_mutex);
+            return action();
+        }
+
         Scripting(const Behaviour& behaviour, const QString& name) : m_behaviour(behaviour), m_name(name) {}
 
         void appear()
@@ -105,13 +108,6 @@ private:
             QDBusConnection(m_name).asyncCall(call);
         }
 
-        template <class Action>
-        auto under(Action action) const
-        {
-            const std::scoped_lock lock(m_mutex);
-            return action();
-        }
-
         QStringList calls;
         QByteArray script;
         QFile::Permissions permissions;
@@ -148,6 +144,12 @@ private:
     const QString m_name;
     QThread m_thread;
     Scripting* const m_scripting;
+
+public:
+    QStringList calls() const { return m_scripting->under([&] { return m_scripting->calls; }); }
+    QByteArray script() const { return m_scripting->under([&] { return m_scripting->script; }); }
+    QFile::Permissions permissions() const { return m_scripting->under([&] { return m_scripting->permissions; }); }
+    QString receiver() const { return m_scripting->under([&] { return m_scripting->receiver; }); }
 };
 
 } // namespace clip::test

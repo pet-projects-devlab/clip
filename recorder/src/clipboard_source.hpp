@@ -3,6 +3,7 @@
 #include "clip/history_store.hpp"
 
 #include <QDeadlineTimer>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -15,6 +16,12 @@ enum class Outcome {
     TooLarge,
     Empty, // it had nothing to give, or has just closed
     Gone // there is another content now
+};
+
+// What is known about the program that copied something.
+struct FoundProgram {
+    std::optional<Program> program; // only if there is no doubt
+    QStringList possible; // the ids of all programs that it can have been, without order
 };
 
 struct Change {

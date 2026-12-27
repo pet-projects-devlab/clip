@@ -133,7 +133,7 @@ TEST_CASE("KWin is replaced")
         kwin.reset();
         REQUIRE(eventually([&] { return !test.programs->isWorking(); }));
         kwin = std::make_unique<PlayedKWin>(PlayedKWin::Behaviour{.silentAt = step});
-        REQUIRE(eventually([&] { return !kwin->calls().filter(step).isEmpty(); }));
+        REQUIRE(eventually([&] { return std::ranges::any_of(kwin->calls(), [&](const QString& call) { return call.startsWith(step); }); }));
         kwin.reset();
         kwin = std::make_unique<PlayedKWin>();
         REQUIRE(test.isReady());
@@ -151,9 +151,9 @@ TEST_CASE("Script cannot be loaded")
         ::dup2(file, 2);
         {
             const Programs test;
-            CHECK(eventually([&] { return kwin.calls().filter("loadScript ").size() == count; }));
+            CHECK(eventually([&] { return kwin.calls().count("loadScript clip-source") == count; }));
             QTest::qWait(700);
-            CHECK(kwin.calls().filter("loadScript ").size() == count);
+            CHECK(kwin.calls().count("loadScript clip-source") == count);
             CHECK_FALSE(test.programs->isWorking());
             CHECK_FALSE(test.find().program);
             CHECK_FALSE(QFile::exists(test.script()));
@@ -191,7 +191,7 @@ TEST_CASE("Script that is loaded with difficulties")
         PlayedKWin kwin({.refusals = 2});
         const Programs test;
         REQUIRE(test.isReady());
-        CHECK(kwin.calls().filter("loadScript ").size() == 3);
+        CHECK(kwin.calls().count("loadScript clip-source") == 3);
     }
     SECTION("its number belongs to another script, so only start runs it")
     {
@@ -229,7 +229,7 @@ TEST_CASE("Script is unloaded at the end in time")
     {
         PlayedKWin kwin({.silentAt = "loadScript"});
         Programs test;
-        REQUIRE(eventually([&] { return !kwin.calls().filter("loadScript ").isEmpty(); }));
+        REQUIRE(eventually([&] { return kwin.calls().contains("loadScript clip-source"); }));
         QElapsedTimer clock;
         clock.start();
         test.programs.reset();
