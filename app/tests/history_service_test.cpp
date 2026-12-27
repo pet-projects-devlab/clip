@@ -74,6 +74,49 @@ TEST_CASE("Newest input wins")
     CHECK(arrived == QStringList{"аб: аб", "аб: 1/3"});
 }
 
+TEST_CASE("Two that ask do not cancel each other")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        for (const char* text : {"а", "аб", "б"})
+            REQUIRE(store.add(textCopy(QString::fromUtf8(text))));
+    });
+    HistoryService service(file.path());
+    openService(service);
+    QObject one;
+    auto other = std::make_unique<QObject>();
+    QStringList arrived;
+    const auto ask = [&](const QString& words, QObject* context, const QString& name) {
+        service.list(wordsQuery(words), {}, context, [&, name](const Result<ListPage>& page) {
+            arrived << name + ": " + titles(valueOf(page).others).join(',');
+        });
+    };
+    Occupied busy(service);
+    ask("а", &one, "one");
+    ask("а", other.get(), "other");
+    ask("б", other.get(), "other");
+    SECTION("both go on")
+    {
+        busy.release();
+        QTest::qWait(300);
+        CHECK(arrived == QStringList{"one: аб,а", "other: б,аб"});
+    }
+    SECTION("one wants nothing any more")
+    {
+        service.drop(other.get());
+        busy.release();
+        QTest::qWait(300);
+        CHECK(arrived == QStringList{"one: аб,а"});
+    }
+    SECTION("one has gone")
+    {
+        other.reset();
+        busy.release();
+        QTest::qWait(300);
+        CHECK(arrived == QStringList{"one: аб,а"});
+    }
+}
+
 TEST_CASE("First page holds the pinned group and the newest others")
 {
     const HistoryFile file;

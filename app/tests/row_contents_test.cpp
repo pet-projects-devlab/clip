@@ -148,6 +148,24 @@ TEST_CASE("Thumbnails of visible pictures")
     }
 }
 
+TEST_CASE("Measures of spacious and compact rows")
+{
+    const Look look(false, QApplication::font());
+    EntryDelegate delegate(look);
+    CHECK(delegate.pictureSize() == QSizeF(look.px(74), look.px(50)));
+    delegate.setStyle({.density = Density::Compact});
+    CHECK(delegate.pictureSize() == QSizeF(look.px(54), look.px(36)));
+    EntryList list(Wording(Language::Russian), [] { return QDateTime::currentDateTime(); }, EntryList::Order::Quick, 32);
+    EntrySummary text, picture;
+    text.id = 1;
+    picture.id = 2;
+    picture.type = EntryType::Image;
+    list.reset({{}, {picture, text}, {}});
+    CHECK(delegate.sizeHint({}, list.index(0)).height() == delegate.sizeHint({}, list.index(1)).height());
+    if (look.px(15) == 15)
+        CHECK(delegate.sizeHint({}, list.index(0)).height() == 44);
+}
+
 TEST_CASE("Several files in one row")
 {
     WindowTest test;
