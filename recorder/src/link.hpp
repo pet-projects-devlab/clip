@@ -1,0 +1,73 @@
+#pragma once
+
+#include "reader.hpp"
+#include "waiting_copies.hpp"
+
+#include <QTimer>
+
+#include <map>
+#include <memory>
+#include <mutex>
+
+namespace clip::recorder {
+
+// The recorder's connection to clip. It lives in a thread of its own, which never touches the clipboard, so it goes on
+// when the reader is stuck: it keeps every copy until clip has saved it, and gives up a reading that does not end.
+class Link : public QObject, public ReadingListener {
+    Q_OBJECT
+public:
+    Link();
+    ~Link() override;
+
+    void start();
+
+    // For the reader's thread.
+    void setState(const handover::State& state);
+    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) override;
+    void readSoFar(const NewEntry& entry) override;
+    void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
+    void problem(handover::ProblemKind kind) override;
+
+signals:
+    // clip has answered for the first time.
+    void welcomed(const clip::handover::Welcome& known);
+
+private:
+    void connectToClip();
+    void connected(std::unique_ptr<handover::Connection> connection);
+    void disconnected();
+    void take(const handover::Message& message);
+    void send(const handover::Message& message);
+    void sendEverything(); // that clip does not have, or may not have
+    void watch();
+    std::unique_lock<std::mutex> lockUnlessGivenUp();
+    void keep(const NewEntry& entry, bool onlyIfNew); // under the lock
+    void count(handover::ProblemKind kind, int number); // under the lock
+
+    // Of the link's thread.
+    std::unique_ptr<handover::Connection> m_connection;
+    bool m_isWelcomed = false;
+    bool m_wasWelcomed = false;
+    QTimer m_reconnect;
+    QTimer m_watch;
+
+    std::mutex m_mutex; // guards what follows
+    struct Current {
+        QDeadlineTimer deadline;
+        qint64 memoryBefore = 0;
+        bool isRetry = false; // that this content does not answer has been reported
+        std::optional<NewEntry> soFar;
+    };
+    std::optional<Current> m_current;
+    bool m_hasGivenUp = false;
+    bool m_isClipAway = true;
+    handover::Welcome m_known;
+    std::optional<handover::State> m_state;
+    std::optional<handover::Reading> m_lastReading;
+    std::optional<handover::ReadingDone> m_lastDone;
+    WaitingCopies m_copies;
+    std::map<handover::ProblemKind, quint32> m_problems; // that clip has not heard of
+    quint64 m_lastNumber = 0;
+};
+
+} // namespace clip::recorder

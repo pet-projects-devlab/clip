@@ -110,6 +110,7 @@ public:
     void send(const Message& message);
     // Closes after everything sent has been written.
     void close();
+    void waitUntilWritten();
     bool isOfThisUser() const;
     // Whether everything sent has left this process.
     bool isWritten() const { return m_socket->bytesToWrite() == 0; }

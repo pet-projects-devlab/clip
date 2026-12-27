@@ -106,7 +106,8 @@ TEST_CASE("Formatting that does not arrive")
 
 TEST_CASE("Program that delivers very slowly")
 {
-    PlayedClip clip;
+    // Shorter than 10 s and 3 s, because on X11 Qt gives up by itself after 5 s.
+    PlayedClip clip("reading=4000,retry=1500");
     clip.holdsBack = true;
     const Offering waiting({"--text", "text", "--rapid", "5", "50"});
     REQUIRE(clip.has("text 5"));
@@ -116,10 +117,10 @@ TEST_CASE("Program that delivers very slowly")
     QElapsedTimer clock;
     clock.start();
     CHECK(eventually([&] { return offer.requests().size() == 2; }, 15'000));
-    CHECK(clock.restart() > 9'500);
+    CHECK(clock.restart() > 3'700);
     CHECK(eventually([&] { return clip.starts() == 3; }, 10'000));
-    CHECK(clock.elapsed() > 2'500);
-    CHECK(clock.elapsed() < 6'000);
+    CHECK(clock.elapsed() > 1'200);
+    CHECK(clock.elapsed() < 3'800);
     QTest::qWait(1'000);
     CHECK(offer.requests().size() == 2);
     const Offering next({"--text", "next"});

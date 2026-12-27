@@ -145,19 +145,18 @@ FileDetails lookUpFile(const QByteArray& uri)
 Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits& limits, FileLookup lookUp)
     : m_source(source), m_listener(listener), m_limits(limits), m_lookUp(lookUp ? std::move(lookUp) : &lookUpFile)
 {
-    m_source.setListener([this](const Change& change) { takeChange(change, QDateTime::currentDateTimeUtc()); });
+    m_source.setListener([this](const Change& change) { takeChange(change); });
+    m_loopQuiet.setSingleShot(true);
+    connect(&m_loopQuiet, &QTimer::timeout, this, &Reader::takeWaiting);
+    m_loopEnd.setSingleShot(true);
+    connect(&m_loopEnd, &QTimer::timeout, this, [this] { m_isLoop = false; });
 }
 
 void Reader::begin(const Welcome& known)
 {
     m_isPaused = known.paused;
-    if (m_isPaused)
-        return;
-    m_isReading = true;
-    read({}, QDateTime::currentDateTimeUtc(), true);
-    m_isReading = false;
-    if (m_waiting)
-        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+    if (!m_isPaused)
+        readNow({}, QDateTime::currentDateTimeUtc(), &known);
 }
 
 void Reader::setPaused(bool on)
@@ -165,33 +164,65 @@ void Reader::setPaused(bool on)
     m_isPaused = on;
 }
 
-void Reader::takeChange(const Change& change, const QDateTime& copiedAt)
+void Reader::takeChange(const Change& change)
 {
     if (m_isPaused) {
         m_hasFailed = false;
         return;
     }
-    // One that waits is over with this one.
-    const int missed = m_waiting ? std::exchange(m_waiting, {})->change.changes : 0;
-    Waiting next{change, copiedAt};
-    next.change.changes += missed;
-    if (m_isReading) {
-        m_waiting = next;
+    const bool isInLoop = isLoop(change);
+    if (isInLoop && m_wasReadInLoop && (m_isReading || m_sinceReading.elapsed() < m_limits.quietMs)) {
+        // The reading has caused it, and the next one would cause another.
+        m_hasFailed = false;
+        m_loopEnd.start(m_limits.loopEndMs);
         return;
     }
-    m_isReading = true;
-    read(next.change, copiedAt, false);
-    m_isReading = false;
-    if (m_waiting)
-        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+    // One that waits is over with this one.
+    const int missed = m_waiting ? m_waiting->change.changes : 0;
+    m_waiting = Waiting{change, QDateTime::currentDateTimeUtc()};
+    m_waiting->change.changes += missed;
+    if (isInLoop)
+        m_loopQuiet.start(m_limits.quietMs);
+    else
+        takeWaiting();
 }
 
 void Reader::takeWaiting()
 {
-    if (!m_waiting || m_isReading)
+    if (m_isPaused && m_waiting) {
+        m_waiting.reset();
+        m_hasFailed = false;
+    }
+    if (!m_waiting || m_isReading || m_loopQuiet.isActive())
         return;
     const Waiting next = *std::exchange(m_waiting, {});
-    takeChange(next.change, next.copiedAt);
+    readNow(next.change, next.copiedAt, nullptr);
+}
+
+void Reader::readNow(const Change& change, const QDateTime& copiedAt, const Welcome* known)
+{
+    m_wasReadInLoop = m_isLoop;
+    m_isReading = true;
+    read(change, copiedAt, known);
+    m_isReading = false;
+    m_sinceReading.start();
+    if (m_waiting)
+        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+}
+
+bool Reader::isLoop(const Change& change)
+{
+    m_lastSecond.emplace_back(QDeadlineTimer(1'000), change.changes);
+    int changes = 0;
+    while (m_lastSecond.front().first.hasExpired())
+        m_lastSecond.pop_front();
+    for (const auto& [until, count] : m_lastSecond)
+        changes += count;
+    if (changes > m_limits.changes && !std::exchange(m_isLoop, true)) {
+        m_listener.problem(ProblemKind::Loop);
+        m_loopEnd.start(m_limits.loopEndMs);
+    }
+    return m_isLoop;
 }
 
 bool Reader::isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline)
@@ -204,8 +235,9 @@ bool Reader::isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline)
     return mark.outcome == Outcome::Complete && mark.data.trimmed().replace('\0', "") != "secret";
 }
 
-void Reader::read(const Change& change, const QDateTime& copiedAt, bool onlyIfNew)
+void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome* known)
 {
+    const bool onlyIfNew = known != nullptr;
     const Offer offer = m_source.offer();
     const bool isRefill = change.refill || offer.names.contains(refillMark);
     if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew))
@@ -218,8 +250,16 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, bool onlyIfNe
     const QList<QByteArray>& names = offer.names;
     if (names.isEmpty())
         return;
-    const QDeadlineTimer deadline(m_limits.readingMs);
     const QByteArray fingerprint = fingerprintOf(names);
+    int limitMs = m_limits.readingMs;
+    if (known) {
+        const bool isSame = known->fingerprint == fingerprint;
+        if ((known->keptOut && (isSame || known->fingerprint.isEmpty())) || (isSame && known->tries > 1))
+            return;
+        if (isSame && known->tries == 1)
+            limitMs = m_limits.retryMs;
+    }
+    const QDeadlineTimer deadline(limitMs);
     m_listener.readingBegins(fingerprint, Stage::Mark, deadline);
     if (!isReadable(names, deadline)) {
         m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);

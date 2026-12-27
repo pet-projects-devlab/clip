@@ -234,6 +234,11 @@ void Connection::close()
     m_socket->disconnectFromServer();
 }
 
+void Connection::waitUntilWritten()
+{
+    while (m_socket->bytesToWrite() > 0 && m_socket->waitForBytesWritten(1'000)) {}
+}
+
 bool Connection::isOfThisUser() const
 {
     ucred partner{};

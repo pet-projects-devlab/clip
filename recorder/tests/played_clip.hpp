@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QLocalServer>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <map>
 

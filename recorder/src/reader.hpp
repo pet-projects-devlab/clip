@@ -4,7 +4,11 @@
 #include "handover.hpp"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QObject>
+#include <QTimer>
+
+#include <deque>
 
 namespace clip::recorder {
 
@@ -24,6 +28,10 @@ public:
 struct Limits {
     qint64 bytes = 64 * 1024 * 1024; // of one copy
     int readingMs = 10'000;
+    int retryMs = 3'000; // for a content whose first reading did not end
+    int changes = 20;    // within a second; a program that makes more copies in a loop
+    int quietMs = 200;
+    int loopEndMs = 60'000;
     int fileDetailsMs = 500;
 };
 
@@ -41,9 +49,12 @@ public:
     void setPaused(bool on);
 
 private:
-    void takeChange(const Change& change, const QDateTime& copiedAt);
+    void takeChange(const Change& change);
     void takeWaiting();
-    void read(const Change& change, const QDateTime& copiedAt, bool onlyIfNew);
+    void readNow(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
+    // `known` is what clip knows of the content that was there at the start; null for a change.
+    void read(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
+    bool isLoop(const Change& change);
     // What the mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
     QList<FileDetails> detailsOf(const QByteArrayList& addresses) const;
@@ -56,6 +67,12 @@ private:
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.
     bool m_hasFailed = false;
+    std::deque<std::pair<QDeadlineTimer, int>> m_lastSecond; // changes, until when they count
+    bool m_isLoop = false;
+    bool m_wasReadInLoop = false; // the present or last content
+    QTimer m_loopQuiet; // ends when the changes have stopped
+    QTimer m_loopEnd;
+    QElapsedTimer m_sinceReading; // since the end of the last one
     bool m_isReading = false;
     struct Waiting {
         Change change;

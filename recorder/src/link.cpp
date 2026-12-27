@@ -1,0 +1,238 @@
+#include "link.hpp"
+#include "process.hpp"
+
+#include <QCoreApplication>
+#include <QFile>
+
+#include <chrono>
+#include <thread>
+
+#include <unistd.h>
+
+namespace clip::recorder {
+
+using namespace handover;
+
+namespace {
+
+constexpr qint64 maxMemory = 512 * 1024 * 1024; // more than before the reading
+
+qint64 usedMemory()
+{
+    QFile file(QStringLiteral("/proc/self/statm"));
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    return file.readAll().split(' ').value(1).toLongLong() * ::sysconf(_SC_PAGESIZE);
+}
+
+} // namespace
+
+Link::Link() : m_reconnect(this), m_watch(this)
+{
+    m_reconnect.setSingleShot(true);
+    m_reconnect.setInterval(200);
+    connect(&m_reconnect, &QTimer::timeout, this, &Link::connectToClip);
+    m_watch.setInterval(100);
+    connect(&m_watch, &QTimer::timeout, this, &Link::watch);
+}
+
+Link::~Link() = default;
+
+void Link::start()
+{
+    m_watch.start();
+    connectToClip();
+}
+
+void Link::connectToClip()
+{
+    auto* socket = new QLocalSocket;
+    connect(socket, &QLocalSocket::connected, this, [this, socket] { connected(std::make_unique<Connection>(socket)); });
+    connect(socket, &QLocalSocket::errorOccurred, this, [this, socket] {
+        if (m_connection)
+            return; // that is Connection's
+        socket->deleteLater();
+        m_reconnect.start();
+    });
+    socket->connectToServer(socketPath());
+}
+
+void Link::connected(std::unique_ptr<Connection> connection)
+{
+    if (!connection->isOfThisUser()) {
+        connection.release()->deleteLater();
+        m_reconnect.start();
+        return;
+    }
+    m_connection = std::move(connection);
+    connect(m_connection.get(), &Connection::received, this, &Link::take);
+    connect(m_connection.get(), &Connection::closed, this, &Link::disconnected);
+    m_connection->send(Hello{protocolVersion, QCoreApplication::applicationPid()});
+}
+
+void Link::disconnected()
+{
+    m_isWelcomed = false;
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_isClipAway = true;
+    }
+    m_connection.release()->deleteLater(); // it is just telling us
+    m_reconnect.start();
+}
+
+void Link::take(const Message& message)
+{
+    if (const auto* welcome = std::get_if<Welcome>(&message)) {
+        m_isWelcomed = true;
+        sendEverything();
+        if (!std::exchange(m_wasWelcomed, true)) {
+            {
+                const std::scoped_lock lock(m_mutex);
+                m_known = *welcome;
+            }
+            emit welcomed(*welcome);
+        }
+    } else if (const auto* settled = std::get_if<Settled>(&message)) {
+        const std::scoped_lock lock(m_mutex);
+        m_copies.settle(settled->number);
+    } else if (std::holds_alternative<Ping>(message)) {
+        send(Pong{});
+    } else if (std::holds_alternative<Pong>(message)) {
+        const std::scoped_lock lock(m_mutex);
+        if (!m_hasGivenUp)
+            return;
+        m_connection->send(Goodbye{Farewell::GaveUp});
+        m_connection->waitUntilWritten();
+        ::_exit(3); // the reader's thread cannot be ended in any other way
+    }
+}
+
+void Link::send(const Message& message)
+{
+    if (m_isWelcomed)
+        m_connection->send(message);
+}
+
+void Link::sendEverything()
+{
+    std::deque<Copy> copies;
+    std::map<ProblemKind, quint32> problems;
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_isClipAway = false;
+        if (m_state)
+            send(*m_state);
+        if (m_lastReading)
+            send(*m_lastReading);
+        if (m_lastDone)
+            send(*m_lastDone);
+        copies = m_copies.all();
+        problems = std::exchange(m_problems, {});
+        if (m_hasGivenUp)
+            QMetaObject::invokeMethod(this, [this] { send(Ping{}); }, Qt::QueuedConnection);
+    }
+    for (const Copy& copy : copies)
+        send(copy);
+    for (const auto& [kind, count] : problems)
+        send(Problem{kind, count});
+}
+
+std::unique_lock<std::mutex> Link::lockUnlessGivenUp()
+{
+    std::unique_lock lock(m_mutex);
+    if (m_hasGivenUp) {
+        lock.unlock();
+        while (true) // the process is about to end; what comes now would be too late
+            std::this_thread::sleep_for(std::chrono::hours(1));
+    }
+    return lock;
+}
+
+void Link::setState(const State& state)
+{
+    const auto lock = lockUnlessGivenUp();
+    m_state = state;
+    QMetaObject::invokeMethod(this, [this, state] { send(state); }, Qt::QueuedConnection);
+}
+
+void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTimer deadline)
+{
+    const auto lock = lockUnlessGivenUp();
+    if (!m_current)
+        m_current = Current{deadline, usedMemory(), m_known.tries > 0 && m_known.fingerprint == fingerprint, {}};
+    m_lastReading = Reading{fingerprint, stage};
+    m_lastDone.reset();
+    QMetaObject::invokeMethod(this, [this, reading = *m_lastReading] { send(reading); }, Qt::QueuedConnection);
+}
+
+void Link::readSoFar(const NewEntry& entry)
+{
+    const auto lock = lockUnlessGivenUp();
+    if (m_current)
+        m_current->soFar = entry;
+}
+
+void Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
+{
+    const auto lock = lockUnlessGivenUp();
+    m_current.reset();
+    m_known = {}; // another reading is of another content
+    // The copy goes first: if this process ends in between, the content is read once more, which does no harm.
+    if (entry)
+        keep(*entry, onlyIfNew);
+    m_lastDone = ReadingDone{result};
+    QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
+}
+
+void Link::problem(ProblemKind kind)
+{
+    const auto lock = lockUnlessGivenUp();
+    if (!m_current || !m_current->isRetry)
+        count(kind, 1);
+}
+
+void Link::keep(const NewEntry& entry, bool onlyIfNew)
+{
+    const Copy copy{++m_lastNumber, onlyIfNew, entry};
+    // While clip is there it keeps the limit, and settles what it drops.
+    const int dropped = m_copies.add(copy);
+    if (dropped > 0)
+        count(ProblemKind::Lost, dropped);
+    QMetaObject::invokeMethod(this, [this, copy] { send(copy); }, Qt::QueuedConnection);
+}
+
+void Link::count(ProblemKind kind, int number)
+{
+    m_problems[kind] += static_cast<quint32>(number);
+    QMetaObject::invokeMethod(this, [this] {
+        if (!m_isWelcomed)
+            return;
+        std::map<ProblemKind, quint32> problems;
+        {
+            const std::scoped_lock lock(m_mutex);
+            problems = std::exchange(m_problems, {});
+        }
+        for (const auto& [kind, count] : problems)
+            send(Problem{kind, count});
+    }, Qt::QueuedConnection);
+}
+
+void Link::watch()
+{
+    const std::scoped_lock lock(m_mutex);
+    if (!m_current || m_hasGivenUp)
+        return;
+    const bool isTooLarge = usedMemory() - m_current->memoryBefore > maxMemory;
+    if (!isTooLarge && !m_current->deadline.hasExpired())
+        return;
+    m_hasGivenUp = true;
+    if (m_current->soFar)
+        keep(*m_current->soFar, false);
+    if (!m_current->isRetry && (isTooLarge || !m_current->soFar))
+        count(!isTooLarge ? ProblemKind::NoAnswer : m_current->soFar ? ProblemKind::FormattingLeftOut : ProblemKind::TooLarge, 1);
+    // Behind the two messages above; the answer means that clip has everything.
+    QMetaObject::invokeMethod(this, [this] { send(Ping{}); }, Qt::QueuedConnection);
+}
+
+} // namespace clip::recorder
