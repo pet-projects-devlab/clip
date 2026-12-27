@@ -275,4 +275,9 @@ TEST_CASE("List of programs")
     CHECK(valueOf(store->programs()) == QList<Program>{firefox, kate});
     add("4", kate);
     CHECK(valueOf(store->programs()) == QList<Program>{kate, firefox});
+
+    add("5", Program{"gimp", "GIMP"});
+    CHECK(valueOf(store->programs()).size() == 3);
+    REQUIRE(store->remove({listed(*store).first().id}));
+    CHECK(valueOf(store->programs()) == QList<Program>{kate, firefox});
 }

@@ -77,6 +77,15 @@ public:
         return QDir(folder()).entryList(QDir::Files | QDir::Hidden, QDir::Name);
     }
 
+    // The contents of all files of the history, one after another.
+    QByteArray allBytes() const
+    {
+        QByteArray bytes;
+        for (const QString& name : names())
+            bytes += bytesOf(folder() + '/' + name);
+        return bytes;
+    }
+
     std::unique_ptr<HistoryStore> open() const { return opened(HistoryStore::open(path())); }
     std::unique_ptr<HistoryStore> open(const SchemaSteps& steps) const
     {
@@ -109,6 +118,67 @@ void inKilledProcess(Action action)
     REQUIRE(WIFSIGNALED(status));
     REQUIRE(WTERMSIG(status) == SIGKILL);
 }
+
+// Another process that uses the history at the same time. Create it before the history is opened here:
+// SQLite's locks do not survive a fork.
+class OtherProcess {
+public:
+    OtherProcess(const QString& path, const char* sql)
+    {
+        int toChild[2], toParent[2];
+        REQUIRE(::pipe(toChild) == 0);
+        REQUIRE(::pipe(toParent) == 0);
+        m_child = ::fork();
+        REQUIRE(m_child >= 0);
+        if (m_child == 0) {
+            ::close(toChild[1]);
+            ::close(toParent[0]);
+            char signal = 0;
+            if (::read(toChild[0], &signal, 1) != 1)
+                ::_exit(0);
+            try {
+                Database db(path, SQLITE_OPEN_READWRITE);
+                db.exec(sql);
+                if (::write(toParent[1], "y", 1) != 1 || ::read(toChild[0], &signal, 1) != 0)
+                    ::_exit(1);
+            } catch (const SqliteError&) {
+                ::_exit(1);
+            }
+            ::_exit(0);
+        }
+        ::close(toChild[0]);
+        ::close(toParent[1]);
+        m_toChild = toChild[1];
+        m_fromChild = toParent[0];
+    }
+    ~OtherProcess() { stop(); }
+
+    // Returns when the process has run its statements and keeps its locks.
+    void begin()
+    {
+        char answer = 0;
+        REQUIRE(::write(m_toChild, "g", 1) == 1);
+        REQUIRE(::read(m_fromChild, &answer, 1) == 1);
+    }
+    void finish() { REQUIRE(stop() == 0); }
+
+private:
+    int stop()
+    {
+        if (m_child < 0)
+            return 0;
+        ::close(m_toChild);
+        ::close(m_fromChild);
+        int status = 0;
+        ::waitpid(m_child, &status, 0);
+        m_child = -1;
+        return status;
+    }
+
+    pid_t m_child = -1;
+    int m_toChild = -1;
+    int m_fromChild = -1;
+};
 
 template <class T>
 T valueOf(Result<T> result)

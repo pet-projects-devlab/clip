@@ -3,6 +3,7 @@ include(Catch)
 
 add_executable(clip_core_tests
     database_test.cpp
+    delete_test.cpp
     entry_test.cpp
     open_test.cpp
     repeat_test.cpp
