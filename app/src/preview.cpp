@@ -55,6 +55,11 @@ QString kindOf(const EntrySummary& entry, const Wording& wording)
     return wording(entry.formatted ? text::kindFormatted : text::kindText);
 }
 
+QStringList originOf(const EntrySummary& entry, const Wording& wording, QDate today)
+{
+    return {wording.moment(QDateTime::fromMSecsSinceEpoch(entry.lastCopiedMs), today), shortened(programName(entry, wording), 100)};
+}
+
 std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
 {
     auto document = std::make_unique<QTextDocument>();
@@ -198,8 +203,7 @@ void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
 void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
 {
     const EntrySummary& summary = entry.summary;
-    QStringList details{m_wording.moment(QDateTime::fromMSecsSinceEpoch(summary.lastCopiedMs), today),
-                        shortened(programName(summary, m_wording), 100)};
+    QStringList details = originOf(summary, m_wording, today);
     QStringList notes;
     if (summary.type == EntryType::Image) {
         setDocument(pictureDetails(summary, m_wording, m_look));
@@ -220,12 +224,25 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
     }
     if (summary.searchableInPart)
         notes << m_wording(text::searchableInPart);
-    setPinned(summary.pinned);
-    m_title->setText(kindOf(summary, m_wording));
-    m_details->setText(details.join(QStringLiteral(" · ")));
+    showHeading(summary, details);
     m_note->setText(notes.join(u'\n'));
     m_note->setVisible(!notes.isEmpty());
     m_copyPlain->setVisible(hasFormattingToLeaveOut(entry));
+}
+
+void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& details)
+{
+    setPinned(entry.pinned);
+    m_title->setText(kindOf(entry, m_wording));
+    m_details->setText(details.join(QStringLiteral(" · ")));
+}
+
+void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
+{
+    setDocument(nullptr);
+    showHeading(entry, originOf(entry, m_wording, today));
+    m_note->hide();
+    m_copyPlain->hide();
 }
 
 void PreviewPane::clear()

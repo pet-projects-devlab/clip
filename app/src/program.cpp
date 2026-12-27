@@ -43,6 +43,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language)
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings()))
 {
+    m_scheme.followDesktop();
     new Activation(this);
     // Later, because the window is still visible while it is being closed.
     connect(m_window.get(), &MainWindow::closed, this, &ClipApp::endIfUnused, Qt::QueuedConnection);

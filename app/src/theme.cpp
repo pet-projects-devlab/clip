@@ -1,6 +1,8 @@
 #include "theme.hpp"
 
 #include <QFontInfo>
+#include <QGuiApplication>
+#include <QStyleHints>
 
 namespace clip::app {
 
@@ -94,6 +96,13 @@ QString styleSheetOf(const Look& look)
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
     )").arg(c.win.name(), c.line.name(), c.field.name(), c.ink.name(), c.accbg.name(), QString::number(look.px(5)),
             QString::number(look.px(12)), QString::number(look.px(28)), c.mute.name());
+}
+
+void SchemeSource::followDesktop()
+{
+    const QStyleHints* desktop = QGuiApplication::styleHints();
+    connect(desktop, &QStyleHints::colorSchemeChanged, this, &SchemeSource::set);
+    set(desktop->colorScheme());
 }
 
 void SchemeSource::set(Qt::ColorScheme scheme)

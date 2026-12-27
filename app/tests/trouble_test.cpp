@@ -185,7 +185,8 @@ TEST_CASE("Failed search is not an empty result")
         test.press(Qt::Key_Escape);
         test.service->failNext(StoreError::Busy);
         test.type("a");
-        REQUIRE(eventually([&] { return test.label("count") == u"Ищем…"; }));
+        QTest::qWait(test.timings.searchDelayMs + 50);
+        CHECK(test.label("count") == u"Ищем…");
     }
     REQUIRE(eventually([&] { return isShown(test, "readFailed"); }));
     CHECK(test.label("readFailed") == u"Не удалось прочитать историю: история занята другой программой.");

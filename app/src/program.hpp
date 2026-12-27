@@ -36,7 +36,7 @@ signals:
 private:
     void endIfUnused();
 
-    SchemeSource m_scheme;
+    SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
     bool m_isRunning = false;

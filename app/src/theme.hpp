@@ -65,6 +65,7 @@ public:
     // Only dark if dark is asked for.
     bool isDark() const { return m_scheme == Qt::ColorScheme::Dark; }
     void set(Qt::ColorScheme scheme);
+    void followDesktop();
 
 signals:
     void changed();

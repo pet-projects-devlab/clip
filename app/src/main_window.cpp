@@ -50,6 +50,7 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     m_previewDelay.setSingleShot(true);
     m_previewDelay.setInterval(m_timings.previewDelayMs);
     connect(&m_previewDelay, &QTimer::timeout, this, &MainWindow::updatePreview);
+    connect(&m_scheme, &SchemeSource::changed, this, &MainWindow::updateLook);
     connect(m_list, &EntryList::dayChanged, this, [this] {
         m_filters->setToday(m_list->today());
         const TimeChoice time = m_filters->filters().time;
@@ -156,7 +157,10 @@ QWidget* MainWindow::buildMiddle()
     m_message->setWordWrap(true);
     m_messageButton = new Button(Button::Kind::Normal, QStringLiteral("messageButton"));
     connect(m_messageButton, &Button::clicked, this, [this] {
-        clearInput();
+        if (m_state == State::Failed)
+            openHistory();
+        else
+            clearInput();
         m_search->setFocus();
     });
     rows->addStretch();
@@ -205,21 +209,71 @@ void MainWindow::updateLook()
     setStyleSheet(styleSheetOf(m_look));
     m_delegate->setLook(m_look);
     applyLook(this, m_look);
+    if (isUpToDate()) { // the text of the preview has the colours in it
+        m_isPreviewOutdated = true;
+        updatePreview();
+    }
 }
 
 void MainWindow::openHistory()
 {
-    m_service.open(this, [this](const Result<Opening>& opening) {
-        if (!opening)
-            return;
-        m_state = State::Open;
-        startSearch();
-    });
+    m_service.open(this, [this](const Result<Opening>& opening) { opened(opening); });
+}
+
+void MainWindow::opened(const Result<Opening>& opening)
+{
+    if (!opening) {
+        m_state = State::Failed;
+        m_openingFailure = opening.error();
+        showPage();
+        return;
+    }
+    m_state = State::Open;
+    if (opening.value().damagedFile)
+        m_notices->show(Notices::Kind::SetAside, m_wording(text::setAside, *opening.value().damagedFile));
+    startSearch();
+}
+
+void MainWindow::startNewHistory()
+{
+    // What can be undone belongs to the damaged history.
+    m_offer = {};
+    ++m_offerNumber;
+    m_undoTime.stop();
+    for (const auto kind : {Notices::Kind::UndoOffer, Notices::Kind::DamageFound, Notices::Kind::ReadFailed, Notices::Kind::ChangeFailed})
+        m_notices->hide(kind);
+    m_isOutdated = true;
+    m_service.replaceDamaged(this, [this](const Result<Opening>& opening) { opened(opening); });
+}
+
+void MainWindow::reportDamage()
+{
+    m_notices->show(Notices::Kind::DamageFound, m_wording(text::damageFound), 0,
+                    {m_wording(text::startNewHistory), {}, [this] { startNewHistory(); }});
+}
+
+void MainWindow::reportReadFailure(Reading what, StoreError error, const std::function<void()>& again)
+{
+    if (error == StoreError::Damaged) {
+        reportDamage();
+        return;
+    }
+    m_failedReading = what;
+    m_notices->show(Notices::Kind::ReadFailed, m_wording(text::readFailed, m_wording(reasonOf(error))), 0,
+                    {m_wording(text::tryAgain), {}, again});
+}
+
+void MainWindow::readingWorks(Reading what)
+{
+    if (m_failedReading == what)
+        m_notices->hide(Notices::Kind::ReadFailed);
 }
 
 void MainWindow::showFresh()
 {
     if (!isVisible()) {
+        if (m_state == State::Failed)
+            openHistory();
         clearInput();
         inputChanged(0); // reads the list again also if nothing had been set
         m_search->setFocus();
@@ -277,10 +331,15 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep)
     m_service.list(m_applied, {}, this, [this](const Result<ListPage>& page) {
         m_searchingNotice.stop();
         m_isSlow = false;
-        if (!page)
-            return;
         m_counts.reset(); // those of the earlier list
         showCounts();
+        m_isListFailed = !page;
+        if (!page) {
+            m_waitingCopy.reset();
+            reportReadFailure(Reading::List, page.error(), [this] { askForList(m_keep); });
+            return;
+        }
+        readingWorks(Reading::List);
         // While the user goes on typing, the result is shown but is not what is wanted.
         takePage(page.value(), true);
     }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt);
@@ -326,14 +385,22 @@ void MainWindow::loadMore()
     m_isLoading = true;
     m_service.list(m_applied, *m_list->next(), this, [this](const Result<ListPage>& page) {
         m_isLoading = false;
-        if (page)
-            takePage(page.value(), false);
+        if (!page) {
+            reportReadFailure(Reading::List, page.error(), [this] { loadMore(); });
+            return;
+        }
+        readingWorks(Reading::List);
+        takePage(page.value(), false);
     });
 }
 
 void MainWindow::refreshCounts()
 {
     m_service.count(m_applied, this, [this](const Result<Counts>& counts) {
+        if (counts && m_isListFailed)
+            return; // nobody would know what it belongs to
+        if (!counts && counts.error() == StoreError::Damaged)
+            reportDamage();
         m_counts = counts ? std::optional(counts.value()) : std::nullopt;
         showCounts();
     });
@@ -358,6 +425,23 @@ void MainWindow::showCounts()
 
 void MainWindow::showPage()
 {
+    if (m_state == State::Failed) {
+        const auto message = [&] {
+            switch (m_openingFailure) {
+            case StoreError::NewerVersion: return m_wording(text::newerVersion);
+            case StoreError::NotClipHistory: return m_wording(text::notClipHistory, m_service.path());
+            case StoreError::NoAccess: return m_wording(text::noAccessTo, m_service.path());
+            case StoreError::Busy: return m_wording(text::historyBusy);
+            case StoreError::DiskFull: return m_wording(text::diskFull);
+            default: return m_wording(text::cannotOpen);
+            }
+        };
+        m_message->setText(message());
+        m_messageButton->setLabel(m_wording(text::tryAgain));
+        m_messageButton->setVisible(m_openingFailure != StoreError::NewerVersion && m_openingFailure != StoreError::NotClipHistory);
+        m_pages->setCurrentIndex(1);
+        return;
+    }
     const bool isEmpty = m_list->rowCount() == 0;
     const bool isLimited = !m_search->text().isEmpty() || m_filters->filters() != Filters();
     m_message->setText(m_wording(isLimited ? text::nothingFound : text::emptyHistory));
@@ -390,10 +474,16 @@ void MainWindow::updatePreview()
             const EntrySummary* now = selected();
             if (!now || now->id != id)
                 return; // it was on its way when the selection changed
-            if (read)
+            if (read) {
+                readingWorks(Reading::Preview);
                 show(read.value());
-            else if (read.error() == StoreError::NotFound)
+            } else if (read.error() == StoreError::NotFound) {
                 readAgain();
+            } else {
+                m_preview->showUnread(*now, m_list->today());
+                m_isPreviewOutdated = false;
+                reportReadFailure(Reading::Preview, read.error(), [this] { updatePreview(); });
+            }
         });
     }
 }
@@ -596,6 +686,8 @@ void MainWindow::reportFailure(const Text& sentence, StoreError error)
     m_notices->show(Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))), m_timings.failureNoticeMs);
     if (error == StoreError::NotFound)
         readAgain();
+    else if (error == StoreError::Damaged)
+        reportDamage();
 }
 
 void MainWindow::select(int row)

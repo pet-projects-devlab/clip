@@ -47,7 +47,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class State { Opening, Open };
+    enum class State { Opening, Open, Failed };
 
     QWidget* buildTop();
     QWidget* buildMiddle();
@@ -73,6 +73,12 @@ private:
     void endOffer(); // the deleted entries are erased for good
     void showSaid(); // that something has been copied
     void selectNear(int row);
+    void opened(const Result<Opening>& opening);
+    void startNewHistory(); // the damaged file is kept
+    void reportDamage();
+    enum class Reading { List, Preview };
+    void reportReadFailure(Reading what, StoreError error, const std::function<void()>& again);
+    void readingWorks(Reading what);
     void reportFailure(const Text& sentence, StoreError error);
     const EntrySummary* selected() const;
     void refreshCounts();
@@ -88,7 +94,10 @@ private:
     Look m_look;
 
     State m_state = State::Opening;
+    StoreError m_openingFailure = StoreError::Failed;
+    Reading m_failedReading = Reading::List;
     bool m_isOutdated = true;  // the list belongs to an earlier input
+    bool m_isListFailed = false; // there is an input, but no result for it
     bool m_isLoading = false;  // a further page is on its way
     bool m_mustSelect = false; // the entry to select has not been loaded yet
     std::optional<EntrySummary> m_keep; // to be selected again in the list that is on its way
