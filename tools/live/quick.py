@@ -281,6 +281,9 @@ def closing():
         close()
         gone = wait(lambda: not small(), 2)
         say(f'closed by {way}', came and gone and wait(program.is_active, 3), f'opened {came}, closed {gone}, {active_window()[0]!r} is active')
+        if not gone:
+            keys().press('esc')
+            time.sleep(0.5)
     program.close()
 
 
@@ -430,6 +433,7 @@ def taken():
     entry.write_text(f'[Desktop Entry]\nType=Application\nName=Other tool\nExec=touch {mark}\nNoDisplay=true\n'
                      'X-KDE-GlobalAccel-CommandShortcut=true\n')
     subprocess.run(['kbuildsycoca6'], capture_output=True)
+    time.sleep(3)  # KWin looks at most every 1.5 s whether there are new programs
     plasma('doRegister', 'as', '4', name, '_launch', 'Other tool', 'Other tool')
     combination('_launch', CTRL + ALT + ord('V'), name)
     time.sleep(1)

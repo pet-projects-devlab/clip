@@ -94,7 +94,8 @@ TEST_CASE("Keyboard returns to the program")
     }
     CHECK(field.gets("xx"));
     CHECK(field.enters() == 0);
-    // Tab: the main window comes instead, with the keyboard.
+    // Tab: the main window comes instead, with the keyboard, also when the command came with a token that is no longer good.
+    clip.environment.insert("XDG_ACTIVATION_TOKEN", "from-long-ago");
     clip.command();
     REQUIRE(field.becomesActive(false));
     desktop.press({"a", "l", "tab"});

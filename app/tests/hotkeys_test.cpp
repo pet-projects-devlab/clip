@@ -147,6 +147,17 @@ public:
     std::unique_ptr<Hotkeys> hotkeys;
 };
 
+// A window that takes over what the program has stored about the combinations.
+void checkNoMessage(const QuickClip& ended, const QKeySequence& works)
+{
+    qputenv("XDG_CONFIG_HOME", ended.environment.value("XDG_CONFIG_HOME").toUtf8());
+    WindowWithHotkeys test(makePlasmaHotkeys(Wording(Language::Russian)));
+    qunsetenv("XDG_CONFIG_HOME");
+    REQUIRE(eventually([&] { return test.hotkeys->state(Function::History).works == defaultHotkey(Function::History); }));
+    CHECK(test.hotkeys->state(Function::Quick).works == works);
+    CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+}
+
 } // namespace
 
 TEST_CASE("Combination taken on Plasma")
@@ -186,6 +197,8 @@ TEST_CASE("Taken combination becomes free")
     clip.start();
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"clip"}; }));
     CHECK(opens(clip, desktop, "ctrl+alt+v"));
+    clip.end();
+    checkNoMessage(clip, defaultHotkey(Function::Quick));
 }
 
 TEST_CASE("Combination taken on X11")
@@ -394,6 +407,8 @@ TEST_CASE("Hotkey removed in the system settings")
     CHECK(eventually([&] { return other.output().contains("pressed"); }));
     CHECK(ownersOf(defaultHotkey(Function::Quick)) == QStringList{"other"});
     CHECK(opens(clip, desktop, "ctrl+alt+h") == true);
+    clip.end();
+    checkNoMessage(clip, {});
 }
 
 TEST_CASE("Start does not wait for Plasma's hotkeys")

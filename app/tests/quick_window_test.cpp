@@ -50,11 +50,11 @@ void damage(QuickTest& test)
 }
 
 // Which rows show a key: the widths of the drawn frames are looked at, not the letters.
-int keysDrawn(const QuickTest& test)
+QList<int> rowsWithKeys(const QuickTest& test)
 {
     const QImage image = test.rows()->viewport()->grab().toImage();
     const Look look(false, QApplication::font());
-    int count = 0;
+    QList<int> result;
     for (const int row : test.rows()->rowsInView()) {
         const QRect area = test.rows()->visualRect(test.listed().index(row));
         const int x = area.right() - look.px(6) - look.px(14) - look.px(23);
@@ -63,10 +63,13 @@ int keysDrawn(const QuickTest& test)
         bool isLine = false;
         for (int near = y - 1; near <= y + 2; ++near)
             isLine = isLine || image.pixelColor(x, near) == coloursOf(false).line;
-        count += isLine ? 1 : 0;
+        if (isLine)
+            result << row;
     }
-    return count;
+    return result;
 }
+
+qsizetype keysDrawn(const QuickTest& test) { return rowsWithKeys(test).size(); }
 
 // In a folder of the build, to be looked at.
 void keepPicture(QuickTest& test, const QString& name)
@@ -371,6 +374,12 @@ TEST_CASE("Nothing to choose")
         test.hit(Qt::Key_Return);
         CHECK(test.quick->isVisible());
         setMode(test.file.folder(), 0700);
+        // It opens by itself, and the old Enter does not count for the list that comes then.
+        test.service->open(test.quick.get(), {});
+        REQUIRE(eventually([&] { return test.quickTitles() == named("text", 3, 1); }));
+        QTest::qWait(100);
+        CHECK(test.chosen.isEmpty());
+        CHECK(test.quick->isVisible());
         test.quick->close();
         test.show();
         CHECK(test.quickTitles() == named("text", 3, 1));
@@ -395,7 +404,7 @@ TEST_CASE("Digits follow the visible rows")
     const auto scroll = [&] { test.part<QScrollBar>("quickScroll")->setValue(4); };
     scroll();
     CHECK(test.rows()->rowsInView().value(0) == 4);
-    CHECK(keysDrawn(test) == 10);
+    CHECK(rowsWithKeys(test) == QList<int>{4, 5, 6, 7, 8, 9, 10, 11, 12, 13});
     keepPicture(test, "scrolled");
     test.hit(Qt::Key_2, Qt::AltModifier);
     CHECK(test.takeChosen() == named("text", 35, 35)); // the sixth
@@ -444,6 +453,16 @@ TEST_CASE("Chosen before the result")
     SECTION("Enter")
     {
         afterSearch([&] { test.hit(Qt::Key_Return); });
+        CHECK(test.takeChosen() == QStringList{"договор 12"});
+    }
+    SECTION("Enter, held for long")
+    {
+        afterSearch([&] {
+            for (const bool isRepeat : {false, true, true}) {
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, 36, 0, 0, {}, isRepeat);
+                QApplication::sendEvent(test.part("quickSearch"), &press);
+            }
+        });
         CHECK(test.takeChosen() == QStringList{"договор 12"});
     }
     SECTION("a digit")
@@ -527,6 +546,27 @@ TEST_CASE("Copy during the choice")
         CHECK(test.quickTitles() == before);
         test.hit(Qt::Key_Return);
         CHECK(test.takeChosen() == QStringList{"text 39"});
+    }
+    SECTION("only Alt is down, for the digit that follows")
+    {
+        QTest::keyPress(test.part("quickSearch"), Qt::Key_Alt);
+        test.copy("new");
+        REQUIRE(eventually([&] { return !saved.isEmpty(); }));
+        QTest::qWait(400);
+        CHECK(test.quickTitles() == before);
+        test.hit(Qt::Key_2, Qt::AltModifier);
+        CHECK(test.takeChosen() == QStringList{"text 39"});
+    }
+    SECTION("the mouse button is down on a row, and is released elsewhere")
+    {
+        QTest::mousePress(test.rows()->viewport(), Qt::LeftButton, {}, test.middleOf(3));
+        test.copy("new");
+        REQUIRE(eventually([&] { return !saved.isEmpty(); }));
+        QTest::qWait(400);
+        CHECK(test.quickTitles() == before);
+        QTest::mouseRelease(test.rows()->viewport(), Qt::LeftButton, {}, test.middleOf(6));
+        CHECK(test.chosen.isEmpty());
+        CHECK(test.quickTitles().value(test.selectedRow()) != u"new");
     }
     SECTION("the list was scrolled")
     {
@@ -767,6 +807,47 @@ TEST_CASE("Window loses the keyboard after the choice")
     CHECK(notifications.told.first().title == (isGone ? u"Не удалось скопировать: записи больше нет" : u"Скопировано. Нажмите Ctrl+V"));
     CHECK(QApplication::clipboard()->text() == (isGone ? u"before" : u"text 5"));
     CHECK_FALSE(test.quick->isVisible());
+}
+
+TEST_CASE("Window loses the keyboard before the list is there")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    QApplication::clipboard()->setText("before");
+    QWidget other;
+    bool isTold = true;
+    {
+        Occupied busy(*test.service);
+        test.typeWord("text 4");
+        SECTION("by another window")
+        {
+            test.hit(Qt::Key_Return);
+            other.show();
+            other.activateWindow();
+            REQUIRE(QTest::qWaitForWindowActive(&other));
+        }
+        SECTION("by the hotkey")
+        {
+            test.hit(Qt::Key_1, Qt::AltModifier);
+            test.quick->toggle();
+        }
+        SECTION("by Esc, which takes the choice back")
+        {
+            test.hit(Qt::Key_Return);
+            test.hit(Qt::Key_Escape);
+            isTold = false;
+        }
+        CHECK(eventually([&] { return !test.quick->isVisible(); }));
+        busy.release();
+    }
+    CHECK(eventually([&] { return !notifications.told.isEmpty(); }, 1'000) == isTold);
+    if (isTold)
+        CHECK(notifications.told.value(0).title == u"Не удалось скопировать: окно закрылось раньше, чем нашлась запись");
+    CHECK(notifications.told.size() == (isTold ? 1 : 0));
+    CHECK(QApplication::clipboard()->text() == u"before");
 }
 
 TEST_CASE("Desktop without notifications")
