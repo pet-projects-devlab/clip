@@ -11,6 +11,7 @@
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
 #   unsupported           GNOME: the window says so and nothing is recorded
+#   run FILE [ARGUMENTS]  other checks, which may import check.py; they lie beside it in the machine
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
@@ -28,7 +29,7 @@ if [ "$step" = build ]; then
     cmake --build /build/live | tail -n 1
     rm -rf /build/live-root
     DESTDIR=/build/live-root cmake --install /build/live >/dev/null
-    install -D /build/live/recorder/clip-offer /build/live-root/usr/bin/clip-offer
+    install -D -t /build/live-root/usr/bin /build/live/recorder/clip-offer /build/live/app/dev/clip-sample
     tar -cf /build/live.tar -C /build/live-root .
     tar -tf /build/live.tar | grep -v "/$"'
 fi
@@ -50,9 +51,12 @@ mkdir -p ~/clip-live
 # Only one of Clip's own virtual machines: the steps install packages, change settings and log out.
 echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test machine";; esac' | in_machine | grep -qx "test machine" ||
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
-check() {
-  { echo 'mkdir -p ~/clip-live; cat > ~/clip-live/check.py <<"END OF CHECK"'; cat "$here/check.py"; echo 'END OF CHECK'; } | in_machine
-  { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/check.py'; printf ' %q' "$@"
+check() { run "$here/check.py" "$@"; }
+run() {
+  for file in "$here/check.py" "$1"; do
+    { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
+  done
+  { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
     echo ' 2>&1 | tee -a ~/clip-live/results.txt'; } | in_machine
 }
 # Logs out as a user does; the login manager logs in again by itself, or after a restart.
@@ -103,6 +107,7 @@ else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gno
 END
     log_in_again ;;
   recording | programs | window | trouble | unsupported) check "$step" "$@" ;;
+  run) [ $# -ge 1 ] || usage; run "$@" ;;
   life)
     [ $# != 0 ] || { check life-login; check life-crash; }
     check life-pause
@@ -122,6 +127,6 @@ until [ -e ~/clip-live/watching ]; do sleep 0.1; done'; } | in_machine
   shots)
     [ $# = 1 ] || usage
     mkdir -p "$1"
-    echo 'tar -c -C ~/clip-live --exclude=check.py .' | in_machine | tar -x -C "$1" ;;
+    echo 'tar -c -C ~/clip-live --exclude="*.py" --exclude=__pycache__ .' | in_machine | tar -x -C "$1" ;;
   *) usage ;;
 esac

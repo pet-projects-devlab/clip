@@ -618,11 +618,12 @@ def unsupported():
 
 STEPS = {'unsupported': unsupported, 'trouble': trouble, 'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
          'window': window, 'login-before': login_before, 'login-watch': login_watch, 'login-after': login_after}
-step, names = sys.argv[1], sys.argv[2:]
-print(f'== {step} {" ".join(names)}', flush=True)
-if step == 'programs':
-    for program in names or PROGRAMS:
-        PROGRAMS[program]()
-else:
-    STEPS[step](*names)
-sys.exit(failures != 0)
+if __name__ == '__main__':
+    step, names = sys.argv[1], sys.argv[2:]
+    print(f'== {step} {" ".join(names)}', flush=True)
+    if step == 'programs':
+        for program in names or PROGRAMS:
+            PROGRAMS[program]()
+    else:
+        STEPS[step](*names)
+    sys.exit(failures != 0)
