@@ -157,6 +157,7 @@ Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits&
 
 void Reader::begin(const Welcome& known)
 {
+    m_known = known;
     if (known.paused)
         m_isPaused = true;
     if (known.isLogin)
@@ -167,7 +168,10 @@ void Reader::begin(const Welcome& known)
 
 void Reader::setPaused(bool on)
 {
-    m_isPaused = on;
+    if (m_isPaused.exchange(on) && !on) { // in the thread of this object; what came meanwhile stays out also when it is told anew
+        m_known = {};
+        m_known.keptOut = true;
+    }
 }
 
 void Reader::takeChange(const Change& change)
@@ -176,7 +180,7 @@ void Reader::takeChange(const Change& change)
         m_hasFailed = false;
         return;
     }
-    const bool isInLoop = isLoop(change);
+    const bool isInLoop = !change.present && isLoop(change);
     if (isInLoop && m_wasReadInLoop && (m_isReading || m_sinceReading.elapsed() < m_limits.quietMs)) {
         // The reading has caused it, and the next one would cause another.
         m_hasFailed = false;
@@ -202,7 +206,8 @@ void Reader::takeWaiting()
     if (!m_waiting || m_isReading || m_loopQuiet.isActive())
         return;
     const Waiting next = *std::exchange(m_waiting, {});
-    readNow(next.change, next.copiedAt, nullptr);
+    const Welcome known = m_known;
+    readNow(next.change, next.copiedAt, next.change.present ? &known : nullptr);
 }
 
 void Reader::readNow(const Change& change, const QDateTime& copiedAt, const Welcome* known)
@@ -250,19 +255,30 @@ bool Reader::isFromLastSession(const Change& change, bool isPresent)
     return login && (isPresent || (!login->hasExpired() && change.changes == 1));
 }
 
+void Reader::end(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
+{
+    m_known.keptOut = result == ReadingResult::KeptOut;
+    m_known.tries = result == ReadingResult::Failed ? 2 : 0; // not again
+    m_listener.readingEnds(result, entry, onlyIfNew);
+}
+
 void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome* known)
 {
     const bool onlyIfNew = known != nullptr;
     const Offer offer = m_source.offer();
     if (!offer.names.isEmpty() && isFromLastSession(change, onlyIfNew)) {
         m_hasFailed = false;
-        m_listener.readingBegins(fingerprintOf(offer.names), Stage::Mark, QDeadlineTimer(m_limits.readingMs), onlyIfNew);
-        m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);
+        m_known.fingerprint = fingerprintOf(offer.names);
+        m_listener.readingBegins(m_known.fingerprint, Stage::Mark, QDeadlineTimer(m_limits.readingMs), onlyIfNew);
+        end(ReadingResult::KeptOut, {}, onlyIfNew);
         return;
     }
     const bool isRefill = change.refill || offer.names.contains(refillMark);
-    if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew))
+    if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew)) {
+        m_known.fingerprint = fingerprintOf(offer.names);
+        m_known.keptOut = true;
         return;
+    }
     m_hasFailed = false;
     if (offer.outcome != Outcome::Complete) {
         m_listener.problem(ProblemKind::NoAnswer);
@@ -280,10 +296,11 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         if (isSame && known->tries == 1)
             limitMs = m_limits.retryMs;
     }
+    m_known.fingerprint = fingerprint;
     const QDeadlineTimer deadline(limitMs);
     m_listener.readingBegins(fingerprint, Stage::Mark, deadline, onlyIfNew);
     if (!isReadable(names, deadline)) {
-        m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);
+        end(ReadingResult::KeptOut, {}, onlyIfNew);
         return;
     }
     m_listener.readingBegins(fingerprint, Stage::Content, deadline, onlyIfNew);
@@ -330,8 +347,8 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
             entry.formats << Format{"text/plain;charset=utf-8", madeText};
         return entry;
     };
-    const auto end = [&](ReadingResult result) {
-        m_listener.readingEnds(result, result == ReadingResult::Taken ? std::optional(soFar()) : std::nullopt, onlyIfNew);
+    const auto finish = [&](ReadingResult result) {
+        end(result, result == ReadingResult::Taken ? std::optional(soFar()) : std::nullopt, onlyIfNew);
     };
 
     // First what makes the copy: the plain text, the file list or the picture.
@@ -367,7 +384,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     }
     if (isTooLarge) {
         m_listener.problem(ProblemKind::TooLarge);
-        end(ReadingResult::Nothing);
+        finish(ReadingResult::Nothing);
         return;
     }
     const bool isMade = hasPlainText || !entry.files.isEmpty() || hasPicture;
@@ -388,7 +405,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
             m_failedProgram = entry.program;
         }
         m_listener.problem(ProblemKind::NoAnswer);
-        end(ReadingResult::Failed);
+        finish(ReadingResult::Failed);
         return;
     }
     if (isTooLarge)
@@ -407,11 +424,11 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         }
     }
     if (!isMade && taken.empty()) {
-        end(ReadingResult::Nothing);
+        finish(ReadingResult::Nothing);
         return;
     }
     nameProgram();
-    end(ReadingResult::Taken);
+    finish(ReadingResult::Taken);
 }
 
 QList<FileDetails> Reader::detailsOf(const QByteArrayList& addresses) const

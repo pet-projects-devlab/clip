@@ -229,7 +229,9 @@ TEST_CASE("Present content is reported again")
     }
     SECTION("What clip knows from an earlier recorder counts for the first report")
     {
-        reading.reader.begin({.keptOut = true});
+        Welcome known;
+        known.keptOut = true;
+        reading.reader.begin(known);
         reading.clipboard.copy(text, present);
         CHECK(requests() == 0);
     }

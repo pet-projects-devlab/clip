@@ -167,15 +167,17 @@ test('Open files of the Shell', () => withPartner(async (partner, offer) => {
 test('Extension is switched off and on', () => withPartner(async (partner, offer) => {
     // The helper sees only what the extension does after it has come itself.
     await setExtension(false);
-    await setExtension(true);
     await until(() => partner.closed === 1, 'the first connection is closed');
-    const [handlers] = await askHelper('Counts');
-    equal(handlers, 2, 'handlers of the extension');
+    await setExtension(true);
+    const handlers = 2;
+    const isOn = () => until(async () => (await askHelper('Counts'))[0] === handlers && partner.hellos.length > partner.closed, 'the extension is on');
+    await isOn();
     await offer({'a/drip': 'abc', 'a/b': 'x'}, {'a/drip': 'drip'});
     const slow = partner.begin('a/drip');
     await sleep(700);
     await setExtension(false);
-    equal(await slow.result, 'cancelled', 'the running transfer');
+    // The end of the connection may overtake the answer.
+    equal(await slow.result.catch(() => 'cancelled'), 'cancelled', 'the running transfer');
     slow.reading.close(null);
     await until(() => partner.closed === 2, 'the connection is closed');
     equal(await askHelper('Counts'), [0, 0], 'handlers and timers');
@@ -190,7 +192,7 @@ test('Extension is switched off and on', () => withPartner(async (partner, offer
     await offer({'text/plain': 'after it was on'});
     equal(textOf((await partner.read('text/plain')).data), 'after it was on', 'the next copy');
     await other.close();
-    equal((await askHelper('Counts'))[0], handlers, 'handlers afterwards');
+    await isOn();
     // Twice in a row, also with nothing to undo.
     for (const on of [false, false, true, true])
         await setExtension(on);

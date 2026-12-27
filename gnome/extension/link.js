@@ -149,7 +149,7 @@ export class Link {
             this._object.unexport();
             this._object = null;
             if (!connection.is_closed())
-                connection.close(null, null); // sends what waits first, in GLib's own thread
+                connection.close(null, null); // without waiting for what is still to be sent
         }
         this._reset();
     }

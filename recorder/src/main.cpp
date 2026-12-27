@@ -1,3 +1,4 @@
+#include "extension_source.hpp"
 #include "kgui_source.hpp"
 #include "link.hpp"
 #include "process.hpp"
@@ -36,7 +37,7 @@ int main(int argc, char** argv)
     recorder::Link& link = *inThread;
     link.moveToThread(&linkThread);
     QObject::connect(&linkThread, &QThread::finished, inThread, &QObject::deleteLater); // in that thread, where its timers run
-    std::unique_ptr<recorder::KguiSource> source;
+    std::unique_ptr<recorder::ClipboardSource> source;
     std::unique_ptr<recorder::Reader> reader;
     std::atomic<recorder::Reader*> forLink = nullptr;
     std::atomic<bool> isPaused = false;
@@ -46,13 +47,20 @@ int main(int argc, char** argv)
     limits.loginMs = handover::timeFor("login", limits.loginMs);
     limits.changes = handover::timeFor("changes", limits.changes);
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
-        if (!recorder::KguiSource::isSupported()) {
+        if (recorder::KguiSource::isSupported()) {
+            source = std::make_unique<recorder::KguiSource>();
+            link.setState({handover::RecorderState::Recording, {}});
+        } else if (recorder::ExtensionSource::isSupported()) {
+            auto extension = std::make_unique<recorder::ExtensionSource>();
+            link.setState(extension->state());
+            QObject::connect(extension.get(), &recorder::ExtensionSource::stateChanged, &app,
+                             [&link](const handover::State& state) { link.setState(state); });
+            source = std::move(extension);
+        } else {
             link.setState({handover::RecorderState::Unsupported, {}});
             QMetaObject::invokeMethod(&link, [&link] { link.finish(1'000); }, Qt::QueuedConnection);
             return;
         }
-        source = std::make_unique<recorder::KguiSource>();
-        link.setState({handover::RecorderState::Recording, {}});
         reader = std::make_unique<recorder::Reader>(*source, link, limits);
         forLink = reader.get();
         isPaused = isPaused || known.paused;

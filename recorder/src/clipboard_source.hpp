@@ -27,9 +27,10 @@ struct FoundProgram {
 struct Change {
     int changes = 1; // since the last report
     bool refill = false; // the desktop put back what a closed program had copied
-    std::optional<Program> program; // that copied it
-    QStringList possible; // beside `program`, from sources that fill it in themselves
-    std::function<FoundProgram()> findProgram; // may wait a moment; empty if `program` says it already
+    bool present = false; // it was there already, and the desktop only tells it anew; no copy
+    std::optional<Program> program = {}; // that copied it
+    QStringList possible = {}; // beside `program`, from sources that fill it in themselves
+    std::function<FoundProgram()> findProgram = {}; // may wait a moment; empty if `program` says it already
 };
 
 struct Offer {

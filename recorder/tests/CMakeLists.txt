@@ -17,6 +17,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         offer_test.cpp
         own_copy_test.cpp
         pause_test.cpp
+        played_extension.hpp
         reader_test.cpp
         running_clip.cpp
         saving_test.cpp

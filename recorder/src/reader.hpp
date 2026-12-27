@@ -45,7 +45,8 @@ public:
 
     Reader(ClipboardSource& source, ReadingListener& listener, const Limits& limits = {}, FileLookup lookUp = {});
 
-    // The content that is already there is read as far as clip's knowledge of it allows.
+    // The content that is already there is read as far as clip's knowledge of it allows. If the desktop tells it anew
+    // later, this object's own knowledge counts.
     void begin(const handover::Welcome& known);
     void setPaused(bool on); // from any thread
 
@@ -53,8 +54,9 @@ private:
     void takeChange(const Change& change);
     void takeWaiting();
     void readNow(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
-    // `known` is what clip knows of the content that was there at the start; null for a change.
+    // `known` is what is known of a content that was there already; null for a change.
     void read(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
+    void end(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew);
     // Whether the desktop has put it back at the login. True at most once.
     bool isFromLastSession(const Change& change, bool isPresent);
     bool isLoop(const Change& change);
@@ -67,6 +69,7 @@ private:
     const Limits m_limits;
     const FileLookup m_lookUp;
     std::atomic<bool> m_isPaused = false;
+    handover::Welcome m_known; // of the last content: its names, whether it failed and whether it was kept out
     std::optional<QDeadlineTimer> m_login; // until the first content after a login has come
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.

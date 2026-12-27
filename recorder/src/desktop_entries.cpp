@@ -15,9 +15,26 @@ namespace clip::recorder {
 
 namespace {
 
+constexpr qsizetype maxNameLength = 100;
+
+} // namespace
+
+QString cleanedName(QString name)
+{
+    for (QChar& letter : name) {
+        if (letter.category() == QChar::Other_Control)
+            letter = u' ';
+    }
+    name = std::move(name).simplified();
+    if (name.size() > maxNameLength)
+        name.truncate(name[maxNameLength - 1].isHighSurrogate() ? maxNameLength - 1 : maxNameLength);
+    return name;
+}
+
+namespace {
+
 constexpr qsizetype maxFiles = 5'000;
 constexpr qint64 maxFileSize = 256 * 1024;
-constexpr qsizetype maxNameLength = 100;
 constexpr QStringView ending = u".desktop";
 
 qint64 changedAt(const QString& folder)
@@ -47,19 +64,6 @@ QString unescaped(const QString& value)
         }
     }
     return result;
-}
-
-// One line without control characters, of limited length.
-QString cleaned(QString name)
-{
-    for (QChar& letter : name) {
-        if (letter.category() == QChar::Other_Control)
-            letter = u' ';
-    }
-    name = std::move(name).simplified();
-    if (name.size() > maxNameLength)
-        name.truncate(name[maxNameLength - 1].isHighSurrogate() ? maxNameLength - 1 : maxNameLength);
-    return name;
 }
 
 QByteArray contentOf(const QString& path)
@@ -115,7 +119,7 @@ std::optional<Parsed> parsed(const QByteArray& content, const QByteArrayList& na
             const qsizetype place = std::ranges::find(names, key) - names.begin();
             if (place < bestName) {
                 bestName = place;
-                result.entry.name = cleaned(text());
+                result.entry.name = cleanedName(text());
             }
         }
     }
@@ -215,10 +219,10 @@ const DesktopEntry* DesktopEntries::find(const QString& desktopFile, const QStri
 std::optional<Program> DesktopEntries::programFor(const QString& desktopFile, const QString& windowClass) const
 {
     if (const DesktopEntry* entry = find(desktopFile, windowClass))
-        return Program{entry->id, entry->name.isEmpty() ? cleaned(entry->id) : entry->name};
-    QString name = cleaned(windowClass);
+        return Program{entry->id, entry->name.isEmpty() ? cleanedName(entry->id) : entry->name};
+    QString name = cleanedName(windowClass);
     if (name.isEmpty())
-        name = cleaned(idIn(desktopFile));
+        name = cleanedName(idIn(desktopFile));
     return name.isEmpty() ? std::nullopt : std::optional(Program{name, name});
 }
 

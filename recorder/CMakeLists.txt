@@ -19,6 +19,7 @@ target_link_libraries(clip_desktop_entries PUBLIC clip::core Qt6::Core PRIVATE c
 # Reads the clipboard and hands every copy to clip.
 add_library(clip_recorder_lib STATIC
     src/active_programs.cpp
+    src/extension_source.cpp
     src/kgui_source.cpp
     src/kwin_programs.cpp
     src/link.cpp
@@ -28,7 +29,7 @@ add_library(clip_recorder_lib STATIC
     src/x11_program.cpp
 )
 target_include_directories(clip_recorder_lib PUBLIC src)
-target_link_libraries(clip_recorder_lib PUBLIC clip_handover clip_desktop_entries Qt6::Gui PRIVATE Qt6::DBus KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
+target_link_libraries(clip_recorder_lib PUBLIC clip_handover clip_desktop_entries Qt6::Gui Qt6::DBus PRIVATE KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
 
 add_executable(clip-recorder src/main.cpp)
 target_link_libraries(clip-recorder PRIVATE clip_recorder_lib clip_warnings)

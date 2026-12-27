@@ -2,6 +2,7 @@
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
+import GLibUnix from 'gi://GLibUnix';
 
 import {ask, call, sleep} from './harness.js';
 
@@ -67,7 +68,9 @@ export class Offer extends Session {
             return;
         const data = bytesOf(this.formats[name]);
         const answer = await this.ask('SelectionWrite', new GLib.Variant('(u)', [serial]));
-        const stream = GioUnix.OutputStream.new(answer.fds[answer[0]], true);
+        const fd = answer.fds[answer[0]];
+        GLibUnix.set_fd_nonblocking(fd, true); // GNOME 51 gives one that would stop this whole program when it is full
+        const stream = GioUnix.OutputStream.new(fd, true);
         for (let i = 0; this.ways[name] === 'drip' && !this.isClosed; ++i) {
             await call(stream, 'write_bytes_async', 'write_bytes_finish', new GLib.Bytes(data.slice(i % data.length, i % data.length + 1)), 0, null);
             await sleep(500);

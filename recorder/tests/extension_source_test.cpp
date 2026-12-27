@@ -116,6 +116,10 @@ TEST_CASE("Reports of the extension")
     CHECK((source.state() == State{RecorderState::Recording, {}}));
     CHECK((changes.back().present && !changes.back().refill && changes.back().changes == 1 && !changes.back().program));
 
+    QLocalSocket stranger; // that says nothing does not take the place of the extension
+    stranger.connectToServer(runtime.socket());
+    REQUIRE(stranger.waitForConnected(2'000));
+    QTest::qWait(100);
     first.changed(3, false, false, {"a/c", "a/d"}, "org.example.Editor", "Invented\nEditor", {"org.example.Editor", "org.example.Other"});
     CHECK(eventually([&] { return changes.size() == 2; }));
     CHECK((source.offer().names == QList<QByteArray>{"a/c", "a/d"}));
@@ -177,11 +181,9 @@ TEST_CASE("Connection is closed to others")
     client.connectToServer(runtime.socket());
     REQUIRE(client.waitForConnected(2'000));
     client.write(QByteArray("\0", 1) + "AUTH " + method + "\r\n");
-    QByteArray answer;
-    CHECK(eventually([&] { return (answer += client.readAll()).contains('\n'); }));
-    CHECK(answer.startsWith("REJECTED"));
-    client.write("BEGIN\r\n");
+    client.write("BEGIN\r\n"); // D-Bus lets an anonymous client say even this, and refuses it then
     CHECK(eventually([&] { return client.state() == QLocalSocket::UnconnectedState; }));
+    CHECK(source.state().reason == u"waiting-for-extension");
 }
 
 TEST_CASE("Function the running extension does not know")

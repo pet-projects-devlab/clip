@@ -19,6 +19,9 @@ struct DesktopEntry {
     bool isHidden = false; // from menus
 };
 
+// One line without control characters, of limited length.
+QString cleanedName(QString name);
+
 // The installed programs as they were when they were read.
 class DesktopEntries {
 public:
