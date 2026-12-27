@@ -86,6 +86,9 @@ public:
     void setColour(QColor Colours::* colour);
     void setLook(const Look& look) override;
 
+protected:
+    bool event(QEvent* event) override;
+
 private:
     const double m_size;
     QColor Colours::* m_colour;

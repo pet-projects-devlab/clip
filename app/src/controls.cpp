@@ -220,6 +220,16 @@ void Label::setLook(const Look& look)
     setPalette(colours);
 }
 
+bool Label::event(QEvent* event)
+{
+    const bool isHandled = QLabel::event(event);
+    // Before a widget is shown for the first time, the style sheet puts back the palette that it had when the sheet
+    // was set, so a theme that came later would be lost.
+    if (event->type() == QEvent::Polish)
+        setLook(m_look);
+    return isHandled;
+}
+
 Symbol::Symbol(Icon symbol, QColor Colours::* colour, QWidget* parent)
     : QWidget(parent), m_symbol(symbol), m_colour(colour), m_look(startingLook())
 {

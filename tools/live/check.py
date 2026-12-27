@@ -156,9 +156,12 @@ def recording():
         offer = Offer(platform, '--text', f'hunter{word}', '--mark', 'secret')
         time.sleep(1.5)
         asked = offer.close()
-        # Plasma's own clipboard asks for the mark as well.
-        say(note('marked password'), bool(pids('clip-recorder')) and size() == before and set(asked) == {'x-kde-passwordManagerHint'} and
-            not in_files(f'hunter{word}'), f'asked for {asked}')
+        # Plasma's own clipboard asks for the mark as well. KWin before 6.6 hides the mark of X11 programs from it, so it
+        # asks for the text, once, also without Clip.
+        version = [int(part) for part in re.findall(r'\d+', output('kwin_wayland', '--version'))[:2]]
+        of_plasma = 1 if platform == 'xcb' and version and version < [6, 6] else 0
+        say(note('marked password'), bool(pids('clip-recorder')) and size() == before and 'x-kde-passwordManagerHint' in asked and
+            len([name for name in asked if name != 'x-kde-passwordManagerHint']) <= of_plasma and not in_files(f'hunter{word}'), f'asked for {asked}')
 
         before = size()
         offer = Offer(platform, '--text', 'x', '--silent', 'text/plain;charset=utf-8')
@@ -310,11 +313,12 @@ def kate(platform='wayland', name='Kate'):
     os.environ['QT_QPA_PLATFORM'] = platform
     file = WORK / 'kate.py'
     file.write_text(f'def договор():\n    return {time.time():.0f}  # invented\n')
-    process = start('kate', '-b', '-n', str(file))
+    program = 'kate' if shutil.which('kate') else 'kwrite'  # the same editor
+    process = start(*(['kate', '-b', '-n'] if program == 'kate' else ['kwrite']), str(file))
     del os.environ['QT_QPA_PLATFORM']
     keys().press('leftctrl', 'a')
     copied(f'{name}: text')
-    closed(name, process, 'kate')
+    closed(name, process, program)
 
 
 def dolphin():
@@ -390,11 +394,12 @@ def keepassxc(platform='wayland'):
     said = 'throwaway\nthrowaway\n'
     subprocess.run(['keepassxc-cli', 'db-create', '-p', str(base)], input=said, text=True, capture_output=True)
     subprocess.run(['keepassxc-cli', 'add', '-u', 'nobody', '-p', str(base), 'entry'], input='throwaway\nhunterlive2\n', text=True, capture_output=True)
-    process = subprocess.Popen(['keepassxc', '--pw-stdin', str(base)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
+    process = subprocess.Popen(['keepassxc', str(base)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                env={**os.environ, 'QT_QPA_PLATFORM': platform})
-    process.stdin.write('throwaway\n')
-    process.stdin.close()
-    time.sleep(8)
+    time.sleep(6)
+    keys().type('throwaway')  # version 2.7.10 crashes with --pw-stdin
+    keys().press('enter')
+    time.sleep(4)
     before = size()
     keys().press('tab')
     keys().press('down')
