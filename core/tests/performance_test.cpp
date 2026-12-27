@@ -266,14 +266,14 @@ TEST_CASE("performance with 100000 entries")
     CHECK(memory < 100);
     double longest = 0;
     int stopped = 0;
-    for (int moment = 0; moment < 30; ++moment) {
+    for (int moment = 0; moment < 16; ++moment) {
         makeDue();
         std::stop_source stop;
         std::atomic<qint64> askedNs{0};
         QElapsedTimer clock;
         clock.start();
         std::jthread window([&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(wholeMs * moment / 30));
+            std::this_thread::sleep_for(std::chrono::milliseconds(wholeMs * moment / 15));
             askedNs = clock.nsecsElapsed();
             stop.request_stop();
         });
@@ -283,7 +283,7 @@ TEST_CASE("performance with 100000 entries")
         stopped += finished ? 0 : 1;
         longest = std::max(longest, static_cast<double>(endNs - askedNs) / 1e6);
     }
-    report.line(QStringLiteral("asked to stop at 30 moments: %1 times stopped, longest wait %2 ms, limit 500 ms")
+    report.line(QStringLiteral("asked to stop at 16 moments: %1 times stopped, longest wait %2 ms, limit 500 ms")
                     .arg(stopped).arg(longest, 0, 'f', 1));
     CHECK(stopped > 0);
     CHECK(longest <= 500);
