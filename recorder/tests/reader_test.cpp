@@ -104,6 +104,17 @@ TEST_CASE("Empty text beside other formats")
     CHECK(reading.problems.isEmpty());
 }
 
+TEST_CASE("Text made from formatting with a zero byte at its end")
+{
+    MadeReading reading;
+    const QByteArray html = "<p>Договор № 45</p>" + QByteArray(1, '\0');
+    reading.clipboard.copy({{"text/html", html}});
+    CHECK(names(reading.newest().formats) == QByteArrayList{"text/html", "text/plain;charset=utf-8"});
+    CHECK(reading.newest().formats.value(0).data == html);
+    CHECK(reading.newest().formats.value(1).data.toHex(' ') == QByteArray("Договор № 45").toHex(' '));
+    CHECK(reading.newest().summary.title == u"Договор № 45");
+}
+
 TEST_CASE("Long beginning without words")
 {
     MadeReading reading;

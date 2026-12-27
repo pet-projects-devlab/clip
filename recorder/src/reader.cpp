@@ -110,7 +110,10 @@ QString textOf(const QByteArray& html)
 {
     const QByteArray beginning = html.left(htmlForText);
     auto decoder = QStringDecoder::decoderForHtml(beginning);
-    return QTextDocumentFragment::fromHtml(decoder(beginning)).toPlainText();
+    QString decoded = decoder(beginning);
+    while (decoded.endsWith(QChar(u'\0'))) // LibreOffice marks the end with one
+        decoded.chop(1);
+    return QTextDocumentFragment::fromHtml(decoded).toPlainText();
 }
 
 QByteArrayList addressesIn(const QByteArray& list, bool isGnomes)

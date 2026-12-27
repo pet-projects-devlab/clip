@@ -584,7 +584,10 @@ Preview previewOf(const Entry& entry, const Look& look)
         std::optional<QString> html;
         if (data.size() <= maxFormattingBytes) {
             QStringDecoder decoder = QStringDecoder::decoderForHtml(data);
-            html = FormattingCheck(displayable(decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data))).run();
+            QString decoded = decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data);
+            while (decoded.endsWith(QChar(u'\0'))) // LibreOffice marks the end with one
+                decoded.chop(1);
+            html = FormattingCheck(displayable(decoded)).run();
         }
         if (!html || html->isEmpty()) {
             preview.isTooComplex = true;

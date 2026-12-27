@@ -1,3 +1,4 @@
+#include "clipboard.hpp"
 #include "file_watch.hpp"
 #include "preview_document.hpp"
 #include "printing.hpp"
@@ -5,6 +6,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QElapsedTimer>
+#include <QMimeData>
 #include <QTcpServer>
 #include <QTest>
 #include <QTextBlock>
@@ -180,4 +182,25 @@ TEST_CASE("Oversized formatting falls back to plain text")
     const Preview none = previewOf(entryOf(nested(9), {}), lightLook());
     CHECK(none.isTooComplex);
     CHECK_FALSE(none.document);
+}
+
+TEST_CASE("Formatting that ends with a zero byte")
+{
+    const QByteArray zero(1, '\0');
+    // What LibreOffice Writer 26.8 offers, without most of its style sheet.
+    const QByteArray writer = "<!DOCTYPE html>\n<html>\n<head>\n\t<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\"/>\n\t<title></title>\n"
+                              "\t<style type=\"text/css\">\n\t\th1 { margin-bottom: 0.08in }\n\t</style>\n</head>\n"
+                              "<body lang=\"en-US\" link=\"#000080\" vlink=\"#800000\" dir=\"ltr\"><h1 class=\"western\">\nДоговор № 45</h1>\n"
+                              "<p>Some <b>bold</b> words</p>\n</body>\n</html>" + zero;
+    const QString wide = QChar(QChar::ByteOrderMark) + QStringLiteral("<p>wide</p>") + QChar(u'\0');
+    struct Case { const char* name; QByteArray html; QString shown; };
+    for (const Case& c : {Case{"Writer", writer, "Договор № 45\nSome bold words"}, Case{"several", "<p>words</p>" + zero + zero, "words"},
+                          Case{"UTF-16", QByteArray(reinterpret_cast<const char*>(wide.utf16()), wide.size() * 2), "wide"},
+                          Case{"inside the text", "<p>a" + zero + "b</p>", QStringLiteral("a\ufffdb")}}) {
+        INFO(c.name);
+        const Entry entry = entryOf(c.html);
+        CHECK(previewOf(entry, lightLook()).document->toPlainText() == c.shown);
+        CHECK(clipboardDataOf(entry)->data("text/html") == c.html);
+        CHECK(previewOf(entryOf(c.html, {}), lightLook()).characters == c.shown.size()); // counted in what is shown
+    }
 }
