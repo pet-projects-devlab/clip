@@ -1,0 +1,92 @@
+// A small test runner for gjs: the tests follow one another, and a check that fails throws.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import System from 'system';
+
+const tests = [];
+
+export function test(name, body) {
+    tests.push({name, body});
+}
+
+export function equal(actual, expected, what = 'value') {
+    const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];
+    if (a !== e)
+        throw new Error(`${what}: got ${a}, expected ${e}`);
+}
+
+export function check(condition, what) {
+    if (!condition)
+        throw new Error(`not so: ${what}`);
+}
+
+export function sleep(ms) {
+    return new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+        resolve();
+        return GLib.SOURCE_REMOVE;
+    }));
+}
+
+// Waits until the condition holds, and fails if it does not in this time.
+export async function until(condition, what, ms = 5000) {
+    const end = GLib.get_monotonic_time() + ms * 1000;
+    while (!await condition()) {
+        if (GLib.get_monotonic_time() > end)
+            throw new Error(`not within ${ms} ms: ${what}`);
+        await sleep(5);
+    }
+}
+
+// `begin` is a method NAME_async or NAME of the object, and its result comes from the method `finish`.
+export function call(object, begin, finish, ...values) {
+    return new Promise((resolve, reject) => object[begin](...values, (_object, result) => {
+        try {
+            resolve(object[finish](result));
+        } catch (error) {
+            reject(error);
+        }
+    }));
+}
+
+// Calls a method on a bus and gives its results as a list.
+export async function ask(bus, name, path, iface, method, args = null, fds = null, ms = 25000) {
+    const [result, back] = await new Promise((resolve, reject) => bus.call_with_unix_fd_list(
+        name, path, iface, method, args, null, Gio.DBusCallFlags.NONE, ms, fds, null, (_bus, answer) => {
+            try {
+                resolve(bus.call_with_unix_fd_list_finish(answer));
+            } catch (error) {
+                reject(error);
+            }
+        }));
+    const values = result.recursiveUnpack();
+    if (back)
+        values.fds = back;
+    return values;
+}
+
+// Runs the tests with these names, or all of them, and ends the program.
+export function run(names) {
+    const loop = GLib.MainLoop.new(null, false);
+    let failed = 0;
+    const all = async () => {
+        const unknown = names.filter(name => !tests.some(each => each.name === name));
+        if (unknown.length > 0) {
+            printerr(`No such test: ${unknown.join(', ')}`);
+            failed = 1;
+            return;
+        }
+        for (const {name, body} of tests.filter(each => names.length === 0 || names.includes(each.name))) {
+            const start = GLib.get_monotonic_time();
+            try {
+                await body();
+                print(`ok ${name} (${Math.round((GLib.get_monotonic_time() - start) / 1000)} ms)`);
+            } catch (error) {
+                ++failed;
+                print(`FAILED ${name}\n    ${error}\n${error.stack}`);
+            }
+        }
+    };
+    all().finally(() => loop.quit());
+    loop.run();
+    System.exit(failed === 0 ? 0 : 1);
+}
