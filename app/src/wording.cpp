@@ -1,0 +1,80 @@
+#include "wording.hpp"
+
+namespace clip::app {
+
+Language languageFor(const QStringList& uiLanguages)
+{
+    const QString first = uiLanguages.value(0).toLower();
+    return first == u"ru" || first.startsWith(u"ru-") || first.startsWith(u"ru_") ? Language::Russian : Language::English;
+}
+
+Wording::Wording(Language language)
+    : m_language(language),
+      m_locale(language == Language::Russian ? QLocale(QLocale::Russian, QLocale::Russia)
+                                             : QLocale(QLocale::English, QLocale::UnitedKingdom))
+{
+}
+
+QString Wording::operator()(const Text& text) const
+{
+    return QString::fromUtf16(m_language == Language::Russian ? text.russian : text.english);
+}
+
+QString Wording::count(const Counted& thing, qint64 number) const
+{
+    const char16_t* form = number == 1 ? thing.englishOne : thing.englishMany;
+    if (m_language == Language::Russian) {
+        const qint64 last = number % 10, lastTwo = number % 100;
+        const bool teen = lastTwo >= 11 && lastTwo <= 14;
+        form = !teen && last == 1 ? thing.one : !teen && last >= 2 && last <= 4 ? thing.few : thing.many;
+    }
+    return QString::fromUtf16(form).arg(this->number(number));
+}
+
+QString Wording::number(qint64 number) const
+{
+    return m_locale.toString(number);
+}
+
+QString Wording::size(qint64 bytes) const
+{
+    static constexpr Text units[] = {{u"%1 Б", u"%1 B"}, {u"%1 КБ", u"%1 KB"}, {u"%1 МБ", u"%1 MB"}, {u"%1 ГБ", u"%1 GB"}};
+    double value = static_cast<double>(bytes);
+    std::size_t unit = 0;
+    for (; value >= 999.5 && unit + 1 < std::size(units); ++unit)
+        value /= 1000;
+    const bool withTenth = unit > 0 && value < 9.95 && qRound(value * 10) % 10 != 0;
+    return (*this)(units[unit], m_locale.toString(value, 'f', withTenth ? 1 : 0));
+}
+
+QString Wording::day(QDate day, QDate today) const
+{
+    const bool thisYear = day.year() == today.year() || day == today.addDays(-1);
+    return m_locale.toString(day, thisYear ? QStringLiteral("d MMMM") : QStringLiteral("d MMMM yyyy"));
+}
+
+QString Wording::heading(QDate day, QDate today) const
+{
+    const QString date = this->day(day, today);
+    if (day == today)
+        return (*this)(text::dayWithName, (*this)(text::today), date);
+    if (day == today.addDays(-1))
+        return (*this)(text::dayWithName, (*this)(text::yesterday), date);
+    return date;
+}
+
+QString Wording::time(const QDateTime& moment) const
+{
+    return m_locale.toString(moment.time(), QStringLiteral("HH:mm"));
+}
+
+QString Wording::moment(const QDateTime& moment, QDate today) const
+{
+    const QDate date = moment.date();
+    const QString name = date == today ? (*this)(text::today)
+        : date == today.addDays(-1)    ? (*this)(text::yesterday)
+                                       : day(date, today);
+    return (*this)(text::dayWithName, name, time(moment));
+}
+
+} // namespace clip::app

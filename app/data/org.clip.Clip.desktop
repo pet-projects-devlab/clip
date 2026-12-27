@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Clip
+GenericName=Clipboard history
+GenericName[ru]=История буфера обмена
+Comment=Find and reuse what you copied
+Comment[ru]=Поиск и повторное использование скопированного
+Exec=clip
+Icon=org.clip.Clip
+Terminal=false
+Categories=Utility;Qt;
+Keywords=clipboard;history;copy;буфер;история;копирование;
+StartupNotify=true

@@ -1,0 +1,60 @@
+#include "theme.hpp"
+
+namespace clip::app {
+
+const Colours& coloursOf(bool dark)
+{
+    static const Colours lightColours{
+        .win = 0xffffff, .side = 0xeef2f0, .line = 0xd9e0dd, .ink = 0x17211e, .mute = 0x5a6964, .acc = 0x0b6e5b,
+        .accbg = 0xdcefe9, .onacc = 0xffffff, .field = 0xffffff, .mark = 0xffe08a, .later = 0x8a4b08, .laterbg = 0xfdeed8};
+    static const Colours darkColours{
+        .win = 0x1b2220, .side = 0x151b19, .line = 0x33403c, .ink = 0xe8efec, .mute = 0xa3b3ad, .acc = 0x5fd0b5,
+        .accbg = 0x22423a, .onacc = 0x0c1a16, .field = 0x232c29, .mark = 0x7a5c00, .later = 0xffc98a, .laterbg = 0x46310f};
+    return dark ? darkColours : lightColours;
+}
+
+std::span<const ColourPair> colourPairs()
+{
+    using C = Colours;
+    static constexpr ColourPair pairs[] = {
+        {"ink on win", &C::ink, &C::win, false},
+        {"ink on side", &C::ink, &C::side, false},
+        {"ink on accbg", &C::ink, &C::accbg, false},
+        {"ink on field", &C::ink, &C::field, false},
+        {"ink on mark", &C::ink, &C::mark, false},
+        {"mute on win", &C::mute, &C::win, false},
+        {"mute on side", &C::mute, &C::side, false},
+        {"mute on accbg", &C::mute, &C::accbg, false},
+        {"mute on field", &C::mute, &C::field, false},
+        {"onacc on acc", &C::onacc, &C::acc, false},
+        {"later on laterbg", &C::later, &C::laterbg, false},
+        {"ring on win", &C::acc, &C::win, true},
+        {"ring on side", &C::acc, &C::side, true},
+        {"ring on accbg", &C::acc, &C::accbg, true},
+        {"ring on field", &C::acc, &C::field, true},
+        {"ring on laterbg", &C::acc, &C::laterbg, true},
+    };
+    return pairs;
+}
+
+QPalette paletteOf(const Colours& colours)
+{
+    QPalette palette;
+    const auto set = [&](std::initializer_list<QPalette::ColorRole> roles, const QColor& colour) {
+        for (const QPalette::ColorRole role : roles)
+            palette.setColor(role, colour);
+    };
+    set({QPalette::Window, QPalette::AlternateBase}, colours.win);
+    set({QPalette::Base, QPalette::Button, QPalette::Light, QPalette::Midlight}, colours.field);
+    set({QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::BrightText, QPalette::HighlightedText,
+         QPalette::ToolTipText, QPalette::Link, QPalette::LinkVisited}, colours.ink);
+    set({QPalette::Highlight, QPalette::ToolTipBase}, colours.accbg);
+    set({QPalette::Mid, QPalette::Dark, QPalette::Shadow}, colours.line);
+    set({QPalette::PlaceholderText}, colours.mute);
+    set({QPalette::Accent}, colours.acc);
+    for (const QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, colours.mute);
+    return palette;
+}
+
+} // namespace clip::app
