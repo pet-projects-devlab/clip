@@ -1,0 +1,57 @@
+#pragma once
+
+#include <QByteArray>
+#include <QProcess>
+#include <QStringList>
+#include <QTest>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace clip::test {
+
+template <class Condition>
+[[nodiscard]] bool eventually(Condition condition, int ms = 5'000)
+{
+    return QTest::qWaitFor(condition, ms);
+}
+
+// clip-offer with these options. It offers its content until it is replaced or this object is gone.
+class Offering {
+public:
+    explicit Offering(const QStringList& options)
+    {
+        m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        m_process.start(QStringLiteral(CLIP_OFFER), options);
+        REQUIRE(eventually([&] { return offers() > 0; }, 10'000));
+    }
+    ~Offering() { close(); }
+    void close()
+    {
+        m_process.kill();
+        m_process.waitForFinished();
+    }
+
+    int offers() { return static_cast<int>(lines().count("offered")); }
+    // The formats that somebody has asked for, in this order.
+    QByteArrayList requests()
+    {
+        QByteArrayList result = lines();
+        result.removeAll("offered");
+        return result;
+    }
+    bool hasEnded() { return m_process.state() == QProcess::NotRunning; }
+
+private:
+    QByteArrayList lines()
+    {
+        QCoreApplication::processEvents();
+        m_output += m_process.readAllStandardOutput();
+        QByteArrayList result = m_output.split('\n');
+        result.removeLast();
+        return result;
+    }
+    QProcess m_process;
+    QByteArray m_output;
+};
+
+} // namespace clip::test

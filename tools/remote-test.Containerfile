@@ -6,6 +6,7 @@ RUN export DEBIAN_FRONTEND=noninteractive \
       g++ cmake ninja-build ccache pkgconf git ca-certificates \
       qt6-base-dev qt6-svg-dev fonts-noto-core libqt6sql6-sqlite extra-cmake-modules libkf6guiaddons-dev \
       sqlite3 libsqlite3-dev catch2 \
+      kwin-wayland qt6-wayland xwayland \
       xvfb xauth openbox dbus dbus-daemon gjs \
       clang-format clang-tidy \
  && rm -rf /var/lib/apt/lists/*

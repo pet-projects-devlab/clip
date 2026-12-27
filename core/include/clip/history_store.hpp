@@ -92,6 +92,7 @@ struct NewEntry {
     std::optional<Program> program;
     std::optional<QSize> imageSize;
     qint64 copiedAtMs = 0; // UTC
+    bool operator==(const NewEntry&) const = default;
 };
 
 struct EntrySummary {
