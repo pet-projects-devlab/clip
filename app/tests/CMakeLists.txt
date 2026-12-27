@@ -5,8 +5,10 @@ include(Catch)
 
 add_executable(clip_app_tests
     entry_list_test.cpp
+    filter_test.cpp
     history_service_test.cpp
     main.cpp
+    main_window_test.cpp
     texts_test.cpp
     theme_test.cpp
 )

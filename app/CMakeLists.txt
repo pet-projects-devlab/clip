@@ -3,10 +3,13 @@ include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
 
 add_library(clip_app STATIC
+    src/controls.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/filter_bar.cpp
     src/icons.cpp
+    src/main_window.cpp
     src/theme.cpp
     src/wording.cpp
 )

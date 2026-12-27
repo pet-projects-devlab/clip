@@ -1,0 +1,209 @@
+#include "window_fixture.hpp"
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+TEST_CASE("Search narrows the list")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 40; ++i) {
+            const bool matches = i % 6 == 0; // 7 of 40
+            const qint64 id = valueOf(store.add(textCopy((matches ? QString("Договор %1") : QString("Счёт %1")).arg(i), 1'000 + i)));
+            if (i == 0)
+                REQUIRE(store.setPinned(id, true));
+        }
+    });
+    test.open();
+    CHECK(test.label("count") == u"40 записей");
+    CHECK(test.selected() == u"Счёт 39");
+    test.type("договор");
+    CHECK_FALSE(test.window->isUpToDate());
+    REQUIRE(test.settled());
+    CHECK(test.titles() == QStringList{"Договор 0", "Договор 36", "Договор 30", "Договор 24", "Договор 18", "Договор 12", "Договор 6"});
+    CHECK(test.list().index(0).data(EntryList::HeadingRole).toString() == u"Закреплённые");
+    CHECK(test.list().index(1).data(EntryList::HeadingRole).toString() == u"1 января 1970");
+    CHECK(test.selected() == u"Договор 36");
+    CHECK(test.list().words() == u"договор");
+    CHECK(eventually([&] { return test.label("count") == u"Найдено 7 из 40"; }));
+    CHECK(test.label("status").startsWith(u"40 записей, "));
+
+    // The first pinned one if there is no other.
+    test.type(" 0");
+    REQUIRE(eventually([&] { return test.label("count") == u"Найдено 2 из 40"; }));
+    test.searchFor("0 договор");
+    CHECK(test.titles() == QStringList{"Договор 0", "Договор 30"});
+}
+
+TEST_CASE("Fresh start on opening")
+{
+    const int pinned = GENERATE(2, 120);
+    WindowTest test;
+    prepare(test.file, [&](HistoryStore& store) {
+        for (int i = 1; i <= 150; ++i) {
+            const qint64 id = valueOf(store.add(textCopy(QString::number(i))));
+            if (i <= pinned)
+                REQUIRE(store.setPinned(id, true));
+        }
+    });
+    test.open();
+    CHECK(test.selected() == u"150");
+    test.click("chipPinned");
+    test.type("2");
+    REQUIRE(test.settled());
+    REQUIRE(test.list().rowCount() < 150);
+    test.view()->setFocus();
+    test.window->close();
+    CHECK_FALSE(test.window->isVisible());
+
+    test.window->showFresh();
+    REQUIRE(QTest::qWaitForWindowActive(test.window.get()));
+    REQUIRE(test.settled());
+    CHECK(test.search()->text().isEmpty());
+    CHECK_FALSE(test.child<QPushButton>("chipPinned")->isChecked());
+    CHECK(test.child<QPushButton>("chipAll")->isChecked());
+    CHECK(test.list().rowCount() == 150);
+    CHECK(test.selected() == u"150");
+    CHECK(eventually([&] { return test.view()->viewport()->rect().contains(test.view()->visualRect(test.view()->currentIndex())); }));
+    CHECK(test.search()->hasFocus());
+
+    SECTION("a window that is already open keeps its search")
+    {
+        test.searchFor("15");
+        test.window->showFresh();
+        CHECK(test.search()->text() == u"15");
+    }
+}
+
+TEST_CASE("Esc clears search and filters")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const char* text : {"a", "b", "c"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    test.open();
+    test.click("chipText");
+    test.click("chipPinned");
+    test.type("a");
+    REQUIRE(test.settled());
+    CHECK(test.label("message") == u"Ничего не найдено");
+    test.press(Qt::Key_Escape);
+    CHECK(test.search()->text().isEmpty());
+    REQUIRE(test.settled());
+    CHECK(test.child<QPushButton>("chipAll")->isChecked());
+    CHECK_FALSE(test.child<QPushButton>("chipPinned")->isChecked());
+    CHECK(test.titles() == QStringList{"c", "b", "a"});
+    test.select("a");
+    test.press(Qt::Key_Escape);
+    CHECK(test.window->isUpToDate());
+    CHECK(test.window->isVisible());
+    CHECK(test.selected() == u"a");
+}
+
+TEST_CASE("Empty history")
+{
+    WindowTest test;
+    test.open();
+    CHECK(test.child("message")->isVisible());
+    CHECK(test.label("message") == u"История пуста");
+    CHECK_FALSE(test.child("messageButton")->isVisible());
+    CHECK_FALSE(test.view()->isVisible());
+    CHECK(eventually([&] { return test.label("count") == u"0 записей"; }));
+}
+
+TEST_CASE("Nothing found")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const char* text : {"a", "b"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    test.open();
+    test.searchFor("zzz");
+    CHECK(test.child("message")->isVisible());
+    CHECK(test.label("message") == u"Ничего не найдено");
+    CHECK(eventually([&] { return test.label("count") == u"Найдено 0 из 2"; }));
+    test.click("messageButton");
+    REQUIRE(test.settled());
+    CHECK_FALSE(test.child("message")->isVisible());
+    CHECK(test.view()->isVisible());
+    CHECK(test.titles() == QStringList{"b", "a"});
+    CHECK(test.search()->hasFocus());
+}
+
+TEST_CASE("Window answers while the store is busy")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 60; ++i)
+            REQUIRE(store.add(textCopy(QString("договор %1").arg(i))));
+        REQUIRE(store.add(textCopy("счёт 5")));
+    });
+    test.open();
+    QTest::qWait(200);
+    test.service->occupy([](HistoryStore*) { std::this_thread::sleep_for(std::chrono::seconds(3)); });
+    QElapsedTimer busy;
+    busy.start();
+    PauseMeter meter;
+    QTest::qWait(20);
+    const auto within = [&](const std::function<void()>& input, const std::function<bool()>& reacted) {
+        QElapsedTimer clock;
+        clock.start();
+        input();
+        CHECK(QTest::qWaitFor(reacted, 100));
+        CHECK(clock.elapsed() <= 100);
+    };
+    QString typed;
+    for (const QChar letter : QString("договор 5")) {
+        typed += letter;
+        within([&] { test.type(letter); }, [&] { return test.search()->text() == typed; });
+        QTest::qWait(60);
+    }
+    const QString before = test.selected();
+    within([&] { test.press(Qt::Key_Down); }, [&] { return test.selected() != before; });
+    within([&] { test.click("chipText"); }, [&] { return test.child<QPushButton>("chipText")->isChecked(); });
+    CHECK(eventually([&] { return test.label("count") == u"Ищем…"; }, 1'000));
+    CHECK(busy.elapsed() < 2'900);
+    CHECK(meter.longestMs() <= 100);
+    REQUIRE(test.settled());
+    CHECK(busy.elapsed() >= 2'900);
+    CHECK(test.list().rowCount() == 15); // 5, 15, 25, 35, 45, 50 to 59
+    CHECK(eventually([&] { return test.label("count") == u"Найдено 15 из 61"; }));
+}
+
+TEST_CASE("Nothing is cut off with a large font in a small window")
+{
+    const int textSize = GENERATE(11, 15, 20);
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(textSize);
+    QApplication::setFont(font);
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(formattedCopy("договор", "<b>договор</b>"))); });
+    test.open();
+    test.window->resize(test.window->minimumSize());
+    QTest::qWait(300);
+
+    // Every text and button has the space it asks for, and controls of one parent do not overlap.
+    QList<QWidget*> controls;
+    for (QWidget* widget : test.window->findChildren<QWidget*>()) {
+        const auto* label = qobject_cast<QLabel*>(widget);
+        if (widget->isVisible() && ((label && !label->text().isEmpty()) || qobject_cast<QAbstractButton*>(widget)))
+            controls << widget;
+    }
+    CHECK(controls.size() > 12);
+    for (const QWidget* control : controls) {
+        INFO(control->objectName().toStdString() << " " << control->metaObject()->className());
+        CHECK(control->width() >= control->minimumSizeHint().width());
+        CHECK(control->height() >= control->minimumSizeHint().height());
+        const QRect area(control->mapTo(test.window.get(), QPoint()), control->size());
+        CHECK(test.window->rect().contains(area));
+        for (const QWidget* other : controls) {
+            if (other != control && !other->isAncestorOf(control) && !control->isAncestorOf(other))
+                CHECK_FALSE(area.intersects(QRect(other->mapTo(test.window.get(), QPoint()), other->size())));
+        }
+    }
+}
