@@ -3,9 +3,11 @@
 #include "main_window.hpp"
 
 #include <QClipboard>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QStandardPaths>
 
 using namespace clip;
 using namespace clip::app;
@@ -71,16 +73,32 @@ TEST_CASE("Unsupported desktop")
     // display is there too.
     RecordingClip clip;
     clip.settings.platform = "offscreen";
-    qputenv("XDG_CURRENT_DESKTOP", "GNOME");
+    qputenv("XDG_CURRENT_DESKTOP", "sway");
     clip.open();
     CHECK(eventually([&] { return clip.recording->state() == Recording::State::Unsupported; }, 10'000));
-    CHECK(clip.child<QLabel>("recordingState")->text() == u"Recording is not supported on GNOME yet");
+    CHECK(clip.child<QLabel>("recordingState")->text() == u"Recording is not supported on this desktop");
     Offering offer({"--text", "text"});
     QTest::qWait(1'500);
     CHECK(offer.requests().isEmpty());
     CHECK(clip.recording->recorderPid() == 0); // it has ended and is not started again
     CHECK(clip.recording->state() == Recording::State::Unsupported);
     CHECK(clip.listed().isEmpty());
+    qunsetenv("XDG_CURRENT_DESKTOP");
+}
+
+// The test display is one.
+TEST_CASE("GNOME on X11 needs no extension")
+{
+    RecordingClip clip;
+    qputenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+    clip.open();
+    CHECK(eventually([&] { return clip.recording->state() == Recording::State::On; }, 10'000));
+    const Offering offer({"--text", "text"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"text"}; }));
+    CHECK(clip.child<QLabel>("recordingState")->text() == u"Recording is on");
+    CHECK_FALSE(QFileInfo::exists(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/clip/extension.sock"));
+    for (const QLabel* label : clip.window->findChildren<QLabel*>())
+        CHECK_FALSE((label->isVisible() && label->text().contains("extension")));
     qunsetenv("XDG_CURRENT_DESKTOP");
 }
 

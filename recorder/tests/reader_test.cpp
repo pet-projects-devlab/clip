@@ -184,3 +184,68 @@ TEST_CASE("Refill names the original program")
     CHECK(programOf("only") == second);
     CHECK(orderOf({{"x-kde-passwordManagerHint", "secret"}, {"text/plain", "hunter2"}}).isEmpty());
 }
+
+// A desktop can tell anew what is there, as GNOME does after its lock screen.
+TEST_CASE("Present content is reported again")
+{
+    MadeReading reading;
+    const QList<MadeClipboard::Answer> text{{"text/plain", "text"}}, other{{"text/plain", "other"}, {"a/b", ""}};
+    const Change present{.present = true};
+    const auto requests = [&] { return std::exchange(reading.clipboard.requests, {}).size(); };
+
+    SECTION("What was read is read once more, and clip compares it")
+    {
+        reading.clipboard.copy(text);
+        reading.clipboard.copy(text, present);
+        CHECK(requests() == 2);
+        CHECK(reading.onlyIfNew == QList<bool>{false, true});
+    }
+    SECTION("What was kept out stays out")
+    {
+        reading.clipboard.copy({{"text/plain", "text"}, {"x-kde-passwordManagerHint", "secret"}});
+        CHECK(requests() == 1);
+        reading.clipboard.copy(reading.clipboard.content, present);
+        CHECK(requests() == 0);
+        reading.clipboard.copy(other, present);
+        CHECK(requests() == 1);
+    }
+    SECTION("What could not be read is not tried again")
+    {
+        reading.clipboard.copy({{"text/plain", {}, Outcome::NoAnswer}});
+        CHECK(requests() == 1);
+        reading.clipboard.copy(text, present);
+        CHECK(requests() == 0);
+        CHECK(reading.problems.size() == 1);
+    }
+    SECTION("What was copied during a pause stays out")
+    {
+        reading.reader.setPaused(true);
+        reading.clipboard.copy(text);
+        reading.reader.setPaused(false);
+        reading.clipboard.copy(text, present);
+        CHECK(requests() == 0);
+        reading.clipboard.copy(text);
+        CHECK(requests() == 1);
+    }
+    SECTION("What clip knows from an earlier recorder counts for the first report")
+    {
+        reading.reader.begin({.keptOut = true});
+        reading.clipboard.copy(text, present);
+        CHECK(requests() == 0);
+    }
+    SECTION("A refill is never taken")
+    {
+        reading.clipboard.copy({{"text/plain", {}, Outcome::Empty}});
+        CHECK(requests() == 1);
+        reading.clipboard.copy(text, {.changes = 2, .refill = true, .present = true});
+        CHECK(requests() == 0);
+        reading.clipboard.copy(text, present);
+        CHECK(requests() == 0);
+    }
+    SECTION("It is no copy in a loop")
+    {
+        for (int i = 0; i < 30; ++i)
+            reading.clipboard.copy(text, present);
+        CHECK(reading.problems.isEmpty());
+    }
+}
