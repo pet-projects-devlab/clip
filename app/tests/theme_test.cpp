@@ -1,6 +1,9 @@
 #include "controls.hpp"
+#include "file_fixture.hpp"
 #include "file_types.hpp"
 #include "icons.hpp"
+#include "picture_view.hpp"
+#include "pictures.hpp"
 #include "printing.hpp"
 #include "recording_window_fixture.hpp"
 #include "theme.hpp"
@@ -157,6 +160,8 @@ TEST_CASE("Every text has the colours of the theme")
         test.scheme.set(told == Told::BeforeBuilding ? wanted : other);
         prepare(test.file, [](HistoryStore& store) {
             REQUIRE(store.add(textCopy("first")));
+            REQUIRE(store.add(pictureCopy(pngOf({300, 200}), {300, 200})));
+            REQUIRE(store.add(pictureCopy("no picture", {300, 200})));
             REQUIRE(store.add(formattedCopy("second", "<b>second</b>", 2)));
         });
         test.beforeOpening = [&, attach = test.beforeOpening](HistoryService& service) {
@@ -191,6 +196,12 @@ TEST_CASE("Every text has the colours of the theme")
         test.press(Qt::Key_Delete);
         REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
         take(9);
+        // The deletion has selected the picture that cannot be shown, with its note.
+        REQUIRE(eventually([&] { return test.child("pictureNote")->isVisible(); }));
+        take(18);
+        test.press(Qt::Key_Down);
+        REQUIRE(eventually([&] { return test.child<PictureView>("picture")->hasPicture(); }));
+        take(17);
         test.searchFor("nothing like it");
         REQUIRE(test.child("message")->isVisible());
         take(7);

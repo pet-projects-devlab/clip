@@ -18,6 +18,7 @@ add_executable(clip_app_tests
     main.cpp
     main_window_test.cpp
     picture_reader_test.cpp
+    picture_view_test.cpp
     preview_document_test.cpp
     preview_test.cpp
     program_test.cpp

@@ -1,3 +1,6 @@
+#include "file_fixture.hpp"
+#include "picture_view.hpp"
+#include "pictures.hpp"
 #include "preview.hpp"
 #include "window_fixture.hpp"
 
@@ -65,9 +68,8 @@ TEST_CASE("Picture and file details")
 {
     WindowTest test;
     prepare(test.file, [&](HistoryStore& store) {
-        NewEntry picture;
-        picture.formats = {{"image/png", QByteArray(412'000, 'x')}};
-        picture.imageSize = QSize(1600, 1200);
+        NewEntry picture = pictureCopy(QByteArray(412'000, 'x'), {1600, 1200});
+        picture.program = Program{"browser", "Браузер"};
         REQUIRE(store.add(picture));
         NewEntry files;
         for (int i = 1; i <= 250; ++i)
@@ -91,33 +93,50 @@ TEST_CASE("Picture and file details")
     CHECK(shown.size() == 401);
 
     showEntry(test, "", "Картинка");
-    CHECK(shownText(test) == u"Размеры: 1600 × 1200\nФормат: PNG\nРазмер: 412 КБ");
+    CHECK_FALSE(view(test)->isVisible());
+    CHECK(test.label("pictureDimensions") == u"1600 × 1200");
+    CHECK(test.label("pictureFormat") == u"PNG");
+    CHECK(test.label("pictureData") == u"412 КБ");
+    CHECK(test.label("pictureProgram") == u"Браузер");
 }
 
 TEST_CASE("Preview follows the selection")
 {
     WindowTest test;
     prepare(test.file, [&](HistoryStore& store) {
-        for (int i = 0; i < 12; ++i)
-            REQUIRE(store.add(i % 2 == 0 ? textCopy(QString("plain %1").arg(i)) : textCopy(QString("https://example.com/%1").arg(i))));
+        for (int i = 0; i < 12; ++i) {
+            const QByteArray number = QByteArray::number(i);
+            const NewEntry copies[] = {textCopy("plain " + number), textCopy("https://example.com/" + number), pictureCopy(pngOf({100 + i, 20}), {100 + i, 20}),
+                                       fileCopy({{"file:///nowhere/file" + number, false, i, i}})};
+            REQUIRE(store.add(copies[i % 4]));
+        }
     });
     test.open();
-    // Kind and text always belong together.
+    // Heading and content always belong together.
     bool isTorn = false;
+    int pictures = 0;
     const auto look = [&] {
         const QString kind = test.label("previewTitle"), content = shownText(test);
+        const auto* picture = test.child<PictureView>("picture");
         if (!content.isEmpty())
-            isTorn = isTorn || (kind == u"Ссылка") != content.startsWith("https");
+            isTorn = isTorn || (kind == u"Ссылка") != content.startsWith("https") || (kind == u"Файл") != content.startsWith("file");
+        if (kind != u"Картинка") {
+            isTorn = isTorn || picture->hasPicture();
+        } else if (picture->hasPicture()) {
+            ++pictures;
+            isTorn = isTorn || test.label("pictureDimensions").section(' ', 0, 0).toInt() != picture->picture().width();
+        }
     };
     for (int step = 0; step < 10; ++step) {
         test.press(Qt::Key_Down);
-        for (int wait = 0; wait < (step % 3) * 10; ++wait) {
+        for (int wait = 0; wait < (step % 3) * 20; ++wait) {
             QTest::qWait(3);
             look();
         }
     }
     REQUIRE(eventually([&] { look(); return test.window->isPreviewUpToDate(); }));
     CHECK_FALSE(isTorn);
+    CHECK(pictures > 0);
     CHECK(test.selected() == u"https://example.com/1");
     CHECK(shownText(test) == u"https://example.com/1");
 }
