@@ -85,6 +85,16 @@ QString Wording::fullMoment(const QDateTime& moment) const
     return (*this)(text::dayWithName, m_locale.toString(moment.date(), QStringLiteral("d MMMM yyyy")), time(moment));
 }
 
+QString Wording::ago(const QDateTime& moment, const QDateTime& now) const
+{
+    const qint64 minutes = moment.secsTo(now) / 60; // below zero if the clock was set back
+    if (minutes < 1)
+        return (*this)(text::justNow);
+    if (minutes < 60)
+        return count(text::minutesAgo, minutes);
+    return moment.date() == now.date() ? count(text::hoursAgo, minutes / 60) : this->moment(moment, now.date());
+}
+
 QString Wording::moment(const QDateTime& moment, QDate today) const
 {
     const QDate date = moment.date();

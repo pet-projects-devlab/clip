@@ -170,9 +170,9 @@ TEST_CASE("Newest then pinned then older")
         EntrySummary again = entryAt(5'001, now, "o7");
         again.id = 5'000 - 6;
         const EntrySummary added = entryAt(5'002, now, "new");
-        const EntrySummary pinned = entryAt(2'001, now, "p0", true);
+        const EntrySummary pinned = entryAt(5'003, now, "p0", true);
         REQUIRE(list.takeNews({{pinned}, {added, again}, {}}));
-        CHECK(rows(list) == QStringList{"new", "o7", "o1", "o2", "o3", "p1", "p2", "o4", "o5", "o6", "o8"});
+        CHECK(rows(list) == QStringList{"new", "o7", "o1", "o2", "o3", "p0", "p1", "p2", "o4", "o5", "o6", "o8"});
         CHECK(list.details(0).time == u"только что");
     }
 }

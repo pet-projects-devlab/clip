@@ -41,6 +41,7 @@ public:
     QString heading(QDate day, QDate today) const;         // Сегодня, 27 декабря; 3 ноября
     QString time(const QDateTime& moment) const;           // 14:32
     QString moment(const QDateTime& moment, QDate today) const;         // Сегодня, 14:32; 12 декабря, 10:05
+    QString ago(const QDateTime& moment, const QDateTime& now) const;   // 2 минуты назад; Вчера, 14:32
 
     QString fullMoment(const QDateTime& moment) const;                   // 26 декабря 2026, 18:20
 

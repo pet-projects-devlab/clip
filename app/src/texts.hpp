@@ -38,6 +38,9 @@ inline constexpr Text pinned{u"Закреплённые", u"Pinned"};
 inline constexpr Text anyTime{u"За всё время", u"Any time"};
 inline constexpr Text today{u"Сегодня", u"Today"};
 inline constexpr Text yesterday{u"Вчера", u"Yesterday"};
+inline constexpr Text justNow{u"только что", u"just now"};
+inline constexpr Counted minutesAgo{u"%1 минуту назад", u"%1 минуты назад", u"%1 минут назад", u"%1 minute ago", u"%1 minutes ago"};
+inline constexpr Counted hoursAgo{u"%1 час назад", u"%1 часа назад", u"%1 часов назад", u"%1 hour ago", u"%1 hours ago"};
 inline constexpr Text last7Days{u"Последние 7 дней", u"Last 7 days"};
 inline constexpr Text last30Days{u"Последние 30 дней", u"Last 30 days"};
 inline constexpr Text chooseDates{u"Выбрать даты…", u"Choose dates…"};
@@ -50,6 +53,7 @@ inline constexpr Text program{u"Программа", u"Program"};
 inline constexpr Text allPrograms{u"Все программы", u"All programs"};
 
 inline constexpr Text dayWithName{u"%1, %2", u"%1, %2"}; // Today, 27 December
+inline constexpr Text isPinned{u"Закреплено", u"Pinned"}; // in place of the time
 inline constexpr Text pictureOfSize{u"Картинка %1 × %2", u"Picture %1 × %2"};
 inline constexpr Text formattedMark{u"текст с оформлением", u"formatted text"};
 inline constexpr Text unknownSource{u"Источник неизвестен", u"Unknown source"};
