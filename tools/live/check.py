@@ -523,6 +523,46 @@ def life_after():
     life_login()
 
 
+# What the desktop puts back at a login. Clip has never seen it, as after a pause.
+
+def login_before(*options):
+    word = f'last session {time.time():.0f}'
+    quit_clip()
+    offer = Offer(*options, '--text', word) if options else Offer('wayland', '--text', word)
+    time.sleep(1.5)
+    offer.close()
+    time.sleep(0.5)
+    (WORK / 'word.txt').write_text(f'{word}\n{size()}')
+
+
+def login_watch():
+    """Runs outside the session: when the desktop and Clip start, and when something is on the clipboard."""
+    old = {name: pids(name) for name in ('plasmashell', 'clip-recorder')}
+    found, end = {}, time.time() + 28
+    subprocess.run(['touch', str(WORK / 'watching')])
+    while time.time() < end and len(found) < 3:
+        for name in old:
+            if name not in found and set(pids(name)) - set(old[name]):
+                found[name] = time.time()
+        for socket in RUNTIME.parent.glob('wayland-?') if 'plasmashell' in found and 'content' not in found else ():
+            names = subprocess.run(['timeout', '1', 'wl-paste', '-l'], env={**os.environ, 'WAYLAND_DISPLAY': socket.name},
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.split()
+            if names:
+                found['content'] = time.time()
+                found['names'] = names
+        time.sleep(0.03)
+    start = found.get('plasmashell', 0)
+    (WORK / 'watched.txt').write_text(', '.join(f'{name} +{at - start:.1f} s' if name != 'names' else str(at) for name, at in found.items()))
+
+
+def login_after():
+    word, before = (WORK / 'word.txt').read_text().splitlines()
+    held = subprocess.run(['timeout', '3', 'wl-paste', '-n'], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
+    print(f'    {(WORK / "watched.txt").read_text()}; put back: {held == word}')
+    say('what the last session had on the clipboard is not recorded', bool(pids('clip-recorder')) and size() == int(before) and not in_files(word), titles(1))
+    say('the next copy is recorded', record(f'after the login {time.time():.0f}'))
+
+
 # ---- the window
 
 def window():
@@ -572,12 +612,12 @@ def unsupported():
 
 
 STEPS = {'unsupported': unsupported, 'trouble': trouble, 'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
-         'window': window}
+         'window': window, 'login-before': login_before, 'login-watch': login_watch, 'login-after': login_after}
 step, names = sys.argv[1], sys.argv[2:]
 print(f'== {step} {" ".join(names)}', flush=True)
 if step == 'programs':
     for program in names or PROGRAMS:
         PROGRAMS[program]()
 else:
-    STEPS[step]()
+    STEPS[step](*names)
 sys.exit(failures != 0)

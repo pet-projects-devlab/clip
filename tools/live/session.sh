@@ -6,6 +6,8 @@
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
 #   programs [NAME...]    copies in real programs: kate kate-x11 dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life [pause]          start at login, crashes, pause, logging out and in; or only the last two
+#   logins [N [OPTIONS]]  N times: what Clip has never seen is on the clipboard, log out and in; when does the desktop put it
+#                         back, and is it recorded? OPTIONS for clip-offer, for example: xcb --mark secret
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
 #   unsupported           GNOME: the window says so and nothing is recorded
@@ -106,6 +108,17 @@ END
     check life-pause
     log_in_again
     check life-after ;;
+  logins)
+    [ $# != 0 ] || set -- 3
+    for i in $(seq "$1"); do
+      check login-before "${@:2}"
+      { echo "$session"; echo 'rm -f ~/clip-live/watching ~/clip-live/watched.txt
+sudo systemd-run -q --collect --uid="$(id -u)" --setenv=HOME="$HOME" --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" python3 ~/clip-live/check.py login-watch
+until [ -e ~/clip-live/watching ]; do sleep 0.1; done'; } | in_machine
+      log_in_again
+      { echo 'for i in $(seq 200); do [ -s ~/clip-live/watched.txt ] && break; sleep 0.1; done'; } | in_machine
+      check login-after
+    done ;;
   shots)
     [ $# = 1 ] || usage
     mkdir -p "$1"
