@@ -26,6 +26,13 @@ namespace {
 constexpr qint64 silenceOnWayland = 900;
 constexpr qint64 silenceOnX11 = 4'500;
 
+// Nothing if Clip was built for a Qt in which this interface was another one.
+wl_display* waylandConnection()
+{
+    const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    return wayland && handover::timeFor("connection", 1) != 0 ? wayland->display() : nullptr;
+}
+
 // The process that opened the display; 0 if that cannot be told.
 qint64 compositorOf(wl_display* display)
 {
@@ -129,15 +136,15 @@ KguiSource::KguiSource(QObject* parent)
     if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
         m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
-    } else if (const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
+    } else if (wl_display* display = waylandConnection()) {
         // Wayland tells the present content like a change. It must not be taken for one: it may have been kept out
         // before. The first round trip asks for the clipboard, the second one brings its content.
         for (int i = 0; i < 2; ++i)
-            wl_display_roundtrip(wayland->display());
+            wl_display_roundtrip(display);
         m_x11Mark = std::make_unique<X11Mark>();
         m_x11Change = m_changes; // who copied the present content cannot be known
-        m_readingTimes = std::make_unique<ReadingTimes>(wayland->display());
-        m_programs = std::make_unique<KWinPrograms>(compositorOf(wayland->display()));
+        m_readingTimes = std::make_unique<ReadingTimes>(display);
+        m_programs = std::make_unique<KWinPrograms>(compositorOf(display));
     }
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)

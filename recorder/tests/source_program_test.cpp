@@ -253,6 +253,24 @@ TEST_CASE("Active window becomes that of another program")
     CHECK(programOf(reading, "text") == Program(two));
 }
 
+TEST_CASE("Built for another version of Qt")
+{
+    // Then Qt does not give its connection to the compositor, as on a system whose Qt was updated before Clip.
+    KWin kwin;
+    qputenv("CLIP_TEST_TIMES", "connection=0");
+    const Installed one("org.example.one");
+    ClipRecording reading;
+    qunsetenv("CLIP_TEST_TIMES");
+    Offering offer(window("org.example.one", "text"));
+    kwin.activate("org.example.one");
+    offer.copy();
+    CHECK_FALSE(programOf(reading, "text"));
+    kwin.useX11(); // whose passwords still stay out
+    const Offering password({"--text", "hunter2", "--mark", "secret"});
+    REQUIRE(eventually([&] { return !reading.results.isEmpty() && reading.results.last() == ReadingResult::KeptOut; }));
+    CHECK(reading.titles().value(0) == u"text");
+}
+
 TEST_CASE("Desktop does not answer")
 {
     const KWin display;
