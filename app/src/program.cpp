@@ -1,6 +1,7 @@
 #include "program.hpp"
 
 #include <KWindowSystem>
+#include <KX11Extras>
 
 #include <QApplication>
 #include <QDBusAbstractAdaptor>
@@ -85,6 +86,7 @@ bool ClipApp::isWindowVisible() const
 
 ClipApp::~ClipApp()
 {
+    m_hotkeys.reset();
     m_notification.reset();
     m_tray.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
@@ -114,6 +116,8 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
+            m_hotkeys = Hotkeys::forDesktop(m_wording);
+            connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();
@@ -153,6 +157,19 @@ void ClipApp::toggleQuick(const QString& token)
 {
     takeToken(token);
     m_quick->toggle();
+}
+
+void ClipApp::hotkeyPressed(Function function)
+{
+    if (function == Function::Quick) {
+        m_quick->toggle();
+        return;
+    }
+    m_window->showFresh();
+    if (KWindowSystem::isPlatformX11())
+        KX11Extras::forceActiveWindow(m_window->winId());
+    else
+        m_plasmaWindows.activateOwn();
 }
 
 void ClipApp::openFromTray()

@@ -1,0 +1,62 @@
+#pragma once
+
+#include "wording.hpp"
+
+#include <QKeySequence>
+#include <QObject>
+
+#include <memory>
+
+namespace clip::app {
+
+// What can be opened from any program by a key combination.
+enum class Function { Quick, History };
+
+QKeySequence defaultHotkey(Function function);
+
+struct HotkeyState {
+    QKeySequence works; // empty: none
+    bool isTaken = false; // the default belongs to another program
+    QString owner;        // its name, if the desktop tells it
+    bool operator==(const HotkeyState&) const = default;
+};
+
+// The key combinations that work in every program. A combination that another program has is never taken away from it.
+class Hotkeys : public QObject {
+    Q_OBJECT
+public:
+    enum class Kind {
+        Plasma, // the user sees and changes them in the system settings
+        X11,
+        None // the desktop gives a program no way to have some
+    };
+
+    // Those of this session. The start does not wait for the desktop: what works comes with changed().
+    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording);
+
+    virtual Kind kind() const = 0;
+    virtual HotkeyState state(Function function) const = 0;
+
+signals:
+    void pressed(clip::app::Function function); // once, however long it is held
+    void changed();
+};
+
+std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);
+std::unique_ptr<Hotkeys> makeX11Hotkeys();
+
+// What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.
+enum class HotkeyNote { Never, Works, Taken };
+
+// Whether to ask Plasma for the default. Plasma 6.8 would give it although another program has it.
+bool mayAskForHotkey(HotkeyNote note, bool hasOtherOwner);
+
+enum class HotkeyMeaning {
+    Works,
+    Taken,
+    Free,   // nobody has the default, but Clip has not got it yet
+    Removed // by the user, who does not want to hear about it
+};
+HotkeyMeaning meaningOf(HotkeyNote note, const QKeySequence& given, const QKeySequence& wanted, bool hasOtherOwner);
+
+} // namespace clip::app

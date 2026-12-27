@@ -1,7 +1,9 @@
 #pragma once
 
+#include "hotkeys.hpp"
 #include "main_window.hpp"
 #include "notification.hpp"
+#include "plasma_windows.hpp"
 #include "quick_window.hpp"
 #include "recording.hpp"
 #include "tray.hpp"
@@ -46,6 +48,7 @@ signals:
 
 private:
     void openFromTray();
+    void hotkeyPressed(Function function);
     bool isWindowVisible() const; // one of them
 
     SchemeSource m_scheme; // follows the desktop
@@ -56,6 +59,8 @@ private:
     const Wording m_wording;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
+    std::unique_ptr<Hotkeys> m_hotkeys;
+    PlasmaWindows m_plasmaWindows;
     bool m_isRunning = false;
 };
 

@@ -49,12 +49,13 @@ public:
             : installedIn.isEmpty()                  ? QStringLiteral(CLIP_PROGRAM)
                                                      : installedIn + "/clip";
         const QString recorder = installedIn.isEmpty() ? QStringLiteral(CLIP_RECORDER) : installedIn + "/clip-recorder";
-        for (const char* folder : {"bin", "data", "runtime"})
+        for (const char* folder : {"bin", "config", "data", "runtime"})
             REQUIRE(QDir(m_folder.path()).mkdir(QString::fromLatin1(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         REQUIRE(QFile::copy(original, clipProgram()));
         REQUIRE(QFile::copy(recorder, recorderProgram()));
         environment = QProcessEnvironment::systemEnvironment();
         environment.insert("XDG_RUNTIME_DIR", m_folder.filePath("runtime"));
+        environment.insert("XDG_CONFIG_HOME", m_folder.filePath("config"));
         environment.insert("XDG_DATA_HOME", m_folder.filePath("data"));
         environment.remove("QT_QPA_PLATFORM");
         for (const QString& setting : settings)

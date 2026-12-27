@@ -23,6 +23,8 @@ namespace text {
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
 inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
+inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
 inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
 inline constexpr Text foundOf{u"Найдено %1 из %2", u"Found %1 of %2"};

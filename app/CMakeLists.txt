@@ -31,6 +31,9 @@ add_library(clip_app STATIC
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/hotkeys.cpp
+    src/hotkeys_plasma.cpp
+    src/hotkeys_x11.cpp
     src/file_actions.cpp
     src/file_checker.cpp
     src/file_types.cpp
@@ -44,6 +47,7 @@ add_library(clip_app STATIC
     src/marked_text.cpp
     src/notification.cpp
     src/picture_reader.cpp
+    src/plasma_windows.cpp
     src/picture_saver.cpp
     src/picture_view.cpp
     src/preview.cpp
@@ -62,7 +66,8 @@ add_library(clip_app STATIC
 )
 target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
-    PRIVATE Qt6::Svg KF6::WindowSystem LayerShellQt::Interface PkgConfig::WAYLAND clip_warnings)
+    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::XCB_KEYS clip_warnings)
+clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/plasma-window-management.xml)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)

@@ -27,6 +27,7 @@ public:
         bool hasShortcuts = false; // then it also has the service org.kde.kglobalaccel, as in Plasma
         int screens = 1;
         QSize size = {1024, 768}; // of each screen
+        QByteArray layouts = "us"; // the first one is active
     };
 
     KWin() : KWin(Options()) {}
@@ -123,6 +124,11 @@ private:
         environment.insert("KWIN_COMPOSE", "Q");
         environment.insert("QT_QPA_PLATFORM", "offscreen");
         environment.insert("XDG_RUNTIME_DIR", m_folder.path());
+        environment.insert("XDG_CONFIG_HOME", m_folder.path()); // for its hotkeys, too
+        QFile keyboard(m_folder.filePath("kxkbrc"));
+        REQUIRE(keyboard.open(QIODevice::WriteOnly));
+        keyboard.write("[Layout]\nUse=true\nLayoutList=" + m_options.layouts + '\n');
+        keyboard.close();
         environment.insert("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"); // no desktop file names the programs of the tests
         environment.remove("DISPLAY");
         m_process.setProcessEnvironment(environment);

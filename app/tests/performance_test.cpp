@@ -1,3 +1,4 @@
+#include "file_fixture.hpp"
 #include "made_up_copies.hpp"
 #include "measuring.hpp"
 #include "picture_view.hpp"
