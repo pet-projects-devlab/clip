@@ -1,13 +1,17 @@
 #include "kwin.hpp"
 #include "kwin_programs.hpp"
+#include "reader_fixture.hpp"
 #include "recording_fixture.hpp"
 #include "running_clip.hpp"
+#include "x11_program.hpp"
 
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QDBusVirtualObject>
 #include <QDirIterator>
 #include <QElapsedTimer>
+
+#include <xcb/xcb.h>
 
 using namespace clip;
 using namespace clip::handover;
@@ -85,6 +89,78 @@ private:
     QByteArray m_said;
 };
 
+template <class Reply> std::unique_ptr<Reply, decltype(&std::free)> owned(Reply* reply)
+{
+    return {reply, &std::free};
+}
+
+// A program of its own for the X server.
+class X11Client {
+public:
+    X11Client() { REQUIRE(xcb_connection_has_error(x) == 0); }
+    ~X11Client() { xcb_disconnect(x); }
+    X11Client(const X11Client&) = delete;
+    X11Client& operator=(const X11Client&) = delete;
+
+    xcb_atom_t atom(const QByteArray& name) const
+    {
+        return owned(xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, static_cast<uint16_t>(name.size()), name.constData()), nullptr))->atom;
+    }
+    // Never shown, so no window manager knows it.
+    xcb_window_t window() const
+    {
+        const xcb_window_t id = xcb_generate_id(x);
+        xcb_create_window(x, XCB_COPY_FROM_PARENT, id, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
+        return finish(id);
+    }
+    void set(xcb_window_t window, const QByteArray& property, const QByteArray& text) const
+    {
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, window, atom(property), atom("UTF8_STRING"), 8, static_cast<uint32_t>(text.size()), text.constData());
+        finish(0);
+    }
+    void set(xcb_window_t window, const QByteArray& property, xcb_atom_t type, uint32_t value) const
+    {
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, window, atom(property), type, 32, 1, &value);
+        finish(0);
+    }
+    QList<uint32_t> numbers(xcb_window_t window, const QByteArray& property) const
+    {
+        const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, window, atom(property), XCB_ATOM_ANY, 0, 1'000), nullptr));
+        const auto* first = static_cast<const uint32_t*>(xcb_get_property_value(reply.get()));
+        return reply->format == 32 ? QList<uint32_t>(first, first + reply->value_len) : QList<uint32_t>();
+    }
+    uint32_t finish(uint32_t value) const // when the server has done everything
+    {
+        owned(xcb_get_input_focus_reply(x, xcb_get_input_focus(x), nullptr));
+        return value;
+    }
+    // Asks the window manager, as a task bar does.
+    void activate(const QByteArray& windowClass) const
+    {
+        const auto find = [&] {
+            for (const uint32_t window : numbers(root, "_NET_CLIENT_LIST")) {
+                const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, window, XCB_ATOM_WM_CLASS, XCB_ATOM_ANY, 0, 100), nullptr));
+                if (QByteArray(static_cast<const char*>(xcb_get_property_value(reply.get())), xcb_get_property_value_length(reply.get())).contains(windowClass))
+                    return window;
+            }
+            return uint32_t(XCB_NONE);
+        };
+        REQUIRE(eventually([&] { return find() != XCB_NONE; }));
+        xcb_client_message_event_t message{};
+        message.response_type = XCB_CLIENT_MESSAGE;
+        message.format = 32;
+        message.window = find();
+        message.type = atom("_NET_ACTIVE_WINDOW");
+        message.data.data32[0] = 2;
+        xcb_send_event(x, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, reinterpret_cast<const char*>(&message));
+        finish(0);
+        REQUIRE(eventually([&] { return numbers(root, "_NET_ACTIVE_WINDOW") == QList<uint32_t>{message.window}; }));
+    }
+
+    xcb_connection_t* const x = xcb_connect(nullptr, nullptr);
+    const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
+};
+
 } // namespace
 
 TEST_CASE("Source of copies on KDE Wayland")
@@ -104,10 +180,16 @@ TEST_CASE("Source of copies on KDE Wayland")
         kwin.activate("org.example.two");
         second.copy();
         CHECK(programOf(reading, "from two") == Program(two));
-        kwin.activate("org.example.x11");
-        third.copy();
-        CHECK(programOf(reading, "from x11") == Program(x11));
     }
+    kwin.activate("org.example.x11");
+    third.copy();
+    CHECK(programOf(reading, "from x11") == Program(x11));
+
+    // The known limit: a program that copies without being the active one. (After an X11 program only such a copy
+    // reaches KWin here, because the active window's needs the number of a real key press.)
+    kwin.activate("org.example.two");
+    first.copy();
+    CHECK(programOf(reading, "from one") == Program(two));
 }
 
 TEST_CASE("Copy while Clip was reading")
@@ -261,4 +343,95 @@ TEST_CASE("Recorder is replaced beside other scripts")
     second.copy();
     CHECK(programOf(reading, "from two") == Program(two));
     bus.unregisterObject("/other");
+}
+
+TEST_CASE("Source of copies on X11")
+{
+    const X11Client x11;
+    const Installed one("org.example.one"), two("org.example.two");
+    const ClipRecording reading;
+    Offering first(window("org.example.one", "from one"));
+    Offering second(window("org.example.two", "from two"));
+    for (int round = 0; round < 2; ++round) {
+        x11.activate("org.example.one");
+        first.copy();
+        CHECK(programOf(reading, "from one") == Program(one));
+        x11.activate("org.example.two");
+        second.copy();
+        CHECK(programOf(reading, "from two") == Program(two));
+    }
+}
+
+TEST_CASE("Program without a window on X11")
+{
+    const X11Client x11;
+    const Installed one("org.example.one");
+    const ClipRecording reading;
+    const Offering active(window("org.example.one", "from one"));
+    x11.activate("org.example.one");
+    const Offering offer({"--text", "text"});
+    CHECK_FALSE(programOf(reading, "text"));
+}
+
+TEST_CASE("Content from before the start has no source")
+{
+    const X11Client x11;
+    const Installed one("org.example.one");
+    Offering active(window("org.example.one", "from one"));
+    x11.activate("org.example.one");
+    active.copy();
+    const ClipRecording reading;
+    CHECK_FALSE(programOf(reading, "from one"));
+}
+
+TEST_CASE("Windows of X11 programs")
+{
+    const X11Client owner, other;
+    const Installed one("org.example.one"), two("org.example.two");
+    const auto setActive = [&](xcb_window_t window) { owner.set(owner.root, "_NET_ACTIVE_WINDOW", XCB_ATOM_WINDOW, window); };
+    X11Programs programs(owner.x);
+    const auto found = [&](xcb_window_t ownerWindow) {
+        FoundProgram result = programs.find(ownerWindow);
+        result.possible.sort();
+        return result;
+    };
+    const xcb_window_t copying = owner.window(), active = owner.window(), foreign = other.window();
+    const QByteArray wmClass = QByteArray("instance") + '\0' + "org.example.one" + '\0';
+
+    setActive(active);
+    CHECK_FALSE(found(copying).program); // it says nothing about itself
+    CHECK(found(copying).possible.isEmpty());
+    owner.set(active, "WM_CLASS", wmClass);
+    CHECK(found(copying).program == Program(one));
+    CHECK(found(copying).possible == QStringList{"org.example.one"});
+    owner.set(active, "_GTK_APPLICATION_ID", "org.example.two");
+    CHECK(found(copying).program == Program(two));
+    owner.set(active, "_KDE_NET_WM_DESKTOP_FILE", "org.example.one");
+    CHECK(found(copying).program == Program(one));
+
+    // Another program has the clipboard.
+    CHECK_FALSE(found(foreign).program);
+    CHECK(found(foreign).possible == QStringList{"org.example.one"});
+    other.set(foreign, "WM_CLASS", QByteArray("two") + '\0' + "org.example.two" + '\0');
+    CHECK_FALSE(found(foreign).program);
+    CHECK(found(foreign).possible == QStringList{"org.example.one", "org.example.two"});
+
+    owner.set(active, "_NET_WM_STATE", XCB_ATOM_ATOM, owner.atom("_NET_WM_STATE_SKIP_TASKBAR"));
+    CHECK(found(copying).program == Program(one)); // it has a visible desktop entry
+    owner.set(active, "_KDE_NET_WM_DESKTOP_FILE", "unheard-of");
+    owner.set(active, "WM_CLASS", QByteArray("a") + '\0' + "unheard-of" + '\0');
+    CHECK_FALSE(found(copying).program);
+    owner.set(active, "_NET_WM_WINDOW_TYPE", XCB_ATOM_ATOM, owner.atom("_NET_WM_WINDOW_TYPE_DESKTOP"));
+    owner.set(active, "_KDE_NET_WM_DESKTOP_FILE", "org.example.one");
+    CHECK_FALSE(found(copying).program);
+
+    // It has gone, or nobody tells which one is active.
+    xcb_destroy_window(owner.x, active);
+    owner.finish(0);
+    CHECK_FALSE(found(copying).program);
+    setActive(XCB_NONE);
+    CHECK_FALSE(found(copying).program);
+    xcb_delete_property(owner.x, owner.root, owner.atom("_NET_ACTIVE_WINDOW"));
+    CHECK_FALSE(found(copying).program);
+    CHECK(xcb_poll_for_event(owner.x) == nullptr); // no error reaches the program's own events
 }

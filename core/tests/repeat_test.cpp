@@ -26,6 +26,27 @@ TEST_CASE("Repeated text moves to the top")
     CHECK(entries[0].program == copy.program);
 }
 
+TEST_CASE("Repeated copy without a known program")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    NewEntry copy = textCopy("Порядок оплаты", 1'000);
+    const std::optional<Program> kate = Program{"org.kde.kate", "Kate"};
+    copy.program = kate;
+    const qint64 id = valueOf(store->add(copy));
+    copy.program.reset();
+    CHECK(valueOf(store->add(copy)) == id);
+    CHECK(listed(*store).first().program == kate);
+
+    // One that was deleted comes back as a new one.
+    REQUIRE(store->remove({id}));
+    CHECK(valueOf(store->add(copy)) == id);
+    CHECK_FALSE(listed(*store).first().program);
+    copy.program = kate;
+    REQUIRE(store->add(copy));
+    CHECK(listed(*store).first().program == kate);
+}
+
 TEST_CASE("Newest formatting wins")
 {
     const HistoryFile file;

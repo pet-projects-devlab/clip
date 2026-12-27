@@ -166,7 +166,9 @@ test_group() {               # test_group <build folder> <file with test names> 
   local home=/tmp/group-$3
   mkdir -p "$home"; mkdir -pm 700 "$home/runtime"
   HOME=$home XDG_RUNTIME_DIR=$home/runtime dbus-run-session -- xvfb-run -n $((100 + $3)) bash -c '
-    openbox >/dev/null 2>&1 &  # window activation and shortcuts need a window manager
+    # Window activation and shortcuts need a window manager. While it starts it may lose a window that is opened.
+    openbox --startup "touch $HOME/openbox" >/dev/null 2>&1 &
+    for ((i = 0; i < 100; i++)); do [ -e "$HOME/openbox" ] && break; sleep 0.1; done
     ctest --test-dir "$1" --timeout 300 --output-on-failure --no-tests=error --tests-from-file "$2"' - "$1" "$2"
 }
 
