@@ -1,5 +1,7 @@
 #include "store_access.hpp"
+#include "text.hpp"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -108,6 +110,144 @@ void restrictAccess(const QString& path)
         restrictMode(path + suffix, 0600);
 }
 
+enum class FormatKind { PlainText, Formatted, Image, Unknown };
+
+FormatKind kindOf(const QByteArray& formatName)
+{
+    const QByteArray name = formatName.split(';').constFirst().trimmed().toLower();
+    if (name == "text/plain")
+        return FormatKind::PlainText;
+    if (name.startsWith("image/"))
+        return FormatKind::Image;
+    for (const char* formatted : {"text/html", "text/rtf", "text/richtext", "application/rtf",
+                                  "application/x-openoffice-embed-source-xml",
+                                  "application/x-openoffice-objectdescriptor-xml"}) {
+        if (name == formatted)
+            return FormatKind::Formatted;
+    }
+    return FormatKind::Unknown;
+}
+
+// Everything that is stored about a copy, worked out before the history is locked.
+struct PreparedEntry {
+    QList<Format> formats;
+    EntryType type = EntryType::Text;
+    bool formatted = false;
+    QString title;
+    QString folded; // null if there is nothing to search
+    bool searchableInPart = false;
+    qint64 size = 0;
+    std::optional<QSize> imageSize;
+    QByteArray identity;
+};
+
+PreparedEntry prepare(const NewEntry& copy)
+{
+    PreparedEntry entry;
+    const Format* plainText = nullptr;
+    const Format* image = nullptr;
+    entry.formats.reserve(copy.formats.size()); // keeps the pointers valid
+    for (const Format& format : copy.formats) {
+        const FormatKind kind = kindOf(format.name);
+        if (kind == FormatKind::Unknown || format.data.isEmpty())
+            continue;
+        entry.formats << format;
+        entry.size += format.data.size();
+        if (kind == FormatKind::PlainText && !plainText)
+            plainText = &entry.formats.constLast();
+        if (kind == FormatKind::Image && !image)
+            image = &entry.formats.constLast();
+        if (kind == FormatKind::Formatted)
+            entry.formatted = true;
+    }
+    if (entry.formats.isEmpty() && copy.files.isEmpty())
+        throw StoreError::NothingToSave;
+
+    const QString text = plainText ? QString::fromUtf8(plainText->data) : QString();
+    if (!copy.files.isEmpty())
+        entry.type = EntryType::Files;
+    else if (plainText)
+        entry.type = isWebAddress(text) ? EntryType::Link : EntryType::Text;
+    else if (image)
+        entry.type = EntryType::Image;
+
+    if (entry.type == EntryType::Files || entry.type == EntryType::Image)
+        entry.formatted = false;
+    if (image)
+        entry.imageSize = copy.imageSize;
+
+    QString searchable = text;
+    if (entry.type == EntryType::Files) {
+        QStringList names, addresses;
+        for (const FileDetails& file : copy.files) {
+            addresses << readableAddress(file.uri);
+            names << fileName(addresses.constLast());
+        }
+        entry.title = titleOf(names.join(QStringLiteral(", ")));
+        searchable = addresses.join(u'\n');
+        if (plainText)
+            searchable += u'\n' + text;
+    } else {
+        entry.title = titleOf(text);
+    }
+    if (!searchable.isEmpty()) {
+        const QString beginning = firstCharacters(searchable, searchableCharacters);
+        entry.searchableInPart = beginning.size() < searchable.size();
+        entry.folded = folded(beginning);
+    }
+
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    switch (entry.type) {
+    case EntryType::Files:
+        identity.addData("files");
+        for (const FileDetails& file : copy.files) {
+            identity.addData("\n");
+            identity.addData(file.uri);
+        }
+        break;
+    case EntryType::Image:
+        identity.addData("image\n");
+        identity.addData(image->data);
+        break;
+    case EntryType::Text:
+    case EntryType::Link:
+        identity.addData(entry.formatted ? "text formatted " : "text plain ");
+        identity.addData(plainText ? "text\n" : "other\n");
+        identity.addData(plainText ? plainText->data : entry.formats.constFirst().data);
+        break;
+    }
+    entry.identity = identity.result();
+    return entry;
+}
+
+std::optional<qint64> programId(Database& db, const std::optional<Program>& program)
+{
+    if (!program)
+        return std::nullopt;
+    db.run("INSERT INTO program(app_id, name) VALUES (?, ?) ON CONFLICT(app_id) DO UPDATE SET name = excluded.name",
+           program->id, program->name);
+    return db.number("SELECT id FROM program WHERE app_id = ?", program->id);
+}
+
+void insertContents(Database& db, qint64 id, const PreparedEntry& entry, const QList<FileDetails>& files)
+{
+    int ordinal = 0;
+    for (const Format& format : entry.formats) {
+        const QByteArray sha256 = QCryptographicHash::hash(format.data, QCryptographicHash::Sha256);
+        db.run("INSERT INTO payload(sha256, data) VALUES (?, ?) ON CONFLICT(sha256) DO NOTHING", sha256, format.data);
+        db.run("INSERT INTO entry_format(entry_id, ordinal, name, payload_id)"
+               " VALUES (?, ?, ?, (SELECT id FROM payload WHERE sha256 = ?))",
+               id, ordinal++, format.name, sha256);
+    }
+    ordinal = 0;
+    for (const FileDetails& file : files) {
+        db.run("INSERT INTO entry_file(entry_id, ordinal, uri, is_folder, size, modified_at) VALUES (?, ?, ?, ?, ?, ?)",
+               id, ordinal++, file.uri, file.isFolder, file.size, file.modifiedMs);
+    }
+    if (!entry.folded.isNull())
+        db.run("INSERT INTO entry_text(entry_id, folded) VALUES (?, ?)", id, entry.folded);
+}
+
 } // namespace
 
 QString defaultHistoryPath()
@@ -150,6 +290,59 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
     } catch (StoreError error) {
         return error;
     }
+}
+
+Result<qint64> HistoryStore::add(const NewEntry& copy)
+{
+    return d->perform([&] {
+        const PreparedEntry entry = prepare(copy);
+        const std::optional<int> width = entry.imageSize ? std::optional(entry.imageSize->width()) : std::nullopt;
+        const std::optional<int> height = entry.imageSize ? std::optional(entry.imageSize->height()) : std::nullopt;
+        Database& db = d->db;
+
+        Transaction transaction(db);
+        const std::optional<qint64> program = programId(db, copy.program);
+        db.run("INSERT INTO entry(position, first_copied_at, last_copied_at, program_id, type, formatted, title,"
+               " size, image_width, image_height, searchable_in_part, identity)"
+               " VALUES ((SELECT ifnull(max(position), 0) + 1 FROM entry), ?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+               copy.copiedAtMs, program, static_cast<int>(entry.type), entry.formatted, entry.title, entry.size,
+               width, height, entry.searchableInPart, entry.identity);
+        const qint64 id = db.lastInsertId();
+        insertContents(db, id, entry, copy.files);
+        transaction.commit();
+        return id;
+    });
+}
+
+Result<Entry> HistoryStore::entry(qint64 id)
+{
+    return d->perform([&] {
+        const QList<EntrySummary> found = d->summaries("WHERE entry.id = ? AND entry.deletion IS NULL", id);
+        if (found.isEmpty())
+            throw StoreError::NotFound;
+        Entry entry{found.first(), {}, {}};
+
+        Statement formats = d->db.prepare("SELECT name, data FROM entry_format JOIN payload ON payload.id = payload_id"
+                                          " WHERE entry_id = ? ORDER BY ordinal", id);
+        while (formats.step())
+            entry.formats << Format{formats.blob(0), formats.blob(1)};
+
+        Statement files = d->db.prepare("SELECT uri, is_folder, size, modified_at FROM entry_file"
+                                        " WHERE entry_id = ? ORDER BY ordinal", id);
+        while (files.step()) {
+            const auto isFolder = files.isNull(1) ? std::nullopt : std::optional(files.integer(1) != 0);
+            entry.files << FileDetails{files.blob(0), isFolder, files.optionalInteger(2), files.optionalInteger(3)};
+        }
+        return entry;
+    });
+}
+
+Result<void> HistoryStore::setPinned(qint64 id, bool pinned)
+{
+    return d->perform([&] {
+        if (d->db.run("UPDATE entry SET pinned = ? WHERE id = ? AND deletion IS NULL", pinned, id) == 0)
+            throw StoreError::NotFound;
+    });
 }
 
 void HistoryStore::Private::eraseDeleted()

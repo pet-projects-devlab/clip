@@ -144,6 +144,14 @@ public:
 
     ~HistoryStore();
 
+    // Saves a copy as the newest entry and returns its id.
+    Result<qint64> add(const NewEntry& copy);
+    Result<Entry> entry(qint64 id);
+    Result<void> setPinned(qint64 id, bool pinned);
+
+    // The newest matching entries. For the next page give the position of the last entry of this one.
+    Result<QList<EntrySummary>> page(const Query& query, int limit, std::optional<qint64> beforePosition = {});
+
 private:
     struct Private;
     friend class StoreAccess;
