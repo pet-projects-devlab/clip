@@ -4,6 +4,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 include(Catch)
 
 add_executable(clip_app_tests
+    history_service_test.cpp
     main.cpp
     texts_test.cpp
     theme_test.cpp

@@ -1,0 +1,55 @@
+#pragma once
+
+#include "history_service.hpp"
+#include "printing.hpp"
+
+#include <QSignalSpy>
+#include <QTest>
+
+#include <atomic>
+#include <semaphore>
+
+namespace clip::test {
+
+// Keeps the store's thread busy until it is let go.
+class Occupied {
+public:
+    explicit Occupied(app::HistoryService& service)
+    {
+        service.occupy([gate = m_gate](HistoryStore*) { gate->acquire(); });
+    }
+    ~Occupied() { release(); }
+    void release()
+    {
+        if (!std::exchange(m_released, true))
+            m_gate->release();
+    }
+
+private:
+    std::shared_ptr<std::binary_semaphore> m_gate = std::make_shared<std::binary_semaphore>(0);
+    bool m_released = false;
+};
+
+template <class Condition>
+[[nodiscard]] bool eventually(Condition condition, int ms = 5'000)
+{
+    return QTest::qWaitFor(condition, ms);
+}
+
+// Fills a history before the window or the service opens it.
+template <class Action>
+void prepare(const HistoryFile& file, Action action)
+{
+    const auto store = file.open();
+    action(*store);
+}
+
+inline QStringList titles(const QList<EntrySummary>& entries)
+{
+    QStringList result;
+    for (const EntrySummary& entry : entries)
+        result << entry.title;
+    return result;
+}
+
+} // namespace clip::test
