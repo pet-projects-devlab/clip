@@ -6,6 +6,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDir>
+#include <QSize>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -22,7 +23,14 @@ namespace clip::test {
 // KWin without a screen, with a socket for Wayland programs and an X11 display for the others.
 class KWin {
 public:
-    KWin()
+    struct Options {
+        bool hasShortcuts = false; // then it also has the service org.kde.kglobalaccel, as in Plasma
+        int screens = 1;
+        QSize size = {1024, 768}; // of each screen
+    };
+
+    KWin() : KWin(Options()) {}
+    explicit KWin(const Options& options) : m_options(options)
     {
         QDir().mkdir("/tmp/.X11-unix");
         // Debian's program has a capability that a container may not grant; a copy is without it.
@@ -115,12 +123,17 @@ private:
         environment.insert("KWIN_COMPOSE", "Q");
         environment.insert("QT_QPA_PLATFORM", "offscreen");
         environment.insert("XDG_RUNTIME_DIR", m_folder.path());
+        environment.insert("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"); // no desktop file names the programs of the tests
         environment.remove("DISPLAY");
         m_process.setProcessEnvironment(environment);
         m_process.setProcessChannelMode(QProcess::MergedChannels);
         m_process.setChildProcessModifier([this] { ::fcntl(m_socket, F_SETFD, 0); });
-        m_process.start(m_folder.filePath("kwin_wayland"), {"--wayland-fd", QString::number(m_socket), "--virtual", "--no-lockscreen", "--no-global-shortcuts", "--socket", "clip-kwin",
-                                                            "--xwayland", m_folder.filePath("report")});
+        QStringList arguments{"--wayland-fd", QString::number(m_socket), "--virtual", "--no-lockscreen", "--socket", "clip-kwin",
+                              "--output-count", QString::number(m_options.screens), "--width", QString::number(m_options.size.width()),
+                              "--height", QString::number(m_options.size.height()), "--xwayland", m_folder.filePath("report")};
+        if (!m_options.hasShortcuts)
+            arguments << "--no-global-shortcuts";
+        m_process.start(m_folder.filePath("kwin_wayland"), arguments);
         const bool isReady = eventually([&] { return QFile::exists(m_folder.filePath("display")); }, 20'000);
         INFO(m_process.readAll().toStdString());
         REQUIRE(isReady);
@@ -138,6 +151,7 @@ private:
         return QDBusConnection::sessionBus().call(message);
     }
 
+    const Options m_options;
     int m_scripts = 0;
     const int m_socket = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     static constexpr const char* changed[] = {"WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "DISPLAY", "XAUTHORITY"};

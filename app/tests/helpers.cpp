@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QDataStream>
 #include <QFile>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QSocketNotifier>
 
@@ -58,16 +59,38 @@ int decode(const QString& markFolder, const QStringList& entries)
     return QTest::qWaitFor([&] { return answers == entries.size(); }, 10'000) ? 0 : 1;
 }
 
+// A window with a field for text. Says what is in the field after each change, and whether the window is active.
+int field(const QString& id)
+{
+    QGuiApplication::setDesktopFileName(id);
+    QLineEdit field;
+    const auto say = [](const QString& line) {
+        std::printf("%s\n", qUtf8Printable(line));
+        std::fflush(stdout);
+    };
+    QObject::connect(&field, &QLineEdit::textChanged, qApp, [&](const QString& text) { say("text " + text); });
+    QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp,
+                     [&](Qt::ApplicationState state) { say(state == Qt::ApplicationActive ? "active" : "inactive"); });
+    field.setWindowTitle(id);
+    field.resize(400, 200);
+    field.show();
+    QSocketNotifier parent(0, QSocketNotifier::Read);
+    QObject::connect(&parent, &QSocketNotifier::activated, qApp, &QCoreApplication::quit);
+    return QApplication::exec();
+}
+
 } // namespace
 
 std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
-    if (mode != "--paste" && mode != "--copy" && mode != "--decode")
+    if (mode != "--paste" && mode != "--copy" && mode != "--decode" && mode != "--field")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
         return paste();
+    if (mode == "--field")
+        return field(QString::fromUtf8(argv[2]));
     if (mode == "--decode")
         return decode(QString::fromUtf8(argv[2]), QCoreApplication::arguments().sliced(3));
     return copy(QString::fromUtf8(argv[2]));

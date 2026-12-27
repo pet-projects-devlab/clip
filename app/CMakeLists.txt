@@ -1,7 +1,28 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets DBus Svg)
 find_package(KF6WindowSystem 6.13 REQUIRED)
+find_package(KF6GlobalAccel 6.13 REQUIRED)
+find_package(LayerShellQt 6.3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XCB_KEYS REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
+pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
+
+# What a program needs to speak a protocol of Wayland: <name of the file>-client.h and its code.
+enable_language(C)
+function(clip_wayland_protocol target file)
+    get_filename_component(name ${file} NAME_WE)
+    set(folder ${CMAKE_CURRENT_BINARY_DIR}/${target}-protocols)
+    file(MAKE_DIRECTORY ${folder})
+    add_custom_command(OUTPUT ${folder}/${name}-client.h
+        COMMAND ${WAYLAND_SCANNER} client-header ${file} ${folder}/${name}-client.h DEPENDS ${file} VERBATIM)
+    add_custom_command(OUTPUT ${folder}/${name}.c
+        COMMAND ${WAYLAND_SCANNER} private-code ${file} ${folder}/${name}.c DEPENDS ${file} VERBATIM)
+    set_source_files_properties(${folder}/${name}-client.h ${folder}/${name}.c PROPERTIES SKIP_AUTOMOC ON)
+    target_sources(${target} PRIVATE ${folder}/${name}-client.h ${folder}/${name}.c)
+    target_include_directories(${target} SYSTEM PRIVATE ${folder})
+endfunction()
 
 add_library(clip_app STATIC
     src/clipboard.cpp
