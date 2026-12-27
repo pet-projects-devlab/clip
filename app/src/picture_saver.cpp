@@ -8,9 +8,11 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 
 namespace clip::app {
@@ -94,8 +96,15 @@ void askForFile(QWidget* parent, const QString& suggested, const QString& suffix
     dialog->setNameFilter(QStringLiteral("%1 (*.%2)").arg(suffix.toUpper(), suffix));
     dialog->setDirectory(file.path());
     dialog->selectFile(file.fileName());
-    // fileSelected() would say nothing about a place on another computer, which some dialogs offer.
-    QObject::connect(dialog, &QFileDialog::urlSelected, parent, [done](const QUrl& url) { done(url.toLocalFile()); });
+    // The desktop's dialog tells the address, also of a place on another computer, and then the path if there is one.
+    // Qt's own dialog tells only the path.
+    const auto isAnswered = std::make_shared<bool>(false);
+    const auto answer = [done, isAnswered](const QString& path) {
+        if (!std::exchange(*isAnswered, true))
+            done(path);
+    };
+    QObject::connect(dialog, &QFileDialog::urlSelected, parent, [answer](const QUrl& url) { answer(url.toLocalFile()); });
+    QObject::connect(dialog, &QFileDialog::fileSelected, parent, answer);
     dialog->open();
 }
 
