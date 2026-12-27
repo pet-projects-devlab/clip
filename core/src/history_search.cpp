@@ -135,11 +135,11 @@ bool HistoryStore::Private::isIndexDamage(const SqliteError& error)
 void HistoryStore::Private::rebuildIndex()
 {
     Transaction transaction(db);
-    refillIndex();
+    refillIndex(db);
     transaction.commit();
 }
 
-void HistoryStore::Private::refillIndex()
+void HistoryStore::Private::refillIndex(Database& db)
 {
     // An empty index, as FTS5 itself writes it; without a readable one it would refuse to rebuild.
     db.exec("DELETE FROM entry_search_data; DELETE FROM entry_search_idx;"

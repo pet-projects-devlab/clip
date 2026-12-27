@@ -59,7 +59,8 @@ std::unique_ptr<HistoryStore> filled(const HistoryFile& file)
 }
 
 const QList<RewriteStep> allSteps{RewriteStep::Copied, RewriteStep::Checked, RewriteStep::Synced,
-                                  RewriteStep::Closed, RewriteStep::Renamed, RewriteStep::Reopened};
+                                  RewriteStep::LeavingLog, RewriteStep::LogLeft, RewriteStep::Closed,
+                                  RewriteStep::Renamed, RewriteStep::Reopened};
 
 qsizetype foundTexts(HistoryStore& store)
 {
@@ -293,6 +294,23 @@ TEST_CASE("Failed rewrite changes nothing")
     CHECK_FALSE(valueOf(store->isRewriteDue()));
     CHECK(listed(*store) == before);
     CHECK(file.names() == ordinaryNames);
+}
+
+TEST_CASE("Another program writes just before the exchange")
+{
+    const HistoryFile file;
+    const auto store = filled(file);
+    const QList<EntrySummary> before = listed(*store);
+    StoreAccess::onRewriteStep(*store, [&](RewriteStep step) {
+        if (step == RewriteStep::LogLeft)
+            Database(file.path(), SQLITE_OPEN_READWRITE).exec("UPDATE entry SET pinned = 1 WHERE id = 7");
+    });
+
+    CHECK(errorOf(store->rewrite()) == StoreError::Busy);
+
+    CHECK(valueOf(store->entry(7)).summary.pinned);
+    CHECK(listed(*store).size() == before.size());
+    CHECK(valueOf(store->isRewriteDue()));
 }
 
 TEST_CASE("Syncing in pieces is not supported")

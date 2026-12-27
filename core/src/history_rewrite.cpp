@@ -128,20 +128,9 @@ void HistoryStore::Private::rewrite(const std::stop_token& stop)
     });
 
     const qint64 othersBefore = db.number("PRAGMA data_version");
-    const auto makeCopy = [&] {
-        writeCopy(copy, stop);
-        reached(RewriteStep::Copied);
-        checkCopy(copy, stop);
-    };
-    try {
-        makeCopy();
-    } catch (StoreError error) {
-        // The copy also has the damage of the history's own search index, which can be repaired.
-        if (error != StoreError::CopyRejected || !repairIndex(stop))
-            throw;
-        removeUnfinishedCopy(path);
-        makeCopy();
-    }
+    writeCopy(copy, stop);
+    reached(RewriteStep::Copied);
+    checkCopy(copy, stop);
     reached(RewriteStep::Checked);
     syncFile(copy, stop);
     reached(RewriteStep::Synced);
@@ -165,12 +154,32 @@ void HistoryStore::Private::checkCopy(const QString& copy, const std::stop_token
     try {
         Database copied(copy, SQLITE_OPEN_READWRITE);
         const Stoppable stoppable(copied, stop);
-        copied.exec("PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY");
-        Statement check = copied.prepare("PRAGMA quick_check(1)");
-        const bool complete = copied.number("PRAGMA application_id") == clipApplicationId
+        copied.exec("PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON");
+        const auto isSound = [&] {
+            try {
+                Statement check = copied.prepare("PRAGMA quick_check(1)");
+                return check.step() && check.text(0) == QStringLiteral("ok");
+            } catch (const SqliteError& error) {
+                if (storeError(error) == StoreError::Damaged)
+                    return false;
+                throw;
+            }
+        };
+        const auto repairIndex = [&] {
+            Transaction transaction(copied);
+            refillIndex(copied);
+            transaction.commit();
+        };
+        bool sound = isSound();
+        if (!sound) {
+            // Perhaps only the search index is damaged, and already in the history. It is made again here and not
+            // there, because writing back the history's log could not be stopped.
+            repairIndex();
+            sound = isSound();
+        }
+        const bool complete = sound && copied.number("PRAGMA application_id") == clipApplicationId
             && copied.number("PRAGMA user_version") == db.number("PRAGMA user_version")
-            && copied.number(entries) == db.number(entries)
-            && check.step() && check.text(0) == QStringLiteral("ok");
+            && copied.number(entries) == db.number(entries);
         if (!complete)
             throw StoreError::CopyRejected;
         copied.exec("UPDATE upkeep SET rewrite_due = 0");
@@ -181,36 +190,30 @@ void HistoryStore::Private::checkCopy(const QString& copy, const std::stop_token
     }
 }
 
-bool HistoryStore::Private::repairIndex(const std::stop_token& stop)
-{
-    const Stoppable stoppable(db, stop);
-    try {
-        db.exec("INSERT INTO entry_search(entry_search) VALUES ('integrity-check')");
-        return false;
-    } catch (const SqliteError& error) {
-        if (!isIndexDamage(error))
-            throw;
-    }
-    rebuildIndex();
-    return true;
-}
-
 void HistoryStore::Private::exchange(const QString& copy, qint64 othersBefore)
 {
     // Leaving the write-ahead log writes it back completely and removes it. A log that stayed would be applied
     // to the new file. SQLite refuses while any other connection is open.
+    const auto dataVersion = [&] { return db.number("PRAGMA data_version"); }; // changes when others write
     const auto leaveLog = [&] {
         // Asked before, because changing the journal mode changes this number too.
-        if (db.number("PRAGMA data_version") != othersBefore)
+        if (dataVersion() != othersBefore)
             throw StoreError::Busy; // somebody has written since the copy was made
         Statement mode = db.prepare("PRAGMA journal_mode = DELETE");
-        if (!mode.step() || mode.text(0) != QStringLiteral("delete") || QFileInfo::exists(path + walSuffix))
+        if (!mode.step() || mode.text(0) != QStringLiteral("delete"))
             throw StoreError::Busy;
+        reached(RewriteStep::LeavingLog);
     };
     const auto replace = [&] {
+        const qint64 others = dataVersion();
+        if (QFileInfo::exists(path + walSuffix) || QFileInfo::exists(path + journalSuffix))
+            throw StoreError::Busy;
+        reached(RewriteStep::LogLeft);
         const Descriptor folder(QFileInfo(path).path(), O_RDONLY | O_DIRECTORY);
         folder.sync(); // the log must be gone for good before the new file is there
-        // Closed last, because what another program writes between this and the exchange would be lost.
+        // What another program writes from here on until the exchange would be lost, so nothing slow may follow.
+        if (dataVersion() != others)
+            throw StoreError::Busy;
         db.close();
         reached(RewriteStep::Closed);
         if (::rename(QFile::encodeName(copy).constData(), QFile::encodeName(path).constData()) != 0)

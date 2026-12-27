@@ -10,13 +10,13 @@ namespace clip {
 
 inline const QString walSuffix = QStringLiteral("-wal");
 inline const QString shmSuffix = QStringLiteral("-shm");
-inline const QString journalSuffix = QStringLiteral("-journal"); // exists only while a history is being created
+inline const QString journalSuffix = QStringLiteral("-journal"); // only while a history is created or leaves its log
 inline const QString rewriteSuffix = QStringLiteral(".rewrite"); // the unfinished copy
 
 StoreError systemError(); // from errno
 
 // Moments of a rewrite that the tests look at.
-enum class RewriteStep { Copied, Checked, Synced, Closed, Renamed, Reopened };
+enum class RewriteStep { Copied, Checked, Synced, LeavingLog, LogLeft, Closed, Renamed, Reopened };
 
 struct HistoryStore::Private {
     Private(const QString& path, std::size_t version) : path(path), version(version) {}
@@ -62,7 +62,7 @@ struct HistoryStore::Private {
     }
     bool isIndexDamage(const SqliteError& error);
     void rebuildIndex();
-    void refillIndex(); // the same without a transaction of its own
+    static void refillIndex(Database& db); // the same without a transaction of its own
     // Whether the index still finds the oldest and the newest text. Damage can also look like an empty index,
     // which gives no error.
     bool indexAnswers();
@@ -88,8 +88,6 @@ struct HistoryStore::Private {
     void rewrite(const std::stop_token& stop);
     void writeCopy(const QString& copy, const std::stop_token& stop);
     void checkCopy(const QString& copy, const std::stop_token& stop);
-    // Returns whether the history's search index was damaged; it is then made again.
-    bool repairIndex(const std::stop_token& stop);
     void exchange(const QString& copy, qint64 othersBefore);
     static void removeUnfinishedCopy(const QString& path);
     void reached(RewriteStep step)

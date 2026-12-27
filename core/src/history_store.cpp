@@ -358,6 +358,10 @@ void HistoryStore::Private::connect(bool isNew)
     if (isNew) // has no effect, and gives no error, once the write-ahead log is on
         opened.exec("PRAGMA auto_vacuum = INCREMENTAL");
     opened.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
+    // A process that was killed while it left the write-ahead log can leave a journal without content. With the
+    // log on and this connection open, nobody can be using one.
+    if (::unlink(QFile::encodeName(path + journalSuffix).constData()) != 0 && errno != ENOENT)
+        throw systemError();
     db = std::move(opened);
 }
 
@@ -488,17 +492,17 @@ void HistoryStore::Private::eraseDeleted(qint64 deletion)
     db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion = ? OR deletion <= ?", deletion, endedDeletion);
     const QList<qint64> payloads
         = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id IN (SELECT id FROM doomed)"));
-    // Taking a text out of the index costs about fifty times as much as putting one in, so for much text it is
+    // Taking a text out of the index costs fifty to a hundred times as much as putting one in, so for much text it is
     // quicker to index the rest anew.
     const qint64 doomedBytes
         = db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
     const bool refill = doomedBytes > 100'000
-        && doomedBytes > db.number("SELECT sum(octet_length(folded)) FROM entry_text") / 50;
+        && doomedBytes > db.number("SELECT sum(octet_length(folded)) FROM entry_text") / 100;
     if (refill)
         db.exec("DROP TRIGGER entry_text_removed");
     db.exec("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
     if (refill) {
-        refillIndex();
+        refillIndex(db);
         db.exec(removalTrigger);
     }
     db.exec(R"sql(
