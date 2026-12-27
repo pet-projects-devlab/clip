@@ -11,7 +11,7 @@
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
 #   unsupported           GNOME: the window says so and nothing is recorded
-#   run FILE [ARGUMENTS]  other checks, which may import check.py; they lie beside it in the machine
+#   run FILE [ARGUMENTS]  other checks, such as sources.py; check.py and previews.py lie beside them in the machine
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
@@ -53,7 +53,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here/check.py" "$1"; do
+  for file in "$here"/{check,previews}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -89,11 +89,11 @@ case $step in
     { echo 'base64 -d > /tmp/clip-live.tar <<END'; base64 "$1"; echo END; } | in_machine || exit
     in_machine <<'END'
 if command -v dnf >/dev/null; then
-  sudo dnf install -y -q qt6-qtbase-gui qt6-qtwayland qt6-qtsvg kf6-kguiaddons libxcb libwayland-client python3-evdev \
+  sudo dnf install -y -q qt6-qtbase-gui qt6-qtwayland qt6-qtsvg kf6-kguiaddons kf6-kwindowsystem libxcb libwayland-client python3-evdev \
     wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
 elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
