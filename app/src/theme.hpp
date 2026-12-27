@@ -16,12 +16,12 @@ struct Colours {
     QColor line;    // borders and separators, decoration only
     QColor ink;     // text, icons
     QColor mute;    // second lines, headings, placeholder
-    QColor acc;     // main button, focus ring, border of a chosen chip
+    QColor acc;     // main button, focus ring, border of a chosen chip, a file that is in place
     QColor accbg;   // selected row, chosen chip, notices
     QColor onacc;   // text on `acc`
     QColor field;   // search field, buttons, preview
     QColor mark;    // matches
-    QColor later;   // text of warnings
+    QColor later;   // text of warnings, a file that is not as it was
     QColor laterbg; // background of warnings
 };
 

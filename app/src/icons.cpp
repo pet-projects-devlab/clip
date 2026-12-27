@@ -1,6 +1,7 @@
 #include "icons.hpp"
 
 #include <QFile>
+#include <QHash>
 #include <QIconEngine>
 #include <QPainter>
 #include <QSvgRenderer>
@@ -68,6 +69,9 @@ const char* fileName(Icon name)
     case Icon::Pause: return "pause";
     case Icon::Resume: return "resume";
     case Icon::Menu: return "menu";
+    case Icon::Save: return "save";
+    case Icon::Open: return "open";
+    case Icon::ShowInFolder: return "show-in-folder";
     }
     Q_UNREACHABLE();
 }
@@ -82,6 +86,18 @@ QIcon icon(Icon name, const QColor& colour)
 QIcon programIcon()
 {
     return QIcon(new SvgEngine(drawing(QStringLiteral("program"))));
+}
+
+void drawShape(QPainter& painter, const QRectF& area, const QString& name)
+{
+    static QHash<QString, std::shared_ptr<QSvgRenderer>> renderers; // used for every row that is drawn
+    std::shared_ptr<QSvgRenderer>& renderer = renderers[name];
+    if (!renderer)
+        renderer = std::make_shared<QSvgRenderer>(drawing(name));
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    renderer->render(&painter, area);
+    painter.restore();
 }
 
 } // namespace clip::app

@@ -80,6 +80,11 @@ QString Wording::time(const QDateTime& moment) const
     return m_locale.toString(moment.time(), QStringLiteral("HH:mm"));
 }
 
+QString Wording::fullMoment(const QDateTime& moment) const
+{
+    return (*this)(text::dayWithName, m_locale.toString(moment.date(), QStringLiteral("d MMMM yyyy")), time(moment));
+}
+
 QString Wording::moment(const QDateTime& moment, QDate today) const
 {
     const QDate date = moment.date();

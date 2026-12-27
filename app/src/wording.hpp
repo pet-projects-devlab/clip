@@ -42,6 +42,8 @@ public:
     QString time(const QDateTime& moment) const;           // 14:32
     QString moment(const QDateTime& moment, QDate today) const;         // Сегодня, 14:32; 12 декабря, 10:05
 
+    QString fullMoment(const QDateTime& moment) const;                   // 26 декабря 2026, 18:20
+
     const QLocale& locale() const { return m_locale; }
 
 private:
