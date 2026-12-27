@@ -40,8 +40,8 @@ def output(*command):
 
 
 def session_number():
-    """GNOME withholds it from its programs."""
-    return os.environ.get('XDG_SESSION_ID') or output('loginctl', 'show-user', str(os.getuid()), '-p', 'Display', '--value')
+    """Of the desktop: these checks themselves run in a session of SSH."""
+    return output('loginctl', 'show-user', str(os.getuid()), '-p', 'Display', '--value')
 
 
 # ---- the history
@@ -89,8 +89,13 @@ def pids(name):
 
 # ---- clip-offer
 
+ON_GNOME = 'GNOME' in os.environ.get('XDG_CURRENT_DESKTOP', '')
+
+
 class Offer:
     def __init__(self, platform, *options):
+        if ON_GNOME:  # it lets only the active window of a Wayland program copy, and clip-offer has none
+            platform = 'xcb'
         environment = dict(os.environ, QT_QPA_PLATFORM=platform)
         self.process = subprocess.Popen(['clip-offer', *options], env=environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.process.stdout.readline()  # "offered"
@@ -121,7 +126,7 @@ def recording():
     (folder / 'a b.txt').write_text('contents that must stay out')
     stamp = time.strftime('%H%M%S')
     for platform, kind in (('wayland', 'Wayland'), ('xcb', 'X11')):
-        if platform == 'wayland' and not os.environ.get('WAYLAND_DISPLAY'):
+        if platform == 'wayland' and (ON_GNOME or not os.environ.get('WAYLAND_DISPLAY')):
             continue
         note = lambda name: f'{name}, from {kind}'
         word = f'{kind}{stamp}'
@@ -164,9 +169,9 @@ def recording():
         asked = offer.close()
         # Plasma's own clipboard asks for the mark as well. KWin before 6.6 hides the mark of X11 programs from it, so it
         # asks for the text, once, also without Clip.
-        version = [int(part) for part in re.findall(r'\d+', output('kwin_wayland', '--version'))[:2]]
+        version = [int(part) for part in re.findall(r'\d+', '' if ON_GNOME else output('kwin_wayland', '--version'))[:2]]
         of_desktop = 1 if platform == 'xcb' and version and version < [6, 6] else 0
-        if output('pgrep', '-x', 'gnome-shell'):
+        if ON_GNOME:
             of_desktop = 1  # GNOME Shell keeps one format of every content, also without Clip
         say(note('marked password'), bool(pids('clip-recorder')) and size() == before and 'x-kde-passwordManagerHint' in asked and
             len([name for name in asked if name != 'x-kde-passwordManagerHint']) <= of_desktop and not in_files(f'hunter{word}'), f'asked for {asked}')
@@ -231,7 +236,7 @@ class Keyboard:
             self.press({' ': 'space', '-': 'minus'}.get(letter, letter))
 
 
-def right_click(x, y):
+def click(x, y, right=False):
     """At a place given as a part of the screen's width and height."""
     from evdev import AbsInfo, UInput, ecodes
     whole = AbsInfo(0, 0, 32767, 0, 0, 0)
@@ -243,7 +248,7 @@ def right_click(x, y):
     mouse.syn()
     time.sleep(0.2)
     for value in (1, 0):
-        mouse.write(ecodes.EV_KEY, ecodes.BTN_RIGHT, value)
+        mouse.write(ecodes.EV_KEY, ecodes.BTN_RIGHT if right else ecodes.BTN_LEFT, value)
         mouse.syn()
         time.sleep(0.1)
     time.sleep(1)
@@ -385,7 +390,7 @@ def firefox():
     copied('Firefox: address')
     end(process, 'firefox')
     process = start('firefox', '--new-window', f'file://{WORK}/picture.png', seconds=10)
-    right_click(0.5, 0.525)  # the middle of the page
+    click(0.5, 0.525, right=True)  # the middle of the page
     entry = copied('Firefox: picture', 'y')
     say('Firefox: its size', (entry.get('width'), entry.get('height')) == (120, 80))
     closed('Firefox', process, 'firefox')

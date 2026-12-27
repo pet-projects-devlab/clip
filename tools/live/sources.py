@@ -509,7 +509,7 @@ def choose(downs):
     if not click_icon('RIGHT'):
         return False
     if not ON_PLASMA:  # this menu does not take the keys of the check; the places are those of a screen of 1280 x 800
-        pointer().click(945 / 1280, {1: 98, 2: 134, 3: 189}[downs] / 800)
+        pointer().click(find_icon()[0], {1: 98, 2: 134, 3: 189}[downs] / 800)
         time.sleep(0.5)
         keys().press('esc')  # closes the menu if nothing could be chosen
         return True

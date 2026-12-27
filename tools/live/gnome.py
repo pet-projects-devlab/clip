@@ -49,7 +49,10 @@ def shown(program, words):
 
 def open_window():
     subprocess.run(['clip'], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    came = wait(lambda: active_window()[0] == 'clip', 5)
+    came = wait(lambda: active_window()[0] == 'clip', 2)
+    if not came:  # GNOME brings only what the user has chosen to the front, and nobody has chosen this command
+        sources.click_icon('MIDDLE')
+        came = wait(lambda: active_window()[0] == 'clip', 3)
     time.sleep(0.5)
     return came
 
@@ -94,7 +97,8 @@ def prepare():
         subprocess.run(['sudo', 'snap', 'install', 'firefox'], capture_output=True)
     policies = '{"policies": {"OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "DontCheckDefaultBrowser": true, "SkipTermsOfUse": true}}'
     subprocess.run(['sudo', 'sh', '-c', f"mkdir -p /etc/firefox/policies && echo '{policies}' > /etc/firefox/policies/policies.json"])
-    for key, value in (('org.gnome.desktop.session idle-delay', '0'), ('org.gnome.desktop.notifications show-in-lock-screen', 'false')):
+    for key, value in (('org.gnome.desktop.session idle-delay', '0'), ('org.gnome.desktop.notifications show-in-lock-screen', 'false'),
+                       ('org.gnome.desktop.lockdown disable-lock-screen', 'false'), ('org.gnome.desktop.screensaver lock-enabled', 'true')):
         subprocess.run(['gsettings', 'set', *key.split(), value])
     # Clip speaks Russian from the next start on, for the pictures.
     folder = check.HOME / '.config/environment.d'
@@ -125,23 +129,30 @@ def setup():
     say('Clip runs, without a window', wait(lambda: pids('clip') and pids('clip-recorder'), 15) and active_window()[0] != 'clip')
     say('one notification comes', wait(told, 45))
     picture('notification')
-    keys().press('leftmeta', 'n')  # the keyboard goes to the notification
-    time.sleep(0.5)
-    keys().press('enter')
-    came = wait(lambda: active_window()[0] == 'clip', 5)
+    choose()
+    say('the window names the reason', wait(lambda: shown('clip', OFF), 5))
+    picture('notice-off')
+    turn_on(since)
+
+
+def choose():
+    """A click on the notification, on the screen or in the list."""
+    check.click(0.5, 0.1)
+    came = wait(lambda: active_window()[0] == 'clip', 3)
     if not came:  # it has moved into the list
         keys().press('leftmeta', 'v')
         time.sleep(1.5)
         picture('notification-list')
-        part = told()
-        while part and not came:
-            previews.atspi.Component.grab_focus(part)
-            keys().press('enter')
-            came = wait(lambda: active_window()[0] == 'clip', 2)
-            part = part.get_parent() if not came else None
+        check.click(0.4, 0.13)
+        keys().press('esc')  # the list stays open above the window
+        came = wait(lambda: active_window()[0] == 'clip', 3)
+        print('    chosen in the list')
     say('choosing it brings the window to the front', came, active_window())
-    say('the window names the reason', wait(lambda: shown('clip', OFF), 5))
-    picture('notice-off')
+
+
+def turn_on(since=None):
+    since = since or time.strftime('%Y-%m-%d %H:%M:%S')
+    previews.screen_reader()
     for _ in range(30):
         if (button := shown('clip', TURN_ON)) and previews.has(button, 'FOCUSED'):
             break
@@ -156,6 +167,28 @@ def setup():
 
 
 # ---- copies in programs
+
+def wayland():
+    """As "recording" does it with an X11 program: wl-copy opens a small window for a moment, as GNOME demands."""
+    def copy(data, *options):
+        subprocess.run(['wl-copy', *options], input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    word = time.strftime('%H%M%S')
+    for name, data, options, right in (
+            ('text', f'договор {word}'.encode(), ['-t', 'text/plain;charset=utf-8'], lambda entry: entry['title'] == f'договор {word}'),
+            ('picture', check.png(100 + int(time.time()) % 1000, 30), ['-t', 'image/png'], lambda entry: entry['height'] == 30),
+            ('files', b'file:///etc/hostname\r\n', ['-t', 'text/uri-list'], lambda entry: entry['files'] == ['file:///etc/hostname'])):
+        before = size()
+        copy(data, *options)
+        say(f'{name}, from Wayland', check.added(before) and right(check.newest()), check.newest().get('title'))
+    before, now = size(), order()
+    copy(f'hunter{word}'.encode(), '-t', 'x-kde-passwordManagerHint')
+    time.sleep(1.5)
+    say('marked content, from Wayland', size() == before and order() == now)
+    before = size()
+    copy((f'big {word}' + ' ' * 60_000_000).encode(), '-t', 'text/plain;charset=utf-8')
+    begun = time.monotonic()
+    say('60 MB, from Wayland', check.added(before, 1, 20) and check.newest()['size'] > 60_000_000, f'{time.monotonic() - begun:.1f} s')
+
 
 def expect(name, ids, action, seconds=8.0, right=lambda entry: True):
     """Does what copies: one entry, of the right program. None stands for an unknown one."""
@@ -215,7 +248,7 @@ def firefox():
     program = check.start('firefox', '--new-window', f'file://{folder}/picture.png', seconds=10)
     keys().press('leftmeta', 'up')
     time.sleep(1)
-    check.right_click(0.5, 0.55)
+    check.click(0.5, 0.55, right=True)
     expect('Firefox, a picture', ids, lambda: keys().press('y'), right=lambda entry: (entry['width'], entry['height']) == (120, 80))
     check.end(program, 'firefox')
 
@@ -323,6 +356,7 @@ def programs(*names):
 def lock(seconds):
     subprocess.run(['loginctl', 'lock-session', check.session_number()])
     time.sleep(3)
+    picture('locked')
     state = extension('GetExtensionInfo', UUID)
     say('while locked the Shell has stopped the extension', "'state': <2.0>" in state and "'enabled': <true>" in state,
         re.findall(r"'(?:state|enabled)': <[^>]*>", state))
@@ -378,7 +412,7 @@ def login():
     """After another login: nothing was left of the one before, and nothing is wrong."""
     count, old, _ = (WORK / 'before.txt').read_text().splitlines()
     say('nothing of Clip was left after the logout', (WORK / 'between.txt').read_text() == '', (WORK / 'between.txt').read_text().split())
-    say('the login adds nothing', size() == int(count), f'{size() - int(count)} new')
+    say('the login adds nothing', size() - int(count) in (0, 1), f'{size() - int(count)} new; one is of the step before')
     say('the pause has ended', wait(lambda: pids('clip') and pids('clip-recorder'), 15) and not (check.RUNTIME / 'paused').exists())
     say('a copy is recorded', is_recording())
     if shell := output('pgrep', '-xo', '-u', str(os.getuid()), 'gnome-shell'):
@@ -395,6 +429,8 @@ def told_again():
     previews.screen_reader()
     say('one new notification in the new login', wait(told, 45))
     picture('notification-second-login')
+    choose()
+    close_window()
     extension('EnableExtension', UUID)
     say('and a copy is recorded after turning on', wait(is_recording, 10))
 
@@ -429,6 +465,7 @@ def window():
         time.sleep(1.5)
         open_window()
         picture(f'window-{name}')
+        close_window()  # the next time it begins with the newest entry
     now = time.strftime('%H%M%S')
     file = WORK / 'own-copy.txt'
     file.write_text(f'own copy {now}')
@@ -437,12 +474,12 @@ def window():
     ctrl_c()
     wait(lambda: sources.newest()[0].startswith('own copy'), 5)
     is_recording()
-    count = size()
+    count, now = size(), order()
     open_window()
     keys().press('down')
     keys().press('enter')  # copies the entry below the newest one
     time.sleep(1.5)
-    say("a copy from Clip's window: the entry moves to the top, none is added", size() == count and sources.newest()[0].startswith('own copy'), sources.newest())
+    say("a copy from Clip's window is on the clipboard and is not recorded", clipboard() == file.read_text() and size() == count and order() == now, clipboard()[:40])
     close_window()
     check.end(program, 'gnome-text-editor')
     check.trouble()
@@ -465,6 +502,35 @@ def monitor():
         time.sleep(10)
 
 
+def memory():
+    """The same work in a fresh login, to be compared with and without the extension."""
+    pid = output('pgrep', '-xo', '-u', str(os.getuid()), 'gnome-shell')
+    state = 'on' if "'state': <1.0>" in extension('GetExtensionInfo', UUID) else 'off'
+
+    def note(what):
+        text = pathlib.Path(f'/proc/{pid}/status').read_text()
+        print(f'    extension {state}, {what}: ' + ', '.join(f'{name} {int(re.search(name + r":\s*(\d+)", text)[1]) // 1024} MB' for name in ('VmRSS', 'RssAnon')))
+    note('at the start')
+    offer = Offer('xcb', '--text', 'memory', '--html', 'x' * 20000, '--rapid', '200', '150')
+    time.sleep(33)
+    offer.close()
+    note('after 200 texts')
+    for i in range(10):
+        offer = Offer('xcb', '--text', f'large {i}', '--size', '20')
+        time.sleep(2)
+        offer.close()
+    note('after 10 times 20 MB')
+    file = WORK / 'memory.txt'
+    for i in range(8):
+        file.write_text(f'memory {i}')
+        program = check.start('gnome-text-editor', str(file), seconds=2.5)
+        keys().press('leftctrl', 'a')
+        ctrl_c()
+        time.sleep(0.5)
+        check.end(program, 'gnome-text-editor')
+    note('after 8 windows')
+
+
 def shell():
     """The result of the monitor, for each login."""
     logins = collections.OrderedDict()
@@ -480,8 +546,8 @@ def shell():
     say('its memory grew by at most 100 MB in a login', all(each[-1][1] - each[0][1] <= 100 for each in logins.values()))
 
 
-STEPS = {'prepare': prepare, 'new': new, 'setup': setup, 'programs': programs, 'locked': locked, 'crash': crash, 'login': login, 'off': off,
-         'told-again': told_again, 'unsupported': unsupported, 'version': version, 'window': window, 'monitor': monitor, 'shell': shell}
+STEPS = {'prepare': prepare, 'new': new, 'setup': setup, 'turn-on': turn_on, 'wayland': wayland, 'programs': programs, 'locked': locked, 'crash': crash, 'login': login, 'off': off,
+         'told-again': told_again, 'unsupported': unsupported, 'version': version, 'window': window, 'memory': memory, 'monitor': monitor, 'shell': shell}
 if __name__ == '__main__':
     step, arguments = sys.argv[1], sys.argv[2:]
     print(f'== gnome: {step} {" ".join(arguments)}', flush=True)
