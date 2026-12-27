@@ -4,6 +4,7 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "filter_bar.hpp"
+#include "notices.hpp"
 #include "preview.hpp"
 
 #include <QTimer>
@@ -22,6 +23,8 @@ public:
         int searchDelayMs = 150;
         int searchingNoticeMs = 300;
         int previewDelayMs = 50;
+        int copiedNoticeMs = 2'000;
+        int failureNoticeMs = 10'000;
     };
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings);
@@ -34,7 +37,11 @@ public:
     // Whether the preview shows the selected entry.
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
 
+signals:
+    void closed();
+
 protected:
+    void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -55,6 +62,9 @@ private:
     void loadMore();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview();
+    // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
+    void copy(bool plain);
+    void reportFailure(const Text& sentence, StoreError error);
     const EntrySummary* selected() const;
     void refreshCounts();
     void showCounts();
@@ -76,6 +86,7 @@ private:
     std::optional<Counts> m_counts;
     bool m_isPreviewOutdated = true;
     QTimer m_previewDelay;
+    std::optional<bool> m_waitingCopy; // whether plain
     QTimer m_searchDelay;
     QTimer m_searchingNotice;
     bool m_isSlow = false;
@@ -93,6 +104,7 @@ private:
     Label* m_message;
     Button* m_messageButton;
     Label* m_status;
+    Notices* m_notices;
 };
 
 } // namespace clip::app

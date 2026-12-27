@@ -24,6 +24,7 @@ std::span<const ColourPair> colourPairs()
         {"ink on accbg", &C::ink, &C::accbg, false},
         {"ink on field", &C::ink, &C::field, false},
         {"ink on mark", &C::ink, &C::mark, false},
+        {"ink on laterbg", &C::ink, &C::laterbg, false},
         {"mute on win", &C::mute, &C::win, false},
         {"mute on side", &C::mute, &C::side, false},
         {"mute on accbg", &C::mute, &C::accbg, false},

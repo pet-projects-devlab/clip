@@ -15,6 +15,18 @@ Wording::Wording(Language language)
 {
 }
 
+const Text& reasonOf(StoreError error)
+{
+    switch (error) {
+    case StoreError::NotFound: return text::reasonGone;
+    case StoreError::Busy: return text::reasonBusy;
+    case StoreError::NoAccess: return text::reasonNoAccess;
+    case StoreError::DiskFull: return text::reasonDiskFull;
+    case StoreError::Damaged: return text::reasonDamaged;
+    default: return text::reasonUnknown;
+    }
+}
+
 QString Wording::operator()(const Text& text) const
 {
     return QString::fromUtf16(m_language == Language::Russian ? text.russian : text.english);

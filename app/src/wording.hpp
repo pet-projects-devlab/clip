@@ -1,5 +1,6 @@
 #pragma once
 
+#include "clip/history_store.hpp"
 #include "texts.hpp"
 
 #include <QDateTime>
@@ -15,6 +16,9 @@ enum class Language { Russian, English };
 
 // Russian if it is the first language of the system, else English.
 Language languageFor(const QStringList& uiLanguages);
+
+// Why the store has not done something, for the end of a sentence.
+const Text& reasonOf(StoreError error);
 
 // Texts, dates and numbers in the language of the window.
 class Wording {

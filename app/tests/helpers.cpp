@@ -24,7 +24,8 @@ int paste()
     QFile out;
     if (!out.open(stdout, QIODevice::WriteOnly))
         return 1;
-    QDataStream(&out) << found;
+    QDataStream stream(&out);
+    stream << found;
     return 0;
 }
 
@@ -43,7 +44,7 @@ int copy(const QString& text)
 // The real program, whose window is closed as soon as it shows the history.
 int openAndClose()
 {
-    return app::runClip([](app::Program& program) {
+    return app::runClip([](app::ClipApp& program) {
         auto* timer = new QTimer(&program);
         QObject::connect(timer, &QTimer::timeout, &program, [&program] {
             if (program.window().isUpToDate())
@@ -108,7 +109,8 @@ QMap<QString, QByteArray> pasted()
     REQUIRE(other.wait() == 0);
     const QByteArray output = other.output();
     QMap<QString, QByteArray> found;
-    QDataStream(output) >> found;
+    QDataStream stream(output);
+    stream >> found;
     return found;
 }
 

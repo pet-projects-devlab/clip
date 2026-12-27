@@ -11,6 +11,7 @@ add_library(clip_app STATIC
     src/filter_bar.cpp
     src/icons.cpp
     src/main_window.cpp
+    src/notices.cpp
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp

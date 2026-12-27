@@ -25,9 +25,9 @@ TEST_CASE("Second start shows the window")
 {
     const HistoryFile file;
     prepare(file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
-    Program first(file.path(), Language::Russian);
-    QSignalSpy finished(&first, &Program::finished);
-    REQUIRE(first.start() == Program::Start::Running);
+    ClipApp first(file.path(), Language::Russian);
+    QSignalSpy finished(&first, &ClipApp::finished);
+    REQUIRE(first.start() == ClipApp::Start::Running);
     MainWindow& window = first.window();
     REQUIRE(eventually([&] { return window.isUpToDate() && window.isActiveWindow(); }));
     const auto startAgain = [] {
@@ -66,9 +66,9 @@ TEST_CASE("Copied data outlives the window")
 {
     const HistoryFile file;
     prepare(file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("kept"))); });
-    auto program = std::make_unique<Program>(file.path(), Language::Russian);
-    QSignalSpy finished(program.get(), &Program::finished);
-    REQUIRE(program->start() == Program::Start::Running);
+    auto program = std::make_unique<ClipApp>(file.path(), Language::Russian);
+    QSignalSpy finished(program.get(), &ClipApp::finished);
+    REQUIRE(program->start() == ClipApp::Start::Running);
     REQUIRE(eventually([&] { return program->window().isUpToDate(); }));
     // Closed at once, while the entry is still being read.
     QTest::keyClick(program->window().findChild<QLineEdit*>("search"), Qt::Key_Return);
@@ -94,9 +94,9 @@ TEST_CASE("Program ends with the window")
 TEST_CASE("Window closes during a running store call")
 {
     const HistoryFile file;
-    Program program(file.path(), Language::Russian);
-    QSignalSpy finished(&program, &Program::finished);
-    REQUIRE(program.start() == Program::Start::Running);
+    ClipApp program(file.path(), Language::Russian);
+    QSignalSpy finished(&program, &ClipApp::finished);
+    REQUIRE(program.start() == ClipApp::Start::Running);
     REQUIRE(eventually([&] { return program.window().isUpToDate(); }));
     std::atomic<bool> runs = false;
     program.service().occupy([&](HistoryStore*) {

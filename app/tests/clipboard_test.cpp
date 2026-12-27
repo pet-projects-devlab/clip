@@ -11,7 +11,7 @@ using namespace clip::test;
 namespace {
 
 const QList<Format> rich{{"text/plain;charset=utf-8", "Договор"},
-                         {"text/html", "<b>Договор</b>\xff\xfe\0 end"},
+                         {"text/html", "<b>Договор</b>\xff\xfe end"},
                          {"text/rtf", "{\\rtf1 x}"},
                          {"application/x-openoffice-embed-source-xml;windows_formatname=\"Star Embed Source (XML)\"", QByteArray("PK\x03\x04\0\x01", 6)}};
 

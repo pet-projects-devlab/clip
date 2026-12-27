@@ -1,5 +1,6 @@
 #include "preview.hpp"
 #include "clip/text_match.hpp"
+#include "clipboard.hpp"
 #include "entry_list.hpp"
 
 #include <QApplication>
@@ -114,7 +115,8 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
       m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
       m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)), m_frame(new FieldFrame), m_text(new PreviewView),
-      m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute))
+      m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
+      m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain")))
 {
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
@@ -142,6 +144,20 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     rows->addWidget(m_frame, 1);
     rows->addWidget(m_note);
     rows->addStretch(0);
+
+    m_copy->setLabel(m_wording(text::copy));
+    m_copy->setKey(QStringLiteral("Enter"));
+    m_copyPlain->setLabel(m_wording(text::withoutFormatting));
+    m_copyPlain->setKey(QStringLiteral("Shift+Enter"));
+    m_copyPlain->hide();
+    connect(m_copy, &Button::clicked, this, [this] { emit copyWanted(false); });
+    connect(m_copyPlain, &Button::clicked, this, [this] { emit copyWanted(true); });
+    auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(m_look.px(10));
+    buttons->addWidget(m_copy);
+    buttons->addWidget(m_copyPlain);
+    buttons->addStretch();
+    rows->addLayout(buttons);
     m_note->hide();
 }
 
@@ -190,6 +206,7 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
     m_details->setText(details.join(QStringLiteral(" · ")));
     m_note->setText(notes.join(u'\n'));
     m_note->setVisible(!notes.isEmpty());
+    m_copyPlain->setVisible(hasFormattingToLeaveOut(entry));
 }
 
 void PreviewPane::clear()

@@ -1,0 +1,86 @@
+#include "notices.hpp"
+
+#include <QApplication>
+#include <QBoxLayout>
+
+namespace clip::app {
+
+Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_wording(wording)
+{
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(0);
+    add(Kind::SetAside, QStringLiteral("setAside"), true, true);
+    add(Kind::DamageFound, QStringLiteral("damageFound"), true, false);
+    add(Kind::ReadFailed, QStringLiteral("readFailed"), true, false);
+    add(Kind::ChangeFailed, QStringLiteral("changeFailed"), true, true);
+    add(Kind::UndoOffer, QStringLiteral("undoOffer"), false, false);
+    add(Kind::Copied, QStringLiteral("copied"), false, false);
+}
+
+void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed)
+{
+    const Look look(false, QApplication::font());
+    Row& row = m_rows[kind];
+    row.widget = new Area(isWarning ? &Colours::laterbg : &Colours::accbg);
+    row.widget->hide();
+    auto* columns = new QHBoxLayout(row.widget);
+    columns->setContentsMargins(look.px(16), look.px(6), look.px(16), look.px(6));
+    columns->setSpacing(look.px(12));
+    if (isWarning)
+        columns->addWidget(new Symbol(Icon::Warning, &Colours::later));
+    row.message = new Label(name, 14, isWarning ? &Colours::later : &Colours::ink);
+    row.message->setWordWrap(true);
+    row.message->setTextInteractionFlags(Qt::TextSelectableByMouse); // to copy the name of the kept file
+    columns->addWidget(row.message, 1);
+    row.button = new Button(Button::Kind::Normal, name + QStringLiteral("Button"));
+    connect(row.button, &Button::clicked, this, [&row] {
+        if (const auto run = row.run)
+            run();
+    });
+    columns->addWidget(row.button);
+    if (canBeDismissed) {
+        auto* dismiss = new Button(Button::Kind::IconOnly, name + QStringLiteral("Dismiss"));
+        dismiss->setSymbol(Icon::Close);
+        dismiss->setToolTip(m_wording(text::dismiss));
+        dismiss->setAccessibleName(m_wording(text::dismiss));
+        connect(dismiss, &Button::clicked, this, [this, kind] { hide(kind); });
+        columns->addWidget(dismiss);
+    }
+    row.timer = new QTimer(this);
+    row.timer->setSingleShot(true);
+    connect(row.timer, &QTimer::timeout, this, [this, kind] { hide(kind); });
+    layout()->addWidget(row.widget);
+}
+
+void Notices::show(Kind kind, const QString& message, int ms, const Action& action)
+{
+    Row& row = m_rows[kind];
+    row.message->setText(message);
+    row.button->setLabel(action.label);
+    row.button->setKey(action.key);
+    row.button->setVisible(action.run != nullptr);
+    row.run = action.run;
+    if (ms > 0)
+        row.timer->start(ms);
+    else
+        row.timer->stop();
+    row.widget->show();
+}
+
+void Notices::hide(Kind kind)
+{
+    Row& row = m_rows[kind];
+    row.timer->stop();
+    const bool hadFocus = row.widget->isAncestorOf(QApplication::focusWidget());
+    row.widget->hide();
+    if (hadFocus)
+        emit focusLost();
+}
+
+bool Notices::isShown(Kind kind) const
+{
+    return !m_rows.at(kind).widget->isHidden();
+}
+
+} // namespace clip::app

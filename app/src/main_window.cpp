@@ -1,9 +1,13 @@
 #include "main_window.hpp"
+#include "clipboard.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QClipboard>
+#include <QCloseEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QSplitter>
 #include <QStackedWidget>
 
@@ -28,6 +32,9 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     rows->addWidget(buildTop());
     rows->addWidget(line());
     rows->addWidget(buildMiddle(), 1);
+    m_notices = new Notices(m_wording);
+    connect(m_notices, &Notices::focusLost, this, [this] { m_search->setFocus(); });
+    rows->addWidget(m_notices);
     rows->addWidget(line());
     rows->addWidget(buildStatus());
 
@@ -123,7 +130,9 @@ QWidget* MainWindow::buildMiddle()
     m_preview = new PreviewPane(m_wording);
     m_preview->setMinimumWidth(m_look.px(300));
     m_splitter->addWidget(m_preview);
+    connect(m_preview, &PreviewPane::copyWanted, this, &MainWindow::copy);
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        m_waitingCopy.reset();
         m_isPreviewOutdated = true;
         m_previewDelay.start();
     });
@@ -225,6 +234,7 @@ void MainWindow::clearInput()
 
 void MainWindow::inputChanged(int delayMs)
 {
+    m_waitingCopy.reset();
     m_isOutdated = true;
     m_searchDelay.start(delayMs);
 }
@@ -269,6 +279,7 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep)
 
 void MainWindow::takePage(const ListPage& page, bool isFirst)
 {
+    const std::optional<bool> waitingCopy = m_waitingCopy;
     if (isFirst) {
         m_list->setWords(m_applied.words);
         m_list->reset(page);
@@ -283,6 +294,10 @@ void MainWindow::takePage(const ListPage& page, bool isFirst)
         if (!m_searchDelay.isActive())
             m_isOutdated = false;
         showPage();
+        if (waitingCopy && !m_isOutdated)
+            copy(*waitingCopy);
+    } else {
+        m_waitingCopy = waitingCopy;
     }
     if (m_mustSelect || (m_list->next() && !m_list->next()->pinnedDone))
         loadMore();
@@ -367,6 +382,43 @@ void MainWindow::updatePreview()
     }
 }
 
+void MainWindow::copy(bool plain)
+{
+    if (m_isOutdated) {
+        m_waitingCopy = plain;
+        if (m_searchDelay.isActive())
+            startSearch();
+        return;
+    }
+    m_waitingCopy.reset();
+    const EntrySummary* entry = selected();
+    if (!entry)
+        return;
+    m_service.copySource(entry->id, this, [this, plain](const Result<Entry>& read) {
+        if (!read) {
+            reportFailure(text::copyFailed, read.error());
+            return;
+        }
+        const EntryType type = read.value().summary.type;
+        const bool isText = type == EntryType::Text || type == EntryType::Link;
+        auto data = plain && isText ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
+        if (!data) {
+            m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::noPlainText), m_timings.failureNoticeMs);
+            return;
+        }
+        QApplication::clipboard()->setMimeData(data.release());
+        m_notices->hide(Notices::Kind::ChangeFailed);
+        m_notices->show(Notices::Kind::Copied, m_wording(text::copied), m_timings.copiedNoticeMs);
+    });
+}
+
+void MainWindow::reportFailure(const Text& sentence, StoreError error)
+{
+    m_notices->show(Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))), m_timings.failureNoticeMs);
+    if (error == StoreError::NotFound)
+        readAgain();
+}
+
 void MainWindow::select(int row)
 {
     if (row < 0)
@@ -383,6 +435,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Escape:
             clearInput();
             return true;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            if (!event->isAutoRepeat())
+                copy(false);
+            return true;
         case Qt::Key_Up:
         case Qt::Key_Down:
         case Qt::Key_PageUp:
@@ -397,6 +454,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
             break;
         }
     }
+    if (modifiers == Qt::ShiftModifier && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+        if (!event->isAutoRepeat())
+            copy(true);
+        return true;
+    }
     if (modifiers == Qt::ControlModifier && event->key() == Qt::Key_F) {
         m_search->setFocus();
         m_search->selectAll();
@@ -410,6 +472,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent*>(event), watched))
         return true;
     return QWidget::eventFilter(watched, event);
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    m_waitingCopy.reset();
+    event->accept();
+    emit closed();
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event)

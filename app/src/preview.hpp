@@ -17,6 +17,9 @@ public:
 
     void setLook(const Look& look) override;
 
+signals:
+    void copyWanted(bool plain);
+
 private:
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -29,6 +32,8 @@ private:
     FieldFrame* m_frame;
     PreviewView* m_text;
     Label* m_note;
+    Button* m_copy;
+    Button* m_copyPlain;
 };
 
 } // namespace clip::app
