@@ -1,6 +1,7 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "marked_text.hpp"
+#include "program_icons.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -131,6 +132,8 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
               list.words(), titleFont, colours, isGone ? colours.mute : colours.ink);
     QRect line(texts.left(), top + titleHeight, texts.width(), detailsHeight);
     const auto write = [&](const QString& text, const QFont& font, const QColor& colour) {
+        if (line.width() <= 0)
+            return;
         const QFontMetrics metrics(font);
         const QString shown = metrics.elidedText(text, Qt::ElideRight, line.width());
         painter->setFont(font);
@@ -138,13 +141,19 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->drawText(line, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, shown);
         line.setLeft(line.left() + metrics.horizontalAdvance(shown));
     };
-    QString details = index.data(EntryList::DetailsRole).toString();
+    const RowDetails details = list.details(index.row());
+    const QString separator = QStringLiteral(" · ");
+    QString before = details.time + separator;
     if (const QString state = index.data(EntryList::StateRole).toString(); !state.isEmpty()) {
         write(state, m_look.font(13, QFont::DemiBold), colours.later);
-        details.prepend(QStringLiteral(" · "));
+        before.prepend(separator);
     }
-    if (line.width() > 0)
-        write(details, detailsFont, colours.mute);
+    write(before, detailsFont, colours.mute);
+    if (const int size = px(14); m_icons && entry.program && line.width() > size + px(5)) {
+        m_icons->draw(*painter, QRectF(line.left(), line.top() + (line.height() - size) / 2, size, size), *entry.program, colours.mute);
+        line.setLeft(line.left() + size + px(5));
+    }
+    write(joined({details.program, details.rest}), detailsFont, colours.mute);
     painter->restore();
 }
 

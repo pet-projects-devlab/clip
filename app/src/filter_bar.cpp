@@ -1,4 +1,6 @@
 #include "filter_bar.hpp"
+#include "entry_list.hpp"
+#include "program_icons.hpp"
 
 #include <QBoxLayout>
 #include <QCalendarWidget>
@@ -67,8 +69,8 @@ Query queryFor(const QString& words, const Filters& filters, QDate today)
     return query;
 }
 
-FilterBar::FilterBar(const Wording& wording, QWidget* parent)
-    : QWidget(parent), m_wording(wording), m_look(false, font()), m_left(new QWidget), m_right(new QWidget),
+FilterBar::FilterBar(const Wording& wording, ProgramIcons& icons, QWidget* parent)
+    : QWidget(parent), m_wording(wording), m_icons(icons), m_look(false, font()), m_left(new QWidget), m_right(new QWidget),
       m_layout(new QBoxLayout(QBoxLayout::LeftToRight, this))
 {
     m_layout->setContentsMargins(0, 0, 0, 0);
@@ -168,9 +170,7 @@ void FilterBar::showChoice()
     m_time->setLabel(m_filters.time == TimeChoice::Dates
                          ? m_wording.day(m_filters.firstDay, m_today) + QStringLiteral(" – ") + m_wording.day(m_filters.lastDay, m_today)
                          : m_wording(textOf(m_filters.time)));
-    m_program->setLabel(!m_filters.program               ? m_wording(text::program)
-                            : m_filters.program->name.isEmpty() ? m_filters.program->id
-                                                                : m_filters.program->name);
+    m_program->setLabel(m_filters.program ? shortened(programName(*m_filters.program), 60) : m_wording(text::program));
     for (Button* button : {m_time, m_program}) {
         button->setCheckable(true);
         button->setChecked(button == m_time ? m_filters.time != TimeChoice::Any : m_filters.program.has_value());
@@ -254,15 +254,21 @@ void FilterBar::showPrograms(const QList<Program>& programs)
 {
     auto* menu = new QMenu(this);
     const auto add = [&](const QString& name, const std::optional<Program>& program) {
-        menu->addAction(QString(name).replace(u'&', QStringLiteral("&&")), this, [this, program] {
+        return menu->addAction(QString(name).replace(u'&', QStringLiteral("&&")), this, [this, program] {
             Filters filters = m_filters;
             filters.program = program;
             set(filters);
         });
     };
     add(m_wording(text::allPrograms), std::nullopt);
-    for (const Program& program : programs)
-        add(program.name.isEmpty() ? program.id : program.name, program);
+    for (const Program& program : programs) {
+        QAction* const action = add(shortened(programName(program), 60), program);
+        const auto showIcon = [this, action, program] {
+            action->setIcon(m_icons.iconOf(program, m_look.px(16), devicePixelRatioF(), m_look.colours().mute));
+        };
+        showIcon();
+        connect(&m_icons, &ProgramIcons::changed, action, showIcon);
+    }
     openMenu(menu, m_program);
 }
 

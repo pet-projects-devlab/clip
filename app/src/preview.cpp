@@ -14,11 +14,6 @@ namespace clip::app {
 namespace {
 
 
-QString shortened(const QString& text, qsizetype limit)
-{
-    return text.size() > limit ? text.left(limit) + u'…' : text;
-}
-
 QString kindOf(const EntrySummary& entry, const Wording& wording)
 {
     switch (entry.type) {
@@ -46,14 +41,16 @@ std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
 
 } // namespace
 
-PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
-    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()), m_heading(new QWidget),
+PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* parent)
+    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
+      m_programIcon(new ProgramSymbol(QStringLiteral("programIcon"), icons, 28)),
+      m_pictureProgramIcon(new ProgramSymbol(QStringLiteral("pictureProgramIcon"), icons, 16)), m_heading(new QWidget),
       m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
       m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)),
       m_pin(new Button(Button::Kind::IconOnly, QStringLiteral("pin"))),
       m_delete(new Button(Button::Kind::IconOnly, QStringLiteral("delete"))), m_frame(new FieldFrame), m_text(new PreviewView),
       m_picture(new PictureView(wording)), m_pictureDetails(buildPictureDetails()),
-      m_fileHeading(new FileHeading(wording)), m_files(new FileView(wording)),
+      m_fileHeading(new FileHeading(wording, icons)), m_files(new FileView(wording, icons)),
       m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
       m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain"))),
       m_save(new Button(Button::Kind::Normal, QStringLiteral("savePicture"))),
@@ -90,6 +87,8 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     connect(m_delete, &Button::clicked, this, &PreviewPane::deleteWanted);
     auto* top = new QHBoxLayout;
     top->setSpacing(m_look.px(4));
+    top->addWidget(m_programIcon, 0, Qt::AlignTop);
+    top->addSpacing(m_look.px(4));
     top->addWidget(m_heading, 1);
     top->addWidget(m_fileHeading, 1);
     top->addWidget(m_pin, 0, Qt::AlignTop);
@@ -158,7 +157,18 @@ QWidget* PreviewPane::buildPictureDetails()
     m_format = add(text::labelFormat, "pictureFormat");
     m_data = add(text::labelData, "pictureData");
     m_program = add(text::labelProgram, "pictureProgram");
+    auto* program = new QHBoxLayout;
+    program->setSpacing(m_look.px(6));
+    columns->removeWidget(m_program);
+    program->addWidget(m_pictureProgramIcon);
+    program->addWidget(m_program, 1);
+    columns->addLayout(program, 1, column - 1);
     return details;
+}
+
+void PreviewPane::showProgram(ProgramSymbol* symbol, const EntrySummary& entry)
+{
+    symbol->show(entry.program, m_wording(text::activeWhenCopied, shortened(programName(entry, m_wording), 100)));
 }
 
 void PreviewPane::showPictureDetails(const EntrySummary& entry)
@@ -169,6 +179,7 @@ void PreviewPane::showPictureDetails(const EntrySummary& entry)
     m_format->setText(format.isEmpty() ? unknown : format);
     m_data->setText(m_wording.size(entry.size));
     m_program->setText(shortened(programName(entry, m_wording), 100));
+    showProgram(m_pictureProgramIcon, entry);
 }
 
 void PreviewPane::setPicture(const QImage& picture)
@@ -248,6 +259,7 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bo
             notes << m_wording(text::onlyBeginning);
         setDocument(std::move(preview.document));
         mark(words);
+        showProgram(m_programIcon, summary);
     }
     if (summary.searchableInPart)
         notes << m_wording(text::searchableInPart);
@@ -264,6 +276,7 @@ void PreviewPane::hideOthers(EntryType type)
         m_picture->clear();
         for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
             widget->hide();
+        m_pictureProgramIcon->show({}, {});
     }
     if (!isFiles) {
         if (!m_fileHeading->isHidden()) { // nothing of a deleted entry stays
@@ -274,6 +287,7 @@ void PreviewPane::hideOthers(EntryType type)
             widget->hide();
     }
     m_heading->setVisible(!isFiles);
+    m_programIcon->show({}, {}); // shown with the heading
 }
 
 void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& details)
@@ -288,6 +302,7 @@ void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
     setDocument(nullptr);
     hideOthers(EntryType::Text);
     showHeading(entry, originOf(entry, m_wording, today));
+    showProgram(m_programIcon, entry);
     m_note->hide();
     m_copyPlain->hide();
 }

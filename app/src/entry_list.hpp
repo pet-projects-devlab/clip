@@ -20,10 +20,19 @@ using Clock = std::function<QDateTime()>;
 QString rowTitle(const EntrySummary& entry, const Wording& wording);
 // `files` is null as long as nothing but the summary is known.
 QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files = nullptr);
+struct RowDetails {
+    QString time;
+    QString program; // or that it is unknown
+    QString rest; // may be empty
+};
+RowDetails rowDetailsInParts(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files);
+QString joined(const QStringList& details); // without the empty ones
 QString rowState(const EntrySummary& entry, const Wording& wording, const RowFiles* files); // empty if there is nothing to say
 FileType rowFileType(const EntrySummary& entry, const RowFiles* files, qsizetype number);
 Icon rowIcon(const EntrySummary& entry);
 QString pictureFormat(const EntrySummary& entry); // PNG, empty if unknown
+QString shortened(const QString& text, qsizetype limit); // with an ellipsis
+QString programName(const Program& program);
 QString programName(const EntrySummary& entry, const Wording& wording);
 
 // The loaded entries: the pinned ones, then the others, both newest first.
@@ -38,6 +47,8 @@ public:
     void setContents(const RowContents& contents) { m_contents = &contents; }
     const QPixmap* picture(int row) const { return m_contents ? m_contents->picture(at(row).id) : nullptr; }
     const RowFiles* files(int row) const { return m_contents ? m_contents->files(at(row)) : nullptr; }
+
+    RowDetails details(int row) const { return rowDetailsInParts(at(row), m_wording, m_today, files(row)); }
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;

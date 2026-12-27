@@ -9,6 +9,9 @@
 
 namespace clip::app {
 
+class ProgramIcons;
+class ProgramSymbol;
+
 // The folder of a file as people read it: the home folder is "~".
 QString shownFolder(const QByteArray& uri);
 
@@ -16,7 +19,7 @@ QString shownFolder(const QByteArray& uri);
 class FileHeading : public QWidget {
     Q_OBJECT
 public:
-    explicit FileHeading(const Wording& wording, QWidget* parent = nullptr);
+    explicit FileHeading(const Wording& wording, ProgramIcons& icons, QWidget* parent = nullptr);
 
     // `details`: when and where they were copied.
     void show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words);
@@ -31,6 +34,7 @@ private:
     RowFiles m_files;
     Types* m_types;
     MarkedText* m_name;
+    ProgramSymbol* m_program; // for several files; that of one stands in the table
     Label* m_second;
     Label* m_state;
 };
@@ -78,7 +82,7 @@ private:
 class FileView : public QScrollArea {
     Q_OBJECT
 public:
-    explicit FileView(const Wording& wording, QWidget* parent = nullptr);
+    explicit FileView(const Wording& wording, ProgramIcons& icons, QWidget* parent = nullptr);
 
     void show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words);
     void setNow(const QList<FileNow>& now) { m_list->setNow(now); }
@@ -94,6 +98,7 @@ private:
     MarkedText* m_folder;
     Label* m_size;
     Label* m_changed;
+    ProgramSymbol* m_program;
     Label* m_copied;
     QList<QWidget*> m_rows; // folder, size, changed, copied
     FileList* m_list;

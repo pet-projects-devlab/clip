@@ -9,6 +9,7 @@
 namespace clip::app {
 
 class EntryList;
+class ProgramIcons;
 
 // Draws the rows: the heading of a group as the top of its first row, icon, title with marked matches, details.
 class EntryDelegate : public QStyledItemDelegate {
@@ -17,6 +18,7 @@ public:
     explicit EntryDelegate(const Look& look, QObject* parent = nullptr);
 
     void setLook(const Look& look);
+    void setIcons(ProgramIcons& icons) { m_icons = &icons; }
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 
@@ -24,6 +26,7 @@ private:
     void drawSymbol(QPainter& painter, const QRect& area, const EntryList& list, int row) const;
 
     Look m_look;
+    ProgramIcons* m_icons = nullptr; // without them only the names are drawn
     int m_headingHeight = 0;
     int m_rowHeight = 0;
     int m_highRowHeight = 0; // with a picture or files

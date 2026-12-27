@@ -12,4 +12,8 @@ namespace clip::app {
 bool fillSample(HistoryStore& store, const QDateTime& now, int count, const QString& folder, const QStringList& added = {});
 int samplesByHand();
 
+// Desktop entries and drawn icons of the programs of the sample, for `recorder::DesktopEntries`. "Chat" has none, as if
+// it had been removed.
+bool installPrograms(const QString& folder);
+
 } // namespace clip::app

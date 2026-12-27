@@ -21,11 +21,19 @@ QString pictureFormat(const EntrySummary& entry)
     return QString::fromLatin1(entry.imageFormat).section(u';', 0, 0).section(u'/', 1).section(u'+', 0, 0).trimmed().toUpper();
 }
 
+QString shortened(const QString& text, qsizetype limit)
+{
+    return text.size() > limit ? text.left(limit) + u'…' : text;
+}
+
+QString programName(const Program& program)
+{
+    return readableName(program.name.isEmpty() ? program.id : program.name);
+}
+
 QString programName(const EntrySummary& entry, const Wording& wording)
 {
-    if (!entry.program)
-        return wording(text::unknownSource);
-    return entry.program->name.isEmpty() ? entry.program->id : entry.program->name;
+    return entry.program ? programName(*entry.program) : wording(text::unknownSource);
 }
 
 QString rowTitle(const EntrySummary& entry, const Wording& wording)
@@ -61,23 +69,36 @@ QString rowState(const EntrySummary& entry, const Wording& wording, const RowFil
     return wording(text::notFoundOf, wording.number(missing), wording.number(entry.fileCount));
 }
 
+QString joined(const QStringList& details)
+{
+    QStringList parts = details;
+    parts.removeAll({});
+    return parts.join(separator);
+}
+
 QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files)
 {
+    const RowDetails details = rowDetailsInParts(entry, wording, today, files);
+    return joined({details.time, details.program, details.rest});
+}
+
+RowDetails rowDetailsInParts(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files)
+{
     const QDateTime moment = copiedAt(entry);
-    QStringList details{entry.pinned ? wording.moment(moment, today) : wording.time(moment), programName(entry, wording)};
+    RowDetails details{entry.pinned ? wording.moment(moment, today) : wording.time(moment), programName(entry, wording), {}};
     if (entry.type == EntryType::Image) {
         const QString format = pictureFormat(entry);
-        details << (format.isEmpty() ? QString() : format + QStringLiteral(", ")) + wording.size(entry.size);
+        details.rest = (format.isEmpty() ? QString() : format + QStringLiteral(", ")) + wording.size(entry.size);
     } else if (entry.type == EntryType::Files) {
         const QString size = entry.filesSize ? wording.size(*entry.filesSize) : QString();
         if (entry.fileCount == 1)
-            details << wordsOf(rowFileType(entry, files, 0), wording) + (size.isEmpty() ? QString() : QStringLiteral(", ") + size);
+            details.rest = wordsOf(rowFileType(entry, files, 0), wording) + (size.isEmpty() ? QString() : QStringLiteral(", ") + size);
         else if (!size.isEmpty())
-            details << wording(text::sizeTogether, size);
+            details.rest = wording(text::sizeTogether, size);
     } else if (entry.formatted && !entry.title.isEmpty()) {
-        details << wording(text::formattedMark);
+        details.rest = wording(text::formattedMark);
     }
-    return details.join(separator);
+    return details;
 }
 
 Icon rowIcon(const EntrySummary& entry)

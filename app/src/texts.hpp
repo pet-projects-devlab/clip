@@ -53,6 +53,7 @@ inline constexpr Text dayWithName{u"%1, %2", u"%1, %2"}; // Today, 27 December
 inline constexpr Text pictureOfSize{u"Картинка %1 × %2", u"Picture %1 × %2"};
 inline constexpr Text formattedMark{u"текст с оформлением", u"formatted text"};
 inline constexpr Text unknownSource{u"Источник неизвестен", u"Unknown source"};
+inline constexpr Text activeWhenCopied{u"%1. Окно этой программы было активно при копировании.", u"%1. The window of this program was active when this was copied."};
 
 inline constexpr Text kindText{u"Текст", u"Text"};
 inline constexpr Text kindFormatted{u"Текст с оформлением", u"Formatted text"};

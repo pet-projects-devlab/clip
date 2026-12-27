@@ -222,7 +222,9 @@ TEST_CASE("Program is no longer installed")
     test.window->showFresh();
     REQUIRE(test.settled());
     auto* symbol = test.child<ProgramSymbol>("programIcon");
-    REQUIRE(eventually([&] { return countOf(rowOf(test, "text"), red) == 0 && countOf(symbol, red) == 0; }));
+    REQUIRE(eventually([&] {
+        return test.window->isPreviewUpToDate() && symbol->isVisible() && countOf(rowOf(test, "text"), red) == 0 && countOf(symbol, red) == 0;
+    }));
     CHECK(countOf(symbol, coloursOf(false).mute) > 0);
     CHECK(test.view()->model()->index(0, 0).data(EntryList::DetailsRole).toString().contains("Красная"));
     CHECK(test.label("previewDetails").contains("Красная"));
@@ -262,7 +264,7 @@ TEST_CASE("Odd icons of programs")
         }
         return image;
     };
-    CHECK(countOf(shown(path("good.png")), red) == 56 * 56);
+    CHECK(countOf(shown(path("good.png")), red) == 48 * 48); // not enlarged
     CHECK(countOf(shown(path("good.svg")), blue) == 56 * 56);
     for (const QString& icon : {path("missing.png"), path("folder.png"), path("broken.png"), path("broken.svg"), path("other.gif"), path("large.png"),
                                 path("good.png/x.png"), QString("no-such-icon"), QString("../../good"), QString()}) {
@@ -295,7 +297,7 @@ TEST_CASE("Names of programs with special characters")
     QTest::keyClick(menu, Qt::Key_Return);
     REQUIRE(test.settled());
     CHECK(test.titles() == QStringList{"text"});
-    CHECK(test.child<QPushButton>("program")->text().startsWith(shown));
+    CHECK(test.child<QPushButton>("program")->text().startsWith("<b>A</b> && \ufffdB"));
 }
 
 TEST_CASE("Icons are dropped while they are read")

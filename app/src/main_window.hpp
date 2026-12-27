@@ -8,6 +8,7 @@
 #include "notices.hpp"
 #include "picture_saver.hpp"
 #include "preview.hpp"
+#include "program_icons.hpp"
 #include "recording.hpp"
 #include "row_contents.hpp"
 
@@ -40,6 +41,7 @@ struct Outside {
     WriteSome write = writeSome;
     Examine examine = examineFile;
     int fileManagerMs = 10'000;
+    ProgramIcons::Read readPrograms = [] { return recorder::DesktopEntries::read(); };
 };
 
 class MainWindow : public QWidget {
@@ -156,6 +158,7 @@ private:
     const Timings m_timings;
     Look m_look;
 
+    ProgramIcons m_icons;
     PictureReader m_pictures;
     FileChecker m_files;
     RowContents m_contents;

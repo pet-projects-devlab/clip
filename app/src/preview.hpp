@@ -3,6 +3,7 @@
 #include "file_view.hpp"
 #include "picture_view.hpp"
 #include "preview_document.hpp"
+#include "program_icons.hpp"
 #include "wording.hpp"
 
 namespace clip::app {
@@ -11,7 +12,7 @@ namespace clip::app {
 class PreviewPane : public Area {
     Q_OBJECT
 public:
-    explicit PreviewPane(const Wording& wording, QWidget* parent = nullptr);
+    explicit PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* parent = nullptr);
 
     // Of a picture entry only the summary is needed. `expectPicture`: another picture than the one shown now follows.
     void show(const Entry& entry, const QString& words, QDate today, bool expectPicture = false);
@@ -41,6 +42,7 @@ signals:
 
 private:
     QWidget* buildPictureDetails();
+    void showProgram(ProgramSymbol* symbol, const EntrySummary& entry);
     void showPictureDetails(const EntrySummary& entry);
     void hideOthers(EntryType type); // what belongs to other kinds of entries
     void showHeading(const EntrySummary& entry, const QStringList& details);
@@ -50,6 +52,8 @@ private:
     const Wording m_wording;
     Look m_look;
     std::unique_ptr<QTextDocument> m_document;
+    ProgramSymbol* m_programIcon; // of a text
+    ProgramSymbol* m_pictureProgramIcon;
     QWidget* m_heading;
     Label* m_title;
     Label* m_details;

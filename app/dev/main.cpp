@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QTemporaryDir>
 
@@ -34,12 +35,13 @@ class Sample {
 public:
     Sample(const Options& options, SchemeSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
     {
-        const QString path = m_folder.path() + "/clip/history.db", home = m_folder.path() + "/home";
+        const QString path = m_folder.path() + "/clip/history.db", home = m_folder.path() + "/home", programs = m_folder.path() + "/programs";
         if (options.isAtHome)
             qputenv("HOME", home.toUtf8());
         {
             auto opened = HistoryStore::open(path);
-            if (!m_folder.isValid() || !opened || !fillSample(*opened.value().store, clock(), options.entries, home, options.added)) {
+            if (!m_folder.isValid() || !opened || !fillSample(*opened.value().store, clock(), options.entries, home, options.added)
+                || !installPrograms(programs)) {
                 std::fputs("clip-sample: cannot write the sample history\n", stderr);
                 std::exit(1);
             }
@@ -52,6 +54,7 @@ public:
         m_service = std::make_unique<HistoryService>(path);
         Outside outside;
         outside.markFolder = m_folder.path() + "/marks"; // not that of a real Clip
+        outside.readPrograms = [programs] { return recorder::DesktopEntries::read({programs}, {}); };
         m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings(), outside);
         m_window->openHistory();
         m_window->showFresh();
@@ -114,7 +117,12 @@ void takePictures(const QString& folder)
     };
     const auto save = [&](Sample& sample, const QString& name) {
         ready(sample);
-        if (!sample.window().grab().save(folder + '/' + name + ".png")) {
+        QPixmap picture = sample.window().grab();
+        if (QWidget* menu = QApplication::activePopupWidget()) {
+            QPainter painter(&picture);
+            painter.drawPixmap(sample.window().mapFromGlobal(menu->pos()), menu->grab());
+        }
+        if (!picture.save(folder + '/' + name + ".png")) {
             std::fprintf(stderr, "clip-sample: cannot write to %s\n", qPrintable(folder));
             std::exit(1);
         }
@@ -145,6 +153,12 @@ void takePictures(const QString& folder)
             ready(sample);
             select(QStringLiteral("Порядок оплаты"));
             save(sample, "formatted-" + theme);
+            select(QStringLiteral("Прошу согласовать"));
+            save(sample, "not-installed-" + theme);
+            sample.child<QPushButton>("program")->click();
+            waitFor([] { return QApplication::activePopupWidget() != nullptr; });
+            save(sample, "program-filter-" + theme);
+            QApplication::activePopupWidget()->close();
             for (const auto& [title, name] : {std::pair("Картинка 1600", "picture"), std::pair("Картинка 800", "picture-not-shown"),
                                               std::pair("Картинка 600", "picture-transparent")}) {
                 select(QString::fromUtf8(title));

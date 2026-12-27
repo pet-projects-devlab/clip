@@ -13,6 +13,8 @@ class QMenu;
 
 namespace clip::app {
 
+class ProgramIcons;
+
 enum class TimeChoice { Any, Today, Yesterday, Last7Days, Last30Days, Dates };
 
 struct Filters {
@@ -30,7 +32,7 @@ Query queryFor(const QString& words, const Filters& filters, QDate today);
 class FilterBar : public QWidget, public Themed {
     Q_OBJECT
 public:
-    explicit FilterBar(const Wording& wording, QWidget* parent = nullptr);
+    explicit FilterBar(const Wording& wording, ProgramIcons& icons, QWidget* parent = nullptr);
 
     const Filters& filters() const { return m_filters; }
     void clear(); // without a signal
@@ -56,6 +58,7 @@ private:
     void openMenu(QMenu* menu, Button* under);
 
     const Wording m_wording;
+    ProgramIcons& m_icons;
     Look m_look;
     QDate m_today;
     Filters m_filters;

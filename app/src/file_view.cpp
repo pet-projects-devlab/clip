@@ -1,5 +1,6 @@
 #include "file_view.hpp"
 #include "entry_list.hpp"
+#include "program_icons.hpp"
 
 #include "clip/text_match.hpp"
 
@@ -61,6 +62,18 @@ StateWords stateOfSeveral(const RowFiles& files, qint64 beyond, const Wording& w
     if (unknown > 0)
         return {wording(text::stateChecking)};
     return {withTick(wording(text::allInPlace)), &Colours::acc};
+}
+
+// Beside the line that names the program.
+QWidget* withProgram(ProgramSymbol* symbol, QWidget* line)
+{
+    auto* both = new QWidget;
+    auto* columns = new QHBoxLayout(both);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(Look(false, QApplication::font()).px(6));
+    columns->addWidget(symbol, 0, Qt::AlignTop);
+    columns->addWidget(line, 1);
+    return both;
 }
 
 QString capital(QString text)
@@ -142,9 +155,9 @@ private:
     Look m_look;
 };
 
-FileHeading::FileHeading(const Wording& wording, QWidget* parent)
+FileHeading::FileHeading(const Wording& wording, ProgramIcons& icons, QWidget* parent)
     : QWidget(parent), m_wording(wording), m_types(new Types(*this)), m_name(new MarkedText(QStringLiteral("fileName"), 17, QFont::DemiBold, 2)),
-      m_second(new Label(QStringLiteral("fileType"), 14, &Colours::mute)),
+      m_program(new ProgramSymbol(QStringLiteral("filesProgramIcon"), icons, 16)), m_second(new Label(QStringLiteral("fileType"), 14, &Colours::mute)),
       m_state(new Label(QStringLiteral("fileState"), 13, &Colours::mute, QFont::DemiBold))
 {
     const Look look(false, QApplication::font());
@@ -160,7 +173,7 @@ FileHeading::FileHeading(const Wording& wording, QWidget* parent)
         QSizePolicy policy = label->sizePolicy();
         policy.setHorizontalPolicy(QSizePolicy::Ignored);
         label->setSizePolicy(policy);
-        rows->addWidget(label);
+        rows->addWidget(label == m_second ? withProgram(m_program, label) : label);
     }
     rows->addStretch();
     columns->addLayout(rows, 1);
@@ -179,6 +192,7 @@ void FileHeading::show(const EntrySummary& entry, const QList<FileDetails>& file
             second << m_wording(text::sizeTogether, m_wording.size(*entry.filesSize));
         m_second->setText(second.join(QStringLiteral(" · ")));
     }
+    m_program->show(isOne ? std::nullopt : entry.program, m_wording(text::activeWhenCopied, shortened(programName(entry, m_wording), 100)));
     setNow(QList<FileNow>(files.size()));
     setVisible(true);
 }
@@ -188,6 +202,7 @@ void FileHeading::clear()
     m_entry = {};
     m_files = {};
     m_name->setText({}, {});
+    m_program->show({}, {});
     m_second->clear();
     m_state->clear();
 }
@@ -414,10 +429,11 @@ void FileList::keyPressEvent(QKeyEvent* event)
         event->accept();
 }
 
-FileView::FileView(const Wording& wording, QWidget* parent)
+FileView::FileView(const Wording& wording, ProgramIcons& icons, QWidget* parent)
     : QScrollArea(parent), m_wording(wording), m_table(new QWidget),
       m_folder(new MarkedText(QStringLiteral("fileFolder"), 14, QFont::Normal, 4)), m_size(new Label(QStringLiteral("fileSize"), 14, &Colours::ink)),
-      m_changed(new Label(QStringLiteral("fileChanged"), 14, &Colours::ink)), m_copied(new Label(QStringLiteral("fileCopied"), 14, &Colours::ink)),
+      m_changed(new Label(QStringLiteral("fileChanged"), 14, &Colours::ink)), m_program(new ProgramSymbol(QStringLiteral("fileProgramIcon"), icons, 16)),
+      m_copied(new Label(QStringLiteral("fileCopied"), 14, &Colours::ink)),
       m_list(new FileList(wording)), m_more(new Label(QStringLiteral("moreFiles"), 13, &Colours::mute))
 {
     const Look look(false, QApplication::font());
@@ -437,7 +453,7 @@ FileView::FileView(const Wording& wording, QWidget* parent)
     table->setSpacing(0);
     m_copied->setWordWrap(true);
     m_rows = {buildRow(text::labelFolder, m_folder), buildRow(text::labelSize, m_size), buildRow(text::labelChanged, m_changed),
-              buildRow(text::labelCopied, m_copied)};
+              buildRow(text::labelCopied, withProgram(m_program, m_copied))};
     for (QWidget* row : m_rows)
         table->addWidget(row);
 
@@ -491,6 +507,7 @@ void FileView::show(const EntrySummary& entry, const QList<FileDetails>& files, 
     m_list->setVisible(!isOne);
     m_more->setVisible(entry.fileCount > files.size());
     m_more->setText(m_wording(text::andMoreUnchecked, m_wording.number(entry.fileCount - files.size())));
+    m_program->show(isOne ? entry.program : std::nullopt, m_wording(text::activeWhenCopied, shortened(programName(entry, m_wording), 100)));
     if (isOne) {
         const FileDetails& file = files[0];
         const QString folder = shownFolder(file.uri);

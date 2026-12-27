@@ -167,6 +167,39 @@ int samplesByHand()
     return static_cast<int>(samples().size());
 }
 
+bool installPrograms(const QString& folder)
+{
+    struct Drawing {
+        Program program;
+        const char* colour;
+        const char* lines; // white, on a rounded square of 48
+    };
+    const Drawing drawings[] = {
+        {mail, "#2f6fd0", "M10 15h28v19H10zM10 16l14 11 14-11"},
+        {browser, "#e0702a", "M24 10a14 14 0 1 0 .01 0M10 24h28M24 10c-8 8-8 20 0 28 8-8 8-20 0-28"},
+        {files, "#3b9ad9", "M9 14h11l4 4h15v17H9z"},
+        {terminal, "#33383d", "M12 16l8 8-8 8M24 33h12"},
+        {editor, "#4a9a4f", "M14 11h20v26H14zM19 18h10M19 24h10M19 30h6"},
+        {writer, "#1c5fa8", "M13 13h22M13 20h22M13 27h22M13 34h13"},
+        {calc, "#1d8a4a", "M11 12h26v24H11zM11 20h26M11 28h26M20 12v24M29 12v24"},
+        {capture, "#8a4fb5", "M11 18v-7h7M30 11h7v7M37 30v7h-7M18 37h-7v-7"},
+    };
+    const auto write = [&](const QString& name, const QByteArray& data) {
+        QFile file(folder + u'/' + name);
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    };
+    bool isWritten = QDir().mkpath(folder);
+    for (const Drawing& drawing : drawings) {
+        const QString& id = drawing.program.id;
+        isWritten = isWritten
+            && write(id + ".svg", QByteArray(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="9" fill=")")
+                             + drawing.colour + R"("/><path fill="none" stroke="#ffffff" stroke-width="3" d=")" + drawing.lines + R"("/></svg>)")
+            && write(id + ".desktop", "[Desktop Entry]\nType=Application\nName=" + drawing.program.name.toUtf8() + "\nIcon="
+                             + QFile::encodeName(folder + u'/' + id + ".svg") + '\n');
+    }
+    return isWritten;
+}
+
 bool fillSample(HistoryStore& store, const QDateTime& now, int count, const QString& folder, const QStringList& added)
 {
     struct Copy {

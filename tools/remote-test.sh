@@ -140,7 +140,7 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   fi
 
   # The recorder's tests mostly wait, so they run side by side, each group with a display, a bus and folders of its
-  # own. The window's tests follow each other. What measures speed runs alone at the end, and so do the two tests that
+  # own. The window's tests follow each other. What measures speed runs alone at the end, and so do the tests that
   # copy more than 60 MB on X11: Qt gives such a copy 5 s altogether, too little on processors that others use.
   local groups=4 rc=0 i pids=()
   grep -E 'performance|^(Copy at the limit|Oversized formatting is left out|Window does not wait for icons)$' $names > $names-alone

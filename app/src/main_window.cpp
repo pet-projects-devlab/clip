@@ -42,13 +42,14 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
       m_look(scheme.isDark(), QApplication::font()),
-      m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
+      m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
       m_chooseFile(outside.chooseFile), m_saver(outside.write), m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
     m_list->setContents(m_contents);
+    m_delegate->setIcons(m_icons);
     setWindowTitle(QStringLiteral("Clip"));
     setWindowIcon(programIcon());
 
@@ -153,7 +154,7 @@ QWidget* MainWindow::buildTop()
     }
     rows->addLayout(line);
 
-    m_filters = new FilterBar(m_wording);
+    m_filters = new FilterBar(m_wording, m_icons);
     rows->addWidget(m_filters);
 
     connect(m_search, &QLineEdit::textChanged, this, [this, setCountMargin](const QString& text) {
@@ -185,6 +186,7 @@ QWidget* MainWindow::buildMiddle()
     m_view->installEventFilter(this);
     connect(m_view, &EntryView::moreNeeded, this, &MainWindow::loadMore);
     connect(m_view, &EntryView::rested, this, &MainWindow::showRowContents);
+    connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
     connect(&m_contents, &RowContents::changed, this, [this](qint64 id) {
         if (const int row = m_list->rowOf(id); row >= 0)
             m_view->update(m_list->index(row)); // its height stays, so nothing is laid out again
@@ -195,7 +197,7 @@ QWidget* MainWindow::buildMiddle()
     m_splitter = new QSplitter;
     m_splitter->setChildrenCollapsible(false);
     m_splitter->addWidget(m_view);
-    m_preview = new PreviewPane(m_wording);
+    m_preview = new PreviewPane(m_wording, m_icons);
     m_splitter->addWidget(m_preview);
     m_preview->findChild<PreviewView*>()->installEventFilter(this); // it would keep Ctrl+C for itself
     m_preview->findChild<FileList*>()->installEventFilter(this);
@@ -289,6 +291,7 @@ void MainWindow::updateLook()
     m_view->viewport()->setPalette(ofList);
     m_delegate->setLook(m_look);
     applyLook(this, m_look);
+    m_icons.refresh(); // the theme of the icons may have changed with the colours
     if (isUpToDate()) { // the text of the preview has the colours in it
         m_isPreviewOutdated = true;
         updatePreview();
@@ -455,6 +458,7 @@ void MainWindow::readingWorks(Reading what)
 void MainWindow::showFresh()
 {
     if (!isVisible()) {
+        m_icons.refresh();
         if (m_state == State::Failed)
             openHistory();
         clearInput();
