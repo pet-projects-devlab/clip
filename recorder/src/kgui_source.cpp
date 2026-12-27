@@ -6,8 +6,10 @@
 
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QTimer>
 
 #include <wayland-client.h>
 #include <xcb/xcb.h>
@@ -26,6 +28,7 @@ namespace {
 // KGuiAddons and Qt give up after 1 s and 5 s without data and then return nothing, as for empty data.
 constexpr qint64 silenceOnWayland = 900;
 constexpr qint64 silenceOnX11 = 4'500;
+constexpr int presentMs = 300;
 
 // Nothing if Clip was built for a Qt in which this interface was another one.
 wl_display* waylandConnection()
@@ -39,6 +42,27 @@ quint64 socketOf(wl_display* display)
 {
     struct stat info {};
     return display && ::fstat(wl_display_get_fd(display), &info) == 0 ? info.st_ino : 0;
+}
+
+// Wayland tells the present content like a change. It must not be taken for one: it may have been kept out before, and
+// nobody knows who copied it. The first round trip asks for the clipboard, the second one brings its content. Newer
+// versions of KGuiAddons tell it a moment later. Nothing is told of an empty clipboard.
+void passPresentContent(KSystemClipboard& clipboard, wl_display* display)
+{
+    bool isTold = false;
+    QEventLoop loop;
+    const auto connection = QObject::connect(&clipboard, &KSystemClipboard::changed, &loop, [&](QClipboard::Mode mode) {
+        isTold = isTold || mode == QClipboard::Clipboard;
+        if (isTold)
+            loop.quit();
+    });
+    for (int i = 0; i < 2; ++i)
+        wl_display_roundtrip(display);
+    if (!isTold) {
+        QTimer::singleShot(presentMs, &loop, &QEventLoop::quit);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
+    QObject::disconnect(connection);
 }
 
 // The process that opened the display; 0 if that cannot be told.
@@ -160,10 +184,8 @@ KguiSource::KguiSource(QObject* parent)
         m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
     } else {
         wl_display* const display = waylandConnection();
-        // Wayland tells the present content like a change. It must not be taken for one: it may have been kept out
-        // before. The first round trip asks for the clipboard, the second one brings its content.
-        for (int i = 0; display && i < 2; ++i)
-            wl_display_roundtrip(display);
+        if (display)
+            passPresentContent(*m_clipboard, display);
         m_x11Mark = std::make_unique<X11Mark>();
         m_x11Change = m_changes; // who copied the present content cannot be known
         if (display) {

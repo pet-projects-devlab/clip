@@ -333,7 +333,9 @@ def others():
                                       keys().press('leftctrl', 'a'), keys().press('leftctrl', 'c')))
     keys().press('esc')
     keys().press('esc')
-    named('Spectacle that copies and closes itself', [None, 'org.kde.spectacle'],
+    # Without a window KWin does not tell it from the active program.
+    below = [id for ids in [PROGRAMS.get(active_window()[0].lower(), ('', []))[1]] for id in ids]
+    named('Spectacle that copies without a window', [None, 'org.kde.spectacle', *below],
           lambda: subprocess.run(['spectacle', '-b', '-n', '-c', '-f'], capture_output=True, timeout=20), 10)
 
     file = WORK / 'older.txt'
@@ -352,6 +354,31 @@ def others():
     say('and it was the older entry', newest()[0].startswith('older'), newest()[0])
     if konsole:
         subprocess.run(['pkill', '-x', 'konsole'])
+
+
+def present():
+    """What was on the clipboard before Clip started is no new copy: no name, and no trouble with it."""
+    for number in range(2):
+        check.quit_clip()
+        text = f'present {time.time():.0f}'
+        offer = Offer('wayland' if ON_PLASMA else 'xcb', '--text', text)
+        time.sleep(1)
+        editor = 'kate' if shutil.which('kate') else 'kwrite'
+        check.start(*([editor, '-b', '-n'] if editor == 'kate' else [editor]), seconds=4)  # is active meanwhile
+        with open(LOG, 'a') as log:
+            subprocess.Popen(['clip', '--background'], stdout=log, stderr=log, start_new_session=True,
+                             env={**os.environ, 'CLIP_TEST_TIMES': 'sources=1', 'QT_LINUX_ACCESSIBILITY_ALWAYS_ON': '1'})
+        wait(lambda: newest()[0] == text, 8)
+        time.sleep(2)
+        title, id, _ = newest()
+        subprocess.run(['clip'], timeout=10)
+        time.sleep(2)
+        notices = [name for program in previews.programs() if previews.name_of(program) == 'clip'
+                   for name in map(previews.name_of, previews.parts(program)) if 'not recorded' in name.lower()]
+        picture(f'present-{number}')
+        say('content from before the start: no name, no trouble', title == text and id is None and not notices, f'{title!r} -> {id}, {notices}')
+        offer.close()
+        subprocess.run(['pkill', '-KILL', '-x', editor])
 
 
 def start_center():
@@ -629,7 +656,7 @@ def prepare():
     picture('prepared')
 
 
-STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'start-center': start_center, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
+STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'start-center': start_center, 'present': present, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
          'tray': tray, 'extension': extension, 'kwin': kwin}
 if __name__ == '__main__':
     step, arguments = sys.argv[1], sys.argv[2:]
