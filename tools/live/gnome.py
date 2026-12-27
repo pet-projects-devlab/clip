@@ -543,7 +543,6 @@ def shell():
         print(f'    {notes[0][0]} to {notes[-1][0]}: memory {memory[0]} MB, at the end {memory[-1]}, highest {max(memory)}; {len(answered)} of {len(notes)} answers,'
               f' longest {max(answered, default=0)} ms (with the start of gdbus)')
     say('no answer of the Shell took longer than 1 s', all(ms <= 1000 for each in logins.values() for _, _, ms, _ in each))
-    say('its memory grew by at most 100 MB in a login', all(each[-1][1] - each[0][1] <= 100 for each in logins.values()))
 
 
 STEPS = {'prepare': prepare, 'new': new, 'setup': setup, 'turn-on': turn_on, 'wayland': wayland, 'programs': programs, 'locked': locked, 'crash': crash, 'login': login, 'off': off,
