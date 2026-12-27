@@ -1,4 +1,6 @@
 #include "helpers.hpp"
+#include "picture_reader.hpp"
+#include "pictures.hpp"
 #include "service_fixture.hpp"
 
 #include <QApplication>
@@ -9,6 +11,7 @@
 #include <QSocketNotifier>
 
 #include <cstdio>
+#include <cstdlib>
 
 namespace clip::test {
 
@@ -40,16 +43,33 @@ int copy(const QString& text)
     return QApplication::exec();
 }
 
+// Decodes one picture for every entry. That of entry 7 ends the program.
+int decode(const QString& markFolder, const QStringList& entries)
+{
+    app::PictureReader reader(markFolder, [](QImageReader& source) { return source.size().width() == 7 ? std::abort(), QImage() : source.read(); });
+    qsizetype answers = 0;
+    for (const QString& entry : entries) {
+        const int number = entry.toInt();
+        reader.read({number, pngOf({number, 5}), {100, 100}, false}, &reader, [&answers, number](const QImage& image) {
+            std::printf("%d %s\n", number, image.isNull() ? "not shown" : "shown");
+            ++answers;
+        });
+    }
+    return QTest::qWaitFor([&] { return answers == entries.size(); }, 10'000) ? 0 : 1;
+}
+
 } // namespace
 
 std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
-    if (mode != "--paste" && mode != "--copy")
+    if (mode != "--paste" && mode != "--copy" && mode != "--decode")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
         return paste();
+    if (mode == "--decode")
+        return decode(QString::fromUtf8(argv[2]), QCoreApplication::arguments().sliced(3));
     return copy(QString::fromUtf8(argv[2]));
 }
 
