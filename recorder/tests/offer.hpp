@@ -5,7 +5,18 @@
 #include <QStringList>
 #include <QTest>
 
+#include "history_fixture.hpp" // readable values
+
 #include <catch2/catch_test_macros.hpp>
+
+template <>
+struct Catch::StringMaker<QStringList> {
+    static std::string convert(const QStringList& texts) { return "[" + texts.join(QStringLiteral(" | ")).toStdString() + "]"; }
+};
+template <>
+struct Catch::StringMaker<QByteArrayList> {
+    static std::string convert(const QByteArrayList& texts) { return "[" + texts.join(" | ").toStdString() + "]"; }
+};
 
 namespace clip::test {
 

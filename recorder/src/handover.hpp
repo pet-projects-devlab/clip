@@ -1,0 +1,129 @@
+#pragma once
+
+#include "clip/history_store.hpp"
+
+#include <QLocalSocket>
+#include <QObject>
+
+#include <optional>
+#include <variant>
+
+// What clip and clip-recorder say to each other over their private socket.
+namespace clip::handover {
+
+// Of the messages. A later version must still read Copy as it is here, because after an update a recorder that is
+// still running hands over what it has.
+inline constexpr quint32 protocolVersion = 1;
+inline constexpr quint32 maxFrame = 80 * 1024 * 1024;
+
+enum class Stage : quint8 { Mark = 1, Content };
+enum class ReadingResult : quint8 { Taken = 1, Nothing, Failed, KeptOut };
+enum class RecorderState : quint8 { Recording = 1, NotWorking, Unsupported };
+enum class ProblemKind : quint8 { TooLarge = 1, FormattingLeftOut, NoAnswer, Loop, Lost };
+enum class Farewell : quint8 {
+    Ended = 1, // as it was asked to
+    GaveUp     // the recorder cannot get out of a reading; start another one
+};
+
+// From the recorder.
+struct Hello {
+    quint32 version = protocolVersion;
+    qint64 pid = 0;
+    bool operator==(const Hello&) const = default;
+};
+struct State {
+    RecorderState state = RecorderState::Recording;
+    QString reason; // a code, empty if there is nothing more to say
+    bool operator==(const State&) const = default;
+};
+struct Reading { // begins, or goes on with the next stage
+    QByteArray fingerprint; // of the offered names, without content
+    Stage stage = Stage::Mark;
+    bool operator==(const Reading&) const = default;
+};
+struct ReadingDone {
+    ReadingResult result = ReadingResult::Nothing;
+    bool operator==(const ReadingDone&) const = default;
+};
+struct Copy {
+    quint64 number = 0;
+    bool onlyIfNew = false; // it was there already when the recorder started
+    NewEntry entry;
+    bool operator==(const Copy&) const = default;
+};
+struct Problem {
+    ProblemKind kind = ProblemKind::NoAnswer;
+    quint32 count = 1;
+    bool operator==(const Problem&) const = default;
+};
+
+// From clip.
+struct Welcome {
+    quint32 version = protocolVersion;
+    bool paused = false;
+    QByteArray fingerprint; // of the content whose last reading failed or that was kept out, else empty
+    quint8 tries = 0;       // how often it was tried
+    bool keptOut = false;
+    bool operator==(const Welcome&) const = default;
+};
+struct Settled { // saved, or given up for good
+    quint64 number = 0;
+    bool operator==(const Settled&) const = default;
+};
+struct Pause {
+    bool on = false;
+    bool operator==(const Pause&) const = default;
+};
+struct Finish { // read no more, hand over what waits, then end
+    qint32 milliseconds = 0;
+    bool operator==(const Finish&) const = default;
+};
+
+// From both.
+struct Ping {
+    bool operator==(const Ping&) const = default;
+};
+struct Pong { // everything before the Ping has arrived
+    bool operator==(const Pong&) const = default;
+};
+struct Goodbye { // the end is intended
+    Farewell reason = Farewell::Ended;
+    bool operator==(const Goodbye&) const = default;
+};
+
+// The place of a type here is its number on the wire, so new ones go to the end.
+using Message = std::variant<Hello, Welcome, State, Reading, ReadingDone, Copy, Settled, Problem, Pause, Finish, Ping, Pong, Goodbye>;
+
+// The bytes on the wire: the length of the rest, the type, the fields.
+QByteArray frameOf(const Message& message);
+
+// The place of the socket; its folder belongs to the user alone.
+QString socketPath();
+
+// One end of the socket. Whatever is broken, too long or unknown closes the connection.
+class Connection : public QObject {
+    Q_OBJECT
+public:
+    explicit Connection(QLocalSocket* socket, QObject* parent = nullptr); // takes the socket over
+    ~Connection() override;
+
+    void send(const Message& message);
+    // Closes after everything sent has been written.
+    void close();
+    bool isOfThisUser() const;
+    // Whether everything sent has left this process.
+    bool isWritten() const { return m_socket->bytesToWrite() == 0; }
+
+signals:
+    void received(const clip::handover::Message& message);
+    void closed();
+
+private:
+    void read();
+    void end();
+
+    QLocalSocket* const m_socket;
+    bool m_hasEnded = false;
+};
+
+} // namespace clip::handover

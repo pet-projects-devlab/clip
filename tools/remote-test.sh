@@ -113,7 +113,6 @@ in_container() {             # in_container <variant> <what...>
 
 in_session() {               # in_session <variant> --full | <test name...>
   local variant=$1 rc=0; shift
-  openbox >/dev/null 2>&1 &  # window activation and shortcuts need a window manager
   [ "$1" = --full ] || { build_and_test "$variant" "$@"; return; }
   for variant in debug release; do
     echo "=== $variant"
@@ -128,14 +127,47 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
     cmake -S /src --preset "$variant" -B "$dir" && touch $dir/configured || return 2
   fi
   # -k 0: one run shows the errors of all files.
-  cmake --build "$dir" -j "$(awk '{print int($1/$2)}' /sys/fs/cgroup/cpu.max)" -- -k 0 || return 2
+  cmake --build "$dir" -j "$(nproc_allowed)" -- -k 0 || return 2
+  local all=/tmp/$variant-all names=/tmp/$variant-names
+  names_of() { ctest --test-dir "$dir" -N "$@" | sed -n 's/^ *Test *#[0-9]*: //p' | sort; }
+  names_of > $all
   if [ $# -gt 0 ]; then
-    printf '%s\n' "$@" | sort -u > /tmp/names
-    missing=$(ctest --test-dir "$dir" -N | sed -n 's/^ *Test *#[0-9]*: //p' | sort | comm -13 - /tmp/names)
+    printf '%s\n' "$@" | sort -u > $names
+    missing=$(comm -13 $all $names)
     [ -z "$missing" ] || { printf 'No such test:\n%s\n' "$missing" >&2; return 1; }
-    set -- --tests-from-file /tmp/names
+  else
+    cp $all $names
   fi
-  ctest --test-dir "$dir" --output-on-failure --no-tests=error "$@" || return 1
+
+  # The recorder's tests mostly wait, so they run side by side, each group with a display, a bus and folders of its
+  # own. The window's tests follow each other, and what measures speed runs alone at the end.
+  local groups rc=0 i pids=()
+  groups=$(nproc_allowed)
+  names_of -L recorder | comm -12 - $names > $names-recorder
+  grep performance $names > $names-speed
+  comm -23 $names $names-recorder | comm -23 - $names-speed > $names-0
+  for ((i = 1; i <= groups; i++)); do awk "NR % $groups == $i - 1" $names-recorder > $names-$i; done
+  for ((i = 0; i <= groups; i++)); do
+    [ -s $names-$i ] || continue
+    test_group "$dir" $names-$i $i > $names-$i.log 2>&1 &
+    pids[i]=$!
+  done
+  for i in "${!pids[@]}"; do
+    wait "${pids[i]}" || rc=1
+    cat $names-$i.log
+  done
+  [ ! -s $names-speed ] || test_group "$dir" $names-speed 0 || rc=1
+  return $rc
+}
+
+nproc_allowed() { awk '{print int($1/$2)}' /sys/fs/cgroup/cpu.max; }
+
+test_group() {               # test_group <build folder> <file with test names> <number of the group>
+  local home=/tmp/group-$3
+  mkdir -p "$home"; mkdir -pm 700 "$home/runtime"
+  HOME=$home XDG_RUNTIME_DIR=$home/runtime dbus-run-session -- xvfb-run -n $((100 + $3)) bash -c '
+    openbox >/dev/null 2>&1 &  # window activation and shortcuts need a window manager
+    ctest --test-dir "$1" --output-on-failure --no-tests=error --tests-from-file "$2"' - "$1" "$2"
 }
 
 case ${1-} in

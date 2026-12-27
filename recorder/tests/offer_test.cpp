@@ -24,7 +24,10 @@ TEST_CASE("Offered formats and requests are listed")
         Offering offer({"--text", "Договор", "--html", "<b>x</b>", "--rtf", "{\\rtf1 x}", "--png", "40x30", "--files", "file:///a",
                         "file:///b", "--format", "own/name=value", "--mark", "secret"});
         const QMimeData& data = seen();
-        CHECK(data.formats() == QStringList{"text/plain;charset=utf-8", "text/html", "text/rtf", "image/png", "text/uri-list",
+        QStringList names = data.formats();
+        names.removeAll("TARGETS"); // Qt adds these two
+        names.removeAll("application/x-qt-image");
+        CHECK(names == QStringList{"text/plain;charset=utf-8", "text/html", "text/rtf", "image/png", "text/uri-list",
                                             "own/name", "x-kde-passwordManagerHint"});
         CHECK(offer.requests().isEmpty()); // looking at the names is no request
         CHECK(data.data("text/plain;charset=utf-8") == "Договор");

@@ -1,5 +1,6 @@
 find_package(Catch2 3 REQUIRED)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+find_package(SQLite3 3.46 REQUIRED)
 include(Catch)
 
 if(CLIP_DEVELOPER_PROGRAMS)
@@ -9,8 +10,9 @@ if(CLIP_DEVELOPER_PROGRAMS)
         offer_test.cpp
     )
     target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests)
-    target_link_libraries(clip_recorder_tests PRIVATE clip_handover clip_warnings Qt6::Gui Qt6::Test Catch2::Catch2)
+    target_link_libraries(clip_recorder_tests PRIVATE clip_handover clip_warnings Qt6::Gui Qt6::Test Catch2::Catch2
+        SQLite::SQLite3)
     target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>")
     add_dependencies(clip_recorder_tests clip-offer)
-    catch_discover_tests(clip_recorder_tests DISCOVERY_TIMEOUT 60)
+    catch_discover_tests(clip_recorder_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS recorder)
 endif()
