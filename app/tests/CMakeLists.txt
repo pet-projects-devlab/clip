@@ -23,6 +23,7 @@ add_executable(clip_app_tests
     picture_view_test.cpp
     preview_document_test.cpp
     preview_test.cpp
+    program_icons_test.cpp
     program_test.cpp
     recording_window_test.cpp
     row_contents_test.cpp
