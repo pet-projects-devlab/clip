@@ -149,6 +149,14 @@ public:
     Result<Entry> entry(qint64 id);
     Result<void> setPinned(qint64 id, bool pinned);
 
+    // Hides entries and returns a number for undoing it. Ids that do not exist are ignored.
+    Result<qint64> remove(const QList<qint64>& ids);
+    // Undoes a deletion that is not erased yet; returns how many entries came back.
+    Result<int> restore(qint64 deletion);
+    // Ends the undo time: the entries are overwritten in every file of the history. Busy means that another
+    // process still reads them; the next save, erase or opening then finishes the work.
+    Result<void> erase(qint64 deletion);
+
     // The newest matching entries. For the next page give the position of the last entry of this one.
     Result<QList<EntrySummary>> page(const Query& query, int limit, std::optional<qint64> beforePosition = {});
     // How many entries match, on all pages together.

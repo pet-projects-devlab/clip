@@ -250,19 +250,21 @@ void insertContents(Database& db, qint64 id, const PreparedEntry& entry, const Q
                " DO UPDATE SET folded = excluded.folded WHERE folded <> excluded.folded", id, entry.folded);
 }
 
-QList<qint64> payloadsOf(Database& db, qint64 id)
+QList<qint64> integers(Statement rows)
 {
-    Statement rows = db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id = ?", id);
-    QList<qint64> payloads;
+    QList<qint64> result;
     while (rows.step())
-        payloads << rows.integer(0);
-    return payloads;
+        result << rows.integer(0);
+    return result;
 }
 
-void removeUnused(Database& db, const QList<qint64>& payloads)
+// Returns whether anything was removed.
+bool removeUnused(Database& db, const QList<qint64>& payloads)
 {
+    int removed = 0;
     for (const qint64 payload : payloads)
-        db.run("DELETE FROM payload WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM entry_format WHERE payload_id = ?1)", payload);
+        removed += db.run("DELETE FROM payload WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM entry_format WHERE payload_id = ?1)", payload);
+    return removed > 0;
 }
 
 } // namespace
@@ -294,13 +296,19 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
         auto priv = std::make_unique<Private>(path);
         Database& db = priv->db;
         sqlite3_busy_timeout(db.handle(), 2000);
-        db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON");
+        db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
+                " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
         if (isNew) // has no effect, and gives no error, once the write-ahead log is on
             db.exec("PRAGMA auto_vacuum = INCREMENTAL");
         db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
         upgradeSchema(db, steps);
-        priv->eraseDeleted();
-        priv->cleanUp();
+        priv->eraseDeleted(std::nullopt);
+        try {
+            priv->cleanUp();
+        } catch (const SqliteError& error) {
+            if (storeError(error) != StoreError::Busy)
+                throw;
+        }
         return Opened{std::unique_ptr<HistoryStore>(new HistoryStore(std::move(priv))), std::nullopt};
     } catch (const SqliteError& error) {
         return storeError(error);
@@ -327,18 +335,31 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
                    " VALUES (0, ?1, ?1, 0, 0, '', 0, ?2)", copy.copiedAtMs, entry.identity);
             id = db.lastInsertId();
         } else {
-            replaced = payloadsOf(db, id);
+            replaced = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id = ?", id));
             db.run("DELETE FROM entry_format WHERE entry_id = ?", id);
             db.run("DELETE FROM entry_file WHERE entry_id = ?", id);
         }
         db.run("UPDATE entry SET position = (SELECT max(position) + 1 FROM entry), last_copied_at = ?2, program_id = ?3,"
                " type = ?4, formatted = ?5, title = ?6, size = ?7, image_width = ?8, image_height = ?9,"
-               " searchable_in_part = ?10 WHERE id = ?1",
+               " searchable_in_part = ?10,"
+               // A deleted entry comes back as a new one.
+               " pinned = CASE WHEN deletion IS NULL THEN pinned ELSE 0 END,"
+               " first_copied_at = CASE WHEN deletion IS NULL THEN first_copied_at ELSE ?2 END, deletion = NULL"
+               " WHERE id = ?1",
                id, copy.copiedAtMs, program, static_cast<int>(entry.type), entry.formatted, entry.title, entry.size,
                width, height, entry.searchableInPart);
         insertContents(db, id, entry, copy.files);
-        removeUnused(db, replaced);
+        if (removeUnused(db, replaced))
+            d->cleanUpPending = true;
         transaction.commit();
+
+        if (d->cleanUpPending) {
+            try {
+                d->cleanUp();
+            } catch (const SqliteError&) {
+                // The entry is saved. The next save, erase or opening tries again.
+            }
+        }
         return id;
     });
 }
@@ -374,25 +395,61 @@ Result<void> HistoryStore::setPinned(qint64 id, bool pinned)
     });
 }
 
-void HistoryStore::Private::eraseDeleted()
+Result<qint64> HistoryStore::remove(const QList<qint64>& ids)
 {
+    return d->perform([&] {
+        Transaction transaction(d->db);
+        const qint64 deletion = std::max(d->db.number("SELECT max(deletion) FROM entry"), d->lastDeletion) + 1;
+        for (const qint64 id : ids)
+            d->db.run("UPDATE entry SET deletion = ? WHERE id = ? AND deletion IS NULL", deletion, id);
+        transaction.commit();
+        d->lastDeletion = deletion;
+        return deletion;
+    });
+}
+
+Result<int> HistoryStore::restore(qint64 deletion)
+{
+    return d->perform([&] { return d->db.run("UPDATE entry SET deletion = NULL WHERE deletion = ?", deletion); });
+}
+
+Result<void> HistoryStore::erase(qint64 deletion)
+{
+    return d->perform([&] {
+        d->eraseDeleted(deletion);
+        d->cleanUp();
+    });
+}
+
+void HistoryStore::Private::eraseDeleted(std::optional<qint64> deletion)
+{
+    // An unset number stands for every deletion.
+    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion IS NOT NULL AND deletion = ifnull(?, deletion))", deletion) == 0)
+        return;
     Transaction transaction(db);
+    db.exec("CREATE TEMP TABLE IF NOT EXISTS doomed(id INTEGER PRIMARY KEY); DELETE FROM doomed");
+    db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion IS NOT NULL AND deletion = ifnull(?, deletion)", deletion);
+    const QList<qint64> payloads
+        = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id IN (SELECT id FROM doomed)"));
     db.exec(R"sql(
-        DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM entry WHERE deletion IS NOT NULL);
-        DELETE FROM entry_format WHERE entry_id IN (SELECT id FROM entry WHERE deletion IS NOT NULL);
-        DELETE FROM entry_file WHERE entry_id IN (SELECT id FROM entry WHERE deletion IS NOT NULL);
-        DELETE FROM entry WHERE deletion IS NOT NULL;
-        DELETE FROM payload WHERE NOT EXISTS (SELECT 1 FROM entry_format WHERE payload_id = payload.id);
+        DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed);
+        DELETE FROM entry_format WHERE entry_id IN (SELECT id FROM doomed);
+        DELETE FROM entry_file WHERE entry_id IN (SELECT id FROM doomed);
+        DELETE FROM entry WHERE id IN (SELECT id FROM doomed);
         DELETE FROM program WHERE NOT EXISTS (SELECT 1 FROM entry WHERE program_id = program.id);
     )sql");
+    removeUnused(db, payloads);
+    cleanUpPending = true;
     transaction.commit();
 }
 
-bool HistoryStore::Private::cleanUp()
+void HistoryStore::Private::cleanUp()
 {
     db.exec("PRAGMA incremental_vacuum");
     Statement checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
-    return checkpoint.step() && checkpoint.integer(0) == 0;
+    if (checkpoint.step() && checkpoint.integer(0) != 0)
+        throw SqliteError{SQLITE_BUSY};
+    cleanUpPending = false;
 }
 
 } // namespace clip

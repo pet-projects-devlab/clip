@@ -1,5 +1,6 @@
 #include "history_fixture.hpp"
 
+#include <QElapsedTimer>
 #include <QRandomGenerator>
 
 using namespace clip;
@@ -175,7 +176,10 @@ TEST_CASE("Blocked cleanup is completed later")
     REQUIRE(store->add(formattedCopy("words", "<b class=\"zq9xw7\">words</b>")));
     reader.begin();
 
+    QElapsedTimer clock;
+    clock.start();
     CHECK(store->add(formattedCopy("words", "<i>words</i>")));
+    CHECK(clock.elapsed() < 1'000); // a save does not wait for the reader
     CHECK(file.allBytes().contains("zq9xw7")); // the reader still needs it
 
     SECTION("by the next save")

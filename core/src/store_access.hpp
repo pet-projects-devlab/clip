@@ -39,12 +39,15 @@ struct HistoryStore::Private {
     static const QByteArray summaryQuery;
     static QList<EntrySummary> readSummaries(Statement& rows);
 
-    // Erases what is marked as deleted and overwrites its traces.
-    void eraseDeleted();
-    // Gives free pages back and empties the write-ahead log; false if another process reads the history.
-    bool cleanUp();
+    // Deletes the entries of one deletion, or of all, with everything only they used.
+    void eraseDeleted(std::optional<qint64> deletion);
+    // Gives free pages back and empties the write-ahead log, where erased data may still stand.
+    // Reports Busy if another process reads the history.
+    void cleanUp();
 
     Database db;
+    bool cleanUpPending = true;
+    qint64 lastDeletion = 0; // the highest number given since opening
 };
 
 // For the tests: reaches behind the public interface.
