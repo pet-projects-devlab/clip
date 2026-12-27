@@ -45,7 +45,7 @@ TEST_CASE("Sample data stays in its own folder")
     CHECK(everythingIn(temporary.path()).isEmpty());
 
     const QStringList names = QDir(pictures.path()).entryList({"*.png"});
-    CHECK(names.size() == 33);
+    CHECK(names.size() == 34);
     for (const QString& name : names)
         CHECK(QImage(pictures.path() + '/' + name).width() >= 1'150);
 }

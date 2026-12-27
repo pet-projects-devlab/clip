@@ -89,6 +89,11 @@ QIcon programIcon()
     return QIcon(new SvgEngine(drawing(QStringLiteral("program"))));
 }
 
+QIcon trayDrawing(const char* name)
+{
+    return QIcon(new SvgEngine(drawing(QString::fromLatin1(name))));
+}
+
 void drawShape(QPainter& painter, const QRectF& area, const QString& name)
 {
     static QHash<QString, std::shared_ptr<QSvgRenderer>> renderers; // used for every row that is drawn

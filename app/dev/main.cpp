@@ -1,6 +1,7 @@
 // The window of Clip with invented data in a temporary folder. It cannot reach a real history: it takes no path.
 #include "main_window.hpp"
 #include "sample_data.hpp"
+#include "tray.hpp"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -99,8 +100,31 @@ void press(Sample& sample, Qt::Key key)
     }
 }
 
+// The looks of the tray icon on a light and a dark panel: in 22 and 64 pixels, and the small one enlarged.
+QPixmap trayLooks()
+{
+    QPixmap sheet(1'200, 400);
+    QPainter painter(&sheet);
+    int top = 0;
+    for (const QColor& panel : {QColor(0xef, 0xf0, 0xf1), QColor(0x2a, 0x2e, 0x32)}) {
+        painter.fillRect(0, top, sheet.width(), 200, panel);
+        int left = 30;
+        for (const TrayLook look : {TrayLook::Recording, TrayLook::Paused, TrayLook::Trouble}) {
+            const QPixmap small = trayIcon(look).pixmap(QSize(22, 22), 1.0);
+            painter.drawPixmap(left, top + 89, small);
+            painter.drawPixmap(left + 50, top + 68, trayIcon(look).pixmap(QSize(64, 64), 1.0));
+            painter.drawPixmap(left + 150, top + 23, small.scaled(154, 154));
+            left += 390;
+        }
+        top += 200;
+    }
+    return sheet;
+}
+
 void takePictures(const QString& folder)
 {
+    if (!trayLooks().save(folder + "/tray-looks.png"))
+        std::exit(1);
     // The text size and the day of the mockups.
     QFont font = QApplication::font();
     font.setPixelSize(15);

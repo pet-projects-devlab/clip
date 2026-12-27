@@ -205,6 +205,8 @@ inline constexpr Text reasonRecorder{u"программа записи не за
 inline constexpr Text pauseRecording{u"Приостановить запись", u"Pause recording"};
 inline constexpr Text resumeRecording{u"Возобновить запись", u"Resume recording"};
 inline constexpr Text menu{u"Меню", u"Menu"};
+inline constexpr Text openClip{u"Открыть Clip", u"Open Clip"};
+inline constexpr Text trayNotRecorded{u"Не записано копий: %1", u"Copies not recorded: %1"};
 inline constexpr Text quit{u"Завершить Clip", u"Quit Clip"};
 inline constexpr Text notRecorded{u"Не записано копий: %1 (%2).", u"Copies not recorded: %1 (%2)."};
 inline constexpr Text tooLarge{u"слишком большие: %1", u"too large: %1"};

@@ -1,5 +1,7 @@
 #include "program.hpp"
 
+#include <KWindowSystem>
+
 #include <QApplication>
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
@@ -10,6 +12,7 @@
 #include <QSessionManager>
 #include <QThread>
 #include <QTranslator>
+#include <QWindow>
 
 #include <cstdio>
 
@@ -43,7 +46,8 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
       m_recording(std::make_unique<Recording>(
-          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, settings))
+          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, settings)),
+      m_wording(language)
 {
     m_scheme.followDesktop();
     new Activation(this);
@@ -54,6 +58,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
 
 ClipApp::~ClipApp()
 {
+    m_tray.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -76,6 +81,9 @@ ClipApp::Start ClipApp::start(Show show)
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
             m_recording->start();
+            m_tray = std::make_unique<Tray>(*m_recording, m_wording);
+            connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);
+            connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();
@@ -106,8 +114,18 @@ void ClipApp::activate(const QString& token)
     m_window->showFresh();
 }
 
+void ClipApp::openFromTray()
+{
+    m_window->showFresh();
+    // Plasma's own code for the tray gives the right to come forward only to this library.
+    if (KWindowSystem::isPlatformWayland() && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
+        KWindowSystem::activateWindow(m_window->windowHandle());
+}
+
 void ClipApp::quit()
 {
+    if (m_tray)
+        m_tray->hide();
     m_window->close();
     m_recording->finish(5'000);
 }

@@ -13,6 +13,7 @@ enum class Icon { Text, Link, Image, File, Search, Pin, Clock, Copy, Trash, Chev
 // Drawn anew for every size and scale, so it is always sharp.
 QIcon icon(Icon name, const QColor& colour);
 QIcon programIcon();
+QIcon trayDrawing(const char* name); // the program's icon in another state
 
 // A drawing with colours of its own, by the name of its file.
 void drawShape(QPainter& painter, const QRectF& area, const QString& name);

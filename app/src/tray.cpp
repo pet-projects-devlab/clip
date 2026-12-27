@@ -1,0 +1,127 @@
+#include "tray.hpp"
+#include "icons.hpp"
+#include "recording_text.hpp"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
+
+namespace clip::app {
+
+namespace {
+
+const QString watcherName = QStringLiteral("org.kde.StatusNotifierWatcher"); // on every desktop
+const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
+
+struct TrayState {
+    TrayLook look;
+    QString words;
+};
+
+TrayState stateOf(const Recording& recording, const Wording& wording)
+{
+    const QString words = recordingText(recording, wording);
+    if (recording.state() == Recording::State::Paused)
+        return {TrayLook::Paused, words};
+    if (recording.state() != Recording::State::On)
+        return {TrayLook::Trouble, words};
+    const Recording::Report& report = recording.report();
+    if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved; all > 0)
+        return {TrayLook::Trouble, wording(text::trayNotRecorded, wording.number(all))};
+    if (report.loop)
+        return {TrayLook::Trouble, wording(text::copiedTooOften)};
+    return {TrayLook::Recording, words};
+}
+
+} // namespace
+
+QIcon trayIcon(TrayLook look)
+{
+    const QIcon drawing = look == TrayLook::Recording ? programIcon() : trayDrawing(look == TrayLook::Paused ? "tray-paused" : "tray-trouble");
+    QIcon icon; // as pictures: the panel would look a name up in its own theme
+    for (const int size : {16, 22, 24, 32, 44, 48, 64})
+        icon.addPixmap(drawing.pixmap(QSize(size, size), 1.0));
+    return icon;
+}
+
+Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObject(parent), m_recording(recording), m_wording(wording)
+{
+    m_state = m_menu.addAction(QString());
+    m_state->setObjectName(QStringLiteral("state"));
+    m_state->setEnabled(false);
+    QAction* open = m_menu.addAction(m_wording(text::openClip));
+    open->setObjectName(QStringLiteral("open"));
+    connect(open, &QAction::triggered, this, &Tray::openWanted);
+    m_pause = m_menu.addAction(QString());
+    m_pause->setObjectName(QStringLiteral("pause"));
+    connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
+    m_menu.addSeparator();
+    QAction* quit = m_menu.addAction(m_wording(text::quit));
+    quit->setObjectName(QStringLiteral("quit"));
+    // Later, because it takes away the icon whose message is being handled.
+    connect(quit, &QAction::triggered, this, &Tray::quitWanted, Qt::QueuedConnection);
+    connect(&m_recording, &Recording::changed, this, &Tray::showState);
+    showState();
+
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    auto* service = new QDBusServiceWatcher(watcherName, bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(service, &QDBusServiceWatcher::serviceRegistered, this, &Tray::lookForHost);
+    bus.connect(watcherName, watcherPath, watcherName, QStringLiteral("StatusNotifierHostRegistered"), this, SLOT(lookForHost()));
+    lookForHost();
+}
+
+void Tray::lookForHost()
+{
+    if (m_icon || m_isOver)
+        return;
+    QDBusMessage question = QDBusMessage::createMethodCall(watcherName, watcherPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                           QStringLiteral("Get"));
+    question << watcherName << QStringLiteral("IsStatusNotifierHostRegistered");
+    question.setAutoStartService(false);
+    auto* answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(question), this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
+        const QDBusPendingReply<QVariant> reply = *answer;
+        answer->deleteLater();
+        if (!m_icon && !m_isOver && !reply.isError() && reply.value().toBool())
+            create();
+    });
+}
+
+void Tray::create()
+{
+    m_icon = std::make_unique<QSystemTrayIcon>();
+    m_icon->setContextMenu(&m_menu);
+    connect(m_icon.get(), &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason != QSystemTrayIcon::Context)
+            emit openWanted();
+    });
+    showState();
+    m_icon->show();
+}
+
+void Tray::hide()
+{
+    m_isOver = true;
+    if (m_icon)
+        m_icon->hide();
+}
+
+void Tray::showState()
+{
+    const TrayState state = stateOf(m_recording, m_wording);
+    m_state->setText(QString(state.words).replace(u'&', QStringLiteral("&&")));
+    m_pause->setText(m_wording(m_recording.isPaused() ? text::resumeRecording : text::pauseRecording));
+    m_pause->setEnabled(m_recording.state() != Recording::State::Unsupported);
+    if (!m_icon)
+        return;
+    if (const QString toolTip = QStringLiteral("Clip · ") + state.words; m_icon->toolTip() != toolTip)
+        m_icon->setToolTip(toolTip);
+    if (m_look != state.look) {
+        m_look = state.look;
+        m_icon->setIcon(trayIcon(state.look));
+    }
+}
+
+} // namespace clip::app

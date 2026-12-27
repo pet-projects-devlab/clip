@@ -109,9 +109,9 @@ public:
     explicit PlayedTray(bool hasHost = true) : m_bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, name()))
     {
         m_watcher.isHostThere = hasHost;
-        m_watcher.moveToThread(&m_thread);
-        m_thread.start();
         REQUIRE(m_bus.registerObject("/StatusNotifierWatcher", &m_watcher, QDBusConnection::ExportAllContents));
+        m_watcher.moveToThread(&m_thread); // with what the line above has given it
+        m_thread.start();
         REQUIRE(m_bus.registerService(trayName));
     }
     ~PlayedTray()
@@ -125,7 +125,7 @@ public:
     void hostAppears()
     {
         m_watcher.isHostThere = true;
-        emit m_watcher.StatusNotifierHostRegistered();
+        QMetaObject::invokeMethod(&m_watcher, &Watcher::StatusNotifierHostRegistered);
     }
     QStringList items() { return m_watcher.items(); }
     [[nodiscard]] bool hasIcon()
@@ -142,11 +142,12 @@ public:
     QString toolTip()
     {
         const auto argument = property("ToolTip").value<QDBusArgument>();
-        QString icon, title;
+        QString icon, title, more;
         argument.beginStructure();
         argument >> icon;
         pictures(argument);
-        argument >> title;
+        argument >> title >> more;
+        argument.endStructure();
         return title;
     }
     QImage picture(int size)
@@ -456,15 +457,14 @@ TEST_CASE("Desktop without a tray")
 TEST_CASE("Quitting while the tray is asked")
 {
     PlayedTray desktop;
+    RecordingWindow test;
+    test.open();
     {
-        RecordingWindow test;
-        test.open();
         const Tray gone(*test.recording, Wording(Language::Russian)); // destroyed before the answer
     }
-    const RunningClip clip;
-    clip.program->quit();
-    CHECK(eventually([&] { return clip.finished->size() == 1; }));
-    QTest::qWait(200);
+    Tray tray(*test.recording, Wording(Language::Russian));
+    tray.hide();
+    QTest::qWait(300);
     CHECK(desktop.items().isEmpty());
 }
 

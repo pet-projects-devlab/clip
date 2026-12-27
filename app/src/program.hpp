@@ -2,6 +2,7 @@
 
 #include "main_window.hpp"
 #include "recording.hpp"
+#include "tray.hpp"
 
 #include <QObject>
 
@@ -40,10 +41,14 @@ signals:
     void finished();
 
 private:
+    void openFromTray();
+
     SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<Recording> m_recording;
+    const Wording m_wording;
+    std::unique_ptr<Tray> m_tray; // while it runs
     bool m_isRunning = false;
 };
 
