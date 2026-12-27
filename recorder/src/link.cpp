@@ -1,8 +1,8 @@
 #include "link.hpp"
-#include "process.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QProcess>
 
 #include <chrono>
 #include <thread>
@@ -27,11 +27,14 @@ qint64 usedMemory()
 
 } // namespace
 
-Link::Link() : m_reconnect(this), m_watch(this)
+Link::Link() : m_reconnect(this), m_startClip(this), m_watch(this)
 {
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(200);
     connect(&m_reconnect, &QTimer::timeout, this, &Link::connectToClip);
+    // At the end of the session this program's display goes away in the same moment, and with it this program.
+    m_startClip.setSingleShot(true);
+    connect(&m_startClip, &QTimer::timeout, this, &Link::startClip);
     m_watch.setInterval(100);
     connect(&m_watch, &QTimer::timeout, this, &Link::watch);
 }
@@ -57,6 +60,14 @@ void Link::connectToClip()
     socket->connectToServer(socketPath());
 }
 
+void Link::startClip()
+{
+    if (!m_restarts.allows())
+        return; // the copies wait here for a clip that somebody else starts
+    QProcess::startDetached(QCoreApplication::applicationDirPath() + QStringLiteral("/clip"), {QStringLiteral("--background")});
+    m_startClip.start(5'000); // unless it connects before
+}
+
 void Link::connected(std::unique_ptr<Connection> connection)
 {
     if (!connection->isOfThisUser()) {
@@ -67,6 +78,7 @@ void Link::connected(std::unique_ptr<Connection> connection)
     m_connection = std::move(connection);
     connect(m_connection.get(), &Connection::received, this, &Link::take);
     connect(m_connection.get(), &Connection::closed, this, &Link::disconnected);
+    m_startClip.stop();
     m_connection->send(Hello{protocolVersion, QCoreApplication::applicationPid()});
 }
 
@@ -78,6 +90,8 @@ void Link::disconnected()
         m_isClipAway = true;
     }
     m_connection.release()->deleteLater(); // it is just telling us
+    if (m_wasWelcomed)
+        m_startClip.start(1'000);
     m_reconnect.start();
 }
 

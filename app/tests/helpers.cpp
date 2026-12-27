@@ -1,5 +1,4 @@
 #include "helpers.hpp"
-#include "program.hpp"
 #include "service_fixture.hpp"
 
 #include <QApplication>
@@ -41,30 +40,17 @@ int copy(const QString& text)
     return QApplication::exec();
 }
 
-// The real program, whose window is closed as soon as it shows the history.
-int openAndClose()
-{
-    return app::runClip([](app::ClipApp& program) {
-        auto* timer = new QTimer(&program);
-        QObject::connect(timer, &QTimer::timeout, &program, [&program] {
-            if (program.window().isUpToDate())
-                program.window().close();
-        });
-        timer->start(20);
-    });
-}
-
 } // namespace
 
 std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
-    if (mode != "--paste" && mode != "--copy" && mode != "--open-and-close")
+    if (mode != "--paste" && mode != "--copy")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
         return paste();
-    return mode == "--copy" ? copy(QString::fromUtf8(argv[2])) : openAndClose();
+    return copy(QString::fromUtf8(argv[2]));
 }
 
 OtherProgram::OtherProgram(const QString& program, const QStringList& arguments, const QStringList& unset)

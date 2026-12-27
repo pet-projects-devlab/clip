@@ -1,5 +1,6 @@
 #pragma once
 
+#include "process.hpp"
 #include "reader.hpp"
 #include "waiting_copies.hpp"
 
@@ -34,6 +35,7 @@ signals:
 
 private:
     void connectToClip();
+    void startClip();
     void connected(std::unique_ptr<handover::Connection> connection);
     void disconnected();
     void take(const handover::Message& message);
@@ -49,6 +51,8 @@ private:
     bool m_isWelcomed = false;
     bool m_wasWelcomed = false;
     QTimer m_reconnect;
+    QTimer m_startClip; // runs while clip is away although it has not said goodbye
+    handover::RestartLimit m_restarts;
     QTimer m_watch;
 
     std::mutex m_mutex; // guards what follows

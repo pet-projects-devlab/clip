@@ -29,4 +29,14 @@ void switchOffCrashDumps()
     ::setrlimit(RLIMIT_CORE, &cores);
 }
 
+bool RestartLimit::allows()
+{
+    while (!m_recent.empty() && m_recent.front().hasExpired())
+        m_recent.pop_front();
+    if (m_recent.size() >= 3)
+        return false;
+    m_recent.emplace_back(5 * 60'000);
+    return true;
+}
+
 } // namespace clip::handover

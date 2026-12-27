@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QProcess>
 
+#include <algorithm>
+
 namespace clip::app {
 
 using namespace handover;
@@ -34,6 +36,11 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&m_server, &QLocalServer::newConnection, this, &Recording::connected);
     connect(&m_service, &HistoryService::opened, this, &Recording::historyOpened);
+    m_start.setSingleShot(true);
+    connect(&m_start, &QTimer::timeout, this, &Recording::startRecorder);
+    m_noHello.setSingleShot(true);
+    m_noHello.setInterval(5'000);
+    connect(&m_noHello, &QTimer::timeout, this, &Recording::recorderCrashed);
     m_again.setSingleShot(true);
     m_again.setInterval(m_settings.saveAgainMs);
     connect(&m_again, &QTimer::timeout, this, &Recording::saveNext);
@@ -57,8 +64,8 @@ void Recording::historyOpened(const Result<Opening>& opening)
     setTrouble(opening ? std::nullopt : std::optional(opening.error()));
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
         return; // copies would wait without hope
-    if (!std::exchange(m_isStarted, true))
-        QTimer::singleShot(m_settings.adoptMs, this, &Recording::startRecorder);
+    if (!m_connection && !m_isGivenUp && !m_start.isActive() && !m_noHello.isActive())
+        m_start.start(m_settings.adoptMs);
     if (m_isOpen)
         saveNext();
     else
@@ -72,12 +79,32 @@ void Recording::startRecorder()
     QProcess recorder;
     recorder.setProgram(m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
                                                       : m_settings.recorder);
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     // Never through XWayland, where it would see only a part.
-    environment.insert(QStringLiteral("QT_QPA_PLATFORM"),
-                       qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb") : QStringLiteral("wayland"));
-    recorder.setProcessEnvironment(environment);
-    recorder.startDetached();
+    recorder.setArguments({QStringLiteral("-platform"), qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb")
+                                                                                                    : QStringLiteral("wayland")});
+    if (recorder.startDetached())
+        m_noHello.start();
+    else
+        recorderCrashed();
+}
+
+void Recording::recorderCrashed()
+{
+    if (m_restarts.allows()) {
+        m_start.start(500);
+        return;
+    }
+    m_isGivenUp = true;
+    emit changed();
+}
+
+void Recording::startRecorderAgain()
+{
+    m_restarts.forget();
+    m_isGivenUp = false;
+    emit changed();
+    if (!m_connection)
+        startRecorder();
 }
 
 void Recording::connected()
@@ -95,8 +122,24 @@ void Recording::connected()
             take(message);
             emit received(message);
         });
-        connect(m_connection.get(), &Connection::closed, this, [this] { m_connection.release()->deleteLater(); });
+        connect(m_connection.get(), &Connection::closed, this, &Recording::disconnected);
+        m_farewell.reset();
     }
+}
+
+void Recording::disconnected()
+{
+    m_connection.release()->deleteLater();
+    // What it was reading has not become a copy.
+    const std::optional<Stage> reading = std::exchange(m_reading, {});
+    if (reading == Stage::Mark)
+        m_present.keptOut = true; // it may be a password
+    else if (reading)
+        m_present.tries = static_cast<quint8>(m_triesBefore + 1);
+    if (m_farewell == Farewell::GaveUp)
+        startRecorder();
+    else if (!m_farewell)
+        recorderCrashed();
 }
 
 void Recording::take(const Message& message)
@@ -114,7 +157,16 @@ void Recording::take(const Hello& hello)
         m_lastNumber = 0;
         m_triesBefore = m_present.tries;
     }
+    m_noHello.stop();
+    m_start.stop();
+    if (std::exchange(m_isGivenUp, false))
+        emit changed();
     m_connection->send(m_present);
+}
+
+void Recording::take(const Goodbye& goodbye)
+{
+    m_farewell = goodbye.reason;
 }
 
 void Recording::take(const Reading& reading)
@@ -123,10 +175,12 @@ void Recording::take(const Reading& reading)
         m_triesBefore = 0;
     m_present.fingerprint = reading.fingerprint;
     m_present.keptOut = false;
+    m_reading = reading.stage;
 }
 
 void Recording::take(const ReadingDone& done)
 {
+    m_reading.reset();
     m_present.keptOut = done.result == ReadingResult::KeptOut;
     if (done.result != ReadingResult::Failed)
         m_triesBefore = 0;

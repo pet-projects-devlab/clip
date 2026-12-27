@@ -283,7 +283,6 @@ TEST_CASE("Closing the window erases deleted entries")
         REQUIRE(store.add(textCopy("kept")));
     });
     ClipApp program(file.path(), Language::Russian);
-    QSignalSpy finished(&program, &ClipApp::finished);
     REQUIRE(program.start() == ClipApp::Start::Running);
     MainWindow& window = program.window();
     REQUIRE(eventually([&] { return window.isUpToDate(); }));
@@ -296,7 +295,6 @@ TEST_CASE("Closing the window erases deleted entries")
         REQUIRE(eventually([&] { return window.findChild<QLabel*>("undoOffer")->isVisible(); }));
     window.close();
     CHECK(eventually([&] { return !file.allBytes().contains("geheimes"); }));
-    CHECK(finished.isEmpty());
 
     program.activate({});
     REQUIRE(eventually([&] { return window.isUpToDate(); }));

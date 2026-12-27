@@ -2,6 +2,7 @@
 
 #include "handover.hpp"
 #include "history_service.hpp"
+#include "process.hpp"
 
 #include <QLocalServer>
 #include <QTimer>
@@ -44,9 +45,12 @@ public:
     const Report& report() const { return m_report; }
     int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
     qint64 recorderPid() const { return m_connection ? m_pid : 0; }
+    // It has ended too often, and is not started any more.
+    bool isRecorderGivenUp() const { return m_isGivenUp; }
+    void startRecorderAgain();
 
 signals:
-    void changed(); // the trouble or the report
+    void changed(); // anything of the above
     void saved();
     // Everything the recorder says.
     void received(const clip::handover::Message& message);
@@ -74,6 +78,8 @@ private:
     void historyOpened(const Result<Opening>& opening);
     void startRecorder();
     void connected();
+    void disconnected();
+    void recorderCrashed();
 
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
@@ -81,6 +87,7 @@ private:
     void take(const handover::ReadingDone& done);
     void take(const handover::Copy& copy);
     void take(const handover::Problem& problem);
+    void take(const handover::Goodbye& goodbye);
     template <class T>
     void take(const T&) {} // means nothing here
 
@@ -99,11 +106,16 @@ private:
 
     QLocalServer m_server;
     std::unique_ptr<handover::Connection> m_connection;
-    bool m_isStarted = false; // the recorder
+    std::optional<handover::Farewell> m_farewell;
+    QTimer m_start;  // of the recorder, a little later
+    QTimer m_noHello;
+    handover::RestartLimit m_restarts;
+    bool m_isGivenUp = false;
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
     int m_triesBefore = 0;       // of this content, by earlier recorders
+    std::optional<handover::Stage> m_reading; // that has not ended
 
     std::deque<Waiting> m_waiting; // the oldest first
     qint64 m_waitingBytes = 0;

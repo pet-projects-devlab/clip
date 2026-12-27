@@ -15,8 +15,8 @@ class ClipApp : public QObject {
     Q_OBJECT
 public:
     enum class Start {
-        Running,    // the window opens
-        HandedOver, // another Clip runs and has been asked to show its window
+        Running,
+        HandedOver, // another Clip runs, and has been asked to show its window if this one was to show its own
         NoBus,
         NoAnswer // another Clip runs, but it does not react
     };
@@ -24,20 +24,15 @@ public:
     ClipApp(const QString& historyPath, Language language);
     ~ClipApp() override;
 
-    Start start();
+    enum class Show { Window, Nothing };
+    Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
 
     // Called by a further start.
     void activate(const QString& token);
 
-signals:
-    // The window is closed and nobody needs this program any more.
-    void finished();
-
 private:
-    void endIfUnused();
-
     SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
@@ -46,6 +41,6 @@ private:
 };
 
 // Runs the program inside the QApplication and returns its exit code.
-int runClip(const std::function<void(ClipApp&)>& started = {});
+int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started = {});
 
 } // namespace clip::app

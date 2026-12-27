@@ -1,7 +1,6 @@
 #include "program.hpp"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -48,10 +47,6 @@ ClipApp::ClipApp(const QString& historyPath, Language language)
 {
     m_scheme.followDesktop();
     new Activation(this);
-    // Later, because the window is still visible while it is being closed.
-    connect(m_window.get(), &MainWindow::closed, this, &ClipApp::endIfUnused, Qt::QueuedConnection);
-    connect(m_service.get(), &HistoryService::changesDone, this, &ClipApp::endIfUnused, Qt::QueuedConnection);
-    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &ClipApp::endIfUnused, Qt::QueuedConnection);
 }
 
 ClipApp::~ClipApp()
@@ -63,7 +58,7 @@ ClipApp::~ClipApp()
     }
 }
 
-ClipApp::Start ClipApp::start()
+ClipApp::Start ClipApp::start(Show show)
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected() || !bus.registerObject(busPath, this))
@@ -78,8 +73,13 @@ ClipApp::Start ClipApp::start()
             m_isRunning = true;
             m_recording->start();
             m_window->openHistory();
-            m_window->showFresh();
+            if (show == Show::Window)
+                m_window->showFresh();
             return Start::Running;
+        }
+        if (show == Show::Nothing) {
+            bus.unregisterObject(busPath);
+            return Start::HandedOver;
         }
         QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface, QStringLiteral("Activate"));
         call << QVariantMap{{tokenName, qEnvironmentVariable("XDG_ACTIVATION_TOKEN")}};
@@ -102,19 +102,7 @@ void ClipApp::activate(const QString& token)
     m_window->showFresh();
 }
 
-void ClipApp::endIfUnused()
-{
-    // On Linux copied data disappears with its program.
-    if (!m_isRunning || m_window->isVisible() || m_service->hasWaitingChanges() || QApplication::clipboard()->ownsClipboard())
-        return;
-    m_isRunning = false;
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    bus.unregisterService(busName); // from here on a new start makes its own window
-    bus.unregisterObject(busPath);
-    emit finished();
-}
-
-int runClip(const std::function<void(ClipApp&)>& started)
+int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
 {
     QApplication::setApplicationName(QStringLiteral("clip"));
     QApplication::setApplicationDisplayName(QStringLiteral("Clip"));
@@ -132,7 +120,7 @@ int runClip(const std::function<void(ClipApp&)>& started)
         QCoreApplication::installTranslator(&ofQt);
 
     ClipApp program(defaultHistoryPath(), language);
-    switch (program.start()) {
+    switch (program.start(show)) {
     case ClipApp::Start::HandedOver:
         return 0;
     case ClipApp::Start::NoBus:
@@ -144,7 +132,6 @@ int runClip(const std::function<void(ClipApp&)>& started)
     case ClipApp::Start::Running:
         break;
     }
-    QObject::connect(&program, &ClipApp::finished, qApp, &QCoreApplication::quit);
     if (started)
         started(program);
     return QApplication::exec();
