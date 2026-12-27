@@ -1,6 +1,58 @@
 #include "store_access.hpp"
+#include "text.hpp"
+
+#include <variant>
+#include <vector>
 
 namespace clip {
+
+namespace {
+
+// The entries that match a query: what follows SELECT, and the values for its parameters.
+struct Matching {
+    QByteArray from = " FROM entry";
+    QByteArray where = " WHERE entry.deletion IS NULL";
+    std::vector<std::variant<qint64, QString>> values;
+
+    void require(const QByteArray& condition, std::variant<qint64, QString> value)
+    {
+        where += " AND " + condition;
+        values.push_back(std::move(value));
+    }
+
+    Statement select(Database& db, const QByteArray& columns, const QByteArray& rest = {}) const
+    {
+        Statement statement = db.prepare(("SELECT " + columns + from + where + rest).constData());
+        int index = 0;
+        for (const auto& value : values)
+            std::visit([&](const auto& content) { statement.bind(++index, content); }, value);
+        return statement;
+    }
+};
+
+Matching matching(const Query& query)
+{
+    Matching result;
+    QStringList quoted, shortWords;
+    for (const QString& word : searchWords(query.words)) {
+        if (word.toUcs4().size() >= 3)
+            quoted << u'"' + QString(word).replace(u'"', QStringLiteral("\"\"")) + u'"';
+        else
+            shortWords << word;
+    }
+    // CROSS JOIN fixes the order of reading: from the index if it can be used, else from the newest entry on.
+    if (!quoted.isEmpty()) {
+        result.from = " FROM entry_search CROSS JOIN entry ON entry.id = entry_search.rowid";
+        result.require("entry_search MATCH ?", quoted.join(QStringLiteral(" AND ")));
+    }
+    if (!shortWords.isEmpty())
+        result.from += " CROSS JOIN entry_text ON entry_text.entry_id = entry.id";
+    for (const QString& word : shortWords)
+        result.require("instr(entry_text.folded, ?) > 0", word);
+    return result;
+}
+
+} // namespace
 
 const QByteArray HistoryStore::Private::summaryQuery = R"sql(
     SELECT entry.id, entry.position, entry.type, entry.formatted, entry.pinned, entry.searchable_in_part,
@@ -40,12 +92,19 @@ QList<EntrySummary> HistoryStore::Private::readSummaries(Statement& rows)
     return result;
 }
 
-Result<QList<EntrySummary>> HistoryStore::page(const Query&, int limit, std::optional<qint64> beforePosition)
+Result<QList<EntrySummary>> HistoryStore::page(const Query& query, int limit, std::optional<qint64> beforePosition)
 {
     return d->perform([&] {
-        return d->summaries("WHERE entry.deletion IS NULL AND (?1 IS NULL OR entry.position < ?1)"
-                            " ORDER BY entry.position DESC LIMIT ?2",
-                            beforePosition, std::max(limit, 0));
+        Matching matches = matching(query);
+        if (beforePosition)
+            matches.require("entry.position < ?", *beforePosition);
+        // First only the ids: the rest of a summary would otherwise be read for every match, not for one page.
+        Statement rows = matches.select(d->db, "entry.id", " ORDER BY entry.position DESC LIMIT "
+                                                               + QByteArray::number(std::max(limit, 0)));
+        QByteArrayList ids;
+        while (rows.step())
+            ids << QByteArray::number(rows.integer(0));
+        return d->summaries("WHERE entry.id IN (" + ids.join(',') + ") ORDER BY entry.position DESC");
     });
 }
 

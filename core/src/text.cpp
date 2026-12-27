@@ -35,6 +35,22 @@ QString folded(const QString& text)
     return result;
 }
 
+QStringList searchWords(const QString& query)
+{
+    QStringList words;
+    QString word;
+    for (const QChar character : folded(query) + u' ') {
+        if (!isSpace(character)) {
+            word += character;
+        } else if (!word.isEmpty()) {
+            words << word;
+            word.clear();
+        }
+    }
+    words.removeDuplicates();
+    return words;
+}
+
 QString titleOf(const QString& text)
 {
     QString title;

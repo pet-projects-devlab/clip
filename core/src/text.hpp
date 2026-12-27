@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 namespace clip {
 
@@ -13,6 +14,9 @@ QString firstCharacters(const QString& text, qsizetype count);
 
 // Texts that differ only in letter case, in `ё` and `е`, or in how marks are written give the same result.
 QString folded(const QString& text);
+
+// The different words of a query, folded.
+QStringList searchWords(const QString& query);
 
 // At most 200 characters, each run of white space as one space.
 QString titleOf(const QString& text);
