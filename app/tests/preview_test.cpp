@@ -1,6 +1,8 @@
 #include "preview.hpp"
 #include "window_fixture.hpp"
 
+#include <QClipboard>
+#include <QMimeData>
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QTextList>
@@ -235,6 +237,9 @@ TEST_CASE("Long text shows its beginning")
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     CHECK(shownText(test) == begin);
     CHECK(test.label("previewNote") == u"Показано начало. Копируется всё целиком.");
+    test.press(Qt::Key_Return);
+    CHECK(eventually([&] { return test.child("copied")->isVisible(); }));
+    CHECK(QApplication::clipboard()->mimeData()->data("text/plain") == (begin + "c").toUtf8());
     CHECK(test.label("previewDetails").endsWith(u"100\u00a0001 символ"));
     test.press(Qt::Key_Down);
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));

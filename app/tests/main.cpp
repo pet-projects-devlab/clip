@@ -1,3 +1,5 @@
+#include "helpers.hpp"
+
 #include <catch2/catch_session.hpp>
 
 #include <QApplication>
@@ -6,6 +8,8 @@
 // Runs all cases inside one QApplication on the test display, away from the user's files and settings.
 int main(int argc, char** argv)
 {
+    if (const auto result = clip::test::runAsHelper(argc, argv))
+        return *result;
     const QTemporaryDir home;
     if (!home.isValid())
         return 1;
