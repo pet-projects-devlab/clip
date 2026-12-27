@@ -3,6 +3,8 @@ find_package(SQLite3 3.46 REQUIRED)
 
 add_library(clip_core STATIC
     src/database.cpp
+    src/history_store.cpp
+    src/schema.cpp
 )
 add_library(clip::core ALIAS clip_core)
 

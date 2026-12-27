@@ -6,9 +6,12 @@
 #include <QSize>
 #include <QString>
 
+#include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace clip {
 
@@ -121,6 +124,34 @@ struct Query {
     std::optional<QString> programId;
     std::optional<qint64> fromMs; // time of the latest copy, included
     std::optional<qint64> toMs;   // excluded
+};
+
+class Database;
+
+// `clip/history.db` in the user's data folder.
+QString defaultHistoryPath();
+
+// The history file. Use one object from one thread.
+class HistoryStore {
+public:
+    struct Opened {
+        std::unique_ptr<HistoryStore> store;
+        std::optional<QString> damagedFile; // where a damaged history was put aside
+    };
+
+    // Creates the file if there is none. Entries that are still deleted are erased.
+    static Result<Opened> open(const QString& path);
+
+    ~HistoryStore();
+
+private:
+    struct Private;
+    friend class StoreAccess;
+
+    explicit HistoryStore(std::unique_ptr<Private> d);
+    static Result<Opened> open(const QString& path, const std::vector<std::function<void(Database&)>>& schemaSteps);
+
+    std::unique_ptr<Private> d;
 };
 
 } // namespace clip
