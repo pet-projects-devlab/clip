@@ -39,7 +39,7 @@ def of_clip():
 
 
 def small():
-    return next((window for window in of_clip() if previews.name_of(window) in TITLES), None)
+    return next((window for window in of_clip() if previews.name_of(window).startswith(TITLES)), None)  # Qt 6.12 adds "— Clip"
 
 
 def field(window):
@@ -273,6 +273,7 @@ def paste():
 def closing():
     """3: every way to close without a choice gives the keyboard back."""
     program = Program('editor')
+    keys().press('leftmeta', 'pageup')  # as large as the screen, so that the click hits it
     before = Offer('wayland', '--text', 'stays on the clipboard')  # goes from the clipboard with its program
     ways = {'Esc': lambda: keys().press('esc'), 'a click beside it': lambda: sources.pointer().click(0.03, 0.5), 'the hotkey': lambda: keys().press(*QUICK)}
     for way, close in ways.items():
@@ -406,7 +407,7 @@ def combination(action, code=None, component='clip'):
     return plasma('setForeignShortcut', 'asai', *names, '1', str(code))
 
 
-CTRL, ALT, META = 0x04000000, 0x08000000, 0x10000000
+SHIFT, CTRL, ALT, META = 0x02000000, 0x04000000, 0x08000000, 0x10000000
 
 
 def settings():
@@ -417,8 +418,8 @@ def settings():
     picture('settings-page')
     window.terminate()
     time.sleep(1)
-    changed = ('leftmeta', 'b')
-    combination('quick-paste', META + ord('B'))
+    changed = ('leftmeta', 'leftshift', 'j')  # nobody's; Meta+B is that of Plasma's power profiles
+    combination('quick-paste', META + SHIFT + ord('J'))
     combination('history', 0)
     for when in ('at once', 'after a new start'):
         time.sleep(1)
@@ -476,6 +477,11 @@ def taken():
     time.sleep(1)
     picture('hotkey-taken-settings')
     subprocess.run(['pkill', '-x', 'systemsettings'])
+    plasma('unregister', 'ss', name, '_launch')
+    entry.unlink()
+    start_clip()
+    say('once it is free, Clip has it after a new start', opens(QUICK))
+    keys().press('esc')
 
 
 def rapid():
