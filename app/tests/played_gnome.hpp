@@ -98,6 +98,7 @@ public:
         QString title, text;
         QStringList actions;
         QVariantMap hints;
+        uint replaced = 0; // the number of an earlier one
     };
 
     PlayedNotifications() { m_service.offer("/org/freedesktop/Notifications", this); }
@@ -113,10 +114,10 @@ public:
     QList<Told> told;
 
 public slots:
-    uint Notify(const QString&, uint, const QString&, const QString& title, const QString& text, const QStringList& actions,
+    uint Notify(const QString&, uint replaced, const QString&, const QString& title, const QString& text, const QStringList& actions,
                 const QVariantMap& hints, int)
     {
-        told << Told{title, text, actions, hints};
+        told << Told{title, text, actions, hints, replaced};
         return static_cast<uint>(told.size());
     }
 

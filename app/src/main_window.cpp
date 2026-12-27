@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 #include "clipboard.hpp"
+#include "entry_copy.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -940,23 +941,19 @@ void MainWindow::copy(bool plain)
     const EntrySummary* entry = selected();
     if (!entry)
         return;
-    m_service.copySource(entry->id, this, [this, plain](const Result<Entry>& read) {
-        if (!read) {
-            reportFailure(text::copyFailed, read.error());
+    copyEntry(m_service, entry->id, plain, this, [this](const CopyOutcome& outcome) {
+        if (outcome.result == CopyOutcome::Result::NotRead) {
+            reportFailure(text::copyFailed, outcome.error);
             return;
         }
-        const EntryType type = read.value().summary.type;
-        const bool isText = type == EntryType::Text || type == EntryType::Link;
-        auto data = plain && isText ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
-        if (!data) {
-            m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::noPlainText), m_timings.failureNoticeMs);
+        if (outcome.result != CopyOutcome::Result::Copied) {
+            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
             return;
         }
-        QApplication::clipboard()->setMimeData(data.release());
         m_notices->hide(Notices::Kind::ChangeFailed);
         // As far as it is known already; copying does not wait for a disk.
-        const EntrySummary& summary = read.value().summary;
-        const RowFiles* files = type == EntryType::Files ? m_contents.files(summary) : nullptr;
+        const EntrySummary& summary = outcome.entry;
+        const RowFiles* files = summary.type == EntryType::Files ? m_contents.files(summary) : nullptr;
         const int missing = files ? files->count(FileState::NotFound) : 0;
         showSaid(missing == 0               ? QString()
                      : summary.fileCount == 1 ? m_wording(text::copiedNotFound)

@@ -3,18 +3,22 @@
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
+#include "notification.hpp"
 #include "row_contents.hpp"
 
 #include <QTimer>
 #include <QWidget>
 
 #include <optional>
+#include <set>
 
 class QLineEdit;
 class QScrollBar;
 class QVBoxLayout;
 
 namespace clip::app {
+
+struct CopyOutcome;
 
 // How many whole rows the small window shows on a screen of this height, if everything around the list is `others` high.
 int visibleRows(int screenHeight, int rowHeight, int others);
@@ -35,6 +39,7 @@ public:
 
     // Always begins anew, unless it is open already.
     void open();
+    void toggle(); // what its hotkey does
     // The screen on which it will open, if that is known to be another one than Qt says.
     void setScreenSize(QSize size) { m_screenSize = size; }
     // From a choice until it is closed or has failed.
@@ -51,6 +56,7 @@ signals:
     void chosen(qint64 id, bool plain);
 
 protected:
+    bool event(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -73,6 +79,8 @@ private:
     static std::optional<Action> actionOf(const QKeyEvent& event);
     void act(const Action& action);
     void choose(int row, bool plain);
+    void copied(quint64 choice, const CopyOutcome& outcome);
+    void closeIfDone();
 
     void opened(const Result<Opening>& opening);
     void inputChanged();
@@ -108,6 +116,11 @@ private:
     bool m_areNewsAsked = false;
     bool m_isBusy = false;
     bool m_isSlow = false;
+    bool m_wasActive = false; // since it was opened
+    quint64 m_choice = 0;     // the number of the last one
+    bool m_isCopied = false;  // it is on the clipboard, and nobody has been told yet
+    std::set<quint32> m_pressed; // the keys that have been pressed in the window and not released yet
+    CopyNotification m_notification;
     QList<Action> m_waiting; // keys for the list that is on its way
     QString m_words;         // that the list was asked for with
     std::optional<qint64> m_matches; // if there are more than the list has rows
@@ -123,6 +136,7 @@ private:
     EntryView* m_view;
     QScrollBar* m_bar;
     Label* m_message;
+    Label* m_failure; // of a choice, over the last row
     QWidget* m_bottom;
     QList<QWidget*> m_hints; // the ones that go first when there is no room
 };

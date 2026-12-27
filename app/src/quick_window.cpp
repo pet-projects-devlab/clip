@@ -1,4 +1,5 @@
 #include "quick_window.hpp"
+#include "entry_copy.hpp"
 #include "program_icons.hpp"
 
 #include <QApplication>
@@ -125,6 +126,10 @@ void QuickWindow::build()
     m_message->setAlignment(Qt::AlignCenter);
     m_message->setWordWrap(true);
     m_message->hide();
+    m_failure = new Label(QStringLiteral("quickFailure"), 13, &Colours::later, QFont::DemiBold, m_area);
+    m_failure->setAlignment(Qt::AlignCenter);
+    m_failure->setWordWrap(true);
+    m_failure->hide();
     m_rows->addWidget(m_area);
     m_rows->addStretch();
     m_bottom = buildBottom();
@@ -164,7 +169,9 @@ void QuickWindow::updateLook()
         QScrollBar::handle { background: %2; border-radius: %3px; min-height: %4px; }
         QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-    )").arg(colours.line.name(), colours.mute.name(), QString::number(m_look.px(6) / 2), QString::number(m_look.px(28))));
+        #quickFailure { background: %5; border-radius: %6px; }
+    )").arg(colours.line.name(), colours.mute.name(), QString::number(m_look.px(6) / 2), QString::number(m_look.px(28)),
+            colours.laterbg.name(), QString::number(m_look.px(8))));
     QPalette palette = paletteOf(colours);
     palette.setColor(QPalette::Base, colours.win);
     m_view->viewport()->setPalette(palette);
@@ -214,6 +221,8 @@ void QuickWindow::layOut()
     m_bar->setGeometry(inner + 1 - px(4) - px(6), 0, px(6), list);
     m_bar->raise();
     m_message->setGeometry(px(24), 0, inner - 2 * px(24), list);
+    const int row = m_delegate->rowHeight();
+    m_failure->setGeometry(px(14) - 1, list - row, inner - 2 * (px(14) - 1), row);
 }
 
 void QuickWindow::paintEvent(QPaintEvent* event)
@@ -248,8 +257,10 @@ void QuickWindow::open()
 {
     if (!isVisible()) {
         m_icons.refresh();
-        m_isTouched = m_isBusy = m_hasNews = false;
+        m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
         m_waiting.clear();
+        m_pressed.clear();
+        m_failure->hide();
         {
             const QSignalBlocker blocker(m_search);
             m_search->clear();
@@ -272,9 +283,32 @@ void QuickWindow::open()
     activateWindow();
 }
 
+void QuickWindow::toggle()
+{
+    if (isVisible())
+        close();
+    else
+        open();
+}
+
+bool QuickWindow::event(QEvent* event)
+{
+    if (event->type() == QEvent::WindowActivate)
+        m_wasActive = true;
+    else if (event->type() == QEvent::WindowDeactivate && m_wasActive)
+        QMetaObject::invokeMethod(this, [this] {
+            if (!isActiveWindow())
+                close();
+        }, Qt::QueuedConnection); // not in the middle of the change
+    return QWidget::event(event);
+}
+
+// A choice that is still on its way goes on.
 void QuickWindow::closeEvent(QCloseEvent* event)
 {
-    if (event->spontaneous() || isVisible()) {
+    if (isVisible()) {
+        if (std::exchange(m_isCopied, false))
+            m_notification.show(m_wording(text::copiedNowPaste));
         m_service.drop(this);
         m_isListAsked = m_areNewsAsked = m_isReopening = m_isSlow = m_isBusy = false;
         m_isOutdated = true;
@@ -307,10 +341,8 @@ void QuickWindow::opened(const Result<Opening>& opening)
         updateKeys();
         return;
     }
-    if (opening.value().damagedFile) {
+    if (opening.value().damagedFile)
         m_waiting.clear(); // the keys were meant for other entries
-        m_isBusy = false;
-    }
     startSearch();
 }
 
@@ -503,9 +535,28 @@ std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
 
 bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_search && event->type() == QEvent::KeyPress && handleKey(*static_cast<QKeyEvent*>(event)))
-        return true;
-    return QWidget::eventFilter(watched, event);
+    if (watched != m_search || (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease))
+        return QWidget::eventFilter(watched, event);
+    const auto& key = *static_cast<QKeyEvent*>(event);
+    // The place of the key, because Shift changes its meaning.
+    const quint32 place = key.nativeScanCode() != 0 ? key.nativeScanCode() : static_cast<quint32>(key.key()) | 0x8000'0000U;
+    if (event->type() == QEvent::KeyRelease) {
+        if (!key.isAutoRepeat()) {
+            m_pressed.erase(place);
+            closeIfDone();
+        }
+        return false;
+    }
+    if (!key.isAutoRepeat())
+        m_pressed.insert(place);
+    return handleKey(key);
+}
+
+// A key that is still held would go on typing into the program below.
+void QuickWindow::closeIfDone()
+{
+    if (m_isCopied && m_pressed.empty())
+        close();
 }
 
 // Whether the search field gets nothing of the key.
@@ -531,6 +582,7 @@ bool QuickWindow::handleKey(const QKeyEvent& event)
         break;
     }
     m_isTouched = true;
+    m_failure->hide();
     if (!m_waiting.isEmpty() && m_waiting.last().kind >= Action::ChooseSelected)
         m_waiting.removeLast(); // the user has thought better of it
     const std::optional<Action> action = actionOf(event);
@@ -573,9 +625,31 @@ void QuickWindow::choose(int row, bool plain)
         return;
     m_isTouched = m_isBusy = true;
     m_waiting.clear();
+    m_failure->hide();
     select(row);
     updateKeys();
-    emit chosen(m_list->at(row).id, plain);
+    const qint64 id = m_list->at(row).id;
+    emit chosen(id, plain);
+    copyEntry(m_service, id, plain, this, [this, choice = ++m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });
+}
+
+void QuickWindow::copied(quint64 choice, const CopyOutcome& outcome)
+{
+    const bool isCopied = outcome.result == CopyOutcome::Result::Copied;
+    if (!m_isBusy || choice != m_choice) { // the window has been closed since
+        m_notification.show(isCopied ? m_wording(text::copiedNowPaste) : copyFailure(outcome, m_wording));
+        return;
+    }
+    if (isCopied) {
+        m_isCopied = true;
+        closeIfDone();
+        return;
+    }
+    m_isBusy = false;
+    m_failure->setText(copyFailure(outcome, m_wording));
+    m_failure->show();
+    m_failure->raise();
+    updateKeys();
 }
 
 } // namespace clip::app

@@ -6,6 +6,7 @@ include(Catch)
 add_executable(clip_app_tests
     change_test.cpp
     clipboard_test.cpp
+    entry_copy_test.cpp
     entry_list_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp

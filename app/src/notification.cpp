@@ -18,6 +18,22 @@ const QString note = QStringLiteral("gnome-told"); // by a notification or by th
 
 } // namespace
 
+void CopyNotification::show(const QString& words)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(serviceName, servicePath, serviceName, QStringLiteral("Notify"));
+    call << QStringLiteral("Clip") << m_id << QStringLiteral("org.clip.Clip") << words << QString() << QStringList()
+         << QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("org.clip.Clip")},
+                        {QStringLiteral("transient"), true},
+                        {QStringLiteral("urgency"), QVariant::fromValue(uchar{0})}}
+         << 3'000;
+    auto* answer = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
+        answer->deleteLater();
+        if (const QDBusPendingReply<uint> id = *answer; !id.isError())
+            m_id = id.value();
+    });
+}
+
 TroubleNotification::TroubleNotification(Recording& recording, QWidget& window, const Wording& wording, const QDBusConnection& bus, int afterMs)
     : m_recording(recording), m_window(window), m_wording(wording), m_bus(bus), m_notes(bus)
 {

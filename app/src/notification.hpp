@@ -8,6 +8,19 @@
 
 namespace clip::app {
 
+// Tells what has become of a choice when the small window has gone. Each one takes the place of the one before, and
+// nobody waits for the desktop to show it.
+class CopyNotification : public QObject {
+    Q_OBJECT
+public:
+    explicit CopyNotification(const QDBusConnection& bus = QDBusConnection::sessionBus()) : m_bus(bus) {}
+    void show(const QString& words);
+
+private:
+    QDBusConnection m_bus;
+    uint m_id = 0; // of the last one
+};
+
 // Tells once in a login that GNOME's extension does not work, unless the window has told it already.
 class TroubleNotification : public QObject {
     Q_OBJECT

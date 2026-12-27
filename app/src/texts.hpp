@@ -103,6 +103,7 @@ inline constexpr Text pin{u"Закрепить", u"Pin"};
 inline constexpr Text unpin{u"Открепить", u"Unpin"};
 inline constexpr Text remove{u"Удалить", u"Delete"};
 inline constexpr Text copied{u"Скопировано", u"Copied"};
+inline constexpr Text copiedNowPaste{u"Скопировано. Нажмите Ctrl+V", u"Copied. Press Ctrl+V"};
 inline constexpr Text entryDeleted{u"Запись удалена", u"Entry deleted"};
 inline constexpr Text entriesDeleted{u"Удалено записей: %1", u"Entries deleted: %1"};
 inline constexpr Text undo{u"Отменить", u"Undo"};
@@ -197,6 +198,7 @@ inline constexpr Text unpinFailed{u"Не удалось открепить: %1",
 inline constexpr Text removeFailed{u"Не удалось удалить: %1", u"Could not delete: %1"};
 inline constexpr Text restoreFailed{u"Не удалось вернуть: %1", u"Could not restore: %1"};
 inline constexpr Text reasonGone{u"записи больше нет", u"the entry is gone"};
+inline constexpr Text reasonRefused{u"рабочий стол не принял запись", u"the desktop did not accept the entry"};
 inline constexpr Text reasonBusy{u"история занята другой программой", u"another program is using the history"};
 inline constexpr Text reasonNoAccess{u"нет доступа к файлу истории", u"no access to the history file"};
 inline constexpr Text reasonDiskFull{u"на диске нет места", u"the disk is full"};

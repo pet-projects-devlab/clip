@@ -1,8 +1,11 @@
 #include "quick_fixture.hpp"
 #include "file_fixture.hpp"
+#include "helpers.hpp"
 #include "made_up_copies.hpp"
 #include "pictures.hpp"
+#include "played_gnome.hpp"
 
+#include <QClipboard>
 #include <QMouseEvent>
 #include <QScreen>
 #include <QScrollBar>
@@ -560,17 +563,20 @@ TEST_CASE("History replaced while the window is open")
     REQUIRE(eventually([&] { return test.recording->trouble() == StoreError::Damaged; }));
     CHECK(test.listed().rowCount() == 30);
     // A choice whose number the new history has as well.
-    Result<Entry> read = StoreError::Failed;
-    bool isAnswered = false;
+    test.hit(Qt::Key_End);
+    for (int i = 0; i < 29; ++i)
+        test.hit(Qt::Key_Down);
+    REQUIRE(test.listed().at(test.selectedRow()).id == shown);
+    QApplication::clipboard()->setText("before");
     {
         Occupied busy(*test.service);
         QTest::qWait(700); // the replacement waits in the store's queue
-        test.service->copySource(shown, test.quick.get(), [&](const Result<Entry>& entry) { read = entry; isAnswered = true; });
+        test.hit(Qt::Key_Return);
         busy.release();
     }
-    REQUIRE(eventually([&] { return isAnswered; }));
-    CHECK_FALSE(read.ok());
     CHECK(eventually([&] { return test.quickTitles() == QStringList{"first of the new history"}; }));
+    CHECK(eventually([&] { return test.said("quickFailure") == u"Не удалось скопировать: записи больше нет"; }));
+    CHECK(QApplication::clipboard()->text() == u"before");
     CHECK(test.quick->isVisible());
 }
 
@@ -604,6 +610,275 @@ TEST_CASE("Both windows search")
     REQUIRE(test.settled());
     CHECK(test.titles() == named("договор", 7, 1));
     CHECK(eventually([&] { return test.label("count") == u"Найдено 7 из 12"; }));
+}
+
+TEST_CASE("Entry is chosen by each way")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 1; i <= 8; ++i)
+            REQUIRE(store.add(formattedCopy(QString("entry %1").arg(i), QString("<b>entry %1</b>").arg(i).toUtf8(), i * 1'000)));
+    });
+    test.begin();
+    test.show();
+    const QString way = GENERATE("Down and Enter", "Alt+3", "a click");
+    INFO(way.toStdString());
+    if (way == u"Alt+3") {
+        test.hit(Qt::Key_3, Qt::AltModifier);
+    } else if (way == u"a click") {
+        QTest::mouseClick(test.rows()->viewport(), Qt::LeftButton, Qt::NoModifier, test.middleOf(2));
+    } else {
+        test.hit(Qt::Key_Down);
+        test.hit(Qt::Key_Down);
+        test.hit(Qt::Key_Return);
+    }
+    REQUIRE(eventually([&] { return !test.quick->isVisible(); }));
+    const auto found = pasted();
+    CHECK(found.value("text/plain") == "entry 6");
+    CHECK(found.value("text/html") == "<b>entry 6</b>");
+}
+
+TEST_CASE("Copied and told")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    const NewEntry copy = formattedCopy("Договор", "<b>Договор</b>\xff\xfe end");
+    prepare(test.file, [&](HistoryStore& store) {
+        addTexts(store, "older", 3);
+        REQUIRE(store.add(copy));
+    });
+    test.begin();
+    test.connectRecorder();
+    test.show();
+    const QStringList before = test.quickTitles();
+    test.hit(Qt::Key_Return);
+    CHECK(test.quick->isBusy());
+    REQUIRE(eventually([&] { return !test.quick->isVisible(); }));
+    CHECK_FALSE(test.quick->isBusy());
+    const auto found = pasted();
+    for (const Format& format : copy.formats)
+        CHECK(found.value(QString::fromLatin1(format.name)) == format.data);
+    CHECK(found.value("application/x-clip-entry") == "1");
+    REQUIRE(eventually([&] { return !notifications.told.isEmpty(); }));
+    const PlayedNotifications::Told told = notifications.told.first();
+    CHECK(told.title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(told.text.isEmpty());
+    CHECK(told.actions.isEmpty());
+    CHECK(told.hints.value("transient").toBool());
+    CHECK(told.hints.value("urgency").toInt() == 0);
+    CHECK(told.hints.value("desktop-entry") == u"org.clip.Clip");
+    CHECK(told.replaced == 0);
+
+    // The next one takes its place.
+    test.show();
+    CHECK(test.quickTitles() == before);
+    test.hit(Qt::Key_2, Qt::AltModifier);
+    REQUIRE(eventually([&] { return notifications.told.size() == 2; }));
+    CHECK(notifications.told.last().replaced == 1);
+    QTest::qWait(100);
+    CHECK(notifications.told.size() == 2);
+}
+
+TEST_CASE("Chosen without formatting")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        NewEntry onlyRtf;
+        onlyRtf.formats = {{"text/rtf", "{\\rtf1 x}"}};
+        REQUIRE(store.add(onlyRtf));
+        REQUIRE(store.add(formattedCopy("Договор", "<b>Договор</b>")));
+    });
+    test.begin();
+    test.show();
+    test.hit(Qt::Key_Return, Qt::ShiftModifier);
+    REQUIRE(eventually([&] { return !test.quick->isVisible(); }));
+    auto found = pasted();
+    CHECK(found.value("text/plain") == "Договор");
+    CHECK_FALSE(found.contains("text/html"));
+    CHECK(found.value("application/x-clip-entry") == "1");
+    REQUIRE(eventually([&] { return notifications.told.size() == 1; }));
+
+    const OtherCopy other("other");
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"other"; }));
+    test.show();
+    test.hit(Qt::Key_2, Qt::AltModifier | Qt::ShiftModifier);
+    REQUIRE(eventually([&] { return test.said("quickFailure") == u"В этой записи нет простого текста"; }));
+    keepPicture(test, "failure");
+    CHECK(test.quick->isVisible());
+    CHECK_FALSE(test.quick->isBusy());
+    CHECK(keysDrawn(test) == 2);
+    CHECK(QApplication::clipboard()->text() == u"other");
+    CHECK(notifications.told.size() == 1);
+    test.hit(Qt::Key_Up); // the message has been read
+    CHECK(test.said("quickFailure").isEmpty());
+    test.hit(Qt::Key_Return);
+    CHECK(eventually([&] { return !test.quick->isVisible(); }));
+}
+
+TEST_CASE("Entry has gone")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    QApplication::clipboard()->setText("before");
+    test.hit(Qt::Key_Down);
+    bool isRemoved = false;
+    test.service->remove({test.listed().at(1).id}, test.quick.get(), [&](const Result<qint64>& done) { isRemoved = done.ok(); });
+    REQUIRE(eventually([&] { return isRemoved; }));
+    test.hit(Qt::Key_Return);
+    REQUIRE(eventually([&] { return test.said("quickFailure") == u"Не удалось скопировать: записи больше нет"; }));
+    CHECK(test.quick->isVisible());
+    CHECK(QApplication::clipboard()->text() == u"before");
+    QTest::qWait(100);
+    CHECK(notifications.told.isEmpty());
+}
+
+TEST_CASE("Window loses the keyboard after the choice")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    QApplication::clipboard()->setText("before");
+    const bool isGone = GENERATE(false, true);
+    if (isGone) {
+        test.hit(Qt::Key_Control); // so that the list stands still
+        test.service->remove({test.listed().at(0).id}, test.quick.get(), {});
+    }
+    QWidget other;
+    {
+        Occupied busy(*test.service);
+        test.hit(Qt::Key_Return);
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+        CHECK(eventually([&] { return !test.quick->isVisible(); }));
+        CHECK(notifications.told.isEmpty());
+        busy.release();
+    }
+    REQUIRE(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.first().title == (isGone ? u"Не удалось скопировать: записи больше нет" : u"Скопировано. Нажмите Ctrl+V"));
+    CHECK(QApplication::clipboard()->text() == (isGone ? u"before" : u"text 5"));
+    CHECK_FALSE(test.quick->isVisible());
+}
+
+TEST_CASE("Desktop without notifications")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    PauseMeter pauses;
+    test.hit(Qt::Key_Return);
+    CHECK(eventually([&] { return !test.quick->isVisible(); }, 1'000));
+    QTest::qWait(300);
+    CHECK(pauses.longestMs() < 200);
+    CHECK(QApplication::clipboard()->text() == u"text 5");
+}
+
+TEST_CASE("Closed without a choice")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    QApplication::clipboard()->setText("before");
+    QWidget other;
+    SECTION("by Esc, with a search")
+    {
+        test.typeWord("text");
+        test.hit(Qt::Key_Escape);
+        CHECK_FALSE(test.quick->isVisible());
+    }
+    SECTION("by another window")
+    {
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+    }
+    SECTION("by opening it once more")
+    {
+        test.quick->toggle();
+        CHECK_FALSE(test.quick->isVisible());
+    }
+    CHECK(eventually([&] { return !test.quick->isVisible(); }));
+    QTest::qWait(200);
+    CHECK(QApplication::clipboard()->text() == u"before");
+    CHECK(notifications.told.isEmpty());
+    test.quick->toggle();
+    REQUIRE(test.isSettled());
+    CHECK(test.quickTitles() == named("text", 5, 1));
+}
+
+TEST_CASE("Window waits for the released keys")
+{
+    PlayedNotifications notifications;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    QApplication::clipboard()->setText("before");
+    QWidget* field = test.part("quickSearch");
+    const auto send = [&](QEvent::Type type, int key, quint32 code, bool isRepeat = false) {
+        QKeyEvent event(type, key, Qt::NoModifier, code, 0, 0, {}, isRepeat);
+        QApplication::sendEvent(field, &event);
+    };
+    send(QEvent::KeyRelease, Qt::Key_V, 55); // of the hotkey, pressed before the window was there
+    send(QEvent::KeyPress, Qt::Key_Shift, 50);
+    send(QEvent::KeyPress, Qt::Key_Return, 36);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+    for (int i = 0; i < 5; ++i) {
+        send(QEvent::KeyRelease, Qt::Key_Return, 36, true);
+        send(QEvent::KeyPress, Qt::Key_Return, 36, true);
+    }
+    QTest::qWait(100);
+    CHECK(test.quick->isVisible());
+    CHECK(test.quick->isBusy());
+    CHECK(test.chosen.size() == 1);
+    CHECK(notifications.told.isEmpty());
+    SECTION("released")
+    {
+        send(QEvent::KeyRelease, Qt::Key_Return, 36);
+        CHECK(test.quick->isVisible());
+        send(QEvent::KeyRelease, Qt::Key_Shift, 50);
+    }
+    SECTION("closed by Esc")
+    {
+        send(QEvent::KeyPress, Qt::Key_Escape, 9);
+    }
+    CHECK_FALSE(test.quick->isVisible());
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+}
+
+TEST_CASE("Small window is gone while it waits")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.show();
+    {
+        Occupied busy(*test.service);
+        test.hit(Qt::Key_Return);
+        SECTION("Clip quits") { test.quick.reset(); }
+        SECTION("closed and opened again, and another choice")
+        {
+            test.quick->close();
+            test.quick->open();
+            test.hit(Qt::Key_2, Qt::AltModifier); // waits for the list
+        }
+        busy.release();
+    }
+    QTest::qWait(200);
+    if (test.quick) {
+        CHECK(eventually([&] { return !test.quick->isVisible(); }));
+        CHECK(test.takeChosen() == QStringList{"text 5", "text 4"});
+        CHECK(QApplication::clipboard()->text() == u"text 4");
+    }
 }
 
 TEST_CASE("One picture in both windows")

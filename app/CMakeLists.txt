@@ -27,6 +27,7 @@ endfunction()
 add_library(clip_app STATIC
     src/clipboard.cpp
     src/controls.cpp
+    src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
@@ -59,7 +60,8 @@ add_library(clip_app STATIC
     src/wording.cpp
 )
 target_include_directories(clip_app PUBLIC src)
-target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus PRIVATE Qt6::Svg KF6::WindowSystem clip_warnings)
+target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
+    PRIVATE Qt6::Svg KF6::WindowSystem PkgConfig::WAYLAND clip_warnings)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
