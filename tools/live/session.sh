@@ -4,7 +4,7 @@
 #   build                 release build in the test container, packed into ~/clip-test/live.tar on the laptop (needs no machine)
 #   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
-#   programs [NAME...]    copies in real programs: kate dolphin writer calc firefox keepassxc
+#   programs [NAME...]    copies in real programs: kate dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life                  start at login, crashes, pause, logging out and in
 #   window [NAME...]      what the window does beside other programs, with pictures to look at
 #   shots FOLDER          fetch the pictures and the results
@@ -87,7 +87,7 @@ if command -v dnf >/dev/null; then
 elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 \
-    libqt6sql6-sqlite python3-evdev wl-clipboard 2>&1 | tail -n 3
+    libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput

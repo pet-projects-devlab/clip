@@ -350,13 +350,19 @@ def firefox():
     closed('Firefox', process, 'firefox')
 
 
-def keepassxc():
+def keepassxc_on_x11():  # up to version 6.5 KWin does not pass the mark of X11 programs on
+    keepassxc('xcb')
+
+
+def keepassxc(platform='wayland'):
+    name = f'KeePassXC on {platform}'
     base = WORK / 'test.kdbx'
     base.unlink(missing_ok=True)
     said = 'throwaway\nthrowaway\n'
     subprocess.run(['keepassxc-cli', 'db-create', '-p', str(base)], input=said, text=True, capture_output=True)
     subprocess.run(['keepassxc-cli', 'add', '-u', 'nobody', '-p', str(base), 'entry'], input='throwaway\nhunterlive2\n', text=True, capture_output=True)
-    process = subprocess.Popen(['keepassxc', '--pw-stdin', str(base)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    process = subprocess.Popen(['keepassxc', '--pw-stdin', str(base)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
+                               env={**os.environ, 'QT_QPA_PLATFORM': platform})
     process.stdin.write('throwaway\n')
     process.stdin.close()
     time.sleep(8)
@@ -365,13 +371,14 @@ def keepassxc():
     keys().press('down')
     keys().press('leftctrl', 'c')
     time.sleep(1)
-    picture('keepassxc')
-    # What the clipboard holds now shows whether a password was copied at all; the picture shows the rest.
+    held = subprocess.run(['timeout', '3', 'wl-paste', '-n'], capture_output=True, text=True).stdout
+    say(f'{name}: the password is on the clipboard', held == 'hunterlive2')
+    picture(f'keepassxc-{platform}')
     time.sleep(2)
-    say('KeePassXC: password is not recorded', bool(pids('clip-recorder')) and size() == before and not in_files('hunterlive2'))
+    say(f'{name}: password is not recorded', bool(pids('clip-recorder')) and size() == before and not in_files('hunterlive2'))
     time.sleep(12)  # KeePassXC empties the clipboard after 10 s
-    say('KeePassXC: nothing is added when it empties the clipboard', size() == before)
-    closed('KeePassXC', process, 'keepassxc')
+    say(f'{name}: nothing is added when it empties the clipboard', size() == before)
+    closed(name, process, 'keepassxc')
 
 
 def focus():
@@ -386,7 +393,7 @@ def focus():
     end(second, 'dolphin')
 
 
-PROGRAMS = {'kate': kate, 'dolphin': dolphin, 'writer': writer, 'calc': calc, 'firefox': firefox, 'keepassxc': keepassxc, 'focus': focus}
+PROGRAMS = {'kate': kate, 'dolphin': dolphin, 'writer': writer, 'calc': calc, 'firefox': firefox, 'keepassxc': keepassxc, 'keepassxc-x11': keepassxc_on_x11, 'focus': focus}
 
 # ---- the life of the two programs
 
