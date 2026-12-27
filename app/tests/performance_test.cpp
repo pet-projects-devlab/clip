@@ -1,8 +1,11 @@
 #include "made_up_copies.hpp"
 #include "measuring.hpp"
+#include "picture_view.hpp"
+#include "pictures.hpp"
 #include "window_fixture.hpp"
 
 #include <QFile>
+#include <QPainter>
 #include <QScrollBar>
 
 #include <sched.h>
@@ -39,16 +42,13 @@ QList<Extreme> extremes()
     };
 }
 
-} // namespace
-
-TEST_CASE("window performance with 100000 entries")
+// The limits hold for 2 processors; the container may have more. The store's thread, made later, inherits this.
+void limitProcessors(Report& report)
 {
-    Report report("window-performance.txt");
     QFile cpuLimit("/sys/fs/cgroup/cpu.max");
     if (cpuLimit.open(QIODevice::ReadOnly))
         report.line("cpu.max " + QString::fromLatin1(cpuLimit.readAll().trimmed()));
 
-    // The limits hold for 2 processors; the container may have more. The store's thread, made later, inherits this.
     cpu_set_t all, two;
     REQUIRE(::sched_getaffinity(0, sizeof all, &all) == 0);
     CPU_ZERO(&two);
@@ -58,6 +58,76 @@ TEST_CASE("window performance with 100000 entries")
     }
     REQUIRE(::sched_setaffinity(0, sizeof two, &two) == 0);
     report.line(QStringLiteral("limited to %1 processors").arg(CPU_COUNT(&two)));
+}
+
+void check(Report& report, const QString& what, double ms, double limitMs)
+{
+    report.line(QStringLiteral("%1: %2 ms, limit %3 ms").arg(what).arg(ms, 0, 'f', 0).arg(limitMs));
+    INFO(what.toStdString());
+    CHECK(ms <= limitMs);
+}
+
+// Waits as finely as the measurement needs.
+template <class Condition>
+void waitFor(Condition condition, int ms = 20'000)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition()) {
+        REQUIRE(clock.elapsed() < ms);
+        QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+    }
+}
+
+// Pictures of 1920 x 1080 as people copy them: windows, a photograph, and rarely one that compresses badly.
+QList<QPair<QByteArray, QByteArray>> largePictures()
+{
+    QRandomGenerator random(1);
+    const QSize size(1920, 1080);
+    QList<QPair<QByteArray, QByteArray>> all;
+    for (int i = 0; i < 6; ++i) {
+        QImage image = filled(size, QColor::fromHsv(i * 50, 20, 250));
+        QPainter painter(&image);
+        for (int line = 0; line < 25; ++line) {
+            QFont font;
+            font.setPixelSize(12 + random.bounded(8));
+            painter.setFont(font);
+            QString text;
+            for (int letter = 0; letter < 200; ++letter)
+                text += QChar(u'а' + random.bounded(32));
+            painter.setPen(QColor::fromHsv(random.bounded(360), 200, 120));
+            painter.drawText(random.bounded(400), 40 * line + 24, text);
+        }
+        painter.end();
+        all << qMakePair("image/png", encoded(image, "png"));
+    }
+    QImage photo(480, 270, QImage::Format_RGB32);
+    for (int y = 0; y < photo.height(); ++y) {
+        for (int x = 0; x < photo.width(); ++x)
+            photo.setPixel(x, y, qRgb(random.bounded(80) + x / 4, random.bounded(80) + y / 2, 120 + random.bounded(60)));
+    }
+    photo = photo.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    all << qMakePair("image/jpeg", encoded(photo, "jpg")) << qMakePair("image/png", encoded(photo, "png"));
+    return all;
+}
+
+qint64 residentBytes()
+{
+    QFile status("/proc/self/status");
+    REQUIRE(status.open(QIODevice::ReadOnly));
+    for (const QByteArray& line : status.readAll().split('\n')) {
+        if (line.startsWith("VmRSS:"))
+            return line.sliced(6).trimmed().split(' ').first().toLongLong() * 1'024;
+    }
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("window performance with 100000 entries")
+{
+    Report report("window-performance.txt");
+    limitProcessors(report);
 
     WindowTest test;
     test.file = HistoryFile(QStringLiteral("performance-XXXXXX")); // in the build folder, because /tmp may be in memory
@@ -74,15 +144,9 @@ TEST_CASE("window performance with 100000 entries")
     });
     report.line(QStringLiteral("filled in %1 s").arg(clock.elapsed() / 1'000));
 
-    const auto check = [&](const QString& what, double ms, double limitMs) {
-        report.line(QStringLiteral("%1: %2 ms, limit %3 ms").arg(what).arg(ms, 0, 'f', 0).arg(limitMs));
-        INFO(what.toStdString());
-        CHECK(ms <= limitMs);
-    };
-    // Waits as finely as the measurement needs.
+    const auto check = [&](const QString& what, double ms, double limitMs) { ::check(report, what, ms, limitMs); };
     const auto shown = [&] {
-        while (!test.window->isUpToDate())
-            QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 5);
+        waitFor([&] { return test.window->isUpToDate(); });
         test.view()->viewport()->repaint();
     };
     // Nothing of the search before must still run.
@@ -181,4 +245,196 @@ TEST_CASE("window performance with 100000 entries")
         std::ranges::sort(times);
         check(QStringLiteral("preview of %1, longest pause").arg(extreme.name), times.last(), 300);
     }
+}
+
+TEST_CASE("window performance with pictures and files")
+{
+    Report report("window-performance-pictures.txt");
+    limitProcessors(report);
+    const auto check = [&](const QString& what, double ms, double limitMs) { ::check(report, what, ms, limitMs); };
+
+    WindowTest test;
+    test.file = HistoryFile(QStringLiteral("performance-XXXXXX"));
+    Copies copies;
+    QElapsedTimer clock;
+    clock.start();
+    {
+        const QList<QPair<QByteArray, QByteArray>> pictures = largePictures();
+        for (const auto& [name, data] : pictures)
+            report.line(QStringLiteral("picture of 1920 x 1080, %1, %2 KB").arg(QString::fromLatin1(name)).arg(data.size() / 1'000));
+        int number = 0;
+        prepare(test.file, [&](HistoryStore& store) {
+            StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+            for (int i = 0; i < entryCount; ++i) {
+                NewEntry copy = copies.next();
+                if (copy.imageSize) { // each is another one because of what stands behind its end
+                    const auto& [name, data] = pictures[number % 20 == 19 ? 7 : number % 7];
+                    copy.formats = {{name, data + QByteArray::number(++number)}};
+                    copy.imageSize = QSize(1920, 1080);
+                }
+                if (!store.add(copy))
+                    FAIL("copy " << i << " was not saved");
+            }
+        });
+        report.line(QStringLiteral("filled with %1 pictures in %2 s").arg(number).arg(clock.elapsed() / 1'000));
+    }
+
+    const auto shown = [&] {
+        waitFor([&] { return test.window->isUpToDate(); });
+        test.view()->viewport()->repaint();
+    };
+    const auto quiet = [&] {
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && !test.label("count").isEmpty(); }, 20'000));
+        QTest::qWait(50);
+    };
+    // Whether every picture in view has its thumbnail.
+    const auto complete = [&] {
+        for (const int row : test.view()->rowsInView()) {
+            if (test.list().at(row).type == EntryType::Image && !test.list().picture(row))
+                return false;
+        }
+        return true;
+    };
+    check("start until the first entries", medianMs([&] {
+        test.window.reset();
+        test.service.reset();
+        test.service = std::make_unique<HistoryService>(test.file.path());
+        test.window = std::make_unique<MainWindow>(*test.service, test.scheme, Wording(test.language), test.clock, test.timings, test.outside);
+        test.window->openHistory();
+        test.window->showFresh();
+        shown();
+    }), 1'000);
+    REQUIRE(QTest::qWaitForWindowActive(test.window.get()));
+    PauseMeter pauses;
+    for (const QString& words : {copies.words().constFirst(), QString("ра")}) {
+        QList<double> times;
+        qint64 longest = 0;
+        for (int run = 0; run < 6; ++run) {
+            test.search()->clear();
+            shown();
+            quiet();
+            pauses.restart();
+            clock.start();
+            test.search()->insert(words);
+            shown();
+            if (run > 0)
+                times << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+            longest = std::max(longest, pauses.longestMs());
+        }
+        std::ranges::sort(times);
+        check(QStringLiteral("search \"%1\"").arg(words), times[2], words.size() >= 3 ? 700 : 2'500);
+        check("  longest pause", static_cast<double>(longest), 100);
+    }
+    test.search()->clear();
+    shown();
+    quiet();
+
+    QList<double> filterTimes;
+    for (int run = 0; run < 6; ++run) {
+        test.click("chipAll");
+        shown();
+        quiet();
+        clock.start();
+        test.click("chipPictures");
+        shown();
+        if (run > 0)
+            filterTimes << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    }
+    std::ranges::sort(filterTimes);
+    check("filter by pictures", filterTimes[2], 700);
+    quiet();
+    waitFor(complete);
+
+    // All 2,000 pictures, with five rests on the way.
+    const qint64 before = residentBytes();
+    QScrollBar* bar = test.view()->verticalScrollBar();
+    const int rowHeight = test.view()->visualRect(test.list().index(1)).height();
+    QList<double> rests;
+    pauses.restart();
+    for (int rest = 1; rest <= 5; ++rest) {
+        clock.start();
+        while (bar->value() < rest * rowHeight * 390) {
+            REQUIRE(clock.elapsed() < 60'000);
+            bar->setValue(bar->value() + bar->pageStep());
+            QTest::qWait(5);
+        }
+        CHECK_FALSE(complete());
+        clock.start();
+        waitFor(complete);
+        rests << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    }
+    CHECK(test.list().rowCount() >= 1'950);
+    std::ranges::sort(rests);
+    report.line(QStringLiteral("for information, slowest thumbnails of all rows in view: %1 ms").arg(rests.last(), 0, 'f', 0));
+    check("thumbnails of all rows in view after scrolling", rests[2], 2'000);
+    check("  longest pause", static_cast<double>(pauses.longestMs()), 100);
+
+    test.view()->setCurrentIndex(test.list().index(0));
+    test.view()->scrollToTop();
+    quiet();
+    waitFor(complete);
+    auto* picture = test.child<PictureView>("picture");
+    waitFor([&] { return picture->hasPicture(); });
+    QHash<QString, QList<double>> large;
+    pauses.restart();
+    for (int row = 1; row <= 60; ++row) {
+        clock.start();
+        test.view()->setCurrentIndex(test.list().index(row));
+        waitFor([&] { return test.window->isPreviewUpToDate() && picture->hasPicture(); });
+        test.child("picture")->repaint();
+        const EntrySummary& entry = test.list().at(row);
+        large[QStringLiteral("%1, %2 MB").arg(QString::fromLatin1(entry.imageFormat)).arg(static_cast<double>(entry.size) / 1e6, 0, 'f', 1)]
+            << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+        QTest::qWait(20);
+    }
+    for (auto [kind, times] : large.asKeyValueRange()) {
+        std::ranges::sort(times);
+        check(QStringLiteral("large picture, %1").arg(kind), times[times.size() / 2], 500);
+    }
+    check("  longest pause", static_cast<double>(pauses.longestMs()), 100);
+
+    // A recorded copy does not wait for the pictures.
+    QList<double> saved;
+    for (int copy = 0; copy < 5; ++copy) {
+        bar->setValue((copy + 1) * rowHeight * 100);
+        QTest::qWait(130);
+        clock.start();
+        bool isSaved = false;
+        test.service->add(textCopy(QString("copy %1").arg(copy), QDateTime::currentMSecsSinceEpoch()), test.window.get(), [&](const Result<qint64>&) { isSaved = true; });
+        waitFor([&] { return isSaved; });
+        saved << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    }
+    std::ranges::sort(saved);
+    report.line(QStringLiteral("for information, a copy saved while thumbnails load: median %1 ms, slowest %2 ms").arg(saved[2], 0, 'f', 0).arg(saved[4], 0, 'f', 0));
+
+    // Entry by entry, through pictures and through everything.
+    for (const char* chip : {"chipPictures", "chipFiles", "chipAll"}) {
+        test.click("chipAll");
+        shown();
+        test.click(chip);
+        shown();
+        test.view()->setCurrentIndex(test.list().index(0));
+        quiet();
+        qint64 ordinary = 0, largeText = 0;
+        for (int step = 0; step < 200; ++step) {
+            const auto isLargeText = [&] {
+                const EntrySummary& entry = test.list().at(test.view()->currentIndex().row());
+                return entry.type == EntryType::Text && entry.size > 20'000;
+            };
+            const bool wasLarge = isLargeText();
+            pauses.restart();
+            test.press(Qt::Key_Down);
+            if (step % 2 == 0)
+                REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+            else
+                QTest::qWait(10);
+            qint64& longest = wasLarge || isLargeText() ? largeText : ordinary;
+            longest = std::max(longest, pauses.longestMs());
+        }
+        check(QStringLiteral("entry by entry, %1, longest pause").arg(QString::fromLatin1(chip)), static_cast<double>(ordinary), 100);
+        if (largeText > 0)
+            check("  at large texts", static_cast<double>(largeText), 300);
+    }
+    report.line(QStringLiteral("memory: %1 MB before scrolling, %2 MB at the end; %3 thumbnails kept")
+                    .arg(before / 1'000'000).arg(residentBytes() / 1'000'000).arg(test.window->contents().pictureCount()));
 }
