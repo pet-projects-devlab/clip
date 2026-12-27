@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QScrollBar>
 
+#include <sched.h>
+
 using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
@@ -45,6 +47,17 @@ TEST_CASE("window performance with 100000 entries")
     QFile cpuLimit("/sys/fs/cgroup/cpu.max");
     if (cpuLimit.open(QIODevice::ReadOnly))
         report.line("cpu.max " + QString::fromLatin1(cpuLimit.readAll().trimmed()));
+
+    // The limits hold for 2 processors; the container may have more. The store's thread, made later, inherits this.
+    cpu_set_t all, two;
+    REQUIRE(::sched_getaffinity(0, sizeof all, &all) == 0);
+    CPU_ZERO(&two);
+    for (int cpu = 0; cpu < CPU_SETSIZE && CPU_COUNT(&two) < 2; ++cpu) {
+        if (CPU_ISSET(cpu, &all))
+            CPU_SET(cpu, &two);
+    }
+    REQUIRE(::sched_setaffinity(0, sizeof two, &two) == 0);
+    report.line(QStringLiteral("limited to %1 processors").arg(CPU_COUNT(&two)));
 
     WindowTest test;
     test.file = HistoryFile(QStringLiteral("performance-XXXXXX")); // in the build folder, because /tmp may be in memory

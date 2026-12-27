@@ -296,19 +296,28 @@ private:
     void simplify(QTextTable& table)
     {
         const QTextTableFormat old = table.format();
-        bool hasLines = old.border() > 0;
+        std::vector<QTextTableCell> cells;
         for (int row = 0; row < table.rows(); ++row) {
             for (int column = 0; column < table.columns(); ++column) {
-                QTextTableCell cell = table.cellAt(row, column);
-                if (cell.row() != row || cell.column() != column)
-                    continue; // part of a wider or higher one
-                const QTextTableCellFormat before = cell.format().toTableCellFormat();
-                hasLines = hasLines || before.topBorder() > 0 || before.bottomBorder() > 0 || before.leftBorder() > 0;
-                QTextTableCellFormat format;
-                format.setTableCellRowSpan(before.tableCellRowSpan());
-                format.setTableCellColumnSpan(before.tableCellColumnSpan());
-                cell.setFormat(format);
+                const QTextTableCell cell = table.cellAt(row, column);
+                if (cell.row() == row && cell.column() == column) // else part of a wider or higher one
+                    cells.push_back(cell);
             }
+        }
+        const bool hasLines = old.border() > 0 || std::ranges::any_of(cells, [](const QTextTableCell& cell) {
+            const QTextTableCellFormat before = cell.format().toTableCellFormat();
+            return before.topBorder() > 0 || before.bottomBorder() > 0 || before.leftBorder() > 0;
+        });
+        for (QTextTableCell& cell : cells) {
+            QTextTableCellFormat format;
+            format.setTableCellRowSpan(cell.rowSpan());
+            format.setTableCellColumnSpan(cell.columnSpan());
+            if (hasLines) { // joined borders are those of the cells
+                format.setBorder(1);
+                format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+                format.setBorderBrush(m_look.colours().mute);
+            }
+            cell.setFormat(format);
         }
         QTextTableFormat format;
         format.setColumns(old.columns());
@@ -319,6 +328,8 @@ private:
         format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
         format.setBorderBrush(m_look.colours().mute);
         format.setBorderCollapse(true);
+        if (old.width().type() == QTextLength::PercentageLength)
+            format.setWidth(QTextLength(QTextLength::PercentageLength, std::clamp(old.width().rawValue(), 1.0, 100.0)));
         format.setTopMargin(m_look.px(4));
         format.setBottomMargin(m_look.px(4));
         table.setFormat(format);
@@ -357,7 +368,10 @@ private:
             }
             m_cursor.setPosition(block.position());
             m_cursor.setBlockFormat(format);
-            m_cursor.setBlockCharFormat(blockFormat);
+            // The mark in front of the first paragraph of a cell carries the format of the cell itself.
+            const QTextTable* table = m_cursor.currentTable();
+            if (!table || table->cellAt(m_cursor).firstCursorPosition() != m_cursor)
+                m_cursor.setBlockCharFormat(blockFormat);
         }
         for (const Piece& piece : pieces) {
             m_cursor.setPosition(piece.start);

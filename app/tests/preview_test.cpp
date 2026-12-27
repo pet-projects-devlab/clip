@@ -145,7 +145,7 @@ TEST_CASE("Formatting is shown")
     prepare(test.file, [&](HistoryStore& store) {
         REQUIRE(store.add(formattedCopy("Порядок",
             "<h2>Порядок оплаты</h2><p>в <b>два этапа</b> и <i>срок</i></p><ol><li>аванс</li><li>остаток</li></ol>"
-            "<table border=1><tr><th>Этап</th><th>Сумма</th></tr><tr><td>Аванс</td><td>30 000</td></tr></table>")));
+            "<table border=1><tr><th>Этап</th><th>Сумма</th></tr><tr><td>Аванс</td><td>30 000</td></tr><tr><td colspan=2>Всего</td></tr></table>")));
     });
     test.open();
     showEntry(test, "Порядок", "Текст с оформлением");
@@ -163,9 +163,10 @@ TEST_CASE("Formatting is shown")
     CHECK(second.textList()->itemText(second) == u"2.");
     const QTextTable* table = document->find("30 000").currentTable();
     REQUIRE(table);
-    CHECK(table->rows() == 2);
+    CHECK(table->rows() == 3);
+    CHECK(document->find("Всего").currentTable()->cellAt(document->find("Всего")).columnSpan() == 2);
     CHECK(table->columns() == 2);
-    // Its lines are really drawn: above, between and below the two rows.
+    // Its lines are really drawn: above, between and below the three rows.
     QTest::qWait(50);
     const QImage image = view(test)->viewport()->grab().toImage();
     int lines = 0;
@@ -177,7 +178,7 @@ TEST_CASE("Formatting is shown")
         }
         lines += longest > 60 ? 1 : 0;
     }
-    CHECK(lines == 3);
+    CHECK(lines == 4);
 }
 
 TEST_CASE("Own colours are left out")

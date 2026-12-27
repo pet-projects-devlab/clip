@@ -99,19 +99,25 @@ QWidget* MainWindow::buildTop()
     columns->addWidget(m_search, 1);
     columns->addWidget(m_count);
     columns->addWidget(m_clearSearch);
+    // Without the button the count stands at the edge.
+    const auto setCountMargin = [this, columns] {
+        columns->setContentsMargins(m_look.px(14), 2, m_look.px(m_clearSearch->isHidden() ? 14 : 6), 2);
+    };
     rows->addWidget(field);
 
     m_filters = new FilterBar(m_wording);
     rows->addWidget(m_filters);
 
-    connect(m_search, &QLineEdit::textChanged, this, [this](const QString& text) {
+    connect(m_search, &QLineEdit::textChanged, this, [this, setCountMargin](const QString& text) {
         m_clearSearch->setVisible(!text.isEmpty());
+        setCountMargin();
         inputChanged(m_timings.searchDelayMs);
     });
     connect(m_clearSearch, &Button::clicked, this, [this] {
         m_search->clear();
         m_search->setFocus();
     });
+    setCountMargin();
     connect(m_filters, &FilterBar::changed, this, [this] { inputChanged(0); });
     connect(m_filters, &FilterBar::programsWanted, this, [this] {
         m_service.programs(this, [this](const Result<QList<Program>>& programs) {
@@ -207,6 +213,9 @@ void MainWindow::updateLook()
     QApplication::setPalette(paletteOf(m_look.colours()));
     setFont(m_look.font(15));
     setStyleSheet(styleSheetOf(m_look));
+    QPalette ofList = QApplication::palette();
+    ofList.setColor(QPalette::Base, m_look.colours().win);
+    m_view->viewport()->setPalette(ofList);
     m_delegate->setLook(m_look);
     applyLook(this, m_look);
     if (isUpToDate()) { // the text of the preview has the colours in it
