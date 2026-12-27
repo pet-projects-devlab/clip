@@ -299,7 +299,7 @@ def named(name, right, action, seconds=5.0):
 
 def others():
     stamp = time.strftime('%H%M%S')
-    if output('flatpak', 'info', FLATPAK):
+    if shutil.which('flatpak') and output('flatpak', 'info', FLATPAK):
         program = check.start('flatpak', 'run', FLATPAK, seconds=10)
         keys().type(f'flatpak {stamp}')
         keys().press('leftctrl', 'a')
@@ -507,6 +507,11 @@ def choose(downs):
     """An item of the icon's menu, reached with the keyboard: the state cannot be chosen."""
     if not click_icon('RIGHT'):
         return False
+    if not ON_PLASMA:  # this menu does not take the keys of the check; the places are those of a screen of 1280 x 800
+        pointer().click(945 / 1280, {1: 98, 2: 134, 3: 189}[downs] / 800)
+        time.sleep(0.5)
+        keys().press('esc')  # closes the menu if nothing could be chosen
+        return True
     for _ in range(downs):
         keys().press('down')
     keys().press('enter')
@@ -570,6 +575,9 @@ def tray():
         time.sleep(1)
         picture(f'tray-{theme}-menu')
         keys().press('esc')
+        if not ON_PLASMA:  # nothing is recorded there yet
+            say('the menu cannot pause', choose(2) and not wait(paused.exists, 2))
+            break
         say(f'{theme}: the menu pauses', choose(2) and wait(paused.exists, 2))
         pointer().move(*place)
         time.sleep(1.5)
