@@ -29,6 +29,7 @@ add_executable(clip_app_tests
     row_contents_test.cpp
     texts_test.cpp
     theme_test.cpp
+    tray_test.cpp
     trouble_test.cpp
 )
 # The tests also use the internal headers of the store, to prepare and to damage history files.
