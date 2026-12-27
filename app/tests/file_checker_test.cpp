@@ -226,6 +226,7 @@ TEST_CASE("Four files that hang and a fifth")
     for (const char* path : {"/1/x", "/2/x", "/3/x", "/4/x"}) {
         disk.hold(path);
         checker.check({known(path)}, FileChecker::Priority::Rows, &hanging.context, hanging.callback());
+        REQUIRE(QTest::qWaitFor([&] { return disk.asked(path) == 1; })); // else the fifth would go first
     }
     checker.check({known("/5/x")}, FileChecker::Priority::Selected, &fifth.context, fifth.callback());
     REQUIRE(fifth.wait(1));
