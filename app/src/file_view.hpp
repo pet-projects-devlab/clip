@@ -20,6 +20,7 @@ public:
 
     // `details`: when and where they were copied.
     void show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words);
+    void clear();
     void setNow(const QList<FileNow>& now);
 
 private:

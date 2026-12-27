@@ -267,7 +267,7 @@ void PreviewPane::hideOthers(EntryType type)
     }
     if (!isFiles) {
         if (!m_fileHeading->isHidden()) { // nothing of a deleted entry stays
-            m_fileHeading->show({}, {}, {}, {});
+            m_fileHeading->clear();
             m_files->show({}, {}, {}, {});
         }
         for (QWidget* widget : std::initializer_list<QWidget*>{m_fileHeading, m_files, m_copyPath, m_open, m_showInFolder})

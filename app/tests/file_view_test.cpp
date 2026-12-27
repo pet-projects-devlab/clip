@@ -249,6 +249,7 @@ TEST_CASE("Preview forgets the files of a deleted entry")
     test.press(Qt::Key_Delete);
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && !test.child("fileView")->isVisible(); }));
     CHECK(list(test)->model()->rowCount() == 0);
+    CHECK(test.label("fileState").isEmpty());
     for (const QWidget* widget : test.window->findChildren<QWidget*>())
         CHECK_FALSE((widget->toolTip() + widget->accessibleName()).contains("secret"));
 }

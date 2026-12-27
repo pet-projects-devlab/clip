@@ -183,6 +183,15 @@ void FileHeading::show(const EntrySummary& entry, const QList<FileDetails>& file
     setVisible(true);
 }
 
+void FileHeading::clear()
+{
+    m_entry = {};
+    m_files = {};
+    m_name->setText({}, {});
+    m_second->clear();
+    m_state->clear();
+}
+
 void FileHeading::setNow(const QList<FileNow>& now)
 {
     if (now.size() != m_files.files.size())

@@ -405,8 +405,8 @@ TEST_CASE("window performance with pictures and files")
         saved << static_cast<double>(clock.nsecsElapsed()) / 1e6;
     }
     std::ranges::sort(saved);
-    check(report, "a copy saved while thumbnails load", saved[2], 100);
-    check(report, "the slowest of them", saved[4], 500);
+    check("a copy saved while thumbnails load", saved[2], 100);
+    check("the slowest of them", saved[4], 500);
 
     // Entry by entry, through pictures and through everything.
     for (const char* chip : {"chipPictures", "chipFiles", "chipAll"}) {
