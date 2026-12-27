@@ -3,7 +3,6 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
@@ -38,15 +37,21 @@ StoreError systemError()
     }
 }
 
+// Creates a folder and those above it if they are missing, all for the user alone.
+void createFolder(const QString& folder)
+{
+    if (QFileInfo::exists(folder))
+        return;
+    createFolder(QFileInfo(folder).path());
+    if (::mkdir(QFile::encodeName(folder).constData(), 0700) != 0 && errno != EEXIST)
+        throw systemError();
+}
+
 // Creates the folder and an empty file if they are missing.
 void createFile(const QString& path)
 {
     const QString folder = QFileInfo(path).path();
-    if (!QFileInfo::exists(folder)) {
-        QDir().mkpath(QFileInfo(folder).path());
-        if (::mkdir(QFile::encodeName(folder).constData(), 0700) != 0 && errno != EEXIST)
-            throw systemError();
-    }
+    createFolder(folder);
     const int file = ::open(QFile::encodeName(path).constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (file >= 0)
         ::close(file);
