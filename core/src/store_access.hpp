@@ -45,6 +45,7 @@ struct HistoryStore::Private {
     }
     bool isIndexDamage(const SqliteError& error);
     void rebuildIndex();
+    void refillIndex(); // the same without a transaction of its own
     // Whether the index still finds the oldest and the newest text. Damage can also look like an empty index,
     // which gives no error.
     bool indexAnswers();
@@ -59,8 +60,8 @@ struct HistoryStore::Private {
     static const QByteArray summaryQuery;
     static QList<EntrySummary> readSummaries(Statement& rows);
 
-    // Deletes the entries of one deletion, or of all, with everything only they used.
-    void eraseDeleted(std::optional<qint64> deletion);
+    // Deletes the entries of one deletion, and any that an earlier session left, with everything only they used.
+    void eraseDeleted(qint64 deletion);
     // Gives free pages back and empties the write-ahead log, where erased data may still stand.
     // Reports Busy if another process still reads the history after the given time.
     void cleanUp(int waitMs);
@@ -68,7 +69,8 @@ struct HistoryStore::Private {
     Database db;
     static constexpr int busyWaitMs = 2'000;
     bool cleanUpPending = true;
-    qint64 lastDeletion = 0; // the highest number given since opening
+    qint64 lastDeletion = 0;  // the highest number given so far
+    qint64 endedDeletion = 0; // deletions up to this number are from earlier sessions and cannot be undone
 };
 
 // For the tests: reaches behind the public interface.

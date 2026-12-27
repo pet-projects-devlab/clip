@@ -235,4 +235,8 @@ TEST_CASE("performance with 100000 entries")
     for (const EntrySummary& entry : valueOf(store->page({}, 2'000)))
         many << entry.id;
     once("erase 2000 entries", [&] { REQUIRE(store->erase(valueOf(store->remove(many)))); });
+    for (const EntrySummary& entry : valueOf(store->page({}, entryCount * 2)))
+        many << entry.id;
+    once("erase everything", [&] { REQUIRE(store->erase(valueOf(store->remove(many)))); });
+    CHECK(valueOf(store->count({})) == 0);
 }

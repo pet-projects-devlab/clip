@@ -47,35 +47,19 @@ void createFolder(const QString& folder)
         throw systemError();
 }
 
-// Creates the folder and an empty file if they are missing.
+// Creates the folder and an empty file if they are missing. An existing file is not opened here: closing it
+// would drop the locks of a store that this process already has open on it.
 void createFile(const QString& path)
 {
     const QString folder = QFileInfo(path).path();
     createFolder(folder);
+    if (QFileInfo::exists(path))
+        return;
     const int file = ::open(QFile::encodeName(path).constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (file >= 0)
         ::close(file);
     else if (errno != EEXIST)
         throw systemError();
-}
-
-enum class FileKind { Empty, Database, Other };
-
-FileKind fileKind(const QString& path)
-{
-    static const QByteArray mark("SQLite format 3", 16); // with its final zero byte
-    const int file = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
-    if (file < 0)
-        throw systemError();
-    QByteArray start(mark.size(), '\0');
-    const auto length = ::read(file, start.data(), static_cast<std::size_t>(start.size()));
-    const StoreError error = systemError();
-    ::close(file);
-    if (length < 0)
-        throw error;
-    if (length == 0)
-        return FileKind::Empty;
-    return length == mark.size() && start == mark ? FileKind::Database : FileKind::Other;
 }
 
 // Refuses files that are not ours or too new, without changing anything in them.
@@ -346,10 +330,7 @@ Result<HistoryStore::Opened> HistoryStore::replaceDamaged(const QString& path)
 std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const SchemaSteps& steps)
 {
     createFile(path);
-    const FileKind kind = fileKind(path);
-    if (kind == FileKind::Other)
-        throw StoreError::Damaged;
-    const bool isNew = kind == FileKind::Empty || checkOwner(path, steps.size());
+    const bool isNew = QFileInfo(path).size() == 0 || checkOwner(path, steps.size());
     restrictAccess(path);
 
     auto priv = std::make_unique<Private>(path);
@@ -363,11 +344,14 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
     upgradeSchema(db, steps);
     if (!priv->withIndexRepair([&] { return priv->indexAnswers(); }))
         priv->rebuildIndex();
-    priv->withIndexRepair([&] { priv->eraseDeleted(std::nullopt); });
+    priv->lastDeletion = priv->endedDeletion = db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL");
     try {
+        priv->withIndexRepair([&] { priv->eraseDeleted(priv->endedDeletion); });
         priv->cleanUp(Private::busyWaitMs);
     } catch (const SqliteError& error) {
-        if (storeError(error) != StoreError::Busy)
+        // Neither another process nor a full disk is a reason to refuse the history. What is deleted stays
+        // hidden, and the next erase or opening finishes the work.
+        if (storeError(error) != StoreError::Busy && storeError(error) != StoreError::DiskFull)
             throw;
     }
     return std::unique_ptr<HistoryStore>(new HistoryStore(std::move(priv)));
@@ -455,7 +439,7 @@ Result<qint64> HistoryStore::remove(const QList<qint64>& ids)
 {
     return d->perform([&] {
         Transaction transaction(d->db);
-        const qint64 deletion = std::max(d->db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL"), d->lastDeletion) + 1;
+        const qint64 deletion = d->lastDeletion + 1;
         for (const qint64 id : ids)
             d->db.run("UPDATE entry SET deletion = ? WHERE id = ? AND deletion IS NULL", deletion, id);
         transaction.commit();
@@ -466,7 +450,9 @@ Result<qint64> HistoryStore::remove(const QList<qint64>& ids)
 
 Result<int> HistoryStore::restore(qint64 deletion)
 {
-    return d->perform([&] { return d->db.run("UPDATE entry SET deletion = NULL WHERE deletion = ?", deletion); });
+    return d->perform([&] {
+        return d->db.run("UPDATE entry SET deletion = NULL WHERE deletion = ? AND deletion > ?", deletion, d->endedDeletion);
+    });
 }
 
 Result<void> HistoryStore::erase(qint64 deletion)
@@ -477,18 +463,29 @@ Result<void> HistoryStore::erase(qint64 deletion)
     });
 }
 
-void HistoryStore::Private::eraseDeleted(std::optional<qint64> deletion)
+void HistoryStore::Private::eraseDeleted(qint64 deletion)
 {
-    // An unset number stands for every deletion.
-    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion IS NOT NULL AND deletion = ifnull(?, deletion))", deletion) == 0)
+    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion = ? OR deletion <= ?)", deletion, endedDeletion) == 0)
         return;
     Transaction transaction(db);
     db.exec("CREATE TEMP TABLE IF NOT EXISTS doomed(id INTEGER PRIMARY KEY); DELETE FROM doomed");
-    db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion IS NOT NULL AND deletion = ifnull(?, deletion)", deletion);
+    db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion = ? OR deletion <= ?", deletion, endedDeletion);
     const QList<qint64> payloads
         = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id IN (SELECT id FROM doomed)"));
+    // Taking a text out of the index costs about fifty times as much as putting one in, so for much text it is
+    // quicker to index the rest anew.
+    const qint64 doomedBytes
+        = db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
+    const bool refill = doomedBytes > 100'000
+        && doomedBytes > db.number("SELECT sum(octet_length(folded)) FROM entry_text") / 50;
+    if (refill)
+        db.exec("DROP TRIGGER entry_text_removed");
+    db.exec("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
+    if (refill) {
+        refillIndex();
+        db.exec(removalTrigger);
+    }
     db.exec(R"sql(
-        DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed);
         DELETE FROM entry_format WHERE entry_id IN (SELECT id FROM doomed);
         DELETE FROM entry_file WHERE entry_id IN (SELECT id FROM doomed);
         DELETE FROM entry WHERE id IN (SELECT id FROM doomed);

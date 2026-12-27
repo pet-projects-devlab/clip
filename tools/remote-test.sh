@@ -19,10 +19,13 @@ say() { echo "laptop: $*" >&2; }
 
 allowed() {                  # checked before every start; sets cpus
   [ ! -e "$BASE/PAUSE" ] || { say "paused by ~/clip-test/PAUSE"; return 75; }
-  [ -z "$(podman ps -q --filter name=^clip-)" ] || { say "another clip-* container is running"; return 76; }
-  local others
-  others=$(virsh -c qemu:///system list --name | grep '^punto-'; podman ps --format '{{.Names}}' | grep -v '^clip-')
-  cpus=4; [ -z "$others" ] || cpus=2       # Punto has priority
+  local containers machines
+  containers=$(podman ps --format '{{.Names}}') || { say "podman does not answer"; return 70; }
+  ! grep -q '^clip-' <<< "$containers" || { say "another clip-* container is running"; return 76; }
+  # Punto has priority: 4 processors only if it is certain that nothing of Punto's runs.
+  cpus=2
+  machines=$(virsh -c qemu:///system list --name) && ! grep -q '^punto-' <<< "$machines" && [ -z "$containers" ] && cpus=4
+  return 0
 }
 
 descendants() { local p; for p in $(pgrep -P "$1"); do echo "$p"; descendants "$p"; done; }
@@ -34,8 +37,14 @@ stop() {                     # stop our container, or the image build that runs 
   for p in $(descendants "$1"); do
     [ "$(readlink "/proc/$p/ns/pid")" = "$own" ] || kill -9 "$p" 2>/dev/null
   done
-  for p in {1..50}; do kill -0 "$1" 2>/dev/null || return; sleep 0.2; done
-  kill "$1"
+  # The container may have been about to start, so ask again until podman has ended.
+  for p in {1..50}; do
+    kill -0 "$1" 2>/dev/null || return
+    podman stop -t 2 clip-run >/dev/null 2>&1
+    sleep 0.2
+  done
+  kill "$1"; sleep 1
+  podman stop -t 2 clip-run >/dev/null 2>&1
 }
 
 watched() {                  # run a command at low priority; stop it when PAUSE appears or the caller has gone
@@ -63,6 +72,9 @@ on_laptop() {                # on_laptop <checkout key> <uploaded tree> <variant
   flock -n 9 || { say "another Clip run is active"; return 76; }
 
   mkdir -p "$work"/{src,build} "$BASE"/{ccache,empty}
+  # What broken uploads and stopped performance runs left. A young upload may belong to a run that is waiting.
+  find "$BASE/work" -maxdepth 1 -name '.upload-*' -mmin +60 -exec rm -rf {} +
+  find "$work/build" -maxdepth 4 -type d -name 'performance-??????' -exec rm -rf {} +
   # Compare by content and give changed files the laptop's time: unchanged files are not rebuilt,
   # and neither clock differences nor old file dates can hide an edit.
   rsync -rlpc --delete "$stage/" "$work/src/" || return 70

@@ -53,8 +53,12 @@ Matching matching(const Query& query)
     }
     if (!shortWords.isEmpty())
         result.from += " CROSS JOIN entry_text ON entry_text.entry_id = entry.id";
-    for (const QString& word : shortWords)
-        result.require("instr(entry_text.folded, ?) > 0", word);
+    // In groups, because SQLite limits how deep a chain of conditions may be.
+    for (qsizetype start = 0; start < shortWords.size(); start += 100) {
+        const QStringList group = shortWords.mid(start, 100);
+        result.where += " AND (" + QByteArrayList(group.size(), "instr(entry_text.folded, ?) > 0").join(" AND ") + ")";
+        result.values.insert(result.values.end(), group.begin(), group.end());
+    }
 
     if (!query.types.isEmpty()) {
         QByteArrayList types;
@@ -131,11 +135,16 @@ bool HistoryStore::Private::isIndexDamage(const SqliteError& error)
 void HistoryStore::Private::rebuildIndex()
 {
     Transaction transaction(db);
+    refillIndex();
+    transaction.commit();
+}
+
+void HistoryStore::Private::refillIndex()
+{
     // An empty index, as FTS5 itself writes it; without a readable one it would refuse to rebuild.
     db.exec("DELETE FROM entry_search_data; DELETE FROM entry_search_idx;"
             " INSERT INTO entry_search_data(id, block) VALUES (1, x''), (10, zeroblob(7))");
     db.exec("INSERT INTO entry_search(entry_search) VALUES ('rebuild')");
-    transaction.commit();
 }
 
 bool HistoryStore::Private::indexAnswers()

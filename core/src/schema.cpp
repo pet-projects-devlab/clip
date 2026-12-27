@@ -64,14 +64,12 @@ void createVersion1(Database& db)
         CREATE TRIGGER entry_text_added AFTER INSERT ON entry_text BEGIN
             INSERT INTO entry_search(rowid, folded) VALUES (new.entry_id, new.folded);
         END;
-        CREATE TRIGGER entry_text_removed AFTER DELETE ON entry_text BEGIN
-            INSERT INTO entry_search(entry_search, rowid, folded) VALUES ('delete', old.entry_id, old.folded);
-        END;
         CREATE TRIGGER entry_text_changed AFTER UPDATE ON entry_text BEGIN
             INSERT INTO entry_search(entry_search, rowid, folded) VALUES ('delete', old.entry_id, old.folded);
             INSERT INTO entry_search(rowid, folded) VALUES (new.entry_id, new.folded);
         END;
     )sql");
+    db.exec(removalTrigger);
     db.exec(QByteArray("PRAGMA application_id = " + QByteArray::number(clipApplicationId)).constData());
 }
 

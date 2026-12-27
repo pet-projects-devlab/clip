@@ -131,7 +131,8 @@ class Database;
 // `clip/history.db` in the user's data folder.
 QString defaultHistoryPath();
 
-// The history file. Use one object from one thread.
+// The history file. Use one object from one thread, and only one for a file: opening ends the undo time of
+// everything that is deleted.
 class HistoryStore {
 public:
     struct Opened {
