@@ -261,6 +261,7 @@ TEST_CASE("Built for another version of Qt")
     const Installed one("org.example.one");
     ClipRecording reading;
     qunsetenv("CLIP_TEST_TIMES");
+    const qint64 recorder = reading.recording->recorderPid();
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
     offer.copy();
@@ -269,6 +270,7 @@ TEST_CASE("Built for another version of Qt")
     const Offering password({"--text", "hunter2", "--mark", "secret"});
     REQUIRE(eventually([&] { return !reading.results.isEmpty() && reading.results.last() == ReadingResult::KeptOut; }));
     CHECK(reading.titles().value(0) == u"text");
+    CHECK(reading.recording->recorderPid() == recorder); // another one would have read the copies as well
 }
 
 TEST_CASE("Desktop does not answer")
