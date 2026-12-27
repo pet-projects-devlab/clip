@@ -17,9 +17,10 @@ const calls = GLib.timeout_add(GLib.PRIORITY_HIGH, 50, () => {
     return GLib.SOURCE_CONTINUE;
 });
 const input = new Gio.DataInputStream({base_stream: GioUnix.InputStream.new(0, false)});
-input.read_line_async(GLib.PRIORITY_DEFAULT, null, () => {
-    GLib.source_remove(calls); // else the last call could be made just before the end, and have no answer
+input.read_line_async(GLib.PRIORITY_DEFAULT, null, () => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+    GLib.source_remove(calls); // a call made just before the end would have no answer
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => loop.quit());
-});
+    return GLib.SOURCE_REMOVE;
+}));
 loop.run();
 print(JSON.stringify(times));
