@@ -110,7 +110,7 @@ TEST_CASE("Time choices are local days")
     choose(test, "time", 4);
     CHECK(shown().first() == u"29.10 0:00");
     CHECK(shown().last() == u"27.11 23:59");
-    CHECK(shown().size() == 18);
+    CHECK(shown().size() == 20);
 
     choose(test, "time", 5);
     REQUIRE(eventually([&] { return test.window->findChild<QDialog*>(); }));

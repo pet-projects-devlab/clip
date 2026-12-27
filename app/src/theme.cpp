@@ -73,4 +73,34 @@ QFont Look::font(double size, QFont::Weight weight) const
     return font;
 }
 
+QString styleSheetOf(const Look& look)
+{
+    const Colours& c = look.colours();
+    return QStringLiteral(R"(
+        QSplitter::handle { width: 4px; background: %1; border-left: 1px solid %2; }
+        QMenu { background: %3; color: %4; border: 1px solid %2; padding: %6px; }
+        QMenu::item { padding: %6px %8px %6px %7px; border-radius: %6px; }
+        QMenu::item:selected { background: %5; }
+        QToolTip { background: %3; color: %4; border: 1px solid %2; padding: %6px; }
+        QScrollBar { background: transparent; border: none; margin: 0; }
+        QScrollBar:vertical { width: %7px; }
+        QScrollBar:horizontal { height: %7px; }
+        QScrollBar::handle { background: %2; border-radius: 3px; margin: 3px; }
+        QScrollBar::handle:hover { background: %9; }
+        QScrollBar::handle:vertical { min-height: %8px; }
+        QScrollBar::handle:horizontal { min-width: %8px; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+    )").arg(c.win.name(), c.line.name(), c.field.name(), c.ink.name(), c.accbg.name(), QString::number(look.px(5)),
+            QString::number(look.px(12)), QString::number(look.px(28)), c.mute.name());
+}
+
+void SchemeSource::set(Qt::ColorScheme scheme)
+{
+    const bool wasDark = isDark();
+    m_scheme = scheme;
+    if (isDark() != wasDark)
+        emit changed();
+}
+
 } // namespace clip::app

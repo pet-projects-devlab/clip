@@ -1,0 +1,281 @@
+#include "controls.hpp"
+
+#include <QApplication>
+#include <QKeyEvent>
+#include <QPainter>
+
+namespace clip::app {
+
+namespace {
+
+const Look& startingLook()
+{
+    static const Look look(false, QApplication::font());
+    return look;
+}
+
+} // namespace
+
+void applyLook(QWidget* root, const Look& look)
+{
+    if (auto* themed = dynamic_cast<Themed*>(root))
+        themed->setLook(look);
+    for (QWidget* widget : root->findChildren<QWidget*>()) {
+        if (auto* themed = dynamic_cast<Themed*>(widget))
+            themed->setLook(look);
+    }
+}
+
+Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(parent), m_kind(kind), m_look(startingLook())
+{
+    setObjectName(name);
+    // A click leaves the focus where it is, mostly in the search field.
+    setFocusPolicy(Qt::TabFocus);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setAttribute(Qt::WA_Hover);
+}
+
+void Button::setLabel(const QString& label)
+{
+    m_label = label;
+    setText(QString(label).replace(u'&', QStringLiteral("&&"))); // for screen readers; no key is meant
+    updateGeometry();
+    update();
+}
+
+void Button::setLook(const Look& look)
+{
+    m_look = look;
+    updateGeometry();
+    update();
+}
+
+QFont Button::labelFont() const
+{
+    const double size = m_kind == Kind::Chip ? 14 : 15;
+    const bool strong = m_kind == Kind::Main || (m_kind == Kind::Chip && isChecked());
+    return m_look.font(size, strong ? QFont::DemiBold : QFont::Normal);
+}
+
+QString Button::shownLabel() const
+{
+    // Names of programs can be of any length.
+    return QFontMetrics(labelFont()).elidedText(m_label, Qt::ElideRight, m_look.px(260));
+}
+
+int Button::contentWidth() const
+{
+    const int gap = m_look.px(8);
+    int width = 0;
+    const auto add = [&](int part) { width += part + (width > 0 ? gap : 0); };
+    if (m_symbol)
+        add(m_look.px(m_kind == Kind::Chip ? 16 : 18));
+    if (!m_label.isEmpty())
+        add(QFontMetrics(labelFont()).horizontalAdvance(shownLabel()));
+    if (!m_key.isEmpty())
+        add(m_kind == Kind::Main ? QFontMetrics(m_look.font(15)).horizontalAdvance(m_key) : KeyCap::sizeOf(m_key, m_look).width());
+    if (m_trailing)
+        add(m_look.px(14));
+    return width;
+}
+
+QSize Button::sizeHint() const
+{
+    const int textHeight = QFontMetrics(labelFont()).height() + m_look.px(8);
+    switch (m_kind) {
+    case Kind::Chip: return {contentWidth() + 2 * m_look.px(12), std::max(m_look.px(30), textHeight)};
+    case Kind::IconOnly: return {m_look.px(30), m_look.px(30)};
+    case Kind::Main:
+    case Kind::Normal: break;
+    }
+    return {contentWidth() + 2 * m_look.px(14), std::max(m_look.px(36), textHeight)};
+}
+
+void Button::paintEvent(QPaintEvent*)
+{
+    const Colours& colours = m_look.colours();
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    const bool isMain = m_kind == Kind::Main;
+    const bool isActive = isEnabled() && (underMouse() || isDown());
+    QColor back = isMain ? colours.acc : m_kind == Kind::Normal ? colours.field : colours.win;
+    QColor border = isMain ? colours.acc : colours.line;
+    if (!isMain && (isActive || isChecked()))
+        back = colours.accbg;
+    if (isChecked())
+        border = colours.acc;
+    if (m_kind != Kind::IconOnly || isActive) {
+        painter.setPen(QPen(border, 1));
+        painter.setBrush(back);
+        const double radius = m_kind == Kind::Chip ? height() / 2.0 - 0.5 : m_look.px(8);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    }
+
+    const QColor ink = isMain ? colours.onacc : isEnabled() ? colours.ink : colours.mute;
+    const int gap = m_look.px(8);
+    int left = (width() - contentWidth()) / 2;
+    const auto drawIcon = [&](Icon symbol, int size) {
+        app::icon(symbol, ink).paint(&painter, left, (height() - size) / 2, size, size);
+        left += size + gap;
+    };
+    const auto drawText = [&](const QString& text, const QFont& font) {
+        painter.setFont(font);
+        painter.setPen(ink);
+        const int width = QFontMetrics(font).horizontalAdvance(text);
+        painter.drawText(QRect(left, 0, width + 1, height()), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text);
+        left += width + gap;
+    };
+    if (m_symbol)
+        drawIcon(*m_symbol, m_look.px(m_kind == Kind::Chip ? 16 : 18));
+    if (!m_label.isEmpty())
+        drawText(shownLabel(), labelFont());
+    if (!m_key.isEmpty() && isMain) {
+        drawText(m_key, m_look.font(15));
+    } else if (!m_key.isEmpty()) {
+        const QSize size = KeyCap::sizeOf(m_key, m_look);
+        KeyCap::draw(painter, QRect(QPoint(left, (height() - size.height()) / 2), size), m_key, m_look);
+        left += size.width() + gap;
+    }
+    if (m_trailing)
+        drawIcon(*m_trailing, m_look.px(14));
+}
+
+void Button::keyPressEvent(QKeyEvent* event)
+{
+    switch (event->key()) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        click();
+        break;
+    case Qt::Key_Up: // Qt would move the focus; here these keys move the selection in the list
+    case Qt::Key_Down:
+        event->ignore();
+        break;
+    default:
+        QPushButton::keyPressEvent(event);
+    }
+}
+
+KeyCap::KeyCap(const QString& key, QWidget* parent) : QWidget(parent), m_key(key), m_look(startingLook())
+{
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+void KeyCap::setLook(const Look& look)
+{
+    m_look = look;
+    updateGeometry();
+    update();
+}
+
+QSize KeyCap::sizeOf(const QString& key, const Look& look)
+{
+    const QFontMetrics metrics(look.font(12, QFont::DemiBold));
+    const int height = metrics.height() + look.px(4);
+    return {std::max(metrics.horizontalAdvance(key) + 2 * look.px(7), height), height};
+}
+
+QSize KeyCap::sizeHint() const
+{
+    return sizeOf(m_key, m_look);
+}
+
+void KeyCap::draw(QPainter& painter, const QRect& area, const QString& key, const Look& look)
+{
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(look.colours().line, 1));
+    painter.setBrush(look.colours().field);
+    painter.drawRoundedRect(QRectF(area).adjusted(0.5, 0.5, -0.5, -0.5), look.px(5), look.px(5));
+    painter.setPen(look.colours().ink);
+    painter.setFont(look.font(12, QFont::DemiBold));
+    painter.drawText(area, Qt::AlignCenter | Qt::TextSingleLine, key);
+}
+
+void KeyCap::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    draw(painter, rect(), m_key, m_look);
+}
+
+Label::Label(const QString& name, double size, QColor Colours::* colour, QFont::Weight weight, QWidget* parent)
+    : QLabel(parent), m_size(size), m_colour(colour), m_weight(weight)
+{
+    setObjectName(name);
+    setTextFormat(Qt::PlainText);
+}
+
+void Label::setLook(const Look& look)
+{
+    setFont(look.font(m_size, m_weight));
+    QPalette colours = palette();
+    colours.setColor(QPalette::WindowText, look.colours().*m_colour);
+    setPalette(colours);
+}
+
+Symbol::Symbol(Icon symbol, QColor Colours::* colour, QWidget* parent)
+    : QWidget(parent), m_symbol(symbol), m_colour(colour), m_look(startingLook())
+{
+}
+
+void Symbol::setLook(const Look& look)
+{
+    m_look = look;
+    setFixedSize(look.px(18), look.px(18));
+    update();
+}
+
+void Symbol::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    icon(m_symbol, m_look.colours().*m_colour).paint(&painter, rect());
+}
+
+Area::Area(QColor Colours::* colour, QWidget* parent) : QWidget(parent), m_colour(colour) {}
+
+void Area::setLook(const Look& look)
+{
+    m_shown = look.colours().*m_colour;
+    update();
+}
+
+void Area::paintEvent(QPaintEvent*)
+{
+    QPainter(this).fillRect(rect(), m_shown);
+}
+
+FieldFrame::FieldFrame(QWidget* parent) : QWidget(parent), m_look(startingLook()) {}
+
+void FieldFrame::setField(QWidget* field)
+{
+    m_field = field;
+    setFocusProxy(field);
+    field->installEventFilter(this);
+}
+
+void FieldFrame::setLook(const Look& look)
+{
+    m_look = look;
+    update();
+}
+
+bool FieldFrame::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)
+        update();
+    return QWidget::eventFilter(watched, event);
+}
+
+void FieldFrame::paintEvent(QPaintEvent*)
+{
+    const bool active = m_field && m_field->hasFocus();
+    const double width = active ? 2 : 1;
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(active ? m_look.colours().acc : m_look.colours().line, width));
+    painter.setBrush(m_look.colours().field);
+    const double inset = width / 2;
+    painter.drawRoundedRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset), m_look.px(8), m_look.px(8));
+}
+
+} // namespace clip::app

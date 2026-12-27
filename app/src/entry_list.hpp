@@ -35,6 +35,7 @@ public:
     int rowOf(qint64 id) const; // -1 if it is not loaded
     // The row that a new list selects: the first entry under a day heading, else the first pinned one, else -1.
     int firstToSelect() const;
+    bool hasOthers() const { return !m_others.empty(); }
     // The row of the entry itself, or of the one that has taken its place.
     int rowAt(const EntrySummary& entry) const;
 

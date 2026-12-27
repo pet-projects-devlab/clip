@@ -127,7 +127,8 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   if [ /src/CMakePresets.json -nt $dir/configured ]; then
     cmake -S /src --preset "$variant" -B "$dir" && touch $dir/configured || return 2
   fi
-  cmake --build "$dir" -j "$(awk '{print int($1/$2)}' /sys/fs/cgroup/cpu.max)" || return 2
+  # -k 0: one run shows the errors of all files.
+  cmake --build "$dir" -j "$(awk '{print int($1/$2)}' /sys/fs/cgroup/cpu.max)" -- -k 0 || return 2
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" | sort -u > /tmp/names
     missing=$(ctest --test-dir "$dir" -N | sed -n 's/^ *Test *#[0-9]*: //p' | sort | comm -13 - /tmp/names)

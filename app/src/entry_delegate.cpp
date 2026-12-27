@@ -52,6 +52,7 @@ void EntryDelegate::setLook(const Look& look)
     const auto height = [&](double size, QFont::Weight weight) { return QFontMetrics(look.font(size, weight)).height(); };
     m_headingHeight = look.px(10) + height(13, QFont::DemiBold) + look.px(4);
     m_rowHeight = std::max(look.px(50), height(15, QFont::Normal) + height(13, QFont::Normal) + look.px(10));
+    emit sizeHintChanged({});
 }
 
 QSize EntryDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const

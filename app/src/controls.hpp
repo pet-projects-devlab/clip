@@ -1,0 +1,138 @@
+#pragma once
+
+#include "icons.hpp"
+#include "theme.hpp"
+
+#include <QFrame>
+#include <QLabel>
+#include <QPushButton>
+
+#include <optional>
+
+namespace clip::app {
+
+// A widget that draws itself with the colours and measures of the window.
+class Themed {
+public:
+    virtual ~Themed() = default;
+    virtual void setLook(const Look& look) = 0;
+};
+
+// Gives a widget and everything in it a look.
+void applyLook(QWidget* root, const Look& look);
+
+// All buttons of the window: the main one, ordinary ones, filter chips and those with only an icon.
+class Button : public QPushButton, public Themed {
+    Q_OBJECT
+public:
+    enum class Kind { Main, Normal, Chip, IconOnly };
+
+    Button(Kind kind, const QString& name, QWidget* parent = nullptr);
+
+    void setLabel(const QString& label);
+    void setSymbol(Icon symbol) { m_symbol = symbol; }
+    void setTrailingSymbol(Icon symbol) { m_trailing = symbol; }
+    void setKey(const QString& key) { m_key = key; } // the key that does the same
+
+    void setLook(const Look& look) override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void keyPressEvent(QKeyEvent* event) override;
+
+private:
+    QFont labelFont() const;
+    QString shownLabel() const;
+    int contentWidth() const;
+
+    const Kind m_kind;
+    Look m_look;
+    QString m_label;
+    std::optional<Icon> m_symbol;
+    std::optional<Icon> m_trailing;
+    QString m_key;
+};
+
+// The picture of a key, for hints.
+class KeyCap : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit KeyCap(const QString& key, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+    static QSize sizeOf(const QString& key, const Look& look);
+    static void draw(QPainter& painter, const QRect& area, const QString& key, const Look& look);
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    const QString m_key;
+    Look m_look;
+};
+
+// A text in one of the colours; values are never taken for formatting.
+class Label : public QLabel, public Themed {
+    Q_OBJECT
+public:
+    Label(const QString& name, double size, QColor Colours::* colour, QFont::Weight weight = QFont::Normal, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+
+private:
+    const double m_size;
+    QColor Colours::* const m_colour;
+    const QFont::Weight m_weight;
+};
+
+class Symbol : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    Symbol(Icon symbol, QColor Colours::* colour, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    const Icon m_symbol;
+    QColor Colours::* const m_colour;
+    Look m_look;
+};
+
+// A plain area or line in one colour.
+class Area : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit Area(QColor Colours::* colour, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    QColor Colours::* const m_colour;
+    QColor m_shown;
+};
+
+// A rounded frame; it shows the focus of the field inside.
+class FieldFrame : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit FieldFrame(QWidget* parent = nullptr);
+    void setField(QWidget* field);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    QWidget* m_field = nullptr;
+    Look m_look;
+};
+
+} // namespace clip::app

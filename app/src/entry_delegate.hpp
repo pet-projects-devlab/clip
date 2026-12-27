@@ -35,6 +35,11 @@ signals:
 
 protected:
     void updateGeometries() override;
+    // Always exactly one entry, also after a click beside the rows or with Ctrl.
+    QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex& index, const QEvent*) const override
+    {
+        return index.isValid() ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate;
+    }
 
 private:
     void checkEnd();

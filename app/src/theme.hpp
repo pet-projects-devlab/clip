@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QObject>
 #include <QPalette>
 
 #include <span>
@@ -52,6 +53,24 @@ private:
     const Colours* m_colours;
     QFont m_font;
     double m_scale;
+};
+
+// For the parts that Qt draws: scroll bars, menus, tool tips and the border between list and preview.
+QString styleSheetOf(const Look& look);
+
+// The colour scheme that the desktop asks for.
+class SchemeSource : public QObject {
+    Q_OBJECT
+public:
+    // Only dark if dark is asked for.
+    bool isDark() const { return m_scheme == Qt::ColorScheme::Dark; }
+    void set(Qt::ColorScheme scheme);
+
+signals:
+    void changed();
+
+private:
+    Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
 };
 
 } // namespace clip::app

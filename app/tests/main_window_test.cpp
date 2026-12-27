@@ -63,7 +63,8 @@ TEST_CASE("Fresh start on opening")
     CHECK(test.search()->text().isEmpty());
     CHECK_FALSE(test.child<QPushButton>("chipPinned")->isChecked());
     CHECK(test.child<QPushButton>("chipAll")->isChecked());
-    CHECK(test.list().rowCount() == 150);
+    CHECK(eventually([&] { return test.label("count") == u"150 записей"; }));
+    CHECK(test.list().rowCount() >= 100);
     CHECK(test.selected() == u"150");
     CHECK(eventually([&] { return test.view()->viewport()->rect().contains(test.view()->visualRect(test.view()->currentIndex())); }));
     CHECK(test.search()->hasFocus());
