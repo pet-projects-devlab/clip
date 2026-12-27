@@ -1,0 +1,16 @@
+find_package(Catch2 3 REQUIRED)
+find_package(SQLite3 3.46 REQUIRED)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+include(Catch)
+
+add_executable(clip_app_tests
+    main.cpp
+    texts_test.cpp
+    theme_test.cpp
+)
+# The tests also use the internal headers of the store, to prepare and to damage history files.
+target_include_directories(clip_app_tests PRIVATE ../../core/src ../../core/tests)
+target_link_libraries(clip_app_tests PRIVATE clip_app clip_warnings SQLite::SQLite3 Catch2::Catch2 Qt6::Test)
+target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>")
+add_dependencies(clip_app_tests clip)
+catch_discover_tests(clip_app_tests DISCOVERY_TIMEOUT 60)

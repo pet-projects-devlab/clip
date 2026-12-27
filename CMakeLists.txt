@@ -10,6 +10,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(CLIP_WERROR "Treat compiler warnings as errors" OFF)
 option(CLIP_SANITIZE "Check memory, undefined behaviour and leaks at run time" OFF)
 option(CLIP_PERFORMANCE_TESTS "Build the performance tests" OFF)
+option(CLIP_DEVELOPER_PROGRAMS "Build clip-sample, which shows the window with invented data" OFF)
 
 include(CTest)
 
@@ -26,3 +27,4 @@ if(CLIP_SANITIZE)
 endif()
 
 add_subdirectory(core)
+add_subdirectory(app)

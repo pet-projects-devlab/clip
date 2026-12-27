@@ -1,0 +1,26 @@
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets DBus Svg)
+include(GNUInstallDirs)
+set(CMAKE_AUTOMOC ON)
+
+add_library(clip_app STATIC
+    src/icons.cpp
+    src/theme.cpp
+    src/wording.cpp
+)
+target_include_directories(clip_app PUBLIC src)
+target_link_libraries(clip_app PUBLIC clip::core Qt6::Widgets Qt6::DBus PRIVATE Qt6::Svg clip_warnings)
+
+file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
+set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
+qt_add_resources(clip_app clip_icons PREFIX /clip BASE resources FILES ${CLIP_ICONS} data/org.clip.Clip.svg)
+
+add_executable(clip src/main.cpp)
+target_link_libraries(clip PRIVATE clip_app clip_warnings)
+
+install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/org.clip.Clip.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
