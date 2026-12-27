@@ -1,0 +1,12 @@
+# Build and test image for Clip: Debian 13 with Debian's own packages only.
+FROM docker.io/library/debian:13
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      g++ cmake ninja-build ccache pkgconf git ca-certificates \
+      qt6-base-dev libqt6sql6-sqlite extra-cmake-modules libkf6guiaddons-dev \
+      sqlite3 libsqlite3-dev catch2 \
+      xvfb xauth openbox dbus dbus-daemon gjs \
+      clang-format clang-tidy \
+ && rm -rf /var/lib/apt/lists/*
+ENV LANG=C.UTF-8 CCACHE_DIR=/ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
