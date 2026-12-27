@@ -52,6 +52,13 @@ public:
         REQUIRE(eventually([&] { return offers() > before; }));
     }
 
+    // Its X11 window goes on as that of another program.
+    void rename(const QByteArray& id)
+    {
+        m_process.write("id " + id + "\n");
+        QTest::qWait(1'000);
+    }
+
     int offers() { return static_cast<int>(lines().count("offered")); }
     // The formats that somebody has asked for, in this order.
     QByteArrayList requests()

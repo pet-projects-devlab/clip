@@ -35,6 +35,11 @@ PROGRAMS = {
 }
 
 
+def ids_for(title):
+    """The programs that show this text. Kate and KWrite are the same editor and show the same."""
+    return [id for word, ids in PROGRAMS.values() if title.lower().startswith(word) for id in ids]
+
+
 # ---- the history and the recorder
 
 def newest():
@@ -187,7 +192,7 @@ def copy(program, by_menu):
 def copies(wanted=40, name='ordinary copies'):
     """Switch, wait, mark, copy; then compare the entry's program with the one its text comes from."""
     results, tries = [], 0
-    while len(results) < wanted and tries < 2 * wanted:
+    while sum(gap >= 0.5 for _, gap in results) < wanted and tries < 2 * wanted:
         tries += 1
         way = switch(tries)
         switched = time.monotonic()
@@ -213,10 +218,8 @@ def copies(wanted=40, name='ordinary copies'):
             continue
         time.sleep(0.2)
         title, id, shown = newest()
-        source = next((key for key, (word, _) in PROGRAMS.items() if title.lower().startswith(word)), None)
         rules = said(heard)
-        verdict = 'unknown' if id is None else 'right' if source and id in PROGRAMS[source][1] + PROGRAMS[program][1] and \
-            PROGRAMS[source][0] == PROGRAMS[program][0] else 'WRONG'
+        verdict = 'unknown' if id is None else 'right' if id in ids_for(title) else 'WRONG'
         results.append((verdict, gap))
         print(f'    {verdict:7} {title[:24]!r} -> {id} "{shown}", {way}, {how}, {gap:.1f} s after the switch, {rules[-1:]}')
     count = collections.Counter(verdict for verdict, _ in results)
@@ -229,7 +232,8 @@ def copies(wanted=40, name='ordinary copies'):
 
 def quick(count=10):
     """Alt+Tab and at once Ctrl+C on what is still marked: only here the rules of doubt have to work."""
-    wrong = unknown = came = 0
+    wrong = came = 0
+    heard = len(said())  # an unknown source leaves the old name at a text that comes again
     for i in range(count):
         before = order()
         keys().press('leftalt', 'tab')
@@ -238,10 +242,9 @@ def quick(count=10):
             continue
         came += 1
         title, id, _ = newest()
-        source = next((ids for word, ids in PROGRAMS.values() if title.lower().startswith(word)), None)
-        unknown += id is None
-        wrong += id is not None and id not in (source or [])
+        wrong += id is not None and id not in ids_for(title)
         time.sleep(0.5)
+    unknown = sum(program == 'unknown' for program, _, _ in said(heard))
     say('copies at once after Alt+Tab have no wrong name', came > 0 and wrong == 0, f'{came} came, {wrong} wrong, {unknown} unknown')
 
 
@@ -251,10 +254,11 @@ def ordinary(count='40'):
     open_programs()
     results = copies(int(count))
     picture('programs-open')
-    right = sum(verdict == 'right' for verdict, _ in results)
-    say('ordinary copies: enough were made', len(results) >= int(count), len(results))
+    late = [verdict for verdict, gap in results if gap >= 0.5]
+    right = late.count('right')
+    say('ordinary copies: enough were made', len(late) >= int(count), f'{len(late)} at least 0.5 s after the switch, {len(results)} in all')
     say('ordinary copies: no wrong name', bool(results) and all(verdict != 'WRONG' for verdict, _ in results))
-    say('ordinary copies: at least nine of ten have the right name', bool(results) and right >= 0.9 * len(results), f'{right} of {len(results)}')
+    say('ordinary copies: at least nine of ten have the right name', bool(late) and right >= 0.9 * len(late), f'{right} of {len(late)}')
     quick()
     subprocess.run(['clip'], timeout=10)
     wait(lambda: active_window()[0] == 'clip')
@@ -346,6 +350,20 @@ def others():
         subprocess.run(['pkill', '-x', 'konsole'])
 
 
+def start_center():
+    """Its window goes on as that of Writer, without another one becoming active."""
+    subprocess.run(['pkill', '-f', 'soffice.bin'])
+    check.start('soffice', '--norestore', seconds=12)
+    keys().press('esc')
+    time.sleep(1)
+    keys().press('leftctrl', 'n')  # a new text
+    time.sleep(6)
+    keys().type(f'writer {time.time():.0f}')
+    keys().press('leftctrl', 'a')
+    named('Writer in the window of the Start Center', PROGRAMS['soffice'][1], lambda: keys().press('leftctrl', 'c'))
+    subprocess.run(['pkill', '-f', 'soffice.bin'])
+
+
 def lock():
     """Is a copy behind the lock screen credited to the window before?"""
     stamp = time.strftime('%H%M%S')
@@ -380,12 +398,12 @@ def titles():
     keys().press('leftctrl', 'a')
     before = order()
     keys().press('leftctrl', 'c')
-    wait(lambda: order() != before)
+    came = wait(lambda: order() != before)
     time.sleep(1)
     journal = subprocess.run(['journalctl', '--user', '--since', begin, '-o', 'cat', '-t', 'clip', '-t', 'clip-recorder', '-t', 'kwin_wayland'],
                              capture_output=True, text=True).stdout
     found = [str(path) for folder in (check.RUNTIME, check.DATA) for path in folder.rglob('*') if path.is_file() and word.encode() in path.read_bytes()]
-    say('titles stay out', is_shown and not found and word not in journal and word not in LOG.read_text(), found or ('title seen' if is_shown else 'no title seen'))
+    say('titles stay out', is_shown and came and not found and word not in journal and word not in LOG.read_text(), found or f'title seen: {is_shown}, copy came: {came}')
     subprocess.run(['pkill', '-x', editor])
 
 
@@ -601,7 +619,7 @@ def prepare():
     picture('prepared')
 
 
-STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
+STEPS = {'prepare': prepare, 'copies': ordinary, 'busy': busy, 'others': others, 'start-center': start_center, 'keepassxc': check.keepassxc, 'lock': lock, 'titles': titles,
          'tray': tray, 'extension': extension, 'kwin': kwin}
 if __name__ == '__main__':
     step, arguments = sys.argv[1], sys.argv[2:]

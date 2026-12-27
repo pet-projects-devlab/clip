@@ -217,6 +217,41 @@ TEST_CASE("Copy while Clip was reading")
     CHECK(reading.copies.last().program == Program(two));
 }
 
+TEST_CASE("Copy while Clip was looking at files")
+{
+    // Nothing of the clipboard is read then, but changes wait all the same.
+    KWin kwin;
+    qputenv("CLIP_TEST_TIMES", "lookup=450");
+    const Installed one("org.example.one"), two("org.example.two");
+    const ClipRecording reading;
+    const Offering other(window("org.example.two", "unused"));
+    Offering second(window("org.example.one", "second"));
+    Offering slow({"--window", "org.example.one", "--files", "file:///etc/hostname", "--on-key"});
+    kwin.activate("org.example.one");
+    const int before = reading.readings;
+    slow.copy();
+    REQUIRE(eventually([&] { return reading.readings > before; }));
+    QTest::qWait(50);
+    second.copy();
+    kwin.activate("org.example.two", 0);
+    CHECK_FALSE(programOf(reading, "second"));
+    qunsetenv("CLIP_TEST_TIMES");
+}
+
+TEST_CASE("Active window becomes that of another program")
+{
+    // As LibreOffice's start window does when it opens a document.
+    KWin kwin;
+    const Installed one("org.example.one"), two("org.example.two");
+    const ClipRecording reading;
+    kwin.useX11();
+    Offering offer(window("org.example.one", "text"));
+    kwin.activate("org.example.one");
+    offer.rename("org.example.two");
+    offer.copy();
+    CHECK(programOf(reading, "text") == Program(two));
+}
+
 TEST_CASE("Desktop does not answer")
 {
     const KWin display;

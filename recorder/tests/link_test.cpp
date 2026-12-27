@@ -53,7 +53,8 @@ TEST_CASE("Too many waiting copies")
 
 TEST_CASE("Nothing on disk before saving")
 {
-    const QByteArray text = "unique words 48151623";
+    // Put together here: another test may just have a copy of this program on the disk.
+    const QByteArray text = "unique words " + QByteArray::number(QCoreApplication::applicationPid()) + " 48151623";
     PlayedClip clip;
     clip.holdsBack = true;
     const Offering offer({"--text", text});

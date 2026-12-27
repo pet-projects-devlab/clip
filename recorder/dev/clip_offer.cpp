@@ -144,7 +144,7 @@ Options optionsFrom(QStringList arguments)
             options.window = value().toUtf8();
         } else if (option == "--window-title") { // of the window
             options.title = value().toUtf8();
-        } else if (option == "--on-key") { // copies when its window gets the key C, or for each line of the input
+        } else if (option == "--on-key") { // copies when its window gets the key C, or for each line of the input; on X11 "id NAME" there changes the window
             options.onKey = true;
         } else {
             refuse("unknown option " + option);
@@ -157,15 +157,17 @@ Options optionsFrom(QStringList arguments)
     return options;
 }
 
-// Whether there was a line of the input; false at its end.
-bool takeLine()
+// The next line of the input; nothing at its end.
+std::optional<QByteArray> takeLine()
 {
+    QByteArray line;
     char letter = 0;
     while (::read(STDIN_FILENO, &letter, 1) == 1) {
         if (letter == '\n')
-            return true;
+            return line;
+        line += letter;
     }
-    return false;
+    return {};
 }
 
 // The contents, one after another.
@@ -240,8 +242,11 @@ public:
             pollfd waits[]{{xcb_get_file_descriptor(m_x), POLLIN, 0}, {m_hasInput ? STDIN_FILENO : -1, POLLIN, 0}};
             ::poll(waits, 2, 10);
             if (waits[1].revents != 0) {
-                m_hasInput = takeLine();
-                if (m_hasInput)
+                const std::optional<QByteArray> line = takeLine();
+                m_hasInput = line.has_value();
+                if (line && line->startsWith("id ")) // the window goes on as that of another program
+                    setClass(line->sliced(3));
+                else if (line)
                     offer();
             }
         }
@@ -273,12 +278,12 @@ private:
         const uint32_t values[]{screen.white_pixel, XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_STRUCTURE_NOTIFY};
         xcb_create_window(m_x, XCB_COPY_FROM_PARENT, m_shown, screen.root, 0, 0, 200, 100, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
                           XCB_COPY_FROM_PARENT, XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, values);
-        const QByteArray name = m_options.window + '\0' + m_options.window + '\0';
-        setText(XCB_ATOM_WM_CLASS, name);
+        setClass(m_options.window);
         setText(XCB_ATOM_WM_NAME, m_options.title);
         xcb_map_window(m_x, m_shown);
         xcb_flush(m_x);
     }
+    void setClass(const QByteArray& id) { setText(XCB_ATOM_WM_CLASS, id + '\0' + id + '\0'); }
     void setText(xcb_atom_t property, const QByteArray& text)
     {
         xcb_change_property(m_x, XCB_PROP_MODE_REPLACE, m_shown, property, XCB_ATOM_STRING, 8, static_cast<uint32_t>(text.size()), text.constData());

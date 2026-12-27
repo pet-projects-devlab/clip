@@ -1,5 +1,6 @@
 #include "reader.hpp"
 #include "format_names.hpp"
+#include "process.hpp"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -131,6 +132,7 @@ FileDetails lookUpFile(const QByteArray& uri)
     QByteArray path = uri.sliced(qstrlen("file://"));
     if (path.startsWith("localhost/"))
         path = path.sliced(qstrlen("localhost"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(timeFor("lookup", 0)));
     struct stat info {};
     if (!path.startsWith('/') || ::stat(QByteArray::fromPercentEncoding(path).constData(), &info) != 0)
         return file;
