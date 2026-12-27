@@ -12,3 +12,27 @@ clip_shell_tests(shell_test.js
 add_test(NAME "Installed extension" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/installed.sh ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR}/gnome)
 set_tests_properties("Installed extension" PROPERTIES LABELS gnome)
 
+# These need no GNOME Shell.
+function(clip_gjs_tests file)
+    foreach(name IN LISTS ARGN)
+        add_test(NAME "${name}" COMMAND gjs -m ${CMAKE_CURRENT_SOURCE_DIR}/${file} "${name}")
+        set_tests_properties("${name}" PROPERTIES LABELS gnome TIMEOUT 90)
+    endforeach()
+endfunction()
+
+clip_gjs_tests(watcher_test.js
+    "Changes are told apart"
+    "Present content is told apart"
+    "Recent programs"
+    "Strange format names"
+    "Fault inside the extension"
+    "Watcher stops at once")
+clip_gjs_tests(link_test.js
+    "Extension connects and reports"
+    "Changes while the recorder does not answer"
+    "Every end of a reading"
+    "Program that never answers"
+    "Content that changes around a reading"
+    "Method that does not exist"
+    "Recorder with another interface"
+    "Recorders come and go")
