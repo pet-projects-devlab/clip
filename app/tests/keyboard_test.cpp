@@ -111,9 +111,12 @@ TEST_CASE("Selected text of the preview is copied")
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     auto* preview = test.child<QTextEdit>("previewText");
     preview->setFocus();
+    test.press(Qt::Key_C, Qt::ControlModifier); // nothing is selected yet, so it is the entry
+    CHECK(eventually([] { return clipboardText() == u"one two"; }));
     test.press(Qt::Key_Right, Qt::ControlModifier | Qt::ShiftModifier);
     test.press(Qt::Key_C, Qt::ControlModifier);
     CHECK(clipboardText().trimmed() == u"one");
+    CHECK(test.child("copied")->isVisible());
 }
 
 TEST_CASE("Delete key inside the search text")
@@ -134,6 +137,19 @@ TEST_CASE("Delete key inside the search text")
     CHECK(test.titles().size() == 3);
     test.press(Qt::Key_Delete);
     CHECK(test.search()->text() == u"entr");
+    CHECK(test.titles() == QStringList{"entry 2", "entry 3"});
+
+    // A key that is held to empty the field stops there.
+    test.press(Qt::Key_Home);
+    const auto hold = [&] {
+        QKeyEvent repeated(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, {}, true);
+        QApplication::sendEvent(test.search(), &repeated);
+    };
+    for (int i = 0; i < 4; ++i)
+        hold();
+    CHECK(test.search()->text().isEmpty());
+    REQUIRE(test.settled());
+    hold();
     CHECK(test.titles() == QStringList{"entry 2", "entry 3"});
 }
 

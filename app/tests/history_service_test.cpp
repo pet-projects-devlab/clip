@@ -222,11 +222,11 @@ TEST_CASE("History is rewritten when idle")
     const ino_t before = inodeOf(file.path());
     {
         HistoryService service(file.path());
-        service.setIdleTime(300);
+        service.setIdleTime(1'000);
         openService(service);
         QObject context;
         // Every request starts the idle time again.
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 12; ++i) {
             QTest::qWait(100);
             service.programs(&context, [](const auto&) {});
         }

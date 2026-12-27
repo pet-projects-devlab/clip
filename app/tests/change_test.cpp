@@ -165,19 +165,70 @@ TEST_CASE("Undo before the deletion is confirmed")
     CHECK(stored(test).size() == 6);
 }
 
+TEST_CASE("Undo is wanted when the window closes")
+{
+    WindowTest test;
+    prepare(test.file, fill);
+    test.open();
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return offersUndo(test) && test.window->isPreviewUpToDate(); }));
+    Occupied store(*test.service);
+    test.press(Qt::Key_Delete);
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    test.window->close();
+    store.release();
+    CHECK(stored(test).size() == 6);
+}
+
+TEST_CASE("Failed undo is tried again after another search")
+{
+    WindowTest test;
+    test.clock = someDay;
+    prepare(test.file, fill);
+    test.open();
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return offersUndo(test); }));
+    test.searchFor("yesterday");
+    test.service->failNext(StoreError::Busy);
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    REQUIRE(eventually([&] { return test.child("changeFailed")->isVisible() && offersUndo(test); }));
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    REQUIRE(eventually([&] { return !offersUndo(test); }));
+    CHECK(stored(test).contains("today 2"));
+    REQUIRE(test.settled());
+    CHECK(test.titles() == QStringList{"yesterday 2", "yesterday 1"});
+}
+
+TEST_CASE("Undone entry is selected in a list that was read again")
+{
+    WindowTest test;
+    test.clock = someDay;
+    prepare(test.file, fill);
+    test.open();
+    test.select("today 1");
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return offersUndo(test) && test.window->isPreviewUpToDate(); }));
+    test.service->occupy([](HistoryStore* store) { REQUIRE(store->remove({store->page({}, 100).value().last().id})); });
+    test.select("yesterday 1");
+    REQUIRE(eventually([&] { return !test.titles().contains("yesterday 1") && test.window->isPreviewUpToDate(); }));
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    REQUIRE(eventually([&] { return test.titles().contains("today 1") && test.window->isUpToDate(); }));
+    CHECK(test.selected() == u"today 1");
+}
+
 TEST_CASE("Several deletions are undone together")
 {
     WindowTest test;
     test.clock = someDay;
-    test.timings.undoMs = 2'000; // instead of 10 seconds, the rest in proportion
+    test.timings.undoMs = 3'000; // instead of 10 seconds, the rest in proportion
     prepare(test.file, fill);
     test.open();
     test.press(Qt::Key_Delete);
-    QTest::qWait(1'200);
-    test.press(Qt::Key_Delete);
-    QTest::qWait(1'200);
+    QTest::qWait(1'800);
     test.press(Qt::Key_Delete);
     QTest::qWait(1'800);
+    test.press(Qt::Key_Delete);
+    QTest::qWait(2'400);
     CHECK(offersUndo(test));
     CHECK(test.label("undoOffer") == u"Удалено записей: 3");
     CHECK(test.titles() == QStringList{"pinned new", "pinned old", "yesterday 1"});

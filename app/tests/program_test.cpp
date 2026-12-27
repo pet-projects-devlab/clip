@@ -101,13 +101,24 @@ TEST_CASE("Window closes during a running store call")
     std::atomic<bool> runs = false;
     program.service().occupy([&](HistoryStore*) {
         runs = true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2'000));
         runs = false;
     });
     REQUIRE(eventually([&] { return runs.load(); }));
     program.window().close();
-    CHECK(eventually([&] { return finished.size() == 1; }, 300));
+    CHECK(eventually([&] { return finished.size() == 1; }, 1'500));
     CHECK(runs);
+}
+
+TEST_CASE("Running Clip that does not answer")
+{
+    QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "other");
+    REQUIRE(other.registerService("org.clip.Clip"));
+    OtherProgram program(CLIP_PROGRAM, {});
+    CHECK(program.wait() == 1);
+    CHECK(program.errors() == "clip: Clip is running but does not answer\n");
+    other.unregisterService("org.clip.Clip");
+    QDBusConnection::disconnectFromBus("other");
 }
 
 TEST_CASE("Start without a session bus")

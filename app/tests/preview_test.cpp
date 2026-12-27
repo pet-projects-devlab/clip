@@ -287,6 +287,11 @@ TEST_CASE("Matches in the preview")
     WindowTest test;
     prepare(test.file, [&](HistoryStore& store) {
         REQUIRE(store.add(textCopy("начало\n" + QString("строка\n").repeated(300) + "вот ЁЛКА и ещё елка\n" + QString("конец\n").repeated(100))));
+        NewEntry files;
+        for (int i = 0; i < 150; ++i)
+            files.files << FileDetails{"file:///home/u/f" + QByteArray(i, 'x'), false, 1'000, {}};
+        files.files << FileDetails{"file:///home/u/" + QByteArray("Отчёт 1").toPercentEncoding(), false, 1'000, {}};
+        REQUIRE(store.add(files));
         QString zero = "a елка";
         zero[1] = QChar(u'\0');
         REQUIRE(store.add(formattedCopy(zero, "<p>שלום <b>е</b>лка 😀</p>")));
@@ -311,6 +316,12 @@ TEST_CASE("Matches in the preview")
     test.press(Qt::Key_Up);
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     CHECK(marked() == QStringList{"елка"}); // across a change of formatting
+
+    // The names of files too, but not what the preview adds to them.
+    test.searchFor("отчет 1");
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    CHECK(marked() == QStringList{"Отчёт", "1"});
+    CHECK(view(test)->verticalScrollBar()->value() > 0);
     test.press(Qt::Key_Escape);
     REQUIRE(test.settled());
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));

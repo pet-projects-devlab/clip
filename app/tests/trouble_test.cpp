@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QFileInfo>
+#include <QScrollBar>
 #include <QTextEdit>
 
 using namespace clip;
@@ -110,6 +111,7 @@ TEST_CASE("History cannot be opened")
     INFO(now.name);
     REQUIRE(::geteuid() != 0);
     prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
+    QApplication::clipboard()->setText("before");
     now.cause(test);
     test.create();
     REQUIRE(eventually([&] { return isShown(test, "message"); }, 10'000));
@@ -126,8 +128,97 @@ TEST_CASE("History cannot be opened")
     now.remove(test);
     test.click("messageButton");
     REQUIRE(test.settled());
+    QTest::qWait(100);
+    CHECK(QApplication::clipboard()->text() == u"before"); // the key from then is forgotten
     CHECK(test.titles() == QStringList{"a"});
     CHECK_FALSE(isShown(test, "message"));
+}
+
+TEST_CASE("History opens but cannot be read")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
+    test.beforeOpening = [](HistoryService& service) { service.failNext(StoreError::DiskFull); };
+    test.create();
+    REQUIRE(eventually([&] { return isShown(test, "messageButton"); }));
+    test.click("messageButton");
+    test.service->failNext(StoreError::Busy); // the first list
+    REQUIRE(eventually([&] { return isShown(test, "readFailed"); }));
+    CHECK_FALSE(isShown(test, "message"));
+    CHECK_FALSE(isShown(test, "messageButton"));
+    test.click("readFailedButton");
+    REQUIRE(test.settled());
+    CHECK(test.titles() == QStringList{"a"});
+}
+
+TEST_CASE("List that stays after a failed search can be used")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 250; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1").arg(i))));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    QApplication::clipboard()->setText("before");
+    const auto fail = [&](StoreError error) {
+        test.type("1");
+        QTest::qWait(test.timings.searchDelayMs - 100); // the preview has been read
+        test.service->failNext(error);
+        REQUIRE(eventually([&] { return isShown(test, "readFailed") || isShown(test, "damageFound"); }));
+    };
+    const auto pasted = [] { return QApplication::clipboard()->text(); };
+
+    SECTION("scrolling loads the rest of it")
+    {
+        fail(StoreError::Busy);
+        REQUIRE(eventually([&] {
+            test.view()->verticalScrollBar()->setValue(test.view()->verticalScrollBar()->maximum());
+            return test.list().rowCount() == 250;
+        }));
+        const QStringList shown = test.titles();
+        CHECK(QSet<QString>(shown.begin(), shown.end()).size() == 250);
+        CHECK(isShown(test, "readFailed"));
+    }
+    SECTION("an entry that is chosen now is copied and deleted")
+    {
+        fail(StoreError::Busy);
+        test.press(Qt::Key_Down);
+        REQUIRE(eventually([&] { return test.child("previewText")->isVisible() && test.window->isPreviewUpToDate(); }));
+        CHECK(isShown(test, "readFailed")); // the list has still not been read
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return pasted() == u"entry 248"; }));
+        test.press(Qt::Key_Delete);
+        CHECK_FALSE(test.titles().contains("entry 248"));
+    }
+    SECTION("Enter without a choice searches again")
+    {
+        fail(StoreError::Busy);
+        test.press(Qt::Key_Delete);
+        CHECK(test.titles().contains("entry 249"));
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return pasted() == u"entry 241"; }));
+        CHECK_FALSE(isShown(test, "readFailed"));
+    }
+    SECTION("what is readable of a damaged history is copied at once")
+    {
+        fail(StoreError::Damaged);
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return pasted() == u"entry 249"; }));
+    }
+    SECTION("a preview that fails and works again does not hide it")
+    {
+        fail(StoreError::Busy);
+        test.service->failNext(StoreError::Busy);
+        test.press(Qt::Key_Down);
+        QTest::qWait(200);
+        test.press(Qt::Key_Down);
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && isShown(test, "previewText"); }));
+        CHECK(isShown(test, "readFailed"));
+        test.click("readFailedButton");
+        REQUIRE(eventually([&] { return !isShown(test, "readFailed"); }));
+        CHECK(test.titles().constFirst() == u"entry 241");
+    }
 }
 
 TEST_CASE("Failed change is reported")

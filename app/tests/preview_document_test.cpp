@@ -152,6 +152,19 @@ TEST_CASE("Oversized formatting falls back to plain text")
                           Case{"1001 cells", "<table><tr>" + QByteArray("<td>x").repeated(1'001), false},
                           Case{"one cell of a million", "<table><tr><td colspan='1000' rowspan=1000>x</table>", false},
                           Case{"130 cells four deep", nested(3).replace("x", "<table><tr>" + QByteArray("<td>y").repeated(130) + "</table>"), false},
+                          // Tags that are easily read otherwise than Qt does.
+                          Case{"comment in an attribute", "<a title=\"<!--\">" + QByteArray("<div>").repeated(101) + "x", false},
+                          Case{"end of a tag in an attribute", QByteArray("<div title='a>b' / title='>'>").repeated(101) + "x", false},
+                          Case{"space before the name", QByteArray("< div>").repeated(101) + "x", false},
+                          Case{"unusual names", QByteArray("<_x>").repeated(101) + "x", false},
+                          Case{"quoted names", QByteArray("<\"div\">").repeated(101) + "x", false},
+                          Case{"blocks by style", QByteArray("<p><span style='display:block'>").repeated(60) + "x", false},
+                          Case{"coded names", "<table><tr><t&#100; colspan=1000>x</table>", false},
+                          Case{"span named twice", "<table><tr><td title='colspan=1' colspan=1000 rowspan=1000>x</table>", false},
+                          Case{"cells without a table", QByteArray("<td>x</table>").repeated(501), false},
+                          Case{"elements that hold nothing", QByteArray("<p>a<wbr>b<input>c</p>").repeated(500), true},
+                          Case{"paragraphs that end what is in them", QByteArray("<p><b>x</p>").repeated(500), true},
+                          Case{"style sheet with a space", "< style>" + QByteArray("b{color:red}").repeated(20'000) + "</style><b>x</b>", true},
                           Case{"tags in comments", "<!--" + QByteArray("<w:x>").repeated(500) + "-->x", true},
                           Case{"style sheet", "<style>" + QByteArray("b{color:red}").repeated(20'000) + "</style><b>x</b>", true}}) {
         INFO(c.name);

@@ -1,5 +1,7 @@
 #include "window_fixture.hpp"
 
+#include <QScrollBar>
+
 using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
@@ -75,6 +77,13 @@ TEST_CASE("Fresh start on opening")
         test.window->showFresh();
         CHECK(test.search()->text() == u"15");
     }
+    SECTION("a maximised window that was minimised is maximised again")
+    {
+        test.window->setWindowState(Qt::WindowMaximized | Qt::WindowMinimized);
+        test.window->showFresh();
+        CHECK(test.window->windowState().testFlag(Qt::WindowMaximized));
+        CHECK_FALSE(test.window->isMinimized());
+    }
 }
 
 TEST_CASE("Esc clears search and filters")
@@ -101,6 +110,52 @@ TEST_CASE("Esc clears search and filters")
     CHECK(test.window->isUpToDate());
     CHECK(test.window->isVisible());
     CHECK(test.selected() == u"a");
+}
+
+TEST_CASE("Result of an earlier input is not shown")
+{
+    WindowTest test;
+    test.timings.searchDelayMs = 400;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const char* text : {"a", "b"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    Occupied store(*test.service);
+    test.type("z");
+    QTest::qWait(500); // now it waits for the store
+    test.press(Qt::Key_Backspace);
+    test.type("a");
+    store.release();
+    REQUIRE(eventually([&] {
+        CHECK(test.list().rowCount() > 0);
+        return test.window->isUpToDate();
+    }));
+    CHECK(test.titles() == QStringList{"a"});
+}
+
+TEST_CASE("Scrolling while a search runs")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 300; ++i)
+            REQUIRE(store.add(textCopy(QString(i % 5 == 0 ? "found %1" : "other %1").arg(i))));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    {
+        const Occupied store(*test.service);
+        test.type("found");
+        QTest::qWait(test.timings.searchDelayMs + 50);
+        test.view()->verticalScrollBar()->setValue(test.view()->verticalScrollBar()->maximum());
+        QTest::qWait(50);
+    }
+    REQUIRE(test.settled());
+    QTest::qWait(200);
+    const QStringList shown = test.titles();
+    CHECK(shown.size() == 60);
+    CHECK(QSet<QString>(shown.begin(), shown.end()).size() == shown.size());
 }
 
 TEST_CASE("Empty history")
