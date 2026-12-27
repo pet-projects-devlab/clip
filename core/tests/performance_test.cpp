@@ -4,8 +4,12 @@
 #include <QRandomGenerator>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
+#include <stop_token>
+#include <thread>
 
 using namespace clip;
 using namespace clip::test;
@@ -122,6 +126,23 @@ private:
     std::FILE* m_file;
 };
 
+// A value of /proc/self/status; the peak is counted anew after `resetPeak`.
+qint64 memoryMb(const QByteArray& key, bool resetPeak = false)
+{
+    if (resetPeak) {
+        QFile peak("/proc/self/clear_refs");
+        REQUIRE(peak.open(QIODevice::WriteOnly));
+        REQUIRE(peak.write("5") == 1);
+    }
+    QFile status("/proc/self/status");
+    REQUIRE(status.open(QIODevice::ReadOnly));
+    for (const QByteArray& line : status.readAll().split('\n')) {
+        if (line.startsWith(key))
+            return line.simplified().split(' ').value(1).toLongLong() / 1'000;
+    }
+    return 0;
+}
+
 } // namespace
 
 TEST_CASE("performance with 100000 entries")
@@ -230,7 +251,44 @@ TEST_CASE("performance with 100000 entries")
         action();
         report.line(QStringLiteral("for information, %1: %2 ms").arg(what).arg(clock.elapsed()));
     };
-    once("VACUUM", [&] { StoreAccess::database(*store).exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"); });
+
+    report.line("Rewrite stops quickly");
+    const qint64 entries = valueOf(store->count({}));
+    const auto makeDue = [&] { StoreAccess::database(*store).exec("UPDATE upkeep SET rewrite_due = 1"); };
+    makeDue();
+    const qint64 memoryBefore = memoryMb("VmRSS", true);
+    QElapsedTimer whole;
+    whole.start();
+    REQUIRE(store->rewrite());
+    const qint64 wholeMs = whole.elapsed();
+    const qint64 memory = memoryMb("VmHWM") - memoryBefore;
+    report.line(QStringLiteral("whole rewrite: %1 ms, %2 MB more memory, limit 100 MB").arg(wholeMs).arg(memory));
+    CHECK(memory < 100);
+    double longest = 0;
+    int stopped = 0;
+    for (int moment = 0; moment < 30; ++moment) {
+        makeDue();
+        std::stop_source stop;
+        std::atomic<qint64> askedNs{0};
+        QElapsedTimer clock;
+        clock.start();
+        std::jthread window([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(wholeMs * moment / 30));
+            askedNs = clock.nsecsElapsed();
+            stop.request_stop();
+        });
+        const bool finished = store->rewrite(stop.get_token()).ok();
+        const qint64 endNs = clock.nsecsElapsed();
+        window.join();
+        stopped += finished ? 0 : 1;
+        longest = std::max(longest, static_cast<double>(endNs - askedNs) / 1e6);
+    }
+    report.line(QStringLiteral("asked to stop at 30 moments: %1 times stopped, longest wait %2 ms, limit 500 ms")
+                    .arg(stopped).arg(longest, 0, 'f', 1));
+    CHECK(stopped > 0);
+    CHECK(longest <= 500);
+    CHECK(valueOf(store->count({})) == entries);
+
     QList<qint64> many;
     for (const EntrySummary& entry : valueOf(store->page({}, 2'000)))
         many << entry.id;

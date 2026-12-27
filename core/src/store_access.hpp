@@ -8,14 +8,31 @@
 
 namespace clip {
 
+inline const QString walSuffix = QStringLiteral("-wal");
+inline const QString shmSuffix = QStringLiteral("-shm");
+inline const QString journalSuffix = QStringLiteral("-journal"); // exists only while a history is being created
+inline const QString rewriteSuffix = QStringLiteral(".rewrite"); // the unfinished copy
+
+StoreError systemError(); // from errno
+
+// Moments of a rewrite that the tests look at.
+enum class RewriteStep { Copied, Checked, Synced, Closed, Renamed, Reopened };
+
 struct HistoryStore::Private {
-    explicit Private(const QString& path) : db(path, SQLITE_OPEN_READWRITE) {}
+    Private(const QString& path, std::size_t version) : path(path), version(version) {}
+
+    // Opens the connection with all its settings.
+    void connect(bool isNew);
+    // Opens an existing history again; one that is missing or empty is an error.
+    void reconnect();
 
     // Runs an operation of the public interface and turns what it throws into a result.
     template <class Operation>
     auto perform(Operation operation) -> Result<std::invoke_result_t<Operation>>
     {
         try {
+            if (!db.isOpen())
+                reconnect();
             if constexpr (std::is_void_v<std::invoke_result_t<Operation>>) {
                 withIndexRepair(operation);
                 return {};
@@ -66,6 +83,22 @@ struct HistoryStore::Private {
     // Reports Busy if another process still reads the history after the given time.
     void cleanUp(int waitMs);
 
+    bool isRewriteDue();
+    void markRewriteDue();
+    void rewrite(const std::stop_token& stop);
+    void writeCopy(const QString& copy, const std::stop_token& stop);
+    void checkCopy(const QString& copy, const std::stop_token& stop);
+    void exchange(const QString& copy, qint64 othersBefore);
+    static void removeUnfinishedCopy(const QString& path);
+    void reached(RewriteStep step)
+    {
+        if (onRewriteStep)
+            onRewriteStep(step);
+    }
+
+    const QString path;
+    const std::size_t version; // of the schema
+    std::function<void(RewriteStep)> onRewriteStep;
     Database db;
     static constexpr int busyWaitMs = 2'000;
     bool cleanUpPending = true;
@@ -81,6 +114,10 @@ public:
         return HistoryStore::open(path, steps);
     }
     static Database& database(HistoryStore& store) { return store.d->db; }
+    static void onRewriteStep(HistoryStore& store, std::function<void(RewriteStep)> action)
+    {
+        store.d->onRewriteStep = std::move(action);
+    }
 };
 
 } // namespace clip

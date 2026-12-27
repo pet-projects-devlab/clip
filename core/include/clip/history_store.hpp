@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -27,6 +28,8 @@ enum class StoreError {
     Damaged,
     NewerVersion,
     NotClipHistory,
+    Interrupted,  // a rewrite was asked to stop
+    CopyRejected, // a rewrite made a copy that is not complete
     Failed
 };
 
@@ -160,6 +163,14 @@ public:
     // Ends the undo time: the entries are overwritten in every file of the history. Busy means that another
     // process still reads them; the next save, erase or opening then finishes the work.
     Result<void> erase(qint64 deletion);
+
+    // SQLite can leave stale copies of erased data in unused space of the file. A rewrite replaces the file with
+    // a clean one; it does nothing if none is due. It takes seconds for a large history, so call it when the
+    // program is idle, and ask it to stop, from any thread, when there is other work: then it ends quickly with
+    // Interrupted and stays due. It needs free disk space of the size of the history and reports Busy if any
+    // other connection to the history is open.
+    Result<bool> isRewriteDue();
+    Result<void> rewrite(std::stop_token stop = {});
 
     // The newest matching entries. For the next page give the position of the last entry of this one.
     Result<QList<EntrySummary>> page(const Query& query, int limit, std::optional<qint64> beforePosition = {});

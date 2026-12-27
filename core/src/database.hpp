@@ -57,6 +57,7 @@ private:
 
 class Database {
 public:
+    Database() = default; // closed
     Database(const QString& pathOrUri, int flags);
 
     // Runs one or several statements without parameters.
@@ -90,6 +91,8 @@ public:
     }
 
     qint64 lastInsertId() const { return sqlite3_last_insert_rowid(handle()); }
+    bool isOpen() const { return m_db != nullptr; }
+    void close() { m_db.reset(); }
     sqlite3* handle() const { return m_db.get(); }
 
 private:

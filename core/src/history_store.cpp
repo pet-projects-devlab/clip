@@ -16,12 +16,6 @@
 
 namespace clip {
 
-namespace {
-
-const auto walSuffix = QStringLiteral("-wal");
-const auto shmSuffix = QStringLiteral("-shm");
-const auto journalSuffix = QStringLiteral("-journal"); // exists only while a history is being created
-
 StoreError systemError()
 {
     switch (errno) {
@@ -36,6 +30,8 @@ StoreError systemError()
         return StoreError::Failed;
     }
 }
+
+namespace {
 
 // Creates a folder and those above it if they are missing, all for the user alone.
 void createFolder(const QString& folder)
@@ -332,15 +328,11 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
     createFile(path);
     const bool isNew = QFileInfo(path).size() == 0 || checkOwner(path, steps.size());
     restrictAccess(path);
+    Private::removeUnfinishedCopy(path);
 
-    auto priv = std::make_unique<Private>(path);
+    auto priv = std::make_unique<Private>(path, steps.size());
+    priv->connect(isNew);
     Database& db = priv->db;
-    sqlite3_busy_timeout(db.handle(), Private::busyWaitMs);
-    db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
-            " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
-    if (isNew) // has no effect, and gives no error, once the write-ahead log is on
-        db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
     upgradeSchema(db, steps);
     if (!priv->withIndexRepair([&] { return priv->indexAnswers(); }))
         priv->rebuildIndex();
@@ -355,6 +347,28 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
             throw;
     }
     return std::unique_ptr<HistoryStore>(new HistoryStore(std::move(priv)));
+}
+
+void HistoryStore::Private::connect(bool isNew)
+{
+    Database opened(path, SQLITE_OPEN_READWRITE);
+    sqlite3_busy_timeout(opened.handle(), busyWaitMs);
+    opened.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
+                " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
+    if (isNew) // has no effect, and gives no error, once the write-ahead log is on
+        opened.exec("PRAGMA auto_vacuum = INCREMENTAL");
+    opened.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
+    db = std::move(opened);
+}
+
+void HistoryStore::Private::reconnect()
+{
+    db.close();
+    if (!QFileInfo::exists(path))
+        throw StoreError::NoAccess;
+    if (QFileInfo(path).size() == 0 || checkOwner(path, version))
+        throw StoreError::Damaged;
+    connect(false);
 }
 
 Result<qint64> HistoryStore::add(const NewEntry& copy)
@@ -389,8 +403,10 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
                id, copy.copiedAtMs, program, static_cast<int>(entry.type), entry.formatted, entry.title, entry.size,
                width, height, entry.searchableInPart);
         insertContents(db, id, entry, copy.files);
-        if (removeUnused(db, replaced))
+        if (removeUnused(db, replaced)) {
             d->cleanUpPending = true;
+            d->markRewriteDue();
+        }
         transaction.commit();
 
         if (d->cleanUpPending) {
@@ -493,6 +509,7 @@ void HistoryStore::Private::eraseDeleted(qint64 deletion)
     )sql");
     removeUnused(db, payloads);
     cleanUpPending = true;
+    markRewriteDue();
     transaction.commit();
 }
 

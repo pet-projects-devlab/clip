@@ -54,6 +54,10 @@ void createVersion1(Database& db)
             modified_at INTEGER,
             PRIMARY KEY(entry_id, ordinal)) WITHOUT ROWID;
 
+        CREATE TABLE upkeep(
+            rewrite_due INTEGER NOT NULL);          -- the only row: whether the file may hold stale copies
+        INSERT INTO upkeep VALUES (0);
+
         CREATE TABLE entry_text(
             entry_id INTEGER PRIMARY KEY REFERENCES entry,
             folded TEXT NOT NULL);

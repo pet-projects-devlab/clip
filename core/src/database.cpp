@@ -17,6 +17,8 @@ StoreError storeError(const SqliteError& error)
     case SQLITE_CORRUPT:
     case SQLITE_NOTADB:
         return StoreError::Damaged;
+    case SQLITE_INTERRUPT:
+        return StoreError::Interrupted;
     default:
         return StoreError::Failed;
     }
