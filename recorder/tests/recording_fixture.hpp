@@ -16,10 +16,10 @@ class ClipRecording {
 public:
     enum Start { Now, Later };
 
-    explicit ClipRecording(Start when = Now)
+    explicit ClipRecording(Start when = Now, const QString& runtime = {})
     {
         // Each has a runtime folder of its own, so no recorder of another test finds this one.
-        qputenv("XDG_RUNTIME_DIR", QFile::encodeName(m_runtime.path()));
+        qputenv("XDG_RUNTIME_DIR", QFile::encodeName(runtime.isEmpty() ? m_runtime.path() : runtime));
         settings.recorder = QStringLiteral(CLIP_RECORDER);
         settings.adoptMs = 0;
         settings.saveAgainMs = 300;
@@ -48,7 +48,8 @@ public:
                 ++readings;
             if (const auto* copy = std::get_if<handover::Copy>(&message))
                 copies << copy->entry;
-            isReady = isReady || std::holds_alternative<handover::State>(message);
+            if (const auto* state = std::get_if<handover::State>(&message))
+                isReady = isReady || state->state != handover::RecorderState::NotWorking; // on GNOME it waits for the extension
         });
         recording->start();
     }

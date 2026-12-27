@@ -26,7 +26,7 @@ public:
     static constexpr uint interfaceNumber = 1;
 
     ExtensionSource() : ExtensionSource(Times()) {}
-    explicit ExtensionSource(const Times& times);
+    explicit ExtensionSource(const Times& times, const QDBusConnection& bus = QDBusConnection::sessionBus());
     ~ExtensionSource() override;
 
     // Whether this session is one of GNOME. To be asked only where nothing else can watch the clipboard.
@@ -63,6 +63,7 @@ private:
     std::optional<Program> programOf(const QString& id, const QString& name);
 
     const Times m_times;
+    const QDBusConnection m_bus;
     WindowKinds m_kinds;
     QDBusServer m_server;
     QList<QDBusConnection> m_open; // also of those that have not said Hello

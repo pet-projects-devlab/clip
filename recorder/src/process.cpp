@@ -1,6 +1,7 @@
 #include "process.hpp"
 
 #include <QByteArray>
+#include <QFile>
 #include <QList>
 
 #include <algorithm>
@@ -23,6 +24,17 @@ int timeFor([[maybe_unused]] const char* name, int normal)
     }
 #endif
     return normal;
+}
+
+void noteRequest([[maybe_unused]] const QByteArray& name)
+{
+#ifdef CLIP_TEST_TIMES
+    if (qEnvironmentVariableIsEmpty("CLIP_TEST_REQUESTS"))
+        return;
+    QFile file(QFile::decodeName(qgetenv("CLIP_TEST_REQUESTS")));
+    if (file.open(QIODevice::Append))
+        file.write(name + '\n');
+#endif
 }
 
 void switchOffCrashDumps()

@@ -1,0 +1,275 @@
+#include "extension_source.hpp"
+#include "gnome_shell.hpp"
+#include "reader_fixture.hpp"
+#include "recording_fixture.hpp"
+#include "running_clip.hpp"
+
+#include <QBuffer>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QImage>
+
+using namespace clip;
+using namespace clip::handover;
+using namespace clip::test;
+
+namespace {
+
+const QString textName = QStringLiteral("text/plain;charset=utf-8");
+const QString editor = QStringLiteral("org.example.Editor"); // has a desktop entry in gnome/tests/programs
+
+// Clip's recording in GNOME Shell.
+class GnomeRecording : public ClipRecording {
+public:
+    explicit GnomeRecording(const GnomeShell& shell) : ClipRecording(Later, shell.runtime())
+    {
+        settings.platform = "wayland";
+        start();
+        QTest::qWait(300); // what is there already
+    }
+};
+
+// As the notes of the program, and of clip-offer, which shows one request for each format: that of the Shell itself.
+void checkNotRequested(const GnomeShell& shell, Offering& offer, const QByteArray& name)
+{
+    CHECK(shell.requests().count(name) == 0);
+    CHECK(offer.requests().count(name) <= 1);
+}
+
+void checkInNoFile(const QString& folder, const QByteArray& text)
+{
+    int files = 0;
+    QDirIterator all(folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (all.hasNext()) {
+        const QString file = all.next();
+        ++files;
+        INFO(file.toStdString());
+        CHECK_FALSE(bytesOf(file).contains(text));
+    }
+    CHECK(files > 0);
+}
+
+} // namespace
+
+TEST_CASE("Copies on GNOME are recorded")
+{
+    const GnomeShell shell;
+    const GnomeRecording clip(shell);
+    const auto isNewest = [&](EntryType type, qint64 before) {
+        REQUIRE(eventually([&] { return !clip.listed().isEmpty() && clip.listed().first().type == type; }, 1'000));
+        const Entry entry = clip.newest();
+        CHECK(entry.summary.lastCopiedMs >= before);
+        CHECK(entry.summary.lastCopiedMs <= QDateTime::currentMSecsSinceEpoch());
+        return entry;
+    };
+
+    qint64 before = QDateTime::currentMSecsSinceEpoch();
+    const Offering text({"--text", "Договор № 45", "--html", "<b>Договор № 45</b>", "--rtf", "{\\rtf1 45}"});
+    const Entry first = isNewest(EntryType::Text, before);
+    CHECK((first.formats == QList<Format>{{textName.toUtf8(), "Договор № 45"}, {"text/html", "<b>Договор № 45</b>"}, {"text/rtf", "{\\rtf1 45}"}}));
+
+    before = QDateTime::currentMSecsSinceEpoch();
+    const Offering picture({"--png", "300x200"});
+    const Entry second = isNewest(EntryType::Image, before);
+    REQUIRE(second.formats.size() == 1);
+    CHECK(second.formats.first().name == "image/png");
+    CHECK(QImage::fromData(second.formats.first().data).size() == QSize(300, 200));
+
+    before = QDateTime::currentMSecsSinceEpoch();
+    const Offering files({"--files", "file:///etc/hostname", "file:///invented/Отчёт.pdf"});
+    const Entry third = isNewest(EntryType::Files, before);
+    REQUIRE(third.files.size() == 2);
+    CHECK(third.files[0].uri == "file:///etc/hostname");
+    CHECK(third.files[0].size.has_value());
+    CHECK(third.files[1].uri == "file:///invented/Отчёт.pdf");
+    CHECK(clip.problems.isEmpty());
+}
+
+TEST_CASE("Marks and limits hold on GNOME")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    {
+        Offering secret({"--text", "secret 5d1c", "--mark", "secret"});
+        clip.wait(1);
+        CHECK(clip.results.last() == ReadingResult::KeptOut);
+        CHECK(shell.requests() == QByteArrayList{"x-kde-passwordManagerHint"});
+        checkNotRequested(shell, secret, textName.toUtf8());
+
+        const Offering large({"--png", "10x10", "--size", "65"});
+        clip.wait(2);
+        CHECK(clip.problems == QList<ProblemKind>{ProblemKind::TooLarge});
+        const Offering silent({"--silent", textName});
+        REQUIRE(eventually([&] { return clip.results.size() == 3; }, 12'000));
+        CHECK(clip.problems == QList<ProblemKind>{ProblemKind::TooLarge, ProblemKind::NoAnswer});
+        const Offering ordinary({"--text", "ordinary"});
+        REQUIRE(eventually([&] { return clip.titles().value(0) == u"ordinary"; }));
+    }
+    CHECK(clip.titles() == QStringList{"ordinary"});
+    CHECK(clip.recording->report().tooLarge == 1);
+    CHECK(clip.recording->report().noAnswer == 1);
+    checkInNoFile(clip.file.folder(), "secret 5d1c");
+}
+
+TEST_CASE("Large picture on GNOME")
+{
+    const GnomeShell shell;
+    const GnomeRecording clip(shell);
+    QElapsedTimer clock;
+    clock.start();
+    const Offering offer({"--png", "10x10", "--size", "63"});
+    REQUIRE(eventually([&] { return !clip.listed().isEmpty(); }, 12'000));
+    WARN("63 MB from the copy to the history: " << clock.elapsed() << " ms");
+    const QByteArray data = clip.newest().formats.value(0).data;
+    CHECK(data.size() == 63 * 1024 * 1024);
+    CHECK((data == data.left(1'000).leftJustified(data.size(), ' ')));
+    CHECK(QImage::fromData(data).size() == QSize(10, 10));
+}
+
+TEST_CASE("Pause and own copies on GNOME")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    clip.recording->setPaused(true);
+    QTest::qWait(200);
+    Offering paused({"--text", "in the pause"});
+    QTest::qWait(500);
+    clip.recording->setPaused(false);
+    QTest::qWait(500);
+    checkNotRequested(shell, paused, textName.toUtf8());
+    // What Clip's window puts on the clipboard has this mark; the window itself is checked in the real session.
+    Offering own({"--text", "own", "--format", "application/x-clip-entry=1"});
+    clip.wait(1);
+    CHECK(clip.results.last() == ReadingResult::KeptOut);
+    checkNotRequested(shell, own, textName.toUtf8());
+    CHECK(shell.requests().isEmpty());
+    CHECK(clip.listed().isEmpty());
+}
+
+TEST_CASE("Copies on GNOME while Clip is gone")
+{
+    const GnomeShell shell;
+    RunningClip clip(RunningClip::Real, {"XDG_RUNTIME_DIR=" + shell.runtime()});
+    REQUIRE(clip.records("before"));
+    const qint64 recorder = clip.recorders().value(0);
+    killProcess(recorder, SIGSTOP); // else it starts clip again before the three have been made
+    killProcess(clip.clips().value(0));
+    killProcess(recorder, SIGCONT);
+    QList<qint64> times;
+    std::vector<std::unique_ptr<Offering>> offers;
+    for (const char* text : {"one", "two", "three"}) {
+        times << QDateTime::currentMSecsSinceEpoch();
+        offers.push_back(std::make_unique<Offering>(QStringList{"--text", text}));
+        QTest::qWait(1'000);
+    }
+    CHECK(clip.has({"three", "two", "one", "before"}, 10'000));
+    CHECK(clip.clips().size() == 1);
+    CHECK(clip.recorders() == QList<qint64>{recorder});
+    Database db(clip.history(), SQLITE_OPEN_READWRITE);
+    Statement rows = db.prepare("SELECT last_copied_at FROM entry WHERE title <> 'before' ORDER BY position");
+    for (const qint64 time : times) {
+        REQUIRE(rows.step());
+        CHECK(rows.integer(0) >= time);
+        CHECK(rows.integer(0) < time + 1'000);
+    }
+}
+
+TEST_CASE("Source is the active program")
+{
+    const GnomeShell shell;
+    const GnomeRecording clip(shell);
+    {
+        const GnomeWindow window(shell, editor);
+        const Offering offer({"--text", "from the editor"});
+        REQUIRE(eventually([&] { return clip.titles().value(0) == u"from the editor"; }));
+        CHECK((clip.newest().summary.program == Program{editor, "Invented Editor"}));
+        const GnomeWindow unknown(shell, "org.example.Unknown"); // has no desktop entry
+        const Offering other({"--text", "from another"});
+        REQUIRE(eventually([&] { return clip.titles().value(0) == u"from another"; }));
+        CHECK((clip.newest().summary.program == Program{"org.example.Unknown", "org.example.Unknown"}));
+    }
+    REQUIRE(eventually([&] { return shell.ask("Active").value(0).toString().isEmpty(); }));
+    const Offering offer({"--text", "from nowhere"});
+    REQUIRE(eventually([&] { return clip.titles().value(0) == u"from nowhere"; }));
+    CHECK_FALSE(clip.newest().summary.program);
+    checkInNoFile(clip.file.folder(), GnomeWindow::title);
+}
+
+TEST_CASE("Source of a screenshot is unknown")
+{
+    const GnomeShell shell;
+    const GnomeRecording clip(shell);
+    const GnomeWindow window(shell, editor);
+    QByteArray picture;
+    QBuffer buffer(&picture);
+    QImage image(20, 10, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    REQUIRE(image.save(&buffer, "PNG"));
+    shell.ask("SetPicture", {picture});
+    REQUIRE(eventually([&] { return clip.listed().size() == 1; }));
+    CHECK(clip.newest().formats.value(0).data == picture);
+    CHECK_FALSE(clip.newest().summary.program);
+}
+
+TEST_CASE("Programs active just before the copy")
+{
+    const GnomeShell shell;
+    REQUIRE(QDir(shell.runtime()).mkdir("clip"));
+    recorder::ExtensionSource source({}, shell.bus());
+    std::vector<recorder::Change> changes;
+    source.setListener([&](const recorder::Change& change) { changes.push_back(change); });
+    REQUIRE(eventually([&] { return source.state().state == RecorderState::Recording; }));
+    const QStringList programs{editor, "org.example.One", "org.example.Two"};
+    const GnomeWindow first(shell, programs[0]), second(shell, programs[1]), third(shell, programs[2]);
+    // A window of X11 on the clipboard's side, so that nothing has to start at the moment of the copy.
+    Offering offer({"--window", "org.example.Copier", "--text", "text", "--on-key"});
+    const auto copyAfter = [&](int ms) {
+        shell.activate(programs[0]);
+        QTest::qWait(800);
+        const auto before = changes.size();
+        shell.ask("ActivateInTurn", {QStringList{programs[1], programs[2]}, 100});
+        QTest::qWait(ms);
+        offer.copy();
+        REQUIRE(eventually([&] { return changes.size() == before + 1; }));
+        CHECK((changes.back().program == Program{programs[2], programs[2]}));
+        changes.back().possible.sort();
+        return changes.back().possible;
+    };
+    CHECK(copyAfter(20) == programs);
+    CHECK(copyAfter(800) == QStringList{programs[2]});
+}
+
+TEST_CASE("Recorder ends during a transfer")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    const Offering dripping({"--html", "x", "--drip"});
+    REQUIRE(eventually([&] { return shell.requests().contains("text/html"); }));
+    QTest::qWait(300);
+    clip.isReady = false;
+    killProcess(clip.recording->recorderPid());
+    CHECK(eventually([&] { return clip.isReady; }, 3'000));
+    const Offering next({"--text", "next"});
+    CHECK(eventually([&] { return clip.titles().value(0) == u"next"; }));
+}
+
+TEST_CASE("Nothing about copies on the session bus")
+{
+    const GnomeShell shell;
+    const GnomeWindow window(shell, "org.example.Unique8c2e");
+    const GnomeRecording clip(shell);
+    QProcess monitor;
+    monitor.start("dbus-monitor", {"--session"});
+    REQUIRE(eventually([&] { return monitor.bytesAvailable() > 0; }));
+    const Offering offer({"--text", "Unique text 41b7", "--html", "Unique text 41b7", "--format", "a/unique-format-93d0=x"});
+    REQUIRE(eventually([&] { return clip.titles().value(0) == u"Unique text 41b7"; }));
+    CHECK((clip.newest().summary.program == Program{"org.example.Unique8c2e", "org.example.Unique8c2e"}));
+    shell.ask("Active"); // the monitor sees it
+    QByteArray messages;
+    CHECK(eventually([&] { return (messages += monitor.readAll()).contains("member=Active"); }));
+    for (const char* secret : {"Unique text 41b7", "unique-format-93d0", GnomeWindow::title})
+        CHECK_FALSE(messages.contains(secret));
+    CHECK(messages.count("org.example.Unique8c2e") <= 1); // the answer to this test
+    monitor.kill();
+    monitor.waitForFinished();
+}

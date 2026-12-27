@@ -46,13 +46,16 @@ started=
 for ((i = 0; i < 150; i++)); do
   kill -0 $shell 2>/dev/null || break
   [ -S "$XDG_RUNTIME_DIR/clip-shell" ] && gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/gnome/Shell \
-    -m org.gnome.Shell.Extensions.GetExtensionInfo clip@devlab.by >/dev/null 2>&1 && { started=1; break; }
+    -m org.gnome.Shell.Extensions.GetExtensionInfo clip@devlab.by >/dev/null 2>&1 &&
+    { [ ! -d "$here/helper" ] || gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/clip/Test -m org.clip.Test1.Counts >/dev/null 2>&1; } &&
+    { started=1; break; }
   sleep 0.2
 done
 [ -n "$started" ] || { echo "GNOME Shell did not start:"; tail -n 60 "$log"; kill $shell 2>/dev/null; exit 1; }
 
 export WAYLAND_DISPLAY=clip-shell CLIP_SHELL_LOG=$log CLIP_SHELL_PID=$shell
 DISPLAY=$(sed -n 's/.*Using public X11 display \(:[0-9]*\).*/\1/p' "$log" | head -n 1); export DISPLAY
+for XAUTHORITY in "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.*; do export XAUTHORITY; done
 "$@"; rc=$?
 
 kill -0 $shell 2>/dev/null || { echo "GNOME Shell has ended"; rc=1; }

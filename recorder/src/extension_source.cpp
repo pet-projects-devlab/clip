@@ -1,4 +1,5 @@
 #include "extension_source.hpp"
+#include "process.hpp"
 
 #include <QDBusConnectionInterface>
 #include <QDBusError>
@@ -67,23 +68,23 @@ struct FileDescriptor {
 
 } // namespace
 
-ExtensionSource::ExtensionSource(const Times& times)
-    : m_times(times), m_server(freeAddress()), m_state{RecorderState::NotWorking, QStringLiteral("waiting-for-extension")}
+ExtensionSource::ExtensionSource(const Times& times, const QDBusConnection& bus)
+    : m_times(times), m_bus(bus), m_server(freeAddress()), m_state{RecorderState::NotWorking, QStringLiteral("waiting-for-extension")}
 {
     connect(&m_server, &QDBusServer::newConnection, this, &ExtensionSource::take);
-    QDBusConnectionInterface* const bus = QDBusConnection::sessionBus().interface();
-    if (!m_server.isConnected() || !bus) {
+    QDBusConnectionInterface* const names = m_bus.interface();
+    if (!m_server.isConnected() || !names) {
         m_state.reason = QStringLiteral("no-connection");
         return;
     }
     // Queued, because a recorder that has just been killed may still have the name for a moment.
-    bus->registerService(QStringLiteral("org.clip.Recorder"), QDBusConnectionInterface::QueueService);
+    names->registerService(QStringLiteral("org.clip.Recorder"), QDBusConnectionInterface::QueueService);
 }
 
 ExtensionSource::~ExtensionSource()
 {
-    if (QDBusConnectionInterface* const bus = QDBusConnection::sessionBus().interface())
-        bus->unregisterService(QStringLiteral("org.clip.Recorder"));
+    if (QDBusConnectionInterface* const names = m_bus.interface())
+        names->unregisterService(QStringLiteral("org.clip.Recorder"));
     for (const QDBusConnection& open : std::as_const(m_open))
         QDBusConnection::disconnectFromPeer(open.name());
     QFile::remove(folder() + QStringLiteral("/extension.sock"));
@@ -189,6 +190,7 @@ Content ExtensionSource::read(const QByteArray& name, qint64 maxBytes, QDeadline
 {
     if (!m_connection || m_state.state != RecorderState::Recording)
         return {Outcome::Gone, {}};
+    noteRequest(name);
     FileDescriptor readEnd, writeEnd;
     int ends[2];
     if (::pipe2(ends, O_CLOEXEC | O_NONBLOCK) != 0)

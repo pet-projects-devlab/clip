@@ -12,6 +12,9 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Counts"><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
   <method name="FailNext"><arg type="s" direction="in"/></method>
   <method name="HideOverview"/>
+  <method name="Active"><arg type="s" direction="out"/></method>
+  <method name="Activate"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="ActivateInTurn"><arg type="as" direction="in"/><arg type="i" direction="in"/></method>
 </interface></node>`;
 
 const isClips = () => new Error().stack.includes('clip@devlab.by');
@@ -78,6 +81,19 @@ export default class ClipTestHelper extends Extension {
     }
     Counts() {
         return [this._handlers, this._timers.size];
+    }
+    // By the class of a window, which is the id of its program.
+    Active() {
+        return global.display.focus_window?.get_wm_class() ?? '';
+    }
+    Activate(id) {
+        const window = global.get_window_actors().map(actor => actor.meta_window).find(each => each.get_wm_class() === id);
+        window?.activate(global.get_current_time());
+        return window !== undefined;
+    }
+    // The first at once, each other so many milliseconds after the one before.
+    ActivateInTurn(ids, ms) {
+        ids.forEach((id, i) => setTimeout(() => this.Activate(id), i * ms));
     }
     FailNext(name) {
         this._selection[name] = () => {
