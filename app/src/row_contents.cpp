@@ -177,9 +177,13 @@ void RowContents::check(qint64 id)
 
 void RowContents::stopChecking(Files& files)
 {
-    if (files.asker)
-        m_checker.cancelAll(files.asker.get());
+    if (!files.asker)
+        return;
+    m_checker.cancelAll(files.asker.get());
     files.asker.reset();
+    // What was not answered is asked again when the row comes back.
+    if (std::ranges::any_of(files.now, [](const FileNow& now) { return now.state == FileState::Unknown || now.state == FileState::NotChecked; }))
+        files.checked.invalidate();
 }
 
 void RowContents::stopDecoding()

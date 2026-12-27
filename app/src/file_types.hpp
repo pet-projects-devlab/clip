@@ -35,6 +35,9 @@ struct DrawnFile {
 };
 void drawFiles(QPainter& painter, QPointF centre, double sheetWidth, const QList<DrawnFile>& files, const QFont& font);
 
+// Without what would break the line or turn the direction of writing, which can make a name look like another one.
+QString readableName(QString text);
+
 // Name and folder of an address, for people to read.
 struct FilePlace {
     QString name;

@@ -495,6 +495,9 @@ void FileView::show(const EntrySummary& entry, const QList<FileDetails>& files, 
         m_rows[2]->setVisible(file.modifiedMs.has_value());
         m_list->show({}, {});
     } else {
+        m_folder->setText({}, {});
+        for (Label* label : {m_size, m_changed, m_copied})
+            label->clear();
         m_list->show(files, words);
     }
     verticalScrollBar()->setValue(0);

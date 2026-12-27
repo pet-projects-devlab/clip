@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <QThread>
+#include <QtEndian>
 
 #include <algorithm>
 #include <cstring>
@@ -44,6 +45,29 @@ QList<qint64> marksIn(const QString& folder)
             entries << entry;
     }
     return entries;
+}
+
+// A PNG without its texts. The decoder would unpack all of them before it tells the size of the picture, and a small file
+// can hold gigabytes of them.
+QByteArray withoutTexts(const QByteArray& data)
+{
+    constexpr qsizetype signature = 8, frame = 12; // length, name and checksum of a part
+    QByteArray kept;
+    qsizetype copied = 0, begin = signature;
+    while (data.size() - begin >= frame) {
+        const qsizetype size = frame + qFromBigEndian<quint32>(data.constData() + begin);
+        if (size > data.size() - begin)
+            break; // damaged; the decoder comes to the same end
+        const QByteArrayView name = QByteArrayView(data).sliced(begin + 4, 4);
+        if (name == "tEXt" || name == "zTXt" || name == "iTXt") {
+            kept += QByteArrayView(data).sliced(copied, begin - copied);
+            copied = begin + size;
+        }
+        begin += size;
+    }
+    if (copied == 0)
+        return data;
+    return kept + data.sliced(copied);
 }
 
 } // namespace
@@ -99,8 +123,12 @@ protected:
     {
         if (m_stop != Stop::No || isTooLate())
             return -1;
+        // A damaged picture can send the decoder to a place behind the end.
+        const qint64 left = std::max<qint64>(m_data.size() - pos(), 0);
         // Many passes over a large picture fit into a few bytes, so the limits must be looked at often.
-        count = std::min({count, m_data.size() - pos(), pictureFormatOf(m_data) == PictureFormat::Jpeg ? qint64(512) : count});
+        count = std::min({count, left, pictureFormatOf(m_data) == PictureFormat::Jpeg ? qint64(512) : count});
+        if (count <= 0)
+            return 0;
         std::memcpy(target, m_data.constData() + pos(), static_cast<std::size_t>(count));
         return count;
     }
@@ -239,7 +267,8 @@ std::optional<QImage> PictureReader::decode(Job& job)
     const QByteArray mark = QFile::encodeName(markOf(job.request.entry));
     if (const int file = ::open(mark.constData(), O_CREAT | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600); file >= 0)
         ::close(file);
-    Source source(job.request.data, job.stop, m_limitMs);
+    const bool isPng = pictureFormatOf(job.request.data) == PictureFormat::Png;
+    Source source(isPng ? withoutTexts(job.request.data) : job.request.data, job.stop, m_limitMs);
     QImage image;
     try {
         image = decode(job.request, source);

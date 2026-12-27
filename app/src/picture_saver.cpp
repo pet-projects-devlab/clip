@@ -94,7 +94,8 @@ void askForFile(QWidget* parent, const QString& suggested, const QString& suffix
     dialog->setNameFilter(QStringLiteral("%1 (*.%2)").arg(suffix.toUpper(), suffix));
     dialog->setDirectory(file.path());
     dialog->selectFile(file.fileName());
-    QObject::connect(dialog, &QFileDialog::fileSelected, parent, done);
+    // fileSelected() would say nothing about a place on another computer, which some dialogs offer.
+    QObject::connect(dialog, &QFileDialog::urlSelected, parent, [done](const QUrl& url) { done(url.toLocalFile()); });
     dialog->open();
 }
 

@@ -97,6 +97,7 @@ struct FileChecker::Threads {
         Priority priority = Priority::Rows;
         QByteArray place;
         std::function<std::function<void()>()> run; // gives what has to be done in the checker's thread
+        QByteArray path = {}; // of a file that is looked up
     };
 
     std::mutex mutex;
@@ -283,7 +284,7 @@ void FileChecker::check(const QList<FileDetails>& files, Priority priority, QObj
         }
         m_asked[*path] = Threads::add(m_threads, {0, priority, request.places.last(), [this, look = m_lookUp, path = *path] {
             return [this, path, facts = look(path)] { arrived(path, facts); };
-        }});
+        }, *path});
     }
     static quint64 lastNumber = 0;
     const quint64 number = ++lastNumber;
@@ -357,10 +358,9 @@ void FileChecker::cancelAll(const QObject* context)
         wanted.unite(QSet(request.paths.begin(), request.paths.end()));
     const std::scoped_lock lock(m_threads->mutex);
     std::erase_if(m_threads->jobs, [&](const Threads::Job& job) {
-        const QByteArray path = m_asked.key(job.number);
-        if (path.isEmpty() || wanted.contains(path))
+        if (job.path.isEmpty() || wanted.contains(job.path))
             return false;
-        m_asked.remove(path);
+        m_asked.remove(job.path);
         return true;
     });
 }

@@ -145,7 +145,9 @@ void FileActions::open(const FileDetails& file, Callback done)
         return;
     }
     m_checker.examine<Examined>(*path, [examine = m_examine, path = *path] { return examine(path); }, m_busy.get(),
-                                [this](const std::optional<Examined>& examined) {
+                                [this, busy = m_busy.get()](const std::optional<Examined>& examined) {
+        if (m_busy.get() != busy)
+            return; // cancelled while the answer was on its way
         if (!examined) {
             end(Outcome::NoAnswer);
             return;
@@ -190,7 +192,9 @@ void FileActions::showInFileManager(const QByteArray& address, std::function<voi
                                                        QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
     call.setArguments({QStringList{QString::fromLatin1(address)}, QString()});
     auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, m_fileManagerMs), m_busy.get());
-    connect(watcher, &QDBusPendingCallWatcher::finished, m_busy.get(), [this, watcher, otherwise = std::move(otherwise)] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, m_busy.get(), [this, watcher, busy = m_busy.get(), otherwise = std::move(otherwise)] {
+        if (m_busy.get() != busy)
+            return;
         const QDBusPendingReply<> reply = *watcher;
         if (!reply.isError())
             end(Outcome::Done);
@@ -204,7 +208,9 @@ void FileActions::showInFileManager(const QByteArray& address, std::function<voi
 void FileActions::openFolder(const QByteArray& path)
 {
     m_checker.examine<Examined>(path, [examine = m_examine, path] { return examine(path); }, m_busy.get(),
-                                [this](const std::optional<Examined>& examined) {
+                                [this, busy = m_busy.get()](const std::optional<Examined>& examined) {
+        if (m_busy.get() != busy)
+            return;
         if (!examined)
             end(Outcome::NoAnswer);
         else if (examined->answer != Examined::Answer::Allowed || !examined->isFolder)

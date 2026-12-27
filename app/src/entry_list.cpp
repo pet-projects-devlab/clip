@@ -35,8 +35,10 @@ QString rowTitle(const EntrySummary& entry, const Wording& wording)
                                          QString::number(entry.imageSize->height()))
                                : wording(text::kindPicture);
     }
-    if (entry.type == EntryType::Files && entry.fileCount > 1)
-        return wording.count(text::files, entry.fileCount) + QStringLiteral(": ") + entry.title;
+    if (entry.type == EntryType::Files) {
+        const QString names = readableName(entry.title);
+        return entry.fileCount > 1 ? wording.count(text::files, entry.fileCount) + QStringLiteral(": ") + names : names;
+    }
     if (entry.title.isEmpty())
         return wording(entry.formatted ? text::kindFormatted : text::kindText);
     return entry.title;

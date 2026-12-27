@@ -788,8 +788,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
     }
     m_service.read(entry->id, this, [this, id = entry->id](const Result<Entry>& read) {
         const EntrySummary* now = selected();
-        if (!now || now->id != id)
-            return; // it was on its way when the selection changed
+        if (!isVisible() || !now || now->id != id)
+            return; // it was on its way when the window was closed or the selection changed
         if (!read) {
             previewFailed(*now, read.error());
             return;
@@ -877,8 +877,7 @@ void MainWindow::savePicture()
         if (folder.isEmpty())
             folder = QDir::homePath();
         m_chooseFile(this, folder + u'/' + m_wording(text::pictureName, moment) + u'.' + suffix, suffix, [this, data](const QString& path) {
-            m_saveFolder = QFileInfo(path).path();
-            m_saver.save(path, data, [this, name = QFileInfo(path).fileName()](PictureSaver::Result result) {
+            const auto finish = [this, name = QFileInfo(path).fileName()](PictureSaver::Result result) {
                 if (result == PictureSaver::Result::Saved) {
                     m_notices->hide(Notices::Kind::ChangeFailed);
                     m_notices->show(Notices::Kind::Saved, m_wording(text::pictureSaved, name), m_timings.failureNoticeMs);
@@ -889,7 +888,13 @@ void MainWindow::savePicture()
                                                                              : text::reasonWriting;
                 m_notices->hide(Notices::Kind::Saved);
                 m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)), m_timings.failureNoticeMs);
-            });
+            };
+            if (path.isEmpty()) {
+                finish(PictureSaver::Result::Failed); // a place that is not on this computer
+                return;
+            }
+            m_saveFolder = QFileInfo(path).path();
+            m_saver.save(path, data, finish);
         });
     });
 }

@@ -55,20 +55,25 @@ bool isPlain(QChar character)
     return character.unicode() < 128 && character.isLetterOrNumber();
 }
 
-// Without what would break the line or turn the direction of writing, which can make a name look like another one.
 QString readable(const QByteArray& part, qsizetype limit)
 {
-    QString text = QString::fromUtf8(QByteArray::fromPercentEncoding(part));
+    const QString text = readableName(QString::fromUtf8(QByteArray::fromPercentEncoding(part)));
+    return text.size() > limit ? text.left(limit) + u'…' : text;
+}
+
+} // namespace
+
+// Each character stays at its place, so that marks for found words fit.
+QString readableName(QString text)
+{
     for (QChar& character : text) {
         const char16_t code = character.unicode();
         const bool isTurning = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
         if (character.category() == QChar::Other_Control || code == 0x2028 || code == 0x2029 || isTurning)
             character = QChar::ReplacementCharacter;
     }
-    return text.size() > limit ? text.left(limit) + u'…' : text;
+    return text;
 }
-
-} // namespace
 
 FileType typeOf(const QString& name, bool isFolder)
 {
