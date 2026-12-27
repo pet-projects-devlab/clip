@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <semaphore>
+#include <thread>
 
 namespace clip::test {
 

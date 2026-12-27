@@ -1,0 +1,123 @@
+#pragma once
+
+#include "clip/history_store.hpp"
+
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+
+class QThread;
+
+namespace clip::app {
+
+struct Opening {
+    std::optional<QString> damagedFile; // where a damaged history was put aside
+};
+
+// Where the next page begins; a new one means the first page.
+struct Cursor {
+    bool started = false;
+    bool pinnedDone = false;
+    bool othersDone = false;
+    std::optional<qint64> pinnedBefore;
+    std::optional<qint64> othersBefore;
+    int pinnedCount = 0;
+};
+
+struct ListPage {
+    QList<EntrySummary> pinned; // up to 1,000, on the first page
+    QList<EntrySummary> others; // up to 100; may be fewer although there are more
+    std::optional<Cursor> next;
+};
+
+struct Counts {
+    qint64 found = 0;
+    qint64 total = 0;
+    qint64 bytes = 0; // of the history on disk
+};
+
+// The only user of the history. Every call of the store runs in one thread of its own; the callbacks run in the
+// thread of this object, in the order in which the store has done the work, and not at all once their context is gone.
+class HistoryService : public QObject {
+    Q_OBJECT
+public:
+    template <class T>
+    using Callback = std::function<void(const Result<T>&)>;
+
+    explicit HistoryService(QString path, QObject* parent = nullptr);
+    // Finishes the waiting changes, drops everything else and waits for the running call.
+    ~HistoryService() override;
+
+    const QString& path() const { return m_path; }
+
+    void open(QObject* context, Callback<Opening> callback);
+    void replaceDamaged(QObject* context, Callback<Opening> callback);
+
+    // Without a cursor this drops all earlier lists and counts, also results that have not been delivered yet.
+    // `downTo` reads on until the ordinary entries reach this position.
+    void list(const Query& query, const Cursor& cursor, QObject* context, Callback<ListPage> callback,
+              std::optional<qint64> downTo = {});
+    void count(const Query& query, QObject* context, Callback<Counts> callback);
+    // Drops all earlier ones.
+    void read(qint64 id, QObject* context, Callback<Entry> callback);
+
+    void copySource(qint64 id, QObject* context, Callback<Entry> callback);
+    void setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback);
+    void remove(const QList<qint64>& ids, QObject* context, Callback<qint64> callback);
+    void restore(const QList<qint64>& deletions, QObject* context, Callback<int> callback);
+    void erase(const QList<qint64>& deletions, QObject* context, Callback<void> callback);
+    void programs(QObject* context, Callback<QList<Program>> callback);
+
+    // Whether a change or a copy is still on its way.
+    bool hasWaitingChanges() const { return m_waitingChanges > 0; }
+
+    // How long nothing must be wanted before the history is rewritten.
+    void setIdleTime(int ms);
+
+    // For tests: runs a function in the store's thread, after everything more important.
+    void occupy(std::function<void(HistoryStore*)> action);
+
+signals:
+    void changesDone();
+
+private:
+    enum class Lane { Change, Copy, Preview, Search, Other, Rewrite };
+    struct Job {
+        Lane lane;
+        std::function<void()> run;
+    };
+
+    template <class T, class Work>
+    void ask(Lane lane, QObject* context, Callback<T> callback, Work work);
+    void post(Lane lane, std::function<void()> run);
+    void dropWaiting(Lane lane);
+    void touch();
+    void rewriteWhenIdle();
+    void work();
+
+    const QString m_path;
+    QTimer m_idle;
+    std::stop_source m_rewriteStop;
+    int m_waitingChanges = 0;
+    quint64 m_generations[2] = {}; // of Preview and Search
+    quint64& generation(Lane lane) { return m_generations[lane == Lane::Search ? 1 : 0]; }
+
+    std::unique_ptr<HistoryStore> m_store; // used in the store's thread only
+
+    std::mutex m_mutex; // guards what follows
+    std::condition_variable m_wake;
+    std::deque<Job> m_jobs;
+    bool m_ending = false;
+
+    std::unique_ptr<QThread> m_thread;
+};
+
+} // namespace clip::app
