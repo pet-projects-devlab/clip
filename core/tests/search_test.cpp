@@ -154,6 +154,13 @@ TEST_CASE("Very long queries")
 
     CHECK(found(*store, text).size() == 1);
     CHECK(found(*store, shortWords.join(' ').repeated(20)).size() == 1);
+    QStringList pairs;
+    for (char16_t first = u'а'; first <= u'я'; ++first) {
+        for (char16_t second = u'!'; second <= u'~'; ++second)
+            pairs << QString(QChar(first)) + QChar(second);
+    }
+    REQUIRE(store->add(textCopy(pairs.join(' '))));
+    CHECK(found(*store, pairs.join(' ')).size() == 1);
     CHECK(found(*store, longWord).size() == 1);
     CHECK(found(*store, longWord + "е").isEmpty());
 }

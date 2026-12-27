@@ -188,6 +188,42 @@ TEST_CASE("No access to the folder")
     }
 }
 
+TEST_CASE("Opening does not wait for the erasing")
+{
+    // Something keeps the leftovers of the last session from being erased, here another process.
+    const HistoryFile file;
+    OtherProcess writer(file.path(), "BEGIN IMMEDIATE");
+    qint64 deletion = 0;
+    {
+        const auto store = file.open();
+        REQUIRE(store->add(textCopy("останется")));
+        deletion = valueOf(store->remove({valueOf(store->add(textCopy("исчезнет")))}));
+    }
+    writer.begin();
+    const auto store = file.open();
+    CHECK(listed(*store).size() == 1);
+    writer.finish();
+
+    CHECK(valueOf(store->restore(deletion)) == 0); // undo has ended all the same
+    CHECK(store->erase(valueOf(store->remove({}))));
+    CHECK_FALSE(file.allBytes().contains(QStringLiteral("исчезнет").toUtf8()));
+    CHECK(listed(*store).size() == 1);
+}
+
+TEST_CASE("Second opening leaves the locks alone")
+{
+    // Closing any descriptor of a file drops the process's locks on it; without them another process
+    // would remove the write-ahead log when it closes the history.
+    const HistoryFile file;
+    OtherProcess other(file.path(), "SELECT count(*) FROM entry");
+    const auto store = file.open();
+    (void)file.open();
+    other.begin();
+    other.finish();
+    REQUIRE(store->add(textCopy("saved later")));
+    CHECK(file.allBytes().contains("saved later"));
+}
+
 TEST_CASE("Killed process loses nothing")
 {
     const HistoryFile file;

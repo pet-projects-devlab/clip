@@ -193,6 +193,18 @@ TEST_CASE("performance with 100000 entries")
     CHECK(search("absent two letters", "щщ", 1'000) == 0);
     CHECK(search("long and short word", "zqxwvj ¤¶", 1'000) == 1);
 
+    const auto filtered = [&](const QString& name, const std::function<void(Query&)>& set) {
+        Query query;
+        set(query);
+        const qint64 matches = valueOf(store->count(query));
+        check(QStringLiteral("filter %1, %2 matches").arg(name).arg(matches), 50, [&] { REQUIRE(store->page(query, 100)); });
+    };
+    filtered("pinned", [](Query& query) { query.pinnedOnly = true; });
+    filtered("pictures", [](Query& query) { query.types = {EntryType::Image}; });
+    filtered("links", [](Query& query) { query.types = {EntryType::Link}; });
+    filtered("program", [](Query& query) { query.programId = "program7"; });
+    filtered("oldest hour", [](Query& query) { query.fromMs = 1; query.toMs = 1'700'000'000'000 + 3'600'000; });
+
     // Not limited by the specification, but later changes need to know it.
     const auto note = [&](const QString& what, const std::function<void()>& action) {
         report.line(QStringLiteral("for information, %1: %2 ms").arg(what).arg(medianMs(action), 0, 'f', 1));
@@ -211,4 +223,16 @@ TEST_CASE("performance with 100000 entries")
     note("delete and erase one entry", [&] {
         REQUIRE(store->erase(valueOf(store->remove({valueOf(store->page({}, 1)).first().id}))));
     });
+
+    const auto once = [&](const QString& what, const std::function<void()>& action) {
+        QElapsedTimer clock;
+        clock.start();
+        action();
+        report.line(QStringLiteral("for information, %1: %2 ms").arg(what).arg(clock.elapsed()));
+    };
+    once("VACUUM", [&] { StoreAccess::database(*store).exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"); });
+    QList<qint64> many;
+    for (const EntrySummary& entry : valueOf(store->page({}, 2'000)))
+        many << entry.id;
+    once("erase 2000 entries", [&] { REQUIRE(store->erase(valueOf(store->remove(many)))); });
 }

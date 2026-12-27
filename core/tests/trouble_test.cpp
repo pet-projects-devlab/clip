@@ -116,24 +116,28 @@ TEST_CASE("Damaged search index is rebuilt")
     std::unique_ptr<HistoryStore> store;
     qsizetype contracts = 2, others = 1;
 
-    SECTION("by a search")
-    {
-        damageIndex();
-        store = file.open();
-    }
-    SECTION("by a save")
-    {
-        damageIndex();
-        store = file.open();
-        CHECK(store->add(textCopy("новый договор")));
-        contracts = 3;
-    }
-    SECTION("by an erase")
-    {
-        damageIndex();
-        store = file.open();
-        CHECK(store->erase(valueOf(store->remove({doomed}))));
-        contracts = 1;
+    // A zeroed structure record is a valid empty index: only opening can notice it.
+    if (!QByteArray(damage).contains("zeroblob(length(block)) WHERE id = 10")) {
+        // Damaged after opening, because opening repairs the index itself.
+        SECTION("by a search")
+        {
+            store = file.open();
+            damageIndex();
+        }
+        SECTION("by a save")
+        {
+            store = file.open();
+            damageIndex();
+            CHECK(store->add(textCopy("новый договор")));
+            contracts = 3;
+        }
+        SECTION("by an erase")
+        {
+            store = file.open();
+            damageIndex();
+            CHECK(store->erase(valueOf(store->remove({doomed}))));
+            contracts = 1;
+        }
     }
     SECTION("by opening")
     {
@@ -145,6 +149,8 @@ TEST_CASE("Damaged search index is rebuilt")
         contracts = 1;
     }
 
+    if (!store)
+        return; // Catch2 looks for the sections with an extra run
     Query query;
     query.words = "договор";
     CHECK(listed(*store, query).size() == contracts);

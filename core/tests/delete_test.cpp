@@ -3,6 +3,8 @@
 #include <QElapsedTimer>
 #include <QRandomGenerator>
 
+#include <catch2/generators/catch_generators.hpp>
+
 using namespace clip;
 using namespace clip::test;
 
@@ -147,6 +149,39 @@ TEST_CASE("Replaced formatting is in no history file")
     REQUIRE(file.allBytes().contains("zq9xw7"));
     REQUIRE(store->add(formattedCopy("words", "<i>words</i>")));
     CHECK_FALSE(file.allBytes().contains("zq9xw7"));
+}
+
+TEST_CASE("Erased text is gone after long use")
+{
+    // Rows move between pages while entries come and go, and must not leave copies behind.
+    const HistoryFile file;
+    const auto store = file.open();
+    QRandomGenerator random(GENERATE(1u, 2u, 3u));
+    QList<std::pair<qint64, QByteArray>> present;
+    QByteArrayList erased;
+    for (int round = 0; round < 40; ++round) {
+        for (int i = 0; i < 50; ++i) {
+            const QByteArray mark = "mark" + QByteArray::number(random.generate64(), 36);
+            const QString text = QString::fromLatin1(mark) + QStringLiteral(" x").repeated(random.bounded(150));
+            present.emplace_back(valueOf(store->add(formattedCopy(text, "<b>" + mark + "</b>"))), mark);
+        }
+        QList<qint64> ids;
+        for (int i = 0; i < 45; ++i) {
+            const auto [id, mark] = present.takeAt(random.bounded(present.size()));
+            ids << id;
+            erased << mark;
+        }
+        REQUIRE(store->erase(valueOf(store->remove(ids))));
+    }
+
+    const QByteArray bytes = file.allBytes();
+    QByteArrayList left;
+    for (const QByteArray& mark : erased) {
+        if (bytes.contains(mark))
+            left << mark;
+    }
+    CHECK(left == QByteArrayList());
+    CHECK(listed(*store).size() == present.size());
 }
 
 TEST_CASE("Shared data stays with the other entry")
