@@ -1,0 +1,122 @@
+#include "recording_fixture.hpp"
+
+using namespace clip;
+using namespace clip::handover;
+using namespace clip::test;
+
+TEST_CASE("Content kept out stays out")
+{
+    ClipRecording clip;
+    SECTION("copied during a pause")
+    {
+        clip.recording->setPaused(true);
+        Offering offer({"--text", "private"});
+        QTest::qWait(300);
+        clip.recording->setPaused(false);
+        clip.killRecorder();
+        CHECK(offer.requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+        const Offering next({"--text", "next"}); // the same formats
+        CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+    }
+    SECTION("deleted in the window")
+    {
+        const Offering offer({"--text", "deleted"});
+        clip.wait(1);
+        const qint64 id = clip.listed().first().id;
+        bool isRemoved = false;
+        clip.service->remove({id}, clip.service.get(), [&](const Result<qint64>& result) { isRemoved = result.ok(); });
+        REQUIRE(eventually([&] { return isRemoved; }));
+        clip.killRecorder();
+        CHECK(clip.titles().isEmpty());
+        CHECK(clip.recording->waitingCopies() == 0);
+    }
+    SECTION("a password whose mark was just being read")
+    {
+        Offering offer({"--text", "hunter2", "--silent", "x-kde-passwordManagerHint"});
+        REQUIRE(eventually([&] { return clip.readings == 1; }));
+        clip.killRecorder();
+        CHECK(offer.requests() == QByteArrayList{"x-kde-passwordManagerHint"});
+        CHECK(clip.titles().isEmpty());
+    }
+}
+
+TEST_CASE("Nothing is read while paused")
+{
+    ClipRecording clip;
+    clip.recording->setPaused(true);
+    CHECK(clip.recording->isPaused());
+    Offering paused({"--text", "private"});
+    QTest::qWait(300);
+    clip.recording->setPaused(false);
+    CHECK_FALSE(clip.recording->isPaused());
+    QTest::qWait(300);
+    CHECK(paused.requests().isEmpty());
+    const Offering offer({"--text", "another"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"another"}; }));
+}
+
+TEST_CASE("Copies before the pause are saved")
+{
+    ClipRecording clip;
+    Database other(clip.file.path(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    const Offering first({"--text", "one"});
+    REQUIRE(eventually([&] { return clip.copies.size() == 1; }));
+    const Offering second({"--text", "two"});
+    REQUIRE(eventually([&] { return clip.copies.size() == 2; }));
+    clip.recording->setPaused(true);
+    other.exec("ROLLBACK");
+    CHECK(clip.saved());
+    CHECK(clip.titles() == QStringList{"two", "one"});
+}
+
+TEST_CASE("Pause ends with the session")
+{
+    qputenv("XDG_SESSION_ID", "5");
+    ClipRecording clip;
+    clip.recording->setPaused(true);
+    clip.stop();
+    clip.start();
+    CHECK(clip.recording->isPaused());
+    Offering offer({"--text", "private"});
+    QTest::qWait(300);
+    CHECK(offer.requests().isEmpty());
+
+    clip.stop();
+    qputenv("XDG_SESSION_ID", "6");
+    offer.close(); // with the old session
+    clip.start();
+    CHECK_FALSE(clip.recording->isPaused());
+    const Offering next({"--text", "next"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+    qunsetenv("XDG_SESSION_ID");
+}
+
+TEST_CASE("Recorder of another version is replaced")
+{
+    ClipRecording clip(ClipRecording::Later);
+    clip.settings.adoptMs = 5'000;
+    clip.create();
+    // The test in the part of the recorder that an update has left running.
+    auto* socket = new QLocalSocket;
+    socket->connectToServer(socketPath());
+    REQUIRE(socket->waitForConnected());
+    auto old = std::make_unique<Connection>(socket);
+    int finish = 0, settled = 0;
+    QObject::connect(old.get(), &Connection::received, old.get(), [&](const Message& message) {
+        finish += std::holds_alternative<Finish>(message);
+        settled += std::holds_alternative<Settled>(message);
+        if (std::holds_alternative<Finish>(message))
+            old->send(Copy{1, false, textCopy("from before the update")});
+        if (std::holds_alternative<Settled>(message)) {
+            old->send(Goodbye{});
+            old->close();
+        }
+    });
+    old->send(Hello{2, 4'000'000});
+    clip.service->open(clip.service.get(), {});
+    CHECK(eventually([&] { return finish == 1 && settled == 1; }));
+    CHECK(eventually([&] { return clip.isReady; }, 4'000)); // its own one
+    CHECK(clip.titles() == QStringList{"from before the update"});
+}

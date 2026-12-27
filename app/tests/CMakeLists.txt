@@ -26,8 +26,8 @@ target_include_directories(clip_app_tests PRIVATE ../../core/src ../../core/test
 target_link_libraries(clip_app_tests PRIVATE clip_app clip_warnings SQLite::SQLite3 Catch2::Catch2 Qt6::Network Qt6::Test ${CMAKE_DL_LIBS})
 # So that the libraries use the functions of file_watch.cpp.
 set_target_properties(clip_app_tests PROPERTIES ENABLE_EXPORTS ON)
-target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>")
-add_dependencies(clip_app_tests clip)
+target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>")
+add_dependencies(clip_app_tests clip clip-recorder)
 if(CLIP_DEVELOPER_PROGRAMS)
     target_sources(clip_app_tests PRIVATE sample_test.cpp)
     target_compile_definitions(clip_app_tests PRIVATE CLIP_SAMPLE="$<TARGET_FILE:clip-sample>")

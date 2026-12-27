@@ -1,6 +1,8 @@
 #include "running_clip.hpp"
 
-#include <QElapsedTimer>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <QDirIterator>
 
 using namespace clip;
 using namespace clip::test;
@@ -58,4 +60,101 @@ TEST_CASE("Recorder keeps crashing")
     }
     CHECK(clip.recorders().isEmpty());
     CHECK(clip.clips().size() == 1); // and the window can say it
+}
+
+TEST_CASE("Quitting saves waiting copies")
+{
+    RunningClip clip(RunningClip::Quitting);
+    REQUIRE(clip.records("before"));
+    Database other(clip.history(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    Offering offer({"--text", "waits"});
+    REQUIRE(eventually([&] { return offer.requests().size() == 1; }));
+    QTest::qWait(200);
+    clip.process.write("q");
+    QTest::qWait(2'000);
+    CHECK(clip.clips().size() == 1);
+    other.exec("ROLLBACK");
+    CHECK(clip.haveEnded(5'000));
+    CHECK(clip.titles() == QStringList{"waits", "before"});
+    CHECK(clip.process.exitCode() == 0);
+    CHECK(clip.process.readAllStandardError() == "");
+}
+
+TEST_CASE("Quitting with a blocked history")
+{
+    RunningClip clip(RunningClip::Quitting);
+    REQUIRE(clip.records("before"));
+    Database other(clip.history(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    Offering offer({"--text", "unique words", "--rapid", "2", "100"});
+    REQUIRE(eventually([&] { return offer.requests().size() == 2; }));
+    QTest::qWait(200);
+    clip.process.write("q");
+    CHECK(clip.haveEnded(10'000));
+    CHECK(clip.process.exitCode() == 0);
+    CHECK(clip.process.readAllStandardError() == "clip: 2 copies could not be saved\n");
+}
+
+TEST_CASE("Start without a window")
+{
+    // As a package does it.
+    const QTemporaryDir root;
+    QProcess install;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("DESTDIR", root.path());
+    install.setProcessEnvironment(environment);
+    install.start(CLIP_CMAKE, {"--install", CLIP_BUILD, "--prefix", "/usr"});
+    REQUIRE(install.waitForFinished());
+    REQUIRE(install.exitCode() == 0);
+    QString entry;
+    for (QDirIterator files(root.path(), {"org.clip.Clip.desktop"}, QDir::Files, QDirIterator::Subdirectories); files.hasNext();) {
+        if (const QString file = files.next(); file.contains("/xdg/autostart/"))
+            entry = file;
+    }
+    REQUIRE_FALSE(entry.isEmpty());
+    QStringList command;
+    for (const QByteArray& line : bytesOf(entry).split('\n')) {
+        if (line.startsWith("Exec="))
+            command = QString::fromUtf8(line.sliced(5)).split(' ');
+    }
+    CHECK(command == QStringList{"clip", "--background"});
+
+    RunningClip clip(RunningClip::Real, {}, root.path() + "/usr/bin");
+    CHECK(windowsOf(clip.clips().value(0)) == 0);
+    QProcess again;
+    again.setProcessEnvironment(clip.environment);
+    again.start(clip.clipProgram(), {"--background"});
+    CHECK(eventually([&] { return again.state() == QProcess::NotRunning; }));
+    CHECK(again.exitCode() == 0);
+    CHECK(again.readAllStandardError() == "");
+    CHECK(clip.isRecording());
+    CHECK(clip.records("text"));
+    QTest::qWait(200);
+    CHECK(windowsOf(clip.clips().value(0)) == 0);
+}
+
+TEST_CASE("End of the session is not a crash")
+{
+    SECTION("both are asked to terminate")
+    {
+        const int signal = GENERATE(SIGTERM, SIGHUP);
+        RunningClip clip;
+        REQUIRE(clip.records("text"));
+        for (const qint64 pid : clip.clips() + clip.recorders())
+            killProcess(pid, signal);
+        CHECK(clip.haveEnded(4'000));
+        CHECK(clip.process.exitCode() == 0);
+        CHECK(clip.titles() == QStringList{"text"});
+    }
+    SECTION("the display goes away")
+    {
+        QProcess display;
+        display.start("Xvfb", {"-displayfd", "1"});
+        REQUIRE(eventually([&] { return display.canReadLine(); }));
+        RunningClip clip(RunningClip::Real, {"DISPLAY=:" + QString::fromUtf8(display.readLine()).trimmed()});
+        display.kill();
+        CHECK(clip.haveEnded(4'000));
+        display.waitForFinished();
+    }
 }

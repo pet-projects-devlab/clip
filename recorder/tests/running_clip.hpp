@@ -38,17 +38,26 @@ int windowsOf(qint64 pid);
 // with those of tests that run at the same time.
 class RunningClip {
 public:
-    explicit RunningClip(const QStringList& arguments = {QStringLiteral("--background")})
+    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter.
+    enum Program { Real, Quitting };
+
+    explicit RunningClip(Program program = Real, const QStringList& settings = {}, const QString& installedIn = {})
     {
+        const QString original = program == Quitting ? QCoreApplication::applicationFilePath()
+            : installedIn.isEmpty()                  ? QStringLiteral(CLIP_PROGRAM)
+                                                     : installedIn + "/clip";
+        const QString recorder = installedIn.isEmpty() ? QStringLiteral(CLIP_RECORDER) : installedIn + "/clip-recorder";
         for (const char* folder : {"bin", "data", "runtime"})
             REQUIRE(QDir(m_folder.path()).mkdir(QString::fromLatin1(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
-        REQUIRE(QFile::copy(QStringLiteral(CLIP_PROGRAM), clipProgram()));
-        REQUIRE(QFile::copy(QStringLiteral(CLIP_RECORDER), recorderProgram()));
+        REQUIRE(QFile::copy(original, clipProgram()));
+        REQUIRE(QFile::copy(recorder, recorderProgram()));
         environment = QProcessEnvironment::systemEnvironment();
         environment.insert("XDG_RUNTIME_DIR", m_folder.filePath("runtime"));
         environment.insert("XDG_DATA_HOME", m_folder.filePath("data"));
         environment.remove("QT_QPA_PLATFORM");
-        start(arguments);
+        for (const QString& setting : settings)
+            environment.insert(setting.section('=', 0, 0), setting.section('=', 1));
+        start();
     }
     ~RunningClip()
     {
@@ -61,10 +70,10 @@ public:
         process.waitForFinished();
     }
 
-    void start(const QStringList& arguments)
+    void start()
     {
         process.setProcessEnvironment(environment);
-        process.start(clipProgram(), arguments);
+        process.start(clipProgram(), {"--background"});
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
         INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << process.readAllStandardError().toStdString());
         REQUIRE(isUp);
@@ -87,6 +96,15 @@ public:
     }
 
     QString history() const { return m_folder.filePath("data/clip/history.db"); }
+    // Whether both have ended, and stay so.
+    [[nodiscard]] bool haveEnded(int ms)
+    {
+        if (!eventually([&] { return (clips() + recorders()).isEmpty(); }, ms))
+            return false;
+        QTest::qWait(2'500);
+        return (clips() + recorders()).isEmpty();
+    }
+
     // The titles in the history, the newest first.
     QStringList titles() const
     {

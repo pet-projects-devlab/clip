@@ -65,6 +65,16 @@ public:
         REQUIRE(eventually([&] { return ::kill(static_cast<pid_t>(pid), 0) != 0; }));
     }
 
+    // Returns when another one has taken its place and has looked at the clipboard.
+    void killRecorder()
+    {
+        isReady = false;
+        REQUIRE(recording->recorderPid() > 0);
+        REQUIRE(::kill(static_cast<pid_t>(recording->recorderPid()), SIGKILL) == 0);
+        REQUIRE(eventually([&] { return isReady; }, 10'000));
+        QTest::qWait(300);
+    }
+
     // Waits until what was offered last has been read, whatever came of it, and saved.
     void wait(int count)
     {

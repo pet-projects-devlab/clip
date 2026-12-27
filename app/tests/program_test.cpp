@@ -46,6 +46,33 @@ TEST_CASE("Second start shows the window")
     CHECK(window.findChild<QLineEdit*>("search")->text() == u"");
 }
 
+TEST_CASE("Closing the window keeps recording")
+{
+    const QTemporaryDir runtime;
+    qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("kept"))); });
+    Recording::Settings settings;
+    settings.recorder = QStringLiteral(CLIP_RECORDER);
+    settings.adoptMs = 0;
+    ClipApp program(file.path(), Language::Russian, settings);
+    REQUIRE(program.start() == ClipApp::Start::Running);
+    REQUIRE(eventually([&] { return program.window().isUpToDate() && program.recording().recorderPid() > 0; }, 10'000));
+    // Closed at once, while the entry is still being read.
+    QTest::keyClick(program.window().findChild<QLineEdit*>("search"), Qt::Key_Return);
+    program.window().close();
+    CHECK(pasted().value("text/plain") == "kept");
+
+    const OtherCopy other("other");
+    QSignalSpy saved(&program.recording(), &Recording::saved);
+    REQUIRE(eventually([&] { return !saved.isEmpty() || program.recording().waitingCopies() == 0; }));
+    QTest::qWait(300);
+    CHECK(QDBusConnection::sessionBus().interface()->isServiceRegistered("org.clip.Clip"));
+    program.activate({});
+    REQUIRE(eventually([&] { return program.window().isUpToDate(); }));
+    CHECK(program.window().findChild<EntryView*>("list")->model()->index(0, 0).data(Qt::AccessibleTextRole).toString().contains("other"));
+}
+
 TEST_CASE("Running Clip that does not answer")
 {
     QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "other");
