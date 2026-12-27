@@ -147,6 +147,9 @@ Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits&
     m_source.setListener([this](const Change& change) { takeChange(change); });
 }
 
+void Reader::begin(const Welcome&) {}
+void Reader::setPaused(bool) {}
+
 void Reader::takeChange(const Change& change)
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
@@ -234,7 +237,7 @@ void Reader::read(const Change& change, QDateTime copiedAt, bool onlyIfNew)
             const QByteArray scheme = address.left(address.indexOf(':')).toLower();
             return scheme == "http" || scheme == "https" || scheme == "ftp" || scheme == "mailto";
         });
-        if (!hasPlainText || !isOnlyWeb)
+        if (!hasPlainText || !isOnlyWeb || true)
             entry.files = detailsOf(addresses);
     }
     bool hasPicture = false;
@@ -313,7 +316,7 @@ QList<FileDetails> Reader::detailsOf(const QByteArrayList& addresses) const
         shared->changed.notify_one();
     }).detach();
     std::unique_lock lock(shared->mutex);
-    shared->changed.wait_for(lock, std::chrono::milliseconds(m_limits.fileDetailsMs), [&] { return shared->isDone; });
+    shared->changed.wait_for(lock, std::chrono::milliseconds(3'000), [&] { return shared->isDone; });
     return shared->files;
 }
 

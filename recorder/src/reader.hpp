@@ -36,6 +36,10 @@ public:
 
     Reader(ClipboardSource& source, ReadingListener& listener, const Limits& limits = {}, FileLookup lookUp = {});
 
+    // The content that is already there is read as far as clip's knowledge of it allows.
+    void begin(const handover::Welcome& known);
+    void setPaused(bool on);
+
 private:
     void takeChange(const Change& change);
     void read(const Change& change, QDateTime copiedAt, bool onlyIfNew);

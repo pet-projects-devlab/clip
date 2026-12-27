@@ -115,3 +115,160 @@ TEST_CASE("Copied files are recorded")
     CHECK((second.files.first() == FileDetails{(base + "gone").toUtf8(), {}, {}, {}}));
     CHECK(second.files.last().isFolder == true);
 }
+
+namespace {
+
+const QStringList refillMark{"--format", "application/x-kde-onlyReplaceEmpty=1"};
+const QByteArray secretMark = "x-kde-passwordManagerHint";
+
+} // namespace
+
+TEST_CASE("Web addresses are not files")
+{
+    DisplayReading reading;
+    const Offering offer({"--files", "https://example.org/a", "--text", "https://example.org/a"});
+    reading.wait(1);
+    CHECK(reading.newest().summary.type == EntryType::Link);
+    CHECK(reading.newest().files.isEmpty());
+}
+
+TEST_CASE("Mouse selection is not recorded")
+{
+    DisplayReading reading;
+    const Offering copied({"--text", "copied"});
+    reading.wait(1);
+    Offering selected({"--text", "selected", "--primary"});
+    QTest::qWait(300);
+    CHECK(selected.requests().isEmpty());
+    CHECK(reading.results.size() == 1);
+    CHECK(reading.newest().summary.title == u"copied");
+}
+
+TEST_CASE("Marked password is never read")
+{
+    DisplayReading reading;
+    Offering offer({"--text", "hunter2", "--html", "<b>hunter2</b>", "--mark", "secret"});
+    reading.wait(1);
+    CHECK(offer.requests() == QByteArrayList{secretMark});
+    CHECK(reading.results.first() == ReadingResult::KeptOut);
+    CHECK(reading.listed().isEmpty());
+    CHECK(reading.problems.isEmpty());
+}
+
+TEST_CASE("Unreadable mark counts as a password")
+{
+    DisplayReading reading;
+    Offering offer({"--text", "hunter2", "--silent", secretMark});
+    reading.wait(1);
+    CHECK(offer.requests() == QByteArrayList{secretMark});
+    CHECK(reading.listed().isEmpty());
+}
+
+TEST_CASE("Other mark values are ordinary copies")
+{
+    DisplayReading reading;
+    const Offering offer({"--text", "ordinary", "--mark", "public"});
+    reading.wait(1);
+    CHECK(reading.newest().summary.title == u"ordinary");
+}
+
+TEST_CASE("Refill by Klipper is ignored")
+{
+    DisplayReading reading;
+    {
+        const Offering offer({"--text", "text"});
+        reading.wait(1);
+    }
+    Offering refill(QStringList{"--text", "text"} + refillMark);
+    QTest::qWait(300);
+    CHECK(refill.requests().isEmpty());
+    Offering synchronised({"--text", "other", "--format", "application/x-kde-syncselection=1"});
+    QTest::qWait(300);
+    CHECK(synchronised.requests().isEmpty());
+    CHECK(reading.entries.size() == 1);
+}
+
+TEST_CASE("Refill after a failed reading is recorded")
+{
+    DisplayReading reading;
+    {
+        const Offering offer({"--text", "text", "--silent", "text/plain;charset=utf-8"});
+        REQUIRE(eventually([&] { return !reading.stages.isEmpty(); }));
+    }
+    const Offering refill(QStringList{"--text", "text"} + refillMark);
+    reading.wait(2);
+    CHECK(reading.results == QList<ReadingResult>{ReadingResult::Failed, ReadingResult::Taken});
+    CHECK(reading.newest().summary.title == u"text");
+}
+
+TEST_CASE("Refill after an unreadable mark is ignored")
+{
+    DisplayReading reading;
+    {
+        const Offering offer({"--text", "hunter2", "--silent", secretMark});
+        REQUIRE(eventually([&] { return !reading.stages.isEmpty(); }));
+    }
+    Offering refill(QStringList{"--text", "hunter2"} + refillMark);
+    QTest::qWait(300);
+    CHECK(refill.requests().isEmpty());
+    CHECK(reading.listed().isEmpty());
+}
+
+TEST_CASE("Refill without a known original is kept out")
+{
+    const QStringList refill = QStringList{"--text", "unknown"} + refillMark;
+    DisplayReading reading;
+    SECTION("present at the start")
+    {
+        Offering offer(refill);
+        reading.reader.begin({});
+        QTest::qWait(300);
+        CHECK(offer.requests().isEmpty());
+    }
+    SECTION("first change after the start")
+    {
+        reading.reader.begin({});
+        Offering offer(refill);
+        QTest::qWait(300);
+        CHECK(offer.requests().isEmpty());
+    }
+    SECTION("after a copy made during a pause")
+    {
+        reading.reader.begin({});
+        reading.reader.setPaused(true);
+        {
+            Offering paused({"--text", "unknown"});
+            QTest::qWait(300);
+            CHECK(paused.requests().isEmpty());
+        }
+        reading.reader.setPaused(false);
+        Offering offer(refill);
+        QTest::qWait(300);
+        CHECK(offer.requests().isEmpty());
+    }
+    CHECK(reading.listed().isEmpty());
+}
+
+TEST_CASE("Outcomes on the display")
+{
+    KguiSource source;
+    const auto read = [&](const QByteArray& name) {
+        QTest::qWait(100);
+        source.offer();
+        return source.read(name, 1024 * 1024, QDeadlineTimer(10'000)).outcome;
+    };
+    const QByteArray text = "text/plain;charset=utf-8";
+    {
+        const Offering offer({"--text", "a", "--size", "2", "--html", "", "--silent", "own"});
+        CHECK(read(text) == Outcome::TooLarge);
+        CHECK(read("text/html") == Outcome::Gone);
+        CHECK(read("own") == Outcome::NoAnswer);
+        source.offer();
+        CHECK(source.read(text, 10, QDeadlineTimer(0)).outcome == Outcome::NoAnswer);
+    }
+    const Offering offer({"--text", "a"});
+    CHECK(read(text) == Outcome::Complete);
+    source.offer();
+    const Offering next({"--text", "b"});
+    CHECK(source.read(text, 10, QDeadlineTimer(10'000)).outcome == Outcome::Gone); // not the next program's text
+}

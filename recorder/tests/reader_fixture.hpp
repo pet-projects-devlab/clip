@@ -92,3 +92,7 @@ template <>
 struct Catch::StringMaker<clip::handover::ProblemKind> {
     static std::string convert(clip::handover::ProblemKind kind) { return "ProblemKind " + std::to_string(static_cast<int>(kind)); }
 };
+template <>
+struct Catch::StringMaker<clip::recorder::Outcome> {
+    static std::string convert(clip::recorder::Outcome outcome) { return "Outcome " + std::to_string(static_cast<int>(outcome)); }
+};

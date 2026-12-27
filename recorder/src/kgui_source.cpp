@@ -21,7 +21,7 @@ KguiSource::KguiSource(QObject* parent)
     : QObject(parent), m_clipboard(KSystemClipboard::instance()), m_isX11(QGuiApplication::platformName() == u"xcb")
 {
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
-        if (mode != QClipboard::Clipboard)
+        if (mode == QClipboard::FindBuffer)
             return;
         ++m_changes;
         // Later, because a reading must not begin inside the handling of the display's events.

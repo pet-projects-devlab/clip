@@ -141,8 +141,7 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
 
   # The recorder's tests mostly wait, so they run side by side, each group with a display, a bus and folders of its
   # own. The window's tests follow each other, and what measures speed runs alone at the end.
-  local groups rc=0 i pids=()
-  groups=$(nproc_allowed)
+  local groups=4 rc=0 i pids=()
   names_of -L recorder | comm -12 - $names > $names-recorder
   grep performance $names > $names-speed
   comm -23 $names $names-recorder | comm -23 - $names-speed > $names-0
