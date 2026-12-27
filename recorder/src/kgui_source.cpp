@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 
+#include <wayland-client-core.h>
 #include <xcb/xcb.h>
 
 #include <cstdlib>
@@ -57,8 +58,14 @@ private:
 KguiSource::KguiSource(QObject* parent)
     : QObject(parent), m_clipboard(KSystemClipboard::instance()), m_isX11(QGuiApplication::platformName() == u"xcb")
 {
-    if (m_isX11)
+    if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
+    } else if (const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
+        // Wayland tells the present content like a change. It must not be taken for one: it may have been kept out
+        // before. The first round trip asks for the clipboard, the second one brings its content.
+        for (int i = 0; i < 2; ++i)
+            wl_display_roundtrip(wayland->display());
+    }
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)
             return;
