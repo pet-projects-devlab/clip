@@ -427,7 +427,7 @@ TEST_CASE("Windows of X11 programs")
     const auto setActive = [&](xcb_window_t window) { owner.set(owner.root, "_NET_ACTIVE_WINDOW", XCB_ATOM_WINDOW, window); };
     X11Programs programs(owner.x);
     const auto found = [&](xcb_window_t ownerWindow) {
-        FoundProgram result = programs.find(ownerWindow);
+        FoundProgram result = programs.find(programs.look(ownerWindow));
         result.possible.sort();
         return result;
     };

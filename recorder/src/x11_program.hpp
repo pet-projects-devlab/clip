@@ -14,8 +14,15 @@ class X11Programs {
 public:
     explicit X11Programs(xcb_connection_t* x);
 
-    // At a change of the clipboard, of the window that has it now.
-    FoundProgram find(uint32_t owner);
+    struct Windows {
+        WindowReport owner; // has the clipboard
+        WindowReport active{.isWindow = false};
+        bool areOfOneProgram = false;
+    };
+    // At a change of the clipboard, of the window that has it now. Quick, because the program may be closing.
+    Windows look(uint32_t owner) const;
+    // Their names. May have to read desktop entries.
+    FoundProgram find(const Windows& windows);
 
 private:
     WindowReport windowOf(uint32_t window) const;

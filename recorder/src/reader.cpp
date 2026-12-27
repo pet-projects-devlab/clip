@@ -209,7 +209,9 @@ void Reader::readNow(const Change& change, const QDateTime& copiedAt, const Welc
 {
     m_wasReadInLoop = m_isLoop;
     m_isReading = true;
+    m_source.readingBegins();
     read(change, copiedAt, known);
+    m_source.readingEnds();
     m_isReading = false;
     m_sinceReading.start();
     if (m_waiting)

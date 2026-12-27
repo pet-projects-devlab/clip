@@ -25,6 +25,8 @@ public:
 
     Offer offer() override;
     Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) override;
+    void readingBegins() override;
+    void readingEnds() override;
 
 private:
     class OwnerWatch;
@@ -38,7 +40,7 @@ private:
     const bool m_isX11;
     std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
     std::unique_ptr<X11Programs> m_x11Programs; // on X11
-    FoundProgram m_x11Found; // of the last undelivered change
+    X11Programs::Windows m_x11Windows; // of the last undelivered change
     std::unique_ptr<X11Mark> m_x11Mark; // on Wayland
     bool m_isMarkedOnX11 = false; // the last offer
     std::unique_ptr<ReadingTimes> m_readingTimes; // on Wayland

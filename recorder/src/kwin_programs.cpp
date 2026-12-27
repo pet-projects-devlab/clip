@@ -38,7 +38,8 @@ ActivePrograms::Time now()
     return std::chrono::steady_clock::now();
 }
 
-// It tells nothing but the program: no title, no process.
+// It tells nothing but the program: no title, no process. A window can become that of another program while it is active,
+// as LibreOffice's start window does.
 QByteArray scriptFor(const QString& receiver)
 {
     return QStringLiteral(R"(function report(w) {
@@ -46,8 +47,14 @@ QByteArray scriptFor(const QString& receiver)
         w ? "window" : "none", w ? String(w.desktopFileName) : "", w ? String(w.resourceClass) : "",
         w ? String(w.skipTaskbar) : "false", w ? String(w.desktopWindow) : "false");
 }
+function watch(w) {
+    const again = () => { if (w === workspace.activeWindow) report(w); };
+    [w.desktopFileNameChanged, w.windowClassChanged, w.skipTaskbarChanged].forEach(change => { if (change) change.connect(again); });
+}
 workspace.windowActivated.connect(report);
 report(workspace.activeWindow);
+workspace.windowAdded.connect(watch);
+workspace.windowList().forEach(watch);
 )").arg(receiver, reportPath, reportInterface).toUtf8();
 }
 
@@ -230,7 +237,7 @@ private:
         call(busCall(QStringLiteral("GetConnectionUnixProcessID"), owner), [this](const QDBusMessage& reply) {
             const qint64 pid = reply.type() == QDBusMessage::ReplyMessage ? reply.arguments().value(0).toLongLong() : 0;
             // Plasma's kwin_wayland_wrapper opens the display and starts KWin.
-            if (pid <= 0 || (pid != m_compositorPid && parentOf(pid) != m_compositorPid))
+            if (pid <= 0 || m_compositorPid <= 0 || (pid != m_compositorPid && parentOf(pid) != m_compositorPid))
                 return giveUp("KWin on this bus shows another session");
             m_isOurs = true;
             {

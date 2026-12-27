@@ -57,23 +57,31 @@ WindowReport X11Programs::windowOf(uint32_t window) const
             .isDesktop = numbersIn(property(window, m_type)).contains(m_desktopType)};
 }
 
-FoundProgram X11Programs::find(uint32_t owner)
+X11Programs::Windows X11Programs::look(uint32_t owner) const
 {
-    using Kind = ActivePrograms::Kind;
     const xcb_setup_t* setup = xcb_get_setup(m_x);
     const uint32_t active = numbersIn(property(xcb_setup_roots_iterator(setup).data->root, m_activeWindow)).value(0);
-    FoundProgram found;
-    if (const auto [kind, program] = m_kinds.of(windowOf(owner)); kind == Kind::Program)
-        found.possible << program.id;
+    Windows windows{.owner = windowOf(owner)};
     if (active == XCB_NONE)
-        return found;
-    const auto [kind, program] = m_kinds.of(windowOf(active));
+        return windows;
+    windows.active = windowOf(active);
+    // The upper bits of a window's number tell to whom it belongs.
+    windows.areOfOneProgram = ((active ^ owner) & ~setup->resource_id_mask) == 0;
+    return windows;
+}
+
+FoundProgram X11Programs::find(const Windows& windows)
+{
+    using Kind = ActivePrograms::Kind;
+    FoundProgram found;
+    if (const auto [kind, program] = m_kinds.of(windows.owner); kind == Kind::Program)
+        found.possible << program.id;
+    const auto [kind, program] = m_kinds.of(windows.active);
     if (kind != Kind::Program)
         return found;
     if (!found.possible.contains(program.id))
         found.possible << program.id;
-    // The upper bits of a window's number tell to whom it belongs.
-    if (((active ^ owner) & ~setup->resource_id_mask) == 0)
+    if (windows.areOfOneProgram)
         found.program = program;
     return found;
 }

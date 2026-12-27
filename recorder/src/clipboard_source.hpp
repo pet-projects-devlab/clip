@@ -51,6 +51,11 @@ public:
     // May block. Within one call an implementation may be unable to keep the limits; the watchdog keeps them then.
     virtual Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) = 0;
 
+    // Around everything that is done with one content, also what comes after the last call of the above: changes wait
+    // all that time.
+    virtual void readingBegins() {}
+    virtual void readingEnds() {}
+
     // May also be called while a call of the above is running.
     void setListener(std::function<void(const Change&)> listener) { m_listener = std::move(listener); }
 

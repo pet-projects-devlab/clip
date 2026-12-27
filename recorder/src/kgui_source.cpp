@@ -70,31 +70,11 @@ private:
     std::optional<uint32_t> m_owner;
 };
 
-// Since when a change may have been made that is received now. Changes wait while a content is read. So a reading's
+// Since when a change may have been made that is received now. Changes wait as long as the reader is busy. So a reading's
 // beginning is kept until the compositor has answered a question from after it: then all changes from before are here.
 class KguiSource::ReadingTimes {
 public:
     using Time = ActivePrograms::Time;
-
-    // From the beginning of a reading to its end.
-    class Reading {
-    public:
-        explicit Reading(ReadingTimes* times) : m_times(times)
-        {
-            if (m_times)
-                m_times->begin();
-        }
-        ~Reading()
-        {
-            if (m_times)
-                m_times->end();
-        }
-        Reading(const Reading&) = delete;
-        Reading& operator=(const Reading&) = delete;
-
-    private:
-        ReadingTimes* const m_times;
-    };
 
     explicit ReadingTimes(wl_display* display) : m_display(display) {}
     ~ReadingTimes()
@@ -106,13 +86,6 @@ public:
     ReadingTimes& operator=(const ReadingTimes&) = delete;
 
     Time from() const { return m_beginning.value_or(std::chrono::steady_clock::now()); }
-
-private:
-    struct Question {
-        ReadingTimes* times;
-        wl_callback* callback;
-        std::optional<Time> next; // when the first reading after it began
-    };
 
     void begin()
     {
@@ -128,6 +101,14 @@ private:
         wl_callback_add_listener(question.callback, &listener, &question);
         wl_display_flush(m_display);
     }
+
+private:
+    struct Question {
+        ReadingTimes* times;
+        wl_callback* callback;
+        std::optional<Time> next; // when the first reading after it began
+    };
+
     static void answered(void* data, wl_callback* callback, uint32_t)
     {
         const Question& question = *static_cast<const Question*>(data);
@@ -168,7 +149,7 @@ KguiSource::KguiSource(QObject* parent)
         if (isEmpty())
             return; // a program has closed; that is no copy, and a refill may follow
         if (m_x11Programs)
-            m_x11Found = m_x11Programs->find(m_ownerWatch->owner());
+            m_x11Windows = m_x11Programs->look(m_ownerWatch->owner());
         // Later, because a reading must not begin inside the handling of the display's events.
         if (m_undelivered++ == 0) {
             m_from = from;
@@ -205,8 +186,8 @@ void KguiSource::deliver()
     change.changes = std::exchange(m_undelivered, 0);
     if (m_programs)
         change.findProgram = m_programs->ask(m_from);
-    change.program = m_x11Found.program;
-    change.possible = m_x11Found.possible;
+    else // later, because it may have to read desktop entries, and the program may close meanwhile
+        change.findProgram = [this, windows = m_x11Windows] { return m_x11Programs->find(windows); };
     reportChange(change);
 }
 
@@ -216,9 +197,20 @@ bool KguiSource::hasChanged()
     return m_changes != m_offered;
 }
 
+void KguiSource::readingBegins()
+{
+    if (m_readingTimes)
+        m_readingTimes->begin();
+}
+
+void KguiSource::readingEnds()
+{
+    if (m_readingTimes)
+        m_readingTimes->end();
+}
+
 Offer KguiSource::offer()
 {
-    const ReadingTimes::Reading reading(m_readingTimes.get());
     m_offered = m_changes;
     m_isMarkedOnX11 = false;
     const QMimeData* data = m_clipboard->mimeData(QClipboard::Clipboard);
@@ -245,7 +237,6 @@ Offer KguiSource::offer()
 
 Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline)
 {
-    const ReadingTimes::Reading reading(m_readingTimes.get());
     if (deadline.hasExpired())
         return {Outcome::NoAnswer, {}};
     if (hasChanged())
