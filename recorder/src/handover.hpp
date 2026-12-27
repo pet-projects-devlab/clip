@@ -39,6 +39,7 @@ struct State {
 struct Reading { // begins, or goes on with the next stage
     QByteArray fingerprint; // of the offered names, without content
     Stage stage = Stage::Mark;
+    bool isPresent = false; // it was there already when the recorder started
     bool operator==(const Reading&) const = default;
 };
 struct ReadingDone {
@@ -64,6 +65,7 @@ struct Welcome {
     QByteArray fingerprint; // of the content whose last reading failed or that was kept out, else empty
     quint8 tries = 0;       // how often it was tried
     bool keptOut = false;
+    bool isReported = false; // that it could not be read, or not completely
     bool operator==(const Welcome&) const = default;
 };
 struct Settled { // saved, or given up for good

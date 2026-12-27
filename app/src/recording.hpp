@@ -105,6 +105,8 @@ private:
     void recorderCrashed();
     void endWhenDone();
 
+    void tryFailed();
+
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
     void take(const handover::State& state);

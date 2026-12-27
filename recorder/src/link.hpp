@@ -70,7 +70,7 @@ private:
         QDeadlineTimer deadline;
         qint64 memoryBefore = 0;
         bool isPresent = false; // it was there already at the start
-        bool isRetry = false; // that this content does not answer has been reported
+        bool isReported = false; // that it cannot be read, by an earlier recorder
         std::optional<NewEntry> soFar;
     };
     std::optional<Current> m_current;

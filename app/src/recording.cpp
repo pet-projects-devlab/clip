@@ -251,7 +251,7 @@ void Recording::disconnected()
     else if (reading == Stage::Mark)
         m_present.keptOut = true; // it may be a password
     else if (reading)
-        m_present.tries = static_cast<quint8>(m_triesBefore + 1);
+        tryFailed();
     if (m_finish)
         endWhenDone();
     else if (m_farewell == Farewell::GaveUp)
@@ -261,6 +261,14 @@ void Recording::disconnected()
     else if (!m_isUnsupported)
         m_isGivenUp = true; // it was asked to end, but not from here
     emit changed();
+}
+
+void Recording::tryFailed()
+{
+    m_present.tries = static_cast<quint8>(m_triesBefore + 1);
+    // There is no third try. A recorder that has crashed could not say anything.
+    if (m_present.tries > 1 && !std::exchange(m_present.isReported, true))
+        ++m_report.noAnswer;
 }
 
 void Recording::take(const Message& message)
@@ -308,8 +316,10 @@ void Recording::take(const Reading& reading)
         return; // begun before the pause; the content stays kept out
     if (m_present.keptOut)
         setNote(Note::KeptOut, false); // another content has come
-    if (m_present.fingerprint != reading.fingerprint)
+    if (m_present.fingerprint != reading.fingerprint || !reading.isPresent)
         m_triesBefore = 0;
+    if (m_triesBefore == 0)
+        m_present.isReported = false;
     m_present.fingerprint = reading.fingerprint;
     m_present.keptOut = false;
 }
@@ -320,14 +330,19 @@ void Recording::take(const ReadingDone& done)
     if (m_present.paused)
         return;
     m_present.keptOut = done.result == ReadingResult::KeptOut;
-    if (done.result != ReadingResult::Failed)
+    if (done.result == ReadingResult::Failed) {
+        tryFailed();
+    } else {
         m_triesBefore = 0;
-    m_present.tries = static_cast<quint8>(done.result == ReadingResult::Failed ? m_triesBefore + 1 : 0);
+        m_present.tries = 0;
+    }
 }
 
 void Recording::take(const Problem& problem)
 {
     const int count = static_cast<int>(problem.count);
+    if (m_reading && problem.kind != ProblemKind::Loop && problem.kind != ProblemKind::Lost)
+        m_present.isReported = true;
     switch (problem.kind) {
     case ProblemKind::TooLarge: m_report.tooLarge += count; break;
     case ProblemKind::FormattingLeftOut: m_report.withoutFormatting += count; break;
@@ -386,6 +401,8 @@ void Recording::take(const Copy& copy)
         return;
     }
     m_lastNumber = copy.number;
+    if (m_reading)
+        m_present.isReported = true; // it is here, if perhaps without formatting
     const Identity identity = identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize);
     if (copy.onlyIfNew && m_lastTaken && m_lastTaken->isSameAs(identity)) {
         m_connection->send(Settled{copy.number});

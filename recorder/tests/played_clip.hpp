@@ -110,8 +110,10 @@ private:
     void take(const handover::State&) { isReady = true; }
     void take(const handover::Reading& reading)
     {
-        if (m_welcome.fingerprint != reading.fingerprint)
+        if (m_welcome.fingerprint != reading.fingerprint || !reading.isPresent) {
             m_welcome.tries = 0;
+            m_welcome.isReported = false;
+        }
         m_welcome.fingerprint = reading.fingerprint;
     }
     void take(const handover::ReadingDone&) { m_welcome.tries = 0; }
@@ -126,7 +128,11 @@ private:
         else
             connection->send(handover::Settled{copy.number});
     }
-    void take(const handover::Problem& problem) { problems[problem.kind] += static_cast<int>(problem.count); }
+    void take(const handover::Problem& problem)
+    {
+        problems[problem.kind] += static_cast<int>(problem.count);
+        m_welcome.isReported = true;
+    }
     void take(const handover::Ping&) { connection->send(handover::Pong{}); }
     void take(const handover::Goodbye& goodbye)
     {

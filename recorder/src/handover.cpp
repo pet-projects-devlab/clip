@@ -111,8 +111,8 @@ void take(QDataStream& in, NewEntry& entry)
 
 void put(QDataStream& out, const Hello& m) { out << m.version << m.pid; }
 void take(QDataStream& in, Hello& m) { in >> m.version >> m.pid; }
-void put(QDataStream& out, const Welcome& m) { out << m.version << m.paused << m.fingerprint << m.tries << m.keptOut; }
-void take(QDataStream& in, Welcome& m) { in >> m.version >> m.paused >> m.fingerprint >> m.tries >> m.keptOut; }
+void put(QDataStream& out, const Welcome& m) { out << m.version << m.paused << m.fingerprint << m.tries << m.keptOut << m.isReported; }
+void take(QDataStream& in, Welcome& m) { in >> m.version >> m.paused >> m.fingerprint >> m.tries >> m.keptOut >> m.isReported; }
 void put(QDataStream& out, const State& m)
 {
     put(out, m.state);
@@ -127,11 +127,13 @@ void put(QDataStream& out, const Reading& m)
 {
     out << m.fingerprint;
     put(out, m.stage);
+    out << m.isPresent;
 }
 void take(QDataStream& in, Reading& m)
 {
     in >> m.fingerprint;
     readEnum(in, m.stage, Stage::Content);
+    in >> m.isPresent;
 }
 void put(QDataStream& out, const ReadingDone& m) { put(out, m.result); }
 void take(QDataStream& in, ReadingDone& m) { readEnum(in, m.result, ReadingResult::KeptOut); }
