@@ -161,6 +161,7 @@ TEST_CASE("Every text has the colours of the theme")
         const auto other = dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark;
         const Colours& colours = coloursOf(dark);
         RecordingWindow test;
+        test.settings.extension.holdMs = 10;
         test.scheme.set(told == Told::BeforeBuilding ? wanted : other);
         prepare(test.file, [&](HistoryStore& store) {
             REQUIRE(store.add(textCopy("first")));
@@ -203,6 +204,11 @@ TEST_CASE("Every text has the colours of the theme")
             result << test.window->grab().toImage();
         };
         take(8);
+        test.recorder->send(handover::State{handover::RecorderState::NotWorking, "extension-version"});
+        REQUIRE(eventually([&] { return test.child("extension")->isVisible(); }));
+        take(9);
+        test.recorder->send(handover::State{handover::RecorderState::Recording, {}});
+        REQUIRE(eventually([&] { return !test.child("extension")->isVisible(); }));
         test.press(Qt::Key_Delete);
         REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
         take(9);

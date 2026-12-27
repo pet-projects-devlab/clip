@@ -1,0 +1,274 @@
+#include "gnome_extension.hpp"
+
+#include "notification.hpp"
+#include "played_gnome.hpp"
+#include "program.hpp"
+#include "recording_text.hpp"
+#include "recording_window_fixture.hpp"
+
+#include <QDir>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::handover;
+using namespace clip::test;
+
+namespace {
+
+using Trouble = GnomeExtension::Trouble;
+
+const State waiting{RecorderState::NotWorking, QStringLiteral("waiting-for-extension")};
+const State otherVersion{RecorderState::NotWorking, QStringLiteral("extension-version")};
+const State recordingAgain{RecorderState::Recording, {}};
+
+// The window on GNOME; the test plays the recorder, GNOME Shell and the desktop's notifications.
+class GnomeTest : public RecordingWindow {
+public:
+    GnomeTest()
+    {
+        qputenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+        qputenv("WAYLAND_DISPLAY", "wayland-0");
+        settings.extension = {.holdMs = 100, .silenceMs = 400, .askMs = 50};
+        gnome.set(PlayedGnome::Active, true);
+    }
+    ~GnomeTest()
+    {
+        qunsetenv("XDG_CURRENT_DESKTOP");
+        qunsetenv("WAYLAND_DISPLAY");
+    }
+    void start()
+    {
+        open();
+        connectRecorder();
+        watch();
+    }
+    // As a new start of Clip does it.
+    void watch()
+    {
+        notification.reset();
+        notification = std::make_unique<TroubleNotification>(*recording, *window, Wording(language), QDBusConnection::sessionBus(), 300);
+    }
+    void send(const State& state) { recorder->send(state); }
+    bool isNoticeShown() const { return child("extension")->isVisible(); }
+
+    PlayedGnome gnome;
+    PlayedNotifications notifications;
+    std::unique_ptr<TroubleNotification> notification; // goes before the window
+};
+
+// The files of the extension, as an installation puts them there.
+class InstalledFiles {
+public:
+    InstalledFiles()
+    {
+        REQUIRE(QDir().mkpath(m_folder));
+        QFile file(m_folder + "/metadata.json");
+        REQUIRE(file.open(QIODevice::WriteOnly));
+    }
+    ~InstalledFiles() { QDir(m_folder).removeRecursively(); }
+
+private:
+    const QString m_folder = qEnvironmentVariable("XDG_DATA_HOME") + "/gnome-shell/extensions/clip@devlab.by";
+};
+
+} // namespace
+
+TEST_CASE("Each reason is named with its remedy")
+{
+    GnomeTest test;
+    test.start();
+    const auto isNamed = [&](const char* name, const State& state, const QString& reason, const QString& remedy, bool hasButton = false) {
+        INFO(name);
+        test.send(state);
+        CHECK(test.says("Запись не работает: " + reason));
+        CHECK(test.isNoticeShown());
+        INFO(test.label("extension").toStdString());
+        CHECK(test.label("extension").contains(remedy));
+        CHECK(test.child("extensionButton")->isVisible() == hasButton);
+        test.send(recordingAgain);
+        CHECK(test.says("Запись включена"));
+        CHECK_FALSE(test.isNoticeShown());
+    };
+
+    test.gnome.info = {};
+    isNamed("missing", waiting, "нет расширения", "Установите Clip заново");
+    {
+        const InstalledFiles files;
+        isNamed("new to GNOME", waiting, "нужен новый вход", "Выйдите из системы и войдите снова");
+    }
+    test.gnome.set(PlayedGnome::OutOfDate, true);
+    test.gnome.version = "52.1";
+    isNamed("version", waiting, "GNOME 52 не поддерживается", "История сохранена, запись продолжится после обновления Clip");
+    test.gnome.set(PlayedGnome::Inactive, true);
+    test.gnome.areAllOn = false;
+    isNamed("all off", waiting, "все расширения выключены", "Включите их в программе «Расширения»");
+    test.gnome.areAllOn = true;
+    test.gnome.set(PlayedGnome::Inactive, false);
+    isNamed("off", waiting, "расширение выключено", "Сейчас оно выключено", true);
+    test.gnome.set(PlayedGnome::Error, true, "TypeError: <b>x</b> is\nnull" + QString(500, u'z'));
+    isNamed("error", waiting, "ошибка расширения", "войдите снова. TypeError: <b>x</b> is null" + QString(170, u'z'));
+    test.gnome.set(PlayedGnome::Active, true);
+    isNamed("older one still running", otherVersion, "нужен новый вход", "Clip обновлён. Выйдите из системы и войдите снова");
+    CHECK(test.gnome.turnedOn.isEmpty()); // nothing without being asked
+}
+
+TEST_CASE("Odd answers of GNOME Shell")
+{
+    GnomeTest test;
+    SECTION("no answer") { test.gnome.isSilent = true; }
+    SECTION("active, but it does not come") {}
+    SECTION("no fields") { test.gnome.info = {{"uuid", "clip@devlab.by"}}; }
+    SECTION("fields of other types") { test.gnome.info = {{"state", "x"}, {"enabled", QStringList("y")}}; }
+    SECTION("an unknown state") { test.gnome.info = {{"state", 99.0}, {"enabled", true}}; }
+    test.start();
+    test.send(waiting);
+    CHECK(test.says("Запись запускается"));
+    CHECK(test.says("Запись не работает: ошибка расширения"));
+    CHECK(test.label("extension") == u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова.");
+    test.gnome.isSilent = false;
+    test.send(recordingAgain);
+    CHECK(test.says("Запись включена"));
+}
+
+TEST_CASE("News of GNOME Shell are noticed at once")
+{
+    GnomeTest test;
+    test.settings.extension = {.holdMs = 50, .silenceMs = 60'000, .askMs = 60'000};
+    test.start();
+    test.send(waiting);
+    REQUIRE(test.says("Запись запускается"));
+    QTest::qWait(300);
+    test.gnome.set(PlayedGnome::Inactive, false);
+    test.gnome.tellState();
+    CHECK(test.says("Запись не работает: расширение выключено"));
+    test.gnome.areAllOn = false;
+    test.gnome.tellProperty();
+    CHECK(test.says("Запись не работает: все расширения выключены"));
+    test.gnome.areAllOn = true;
+    test.gnome.tellProperty();
+    REQUIRE(test.says("Запись не работает: расширение выключено"));
+    // With the keyboard: from the search field to the button.
+    test.search()->setFocus();
+    for (int i = 0; i < 30 && QApplication::focusWidget() != test.child("extensionButton"); ++i)
+        test.press(Qt::Key_Tab);
+    REQUIRE(QApplication::focusWidget() == test.child("extensionButton"));
+    test.press(Qt::Key_Space);
+    CHECK(eventually([&] { return test.gnome.turnedOn == QStringList{"clip@devlab.by"}; }));
+    CHECK(test.says("Запись запускается"));
+    CHECK_FALSE(test.isNoticeShown());
+}
+
+TEST_CASE("Locked screen is not trouble")
+{
+    GnomeTest test;
+    test.start();
+    QStringList shown;
+    QObject::connect(test.recording.get(), &Recording::changed, test.window.get(), [&] { shown << test.label("recordingState"); });
+    for (const PlayedGnome::State state : {PlayedGnome::Deactivating, PlayedGnome::Inactive, PlayedGnome::Activating, PlayedGnome::Initialised}) {
+        test.gnome.set(state, true);
+        test.send(waiting);
+        QTest::qWait(1'000); // more than twice as long as silence and hold together
+    }
+    CHECK(test.label("recordingState") == u"Запись запускается");
+    test.gnome.set(PlayedGnome::Active, true);
+    test.send(recordingAgain);
+    CHECK(test.says("Запись включена"));
+    for (const QString& state : std::as_const(shown))
+        CHECK_FALSE(state.contains("не работает"));
+    CHECK(test.notifications.told.isEmpty());
+}
+
+TEST_CASE("No notification when it is not wanted")
+{
+    GnomeTest test;
+    test.gnome.set(PlayedGnome::Inactive, false);
+    test.start();
+    SECTION("paused")
+    {
+        test.window->close();
+        test.recording->setPaused(true);
+        test.send(waiting);
+        QTest::qWait(1'000);
+        CHECK(test.notifications.told.isEmpty());
+        test.recording->setPaused(false);
+        CHECK(eventually([&] { return test.notifications.told.size() == 1; }));
+    }
+    SECTION("the open window has shown the reason")
+    {
+        test.send(waiting);
+        REQUIRE(eventually([&] { return test.isNoticeShown(); }));
+        test.window->close();
+        QTest::qWait(700);
+        test.watch();
+        QTest::qWait(700);
+        CHECK(test.notifications.told.isEmpty());
+    }
+    SECTION("the window is opened when the reason is there already")
+    {
+        test.window->close();
+        test.send(waiting);
+        REQUIRE(eventually([&] { return test.recording->extensionTrouble().has_value(); }));
+        test.window->showFresh();
+        test.window->close();
+        QTest::qWait(700);
+        CHECK(test.notifications.told.isEmpty());
+    }
+    SECTION("the reason goes in time")
+    {
+        test.window->close();
+        test.send(waiting);
+        REQUIRE(eventually([&] { return test.recording->extensionTrouble().has_value(); }));
+        test.send(recordingAgain);
+        QTest::qWait(700);
+        CHECK(test.notifications.told.isEmpty());
+    }
+}
+
+TEST_CASE("Notification names the reason and opens the window")
+{
+    GnomeTest test;
+    test.gnome.set(PlayedGnome::Error, true, "<b>x</b> & y");
+    test.start();
+    test.window->close();
+    test.send(waiting);
+    REQUIRE(eventually([&] { return test.notifications.told.size() == 1; }));
+    const PlayedNotifications::Told told = test.notifications.told.first();
+    CHECK(told.title == u"Clip не записывает скопированное");
+    CHECK(told.text.endsWith("войдите снова. &lt;b&gt;x&lt;/b&gt; &amp; y")); // GNOME reads it as formatted text
+    CHECK(told.actions.value(0) == u"default");
+    CHECK(told.hints.value("desktop-entry") == u"org.clip.Clip");
+    const QSignalSpy opened(test.notification.get(), &TroubleNotification::openWanted);
+    test.notifications.choose("token-1");
+    REQUIRE(eventually([&] { return !opened.isEmpty(); }));
+    CHECK(opened.first().value(0) == u"token-1");
+    test.watch(); // a new start in the same login
+    QTest::qWait(700);
+    CHECK(test.notifications.told.size() == 1);
+}
+
+TEST_CASE("Notices of the extension fit into the smallest window")
+{
+    GnomeTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    test.gnome.set(PlayedGnome::Error, true, QString(20, u'W') + ' ' + QString(200, u'W'));
+    test.start();
+    test.window->resize(test.window->minimumSize());
+    const auto check = [&](const State& state) {
+        test.send(state);
+        REQUIRE(eventually([&] { return test.isNoticeShown(); }));
+        QTest::qWait(50);
+        const auto* text = test.child<Label>("extension");
+        INFO(text->text().toStdString());
+        CHECK(text->height() >= text->heightForWidth(text->width()));
+        CHECK(test.window->size() == test.window->minimumSize());
+        CHECK(test.view()->height() > 100);
+        test.send(recordingAgain);
+        REQUIRE(eventually([&] { return !test.isNoticeShown(); }));
+    };
+    check(waiting);
+    check(otherVersion);
+    test.gnome.set(PlayedGnome::Inactive, false);
+    check(waiting);
+    test.gnome.areAllOn = false;
+    check(waiting);
+}

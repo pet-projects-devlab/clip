@@ -14,6 +14,8 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="HideOverview"/>
   <method name="Active"><arg type="s" direction="out"/></method>
   <method name="Activate"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="Notifications"><arg type="as" direction="out"/></method>
+  <method name="ChooseNotification"/>
   <method name="ActivateInTurn"><arg type="as" direction="in"/><arg type="i" direction="in"/></method>
 </interface></node>`;
 
@@ -37,6 +39,9 @@ export default class ClipTestHelper extends Extension {
             this._timers.delete(id);
             return remove(id);
         };
+        this._notifications = [];
+        Main.messageTray.connect('source-added', (_tray, source) =>
+            source.connect('notification-added', (_source, each) => this._notifications.push(each)));
         this._object = Gio.DBusExportedObject.wrapJSObject(TEST, this);
         this._object.export(Gio.DBus.session, '/org/clip/Test');
     }
@@ -94,6 +99,14 @@ export default class ClipTestHelper extends Extension {
     // The first at once, each other so many milliseconds after the one before.
     ActivateInTurn(ids, ms) {
         ids.forEach((id, i) => setTimeout(() => this.Activate(id), i * ms));
+    }
+    // All that have come, also those that have gone.
+    Notifications() {
+        return this._notifications.map(each => `${each.title}\n${each.body}`);
+    }
+    // As a click on the newest one.
+    ChooseNotification() {
+        this._notifications.at(-1).activate();
     }
     FailNext(name) {
         this._selection[name] = () => {

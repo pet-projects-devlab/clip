@@ -13,6 +13,7 @@ add_executable(clip_app_tests
     file_view_test.cpp
     file_watch.cpp
     filter_test.cpp
+    gnome_extension_test.cpp
     helpers.cpp
     history_service_test.cpp
     keyboard_test.cpp
@@ -21,6 +22,7 @@ add_executable(clip_app_tests
     main_window_test.cpp
     picture_reader_test.cpp
     picture_view_test.cpp
+    played_gnome.hpp
     preview_document_test.cpp
     preview_test.cpp
     program_icons_test.cpp

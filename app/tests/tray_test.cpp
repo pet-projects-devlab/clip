@@ -1,6 +1,7 @@
 #include "tray.hpp"
 
 #include "helpers.hpp"
+#include "played_gnome.hpp"
 #include "program.hpp"
 #include "recording_window_fixture.hpp"
 
@@ -294,6 +295,25 @@ TEST_CASE("Tray icon shows the state")
     shows(TrayLook::Trouble, "Одна из программ меняла буфер обмена слишком часто, записано только последнее");
     test.recording->dismissLoop();
     shows(TrayLook::Recording, "Запись включена"); // formatting that was left out is no trouble
+}
+
+TEST_CASE("Tray names the trouble with the extension")
+{
+    PlayedTray desktop;
+    PlayedGnome gnome;
+    gnome.set(PlayedGnome::Inactive, true);
+    RecordingWindow test;
+    test.settings.extension = {.holdMs = 50, .silenceMs = 60'000, .askMs = 50};
+    test.open();
+    test.connectRecorder();
+    const Tray tray(*test.recording, Wording(Language::Russian));
+    REQUIRE(desktop.hasIcon());
+    test.recorder->send(State{RecorderState::NotWorking, "waiting-for-extension"});
+    CHECK(eventually([&] { return desktop.menu().value(0).text == u"Запись запускается"; }));
+    CHECK(lookOf(desktop.picture(22)) == TrayLook::Recording);
+    gnome.set(PlayedGnome::Inactive, false);
+    CHECK(eventually([&] { return desktop.menu().value(0).text == u"Запись не работает: расширение выключено"; }));
+    CHECK(lookOf(desktop.picture(22)) == TrayLook::Trouble);
 }
 
 TEST_CASE("Shapes of the tray icon")

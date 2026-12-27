@@ -67,17 +67,14 @@ TEST_CASE("Recording trouble is shown")
     }
     SECTION("the desktop is not supported")
     {
-        const bool isGnome = GENERATE(false, true);
-        qputenv("XDG_CURRENT_DESKTOP", isGnome ? "ubuntu:GNOME" : "sway");
         test.open();
         test.connectRecorder(RecorderState::Unsupported);
         test.recorder->send(Goodbye{});
         test.recorder->close();
-        CHECK(test.says(isGnome ? "Запись на GNOME пока не поддерживается" : "Запись на этом рабочем столе не поддерживается"));
+        CHECK(test.says("Запись на этом рабочем столе не поддерживается"));
         CHECK_FALSE(test.child("pauseRecording")->isEnabled());
         QTest::qWait(300);
         CHECK(test.label("recordingState").contains("не поддерживается"));
-        qunsetenv("XDG_CURRENT_DESKTOP");
     }
 }
 

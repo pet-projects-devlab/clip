@@ -3,6 +3,7 @@
 #   run-shell.sh COMMAND...      its exit code, or 1 if the Shell complained about the extension
 #   run-shell.sh --all           every test in this folder that needs no other program
 #   run-shell.sh --tests NAME... these of them
+# CLIP_SHELL_VERSIONS=50,51: the extension names only these versions of GNOME. CLIP_SHELL_OFF=1: it is switched off at the start.
 # Everything happens in a temporary home with buses of its own; nothing of the user's session is touched.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -33,9 +34,12 @@ mkdir -p "$extensions"
 [ ! -d "$here/programs" ] || cp -r "$here/programs" "$XDG_DATA_HOME/applications"
 cp -r "$here/../extension" "$extensions/clip@devlab.by"
 sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
-enabled="'clip@devlab.by'"
-[ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled="'clip-test@localhost', $enabled"; }
-gsettings set org.gnome.shell enabled-extensions "[$enabled]"
+[ -z "${CLIP_SHELL_VERSIONS-}" ] ||
+  sed -i "s/\"shell-version\": \[[^]]*\]/\"shell-version\": [\"${CLIP_SHELL_VERSIONS//,/\", \"}\"]/" "$extensions/clip@devlab.by/metadata.json"
+enabled=()
+[ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled+=("'clip-test@localhost'"); }
+[ -n "${CLIP_SHELL_OFF-}" ] || enabled+=("'clip@devlab.by'")
+gsettings set org.gnome.shell enabled-extensions "[$(IFS=,; echo "${enabled[*]}")]"
 gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
 

@@ -1,13 +1,19 @@
 #include "extension_source.hpp"
 #include "gnome_shell.hpp"
+#include "main_window.hpp"
+#include "recording_text.hpp"
 #include "reader_fixture.hpp"
 #include "recording_fixture.hpp"
 #include "running_clip.hpp"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 
 using namespace clip;
 using namespace clip::handover;
@@ -24,9 +30,30 @@ public:
     explicit GnomeRecording(const GnomeShell& shell) : ClipRecording(Later, shell.runtime())
     {
         settings.platform = "wayland";
+        settings.bus = shell.bus();
         start();
         QTest::qWait(300); // what is there already
     }
+    // Where the extension does not work: does not wait for it.
+    GnomeRecording(const GnomeShell& shell, app::Recording::State expected) : ClipRecording(Later, shell.runtime())
+    {
+        settings.platform = "wayland";
+        settings.bus = shell.bus();
+        create();
+        window = std::make_unique<app::MainWindow>(*service, m_scheme, app::Wording(app::Language::Russian),
+                                                   [] { return QDateTime::currentDateTime(); }, app::MainWindow::Timings());
+        window->attach(*recording);
+        window->openHistory();
+        window->showFresh();
+        REQUIRE(eventually([&] { return recording->state() == expected && window->isUpToDate(); }, 10'000));
+    }
+    QString label(const char* name) const { return window->findChild<QLabel*>(QString::fromLatin1(name))->text(); }
+
+private:
+    app::SchemeSource m_scheme;
+
+public:
+    std::unique_ptr<app::MainWindow> window;
 };
 
 // As the notes of the program, and of clip-offer, which shows one request for each format: that of the Shell itself.
@@ -423,4 +450,89 @@ TEST_CASE("Password after the lock screen")
     CHECK(shell.requests().size() == 1);
     const Offering next({"--text", "ordinary"});
     CHECK(eventually([&] { return clip.titles() == QStringList{"ordinary"}; }));
+}
+
+// From here on: what the user learns when the extension does not work.
+
+TEST_CASE("Extension is turned on from the window")
+{
+    const GnomeShell shell({"CLIP_SHELL_OFF=1"});
+    const GnomeRecording clip(shell, app::Recording::State::NotWorking);
+    CHECK(clip.label("recordingState") == u"Запись не работает: расширение выключено");
+    auto* button = clip.window->findChild<QPushButton*>("extensionButton");
+    REQUIRE(button->isVisible());
+    QTest::mouseClick(button, Qt::LeftButton);
+    CHECK(eventually([&] { return clip.recording->state() == app::Recording::State::On; }));
+    CHECK_FALSE(button->isVisible());
+    const Offering offer({"--text", "after turning on"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"after turning on"}; }));
+}
+
+TEST_CASE("GNOME version is not supported")
+{
+    const GnomeShell shell({"CLIP_SHELL_VERSIONS=50,51"});
+    GnomeRecording clip(shell, app::Recording::State::NotWorking);
+    CHECK(clip.label("recordingState") == u"Запись не работает: GNOME 48 не поддерживается");
+    CHECK(clip.label("extension") == u"Clip пока не поддерживает GNOME 48. История сохранена, запись продолжится после обновления Clip.");
+    clip.inStore([](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("Договор № 45")));
+        REQUIRE(store.add(textCopy("other")));
+    });
+    auto* search = clip.window->findChild<QLineEdit*>("search");
+    search->setText("договор");
+    REQUIRE(eventually([&] { return clip.window->isUpToDate() && clip.window->findChild<app::EntryView*>("list")->model()->rowCount() == 1; }));
+    QTest::keyClick(search, Qt::Key_Return);
+    CHECK(eventually([&] { return QApplication::clipboard()->text() == u"Договор № 45"; }));
+}
+
+TEST_CASE("One notification per login")
+{
+    std::optional<GnomeShell> shell(std::in_place, QStringList{"CLIP_SHELL_OFF=1"});
+    const auto environment = [&] { return QString("WAYLAND_DISPLAY=" + shell->runtime() + "/clip-shell"); };
+    RunningClip clip(RunningClip::Real, {"CLIP_TEST_TIMES=hold=200,notification=1000", environment(), "LANGUAGE=ru", "LANG=ru_RU.UTF-8"});
+    const auto told = [&] { return shell->ask("Notifications").value(0).toStringList(); };
+    REQUIRE(eventually([&] { return !told().isEmpty(); }, 10'000));
+    CHECK(told().first().startsWith("Clip не записывает скопированное\nGNOME не разрешает"));
+
+    // Killed; the recorder starts it again.
+    const qint64 first = clip.clips().value(0);
+    killProcess(first);
+    REQUIRE(eventually([&] { return clip.isRecording() && !clip.clips().contains(first); }, 15'000));
+    QTest::qWait(3'000);
+    CHECK(told().size() == 1);
+
+    // Another login, in which the runtime folder of Clip is still there.
+    clip.end();
+    shell.reset();
+    shell.emplace(QStringList{"CLIP_SHELL_OFF=1"});
+    clip.environment.insert("WAYLAND_DISPLAY", shell->runtime() + "/clip-shell");
+    clip.environment.insert("DBUS_SESSION_BUS_ADDRESS", qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"));
+    clip.start();
+    REQUIRE(eventually([&] { return !told().isEmpty(); }, 10'000));
+    CHECK(shell->ask("Active").value(0).toString().isEmpty());
+    shell->ask("ChooseNotification");
+    CHECK(eventually([&] { return shell->ask("Active").value(0).toString() == u"org.clip.Clip"; }));
+    QTest::qWait(2'000);
+    CHECK(told().size() == 1);
+}
+
+TEST_CASE("Pause ends with the login on GNOME")
+{
+    std::optional<GnomeShell> shell(std::in_place);
+    ClipRecording clip(ClipRecording::Later);
+    const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
+    clip.settings.recorder = "/nonexistent";
+    clip.settings.bus = shell->bus();
+    clip.create();
+    clip.recording->setPaused(true);
+    clip.stop();
+    clip.create();
+    CHECK(clip.recording->isPaused()); // the same login
+    clip.stop();
+    shell.reset();
+    shell.emplace();
+    qputenv("XDG_RUNTIME_DIR", runtime);
+    clip.settings.bus = shell->bus();
+    clip.create();
+    CHECK_FALSE(clip.recording->isPaused());
 }

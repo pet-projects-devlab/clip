@@ -61,7 +61,9 @@ public:
             environment.insert(setting.section('=', 0, 0), setting.section('=', 1));
         start();
     }
-    ~RunningClip()
+    ~RunningClip() { end(); }
+
+    void end()
     {
         // Both at once, else the one that is left starts the other again.
         for (int i = 0; i < 20 && !(clips() + recorders()).isEmpty(); ++i) {
