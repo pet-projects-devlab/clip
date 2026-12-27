@@ -321,7 +321,7 @@ def programs(*names):
 # ---- the life of the session
 
 def lock(seconds):
-    subprocess.run(['loginctl', 'lock-session', os.environ['XDG_SESSION_ID']])
+    subprocess.run(['loginctl', 'lock-session', check.session_number()])
     time.sleep(3)
     state = extension('GetExtensionInfo', UUID)
     say('while locked the Shell has stopped the extension', "'state': <2.0>" in state and "'enabled': <true>" in state,
@@ -330,7 +330,7 @@ def lock(seconds):
 
 
 def unlock():
-    subprocess.run(['loginctl', 'unlock-session', os.environ['XDG_SESSION_ID']])
+    subprocess.run(['loginctl', 'unlock-session', check.session_number()])
     time.sleep(3)
 
 

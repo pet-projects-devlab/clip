@@ -39,6 +39,11 @@ def output(*command):
     return subprocess.run(command, capture_output=True, text=True).stdout.strip()
 
 
+def session_number():
+    """GNOME withholds it from its programs."""
+    return os.environ.get('XDG_SESSION_ID') or output('loginctl', 'show-user', str(os.getuid()), '-p', 'Display', '--value')
+
+
 # ---- the history
 
 def rows(query, *values):
@@ -519,13 +524,13 @@ def life_pause():
     again = requests()
     say('the pause outlasts both programs', bool(pids('clip-recorder')) and again == others and size() == before, again)
     # For after the login.
-    (WORK / 'before.txt').write_text(f'{size()}\n{" ".join(map(str, pids("clip") + pids("clip-recorder")))}\n{os.environ.get("XDG_SESSION_ID")}\n')
+    (WORK / 'before.txt').write_text(f'{size()}\n{" ".join(map(str, pids("clip") + pids("clip-recorder")))}\n{session_number()}\n')
 
 
 def life_after():
     count, old, number = (WORK / 'before.txt').read_text().splitlines()
     say('nothing of clip was left after the logout', (WORK / 'between.txt').read_text() == '', (WORK / 'between.txt').read_text().split())
-    say('another session', os.environ.get('XDG_SESSION_ID') != number, f'{number}, now {os.environ.get("XDG_SESSION_ID")}')
+    say('another session', session_number() != number, f'{number}, now {session_number()}')
     say('what the desktop puts on the clipboard at the login adds nothing', size() == int(count), f'{size() - int(count)} new: {titles(2)}')
     say('the pause has ended with the session', bool(pids('clip')) and not (RUNTIME / 'paused').exists())
     life_login()
