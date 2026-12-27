@@ -244,8 +244,25 @@ void insertContents(Database& db, qint64 id, const PreparedEntry& entry, const Q
         db.run("INSERT INTO entry_file(entry_id, ordinal, uri, is_folder, size, modified_at) VALUES (?, ?, ?, ?, ?, ?)",
                id, ordinal++, file.uri, file.isFolder, file.size, file.modifiedMs);
     }
+    // A repeated text is the same text, so its index usually stays as it is.
     if (!entry.folded.isNull())
-        db.run("INSERT INTO entry_text(entry_id, folded) VALUES (?, ?)", id, entry.folded);
+        db.run("INSERT INTO entry_text(entry_id, folded) VALUES (?1, ?2) ON CONFLICT(entry_id)"
+               " DO UPDATE SET folded = excluded.folded WHERE folded <> excluded.folded", id, entry.folded);
+}
+
+QList<qint64> payloadsOf(Database& db, qint64 id)
+{
+    Statement rows = db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id = ?", id);
+    QList<qint64> payloads;
+    while (rows.step())
+        payloads << rows.integer(0);
+    return payloads;
+}
+
+void removeUnused(Database& db, const QList<qint64>& payloads)
+{
+    for (const qint64 payload : payloads)
+        db.run("DELETE FROM payload WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM entry_format WHERE payload_id = ?1)", payload);
 }
 
 } // namespace
@@ -302,13 +319,25 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
 
         Transaction transaction(db);
         const std::optional<qint64> program = programId(db, copy.program);
-        db.run("INSERT INTO entry(position, first_copied_at, last_copied_at, program_id, type, formatted, title,"
-               " size, image_width, image_height, searchable_in_part, identity)"
-               " VALUES ((SELECT ifnull(max(position), 0) + 1 FROM entry), ?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-               copy.copiedAtMs, program, static_cast<int>(entry.type), entry.formatted, entry.title, entry.size,
-               width, height, entry.searchableInPart, entry.identity);
-        const qint64 id = db.lastInsertId();
+        // 0 if the same thing was not copied before.
+        qint64 id = db.number("SELECT id FROM entry WHERE identity = ? ORDER BY position DESC LIMIT 1", entry.identity);
+        QList<qint64> replaced;
+        if (id == 0) {
+            db.run("INSERT INTO entry(position, first_copied_at, last_copied_at, type, formatted, title, size, identity)"
+                   " VALUES (0, ?1, ?1, 0, 0, '', 0, ?2)", copy.copiedAtMs, entry.identity);
+            id = db.lastInsertId();
+        } else {
+            replaced = payloadsOf(db, id);
+            db.run("DELETE FROM entry_format WHERE entry_id = ?", id);
+            db.run("DELETE FROM entry_file WHERE entry_id = ?", id);
+        }
+        db.run("UPDATE entry SET position = (SELECT max(position) + 1 FROM entry), last_copied_at = ?2, program_id = ?3,"
+               " type = ?4, formatted = ?5, title = ?6, size = ?7, image_width = ?8, image_height = ?9,"
+               " searchable_in_part = ?10 WHERE id = ?1",
+               id, copy.copiedAtMs, program, static_cast<int>(entry.type), entry.formatted, entry.title, entry.size,
+               width, height, entry.searchableInPart);
         insertContents(db, id, entry, copy.files);
+        removeUnused(db, replaced);
         transaction.commit();
         return id;
     });
