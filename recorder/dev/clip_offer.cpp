@@ -357,7 +357,9 @@ signals:
 protected:
     QVariant retrieveData(const QString& name, QMetaType) const override
     {
-        const auto index = formats().indexOf(name);
+        auto index = formats().indexOf(name);
+        if (index < 0 && name == "text/plain") // KGuiAddons asks for this one when the name with the encoding is wanted
+            index = formats().indexOf(QStringLiteral("text/plain;charset=utf-8"));
         if (index < 0)
             return {};
         const Piece& piece = m_pieces.at(index);

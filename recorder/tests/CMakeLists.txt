@@ -16,6 +16,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         reader_test.cpp
         running_clip.cpp
         saving_test.cpp
+        wayland_test.cpp
         x11_reader_test.cpp
     )
     target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests)
