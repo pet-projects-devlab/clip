@@ -4,8 +4,11 @@
 #include "pictures.hpp"
 #include "window_fixture.hpp"
 
+#include <QDialogButtonBox>
 #include <QDirIterator>
 #include <QFileDialog>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QThread>
 
@@ -348,6 +351,27 @@ TEST_CASE("New history drops the pictures of the damaged one")
     CHECK(test.window->contents().pictureCount() == 0);
     CHECK_FALSE(large(test)->hasPicture());
     CHECK(QDir(marks.path()).isEmpty());
+}
+
+TEST_CASE("Qt's own dialog saves the picture")
+{
+    const QTemporaryDir folder;
+    WindowTest test;
+    const QByteArray png = pngOf({9, 9});
+    prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(pictureCopy(png, {9, 9}))); });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.click("savePicture");
+    QFileDialog* dialog = nullptr;
+    REQUIRE(eventually([&] { return (dialog = test.window->findChild<QFileDialog*>()) != nullptr; }));
+    auto* name = dialog->findChild<QLineEdit*>("fileNameEdit");
+    REQUIRE(name);
+    name->setText(folder.path() + "/a"); // the extension is added
+    dialog->findChild<QDialogButtonBox*>("buttonBox")->button(QDialogButtonBox::Save)->click();
+    CHECK(eventually([&] { return test.child("saved")->isVisible(); }));
+    CHECK(QFileInfo::exists(folder.path() + "/a.png"));
+    if (QFileInfo::exists(folder.path() + "/a.png"))
+        CHECK(clip::test::bytesOf(folder.path() + "/a.png") == png);
 }
 
 TEST_CASE("Place that is not on this computer is refused")
