@@ -156,6 +156,16 @@ TEST_CASE("No access to the folder")
         CHECK(refused.error() == StoreError::NoAccess);
         CHECK_FALSE(QFileInfo::exists(file.folder()));
     }
+    SECTION("not even the folder above can be created")
+    {
+        const QString parent = QFileInfo(file.folder()).path();
+        setMode(parent, 0500);
+        const auto refused = HistoryStore::open(parent + "/share/clip/history.db");
+        setMode(parent, 0700);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error() == StoreError::NoAccess);
+        CHECK(QDir(parent).isEmpty());
+    }
     SECTION("the file cannot be created")
     {
         REQUIRE(QDir().mkpath(file.folder()));
