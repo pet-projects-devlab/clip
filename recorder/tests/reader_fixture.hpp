@@ -1,0 +1,88 @@
+#pragma once
+
+#include "history_fixture.hpp"
+#include "kgui_source.hpp"
+#include "offer.hpp"
+#include "reader.hpp"
+
+namespace clip::test {
+
+// Notes what the reader does and saves what it takes in a history, as clip will.
+class ReadingNotes : public recorder::ReadingListener {
+public:
+    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) override
+    {
+        fingerprints << fingerprint;
+        stages << stage;
+        limits << deadline.remainingTime();
+    }
+    void readSoFar(const NewEntry& entry) override { soFar = entry; }
+    void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
+    {
+        results << result;
+        if (!entry)
+            return;
+        entries << *entry;
+        onlyIfNew << isOnlyIfNew;
+        REQUIRE(store->add(*entry));
+    }
+    void problem(handover::ProblemKind kind) override { problems << kind; }
+
+    QList<EntrySummary> listed() const { return test::listed(*store); }
+    // The newest one, as it is in the history.
+    Entry newest() const
+    {
+        const QList<EntrySummary> all = listed();
+        REQUIRE_FALSE(all.isEmpty());
+        return valueOf(store->entry(all.first().id));
+    }
+
+    QByteArrayList fingerprints;
+    QList<handover::Stage> stages;
+    QList<qint64> limits;
+    std::optional<NewEntry> soFar;
+    QList<handover::ReadingResult> results;
+    QList<NewEntry> entries;
+    QList<bool> onlyIfNew;
+    QList<handover::ProblemKind> problems;
+
+private:
+    HistoryFile m_file;
+
+public:
+    std::unique_ptr<HistoryStore> store = m_file.open();
+};
+
+// The reader on the test display.
+class DisplayReading : public ReadingNotes {
+public:
+    // Waits until what was offered last has been read, whatever came of it.
+    void wait(int count)
+    {
+        REQUIRE(eventually([&] { return results.size() >= count; }, 20'000));
+        QTest::qWait(100); // nothing more follows
+        CHECK(results.size() == count);
+    }
+
+    recorder::KguiSource source;
+    recorder::Reader reader{source, *this};
+};
+
+inline QByteArrayList names(const QList<Format>& formats)
+{
+    QByteArrayList result;
+    for (const Format& format : formats)
+        result << format.name;
+    return result;
+}
+
+} // namespace clip::test
+
+template <>
+struct Catch::StringMaker<clip::handover::ReadingResult> {
+    static std::string convert(clip::handover::ReadingResult result) { return "ReadingResult " + std::to_string(static_cast<int>(result)); }
+};
+template <>
+struct Catch::StringMaker<clip::handover::ProblemKind> {
+    static std::string convert(clip::handover::ProblemKind kind) { return "ProblemKind " + std::to_string(static_cast<int>(kind)); }
+};
