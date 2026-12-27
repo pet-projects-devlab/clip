@@ -31,6 +31,13 @@ TEST_CASE("Russian and English texts")
     CHECK(russian(text::foundOf, "%2", "x") == u"Найдено %2 из x");
 }
 
+TEST_CASE("Full dates in words")
+{
+    const QDateTime moment(QDate(2026, 12, 26), QTime(18, 20));
+    CHECK(Wording(Language::Russian).fullMoment(moment) == u"26 декабря 2026, 18:20");
+    CHECK(Wording(Language::English).fullMoment(moment) == u"26 December 2026, 18:20");
+}
+
 TEST_CASE("Sizes in words")
 {
     const Wording russian(Language::Russian), english(Language::English);

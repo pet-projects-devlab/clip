@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "file_types.hpp"
 #include "icons.hpp"
 #include "printing.hpp"
 #include "recording_window_fixture.hpp"
@@ -43,14 +44,19 @@ TEST_CASE("Contrast of text and focus")
             ++(pair.isRing ? rings : texts);
         }
     }
-    CHECK(texts >= 2 * 11);
+    for (const QColor& band : bandColours()) {
+        INFO(band.name().toStdString());
+        CHECK(contrast(Qt::white, band) >= 4.5);
+        ++texts;
+    }
+    CHECK(texts >= 2 * 14 + 8);
     CHECK(rings >= 2 * 4);
 }
 
 TEST_CASE("Icons have the given colour and a sharp size")
 {
     for (const Icon name : {Icon::Text, Icon::Link, Icon::Image, Icon::File, Icon::Search, Icon::Pin, Icon::Clock, Icon::Copy,
-                            Icon::Trash, Icon::Chevron, Icon::Close, Icon::Warning, Icon::Pause, Icon::Resume, Icon::Menu}) {
+                            Icon::Trash, Icon::Chevron, Icon::Close, Icon::Warning, Icon::Pause, Icon::Resume, Icon::Menu, Icon::Save, Icon::Open, Icon::ShowInFolder}) {
         const QImage image = icon(name, QColor(200, 0, 0)).pixmap(QSize(24, 24), 2.0).toImage();
         INFO("icon " << static_cast<int>(name));
         CHECK(image.size() == QSize(48, 48));
