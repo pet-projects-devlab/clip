@@ -317,7 +317,7 @@ private:
         format.setCellPadding(hasLines ? m_look.px(6) : m_look.px(2));
         format.setBorder(hasLines ? 1 : 0);
         format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-        format.setBorderBrush(m_look.colours().line);
+        format.setBorderBrush(m_look.colours().mute);
         format.setBorderCollapse(true);
         format.setTopMargin(m_look.px(4));
         format.setBottomMargin(m_look.px(4));
