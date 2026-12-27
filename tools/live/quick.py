@@ -433,8 +433,9 @@ def taken():
     plasma('doRegister', 'as', '4', name, '_launch', 'Other tool', 'Other tool')
     combination('_launch', CTRL + ALT + ord('V'), name)
     time.sleep(1)
+    print(f'    Plasma says: {plasma("getGlobalShortcutsByKey", "i", str(CTRL + ALT + ord("V")))}')
     keys().press(*QUICK)
-    say('the other command has the combination', wait(mark.exists, 3))
+    say('the other command has the combination', wait(mark.exists, 5))
     mark.unlink(missing_ok=True)
     start_clip()
     say('Clip does not take it away', not opens(QUICK) and mark.exists())
@@ -475,6 +476,7 @@ STEPS = {'start': lambda: say('Clip runs', start_clip()), 'fill': fill, 'choose'
          'history': history, 'lock': lock, 'layouts': layouts, 'settings': settings, 'taken': taken}
 
 if __name__ == '__main__':
+    WORK.mkdir(exist_ok=True)
     previews.screen_reader()
     for word in sys.argv[1:]:
         step, _, value = word.partition('=')
