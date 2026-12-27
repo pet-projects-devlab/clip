@@ -23,7 +23,7 @@ int WaitingCopies::add(const handover::Copy& copy)
     m_copies.push_back(copy);
     m_bytes += sizeOf(copy);
     int dropped = 0;
-    for (; m_bytes > maxBytes && m_copies.size() > 1; ++dropped) {
+    for (; (m_bytes > maxBytes && m_copies.size() > 1) || m_copies.size() > maxCount; ++dropped) {
         m_bytes -= sizeOf(m_copies.front());
         m_copies.pop_front();
     }

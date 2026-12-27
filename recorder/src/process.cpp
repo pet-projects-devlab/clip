@@ -3,6 +3,10 @@
 #include <QByteArray>
 #include <QList>
 
+#include <algorithm>
+
+#include <sys/resource.h>
+
 namespace clip::handover {
 
 int timeFor([[maybe_unused]] const char* name, int normal)
@@ -14,6 +18,15 @@ int timeFor([[maybe_unused]] const char* name, int normal)
     }
 #endif
     return normal;
+}
+
+void switchOffCrashDumps()
+{
+    rlimit cores{};
+    ::getrlimit(RLIMIT_CORE, &cores);
+    cores.rlim_max = std::min<rlim_t>(cores.rlim_max, 1);
+    cores.rlim_cur = cores.rlim_max;
+    ::setrlimit(RLIMIT_CORE, &cores);
 }
 
 } // namespace clip::handover

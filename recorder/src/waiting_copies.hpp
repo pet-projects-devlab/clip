@@ -9,6 +9,7 @@ namespace clip::recorder {
 // The copies that are not saved yet, the oldest first. They are nowhere but in memory.
 class WaitingCopies {
 public:
+    static constexpr std::size_t maxCount = 1'000;
     static constexpr qint64 maxBytes = 256 * 1024 * 1024;
 
     // Returns how many of the oldest had to go for it.

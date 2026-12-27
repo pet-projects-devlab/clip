@@ -14,6 +14,7 @@ using namespace clip;
 
 int main(int argc, char** argv)
 {
+    handover::switchOffCrashDumps();
     const QGuiApplication app(argc, argv);
     QGuiApplication::setQuitOnLastWindowClosed(false);
 
