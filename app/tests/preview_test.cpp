@@ -20,8 +20,8 @@ void showEntry(WindowTest& test, const QString& title, const QString& kind)
     CHECK(test.label("previewTitle") == kind);
 }
 
-PreviewView* text(const WindowTest& test) { return test.child<PreviewView>("previewText"); }
-QString shownText(const WindowTest& test) { return text(test)->toPlainText(); }
+PreviewView* view(const WindowTest& test) { return test.child<PreviewView>("previewText"); }
+QString shownText(const WindowTest& test) { return view(test)->toPlainText(); }
 
 QList<QTextCharFormat> formatsOf(const QTextDocument* document)
 {
@@ -82,7 +82,7 @@ TEST_CASE("Picture and file details")
     CHECK(shown[1] == u"/home/u/Документы · 1 КБ");
     CHECK(shown[2] == u"folder");
     CHECK(shown[3] == u"smb://server/share");
-    CHECK(shown[4] == QString::fromUtf8("\xFF") + u"<b>.txt");
+    CHECK(shown[4] == QString(QChar::ReplacementCharacter) + "<b>.txt");
     CHECK(shown[5] == u"/");
     CHECK(shown[398] == u"f200 x.txt");
     CHECK(shown.last() == u"И ещё 50");
@@ -147,7 +147,7 @@ TEST_CASE("Formatting is shown")
     });
     test.open();
     showEntry(test, "Порядок", "Текст с оформлением");
-    const QTextDocument* document = text(test)->document();
+    const QTextDocument* document = view(test)->document();
     const QTextBlock heading = document->findBlockByNumber(0);
     CHECK(heading.text() == u"Порядок оплаты");
     CHECK(heading.blockFormat().headingLevel() == 2);
@@ -179,7 +179,7 @@ TEST_CASE("Own colours are left out")
     const Colours& colours = coloursOf(dark);
     for (const QString& title : {QString("black"), QString("white")}) {
         showEntry(test, title, "Текст с оформлением");
-        const QTextDocument* document = text(test)->document();
+        const QTextDocument* document = view(test)->document();
         for (const QTextCharFormat& format : formatsOf(document)) {
             CHECK_FALSE(format.hasProperty(QTextFormat::ForegroundBrush));
             CHECK_FALSE(format.hasProperty(QTextFormat::BackgroundBrush));
@@ -187,8 +187,8 @@ TEST_CASE("Own colours are left out")
         }
         // What is really seen: nothing but text and background, and what lies between them at the edges of letters.
         QTest::qWait(50);
-        const QImage image = text(test)->viewport()->grab().toImage();
-        CHECK(text(test)->palette().color(QPalette::Text) == colours.ink);
+        const QImage image = view(test)->viewport()->grab().toImage();
+        CHECK(view(test)->palette().color(QPalette::Text) == colours.ink);
         int back = 0, ink = 0, other = 0;
         const auto between = [](int value, int a, int b) { return value >= std::min(a, b) - 2 && value <= std::max(a, b) + 2; };
         for (int y = 0; y < image.height(); ++y) {
@@ -218,7 +218,7 @@ TEST_CASE("Entry without text to show")
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     CHECK(test.child("previewNote")->isVisible());
     CHECK(test.label("previewNote") == u"Это содержимое нельзя показать, но можно скопировать.");
-    CHECK_FALSE(text(test)->isVisible());
+    CHECK_FALSE(view(test)->isVisible());
 }
 
 TEST_CASE("Long text shows its beginning")
@@ -279,16 +279,16 @@ TEST_CASE("Matches in the preview")
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
     const auto marked = [&] {
         QStringList result;
-        for (const QTextEdit::ExtraSelection& mark : text(test)->extraSelections()) {
+        for (const QTextEdit::ExtraSelection& mark : view(test)->extraSelections()) {
             CHECK(mark.format.background().color() == coloursOf(false).mark);
             result << mark.cursor.selectedText();
         }
         return result;
     };
     CHECK(marked() == QStringList{"ЁЛКА", "елка"});
-    const QRect place = text(test)->cursorRect(text(test)->extraSelections().first().cursor);
-    CHECK(text(test)->viewport()->rect().contains(place));
-    CHECK(text(test)->verticalScrollBar()->value() > 0);
+    const QRect place = view(test)->cursorRect(view(test)->extraSelections().first().cursor);
+    CHECK(view(test)->viewport()->rect().contains(place));
+    CHECK(view(test)->verticalScrollBar()->value() > 0);
 
     test.press(Qt::Key_Up);
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));

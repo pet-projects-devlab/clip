@@ -4,6 +4,7 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "filter_bar.hpp"
+#include "preview.hpp"
 
 #include <QTimer>
 #include <QWidget>
@@ -20,6 +21,7 @@ public:
     struct Timings {
         int searchDelayMs = 150;
         int searchingNoticeMs = 300;
+        int previewDelayMs = 50;
     };
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings);
@@ -29,6 +31,8 @@ public:
     void showFresh();
     // Whether the list shows the result for the search and the filters as they are now.
     bool isUpToDate() const { return m_state == State::Open && !m_isOutdated; }
+    // Whether the preview shows the selected entry.
+    bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -45,8 +49,13 @@ private:
     void inputChanged(int delayMs);
     void clearInput();
     void startSearch();
+    // Reads the list again and keeps the selected entry, or selects the one that has taken its place.
+    void readAgain();
+    void askForList(const std::optional<EntrySummary>& keep);
     void loadMore();
     void takePage(const ListPage& page, bool isFirst);
+    void updatePreview();
+    const EntrySummary* selected() const;
     void refreshCounts();
     void showCounts();
     void showPage();
@@ -65,6 +74,8 @@ private:
     bool m_mustSelect = false; // the entry to select has not been loaded yet
     Query m_applied;           // what the list shows
     std::optional<Counts> m_counts;
+    bool m_isPreviewOutdated = true;
+    QTimer m_previewDelay;
     QTimer m_searchDelay;
     QTimer m_searchingNotice;
     bool m_isSlow = false;
@@ -77,6 +88,7 @@ private:
     Label* m_count;
     FilterBar* m_filters;
     QSplitter* m_splitter;
+    PreviewPane* m_preview;
     QStackedWidget* m_pages;
     Label* m_message;
     Button* m_messageButton;

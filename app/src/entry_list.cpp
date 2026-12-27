@@ -8,18 +8,18 @@ namespace {
 
 constexpr QStringView separator = u" · ";
 
-QString pictureFormat(const EntrySummary& entry)
-{
-    // "image/svg+xml; charset=…" reads "SVG".
-    return QString::fromLatin1(entry.imageFormat).section(u';', 0, 0).section(u'/', 1).section(u'+', 0, 0).trimmed().toUpper();
-}
-
 QDateTime copiedAt(const EntrySummary& entry)
 {
     return QDateTime::fromMSecsSinceEpoch(entry.lastCopiedMs);
 }
 
 } // namespace
+
+QString pictureFormat(const EntrySummary& entry)
+{
+    // "image/svg+xml; charset=…" reads "SVG".
+    return QString::fromLatin1(entry.imageFormat).section(u';', 0, 0).section(u'/', 1).section(u'+', 0, 0).trimmed().toUpper();
+}
 
 QString programName(const EntrySummary& entry, const Wording& wording)
 {

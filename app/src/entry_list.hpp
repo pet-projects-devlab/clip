@@ -18,6 +18,7 @@ using Clock = std::function<QDateTime()>;
 QString rowTitle(const EntrySummary& entry, const Wording& wording);
 QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today);
 Icon rowIcon(const EntrySummary& entry);
+QString pictureFormat(const EntrySummary& entry); // PNG, empty if unknown
 QString programName(const EntrySummary& entry, const Wording& wording);
 
 // The loaded entries: the pinned ones, then the others, both newest first.

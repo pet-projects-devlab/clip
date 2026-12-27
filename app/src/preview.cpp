@@ -1,0 +1,228 @@
+#include "preview.hpp"
+#include "clip/text_match.hpp"
+#include "entry_list.hpp"
+
+#include <QApplication>
+#include <QBoxLayout>
+#include <QScrollBar>
+
+namespace clip::app {
+
+namespace {
+
+constexpr int shownFiles = 200;
+
+QString shortened(const QString& text, qsizetype limit)
+{
+    return text.size() > limit ? text.left(limit) + u'…' : text;
+}
+
+struct Place {
+    QString name;
+    QString folder;
+};
+
+// Splits before decoding, because a name may hold an encoded slash.
+Place placeOf(QByteArray uri)
+{
+    if (uri.startsWith("file:///"))
+        uri.remove(0, 7);
+    while (uri.size() > 1 && uri.endsWith('/'))
+        uri.chop(1);
+    const auto readable = [](const QByteArray& part, qsizetype limit) {
+        QString text = QString::fromUtf8(QByteArray::fromPercentEncoding(part));
+        for (QChar& character : text) {
+            if (character.category() == QChar::Other_Control)
+                character = QChar::ReplacementCharacter;
+        }
+        return shortened(text, limit);
+    };
+    const qsizetype slash = uri.lastIndexOf('/');
+    if (slash < 0 || slash + 1 == uri.size())
+        return {readable(uri, 255), {}};
+    return {readable(uri.sliced(slash + 1), 255), readable(uri.first(std::max<qsizetype>(slash, 1)), 1'000)};
+}
+
+QString kindOf(const EntrySummary& entry, const Wording& wording)
+{
+    switch (entry.type) {
+    case EntryType::Link: return wording(text::kindLink);
+    case EntryType::Image: return wording(text::kindPicture);
+    case EntryType::Files: return wording(entry.fileCount == 1 ? text::kindFile : text::kindFiles);
+    case EntryType::Text: break;
+    }
+    return wording(entry.formatted ? text::kindFormatted : text::kindText);
+}
+
+std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
+{
+    auto document = std::make_unique<QTextDocument>();
+    document->setUndoRedoEnabled(false);
+    document->setDefaultFont(look.font(15));
+    document->setDocumentMargin(look.px(16));
+    return document;
+}
+
+std::unique_ptr<QTextDocument> pictureDetails(const EntrySummary& entry, const Wording& wording, const Look& look)
+{
+    QStringList lines;
+    if (entry.imageSize)
+        lines << wording(text::pictureSize, QString::number(entry.imageSize->width()), QString::number(entry.imageSize->height()));
+    if (const QString format = pictureFormat(entry); !format.isEmpty())
+        lines << wording(text::pictureFormat, format);
+    lines << wording(text::dataSize, wording.size(entry.size));
+    auto document = emptyDocument(look);
+    QTextCursor(document.get()).insertText(lines.join(u'\n'));
+    return document;
+}
+
+std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, const Wording& wording, const Look& look)
+{
+    auto document = emptyDocument(look);
+    QTextCursor cursor(document.get());
+    QTextCharFormat plain;
+    QTextCharFormat second;
+    second.setForeground(look.colours().mute);
+    second.setProperty(QTextFormat::FontPixelSize, look.px(13));
+    QTextBlockFormat first;
+    QTextBlockFormat later;
+    later.setTopMargin(look.px(8));
+    const auto shown = std::min<qsizetype>(files.size(), shownFiles);
+    for (qsizetype i = 0; i < shown; ++i) {
+        const Place place = placeOf(files[i].uri);
+        if (i > 0)
+            cursor.insertBlock(later, plain);
+        cursor.insertText(place.name, plain);
+        QStringList details;
+        if (!place.folder.isEmpty())
+            details << place.folder;
+        if (files[i].size && !files[i].isFolder.value_or(false))
+            details << wording.size(*files[i].size);
+        cursor.insertBlock(first, second);
+        cursor.insertText(details.join(QStringLiteral(" · ")), second);
+    }
+    if (files.size() > shown) {
+        cursor.insertBlock(later, plain);
+        cursor.insertText(wording(text::andMore, wording.number(files.size() - shown)), plain);
+    }
+    return document;
+}
+
+} // namespace
+
+PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
+    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
+      m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
+      m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)), m_frame(new FieldFrame), m_text(new PreviewView),
+      m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute))
+{
+    auto* rows = new QVBoxLayout(this);
+    rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
+    rows->setSpacing(m_look.px(12));
+
+    // A long name must not make the pane wider.
+    for (Label* label : {m_title, m_details, m_note}) {
+        label->setWordWrap(true);
+        QSizePolicy policy = label->sizePolicy();
+        policy.setHorizontalPolicy(QSizePolicy::Ignored);
+        label->setSizePolicy(policy);
+    }
+    auto* heading = new QVBoxLayout;
+    heading->setSpacing(m_look.px(4));
+    heading->addWidget(m_title);
+    heading->addWidget(m_details);
+    rows->addLayout(heading);
+
+    m_text->setObjectName(QStringLiteral("previewText"));
+    m_text->setAccessibleName(m_wording(text::kindText));
+    auto* inside = new QVBoxLayout(m_frame);
+    inside->setContentsMargins(3, 3, 3, 3); // for the frame and its focus ring
+    inside->addWidget(m_text);
+    m_frame->setField(m_text);
+    rows->addWidget(m_frame, 1);
+    rows->addWidget(m_note);
+    rows->addStretch(0);
+    m_note->hide();
+}
+
+void PreviewPane::setLook(const Look& look)
+{
+    Area::setLook(look);
+    m_look = look;
+}
+
+void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
+{
+    m_text->setExtraSelections({});
+    m_frame->setVisible(document != nullptr);
+    if (!document)
+        document = emptyDocument(m_look);
+    m_text->setDocument(document.get());
+    m_document = std::move(document); // the view needs the old one until here
+}
+
+void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
+{
+    const EntrySummary& summary = entry.summary;
+    QStringList details{m_wording.moment(QDateTime::fromMSecsSinceEpoch(summary.lastCopiedMs), today),
+                        shortened(programName(summary, m_wording), 100)};
+    QStringList notes;
+    if (summary.type == EntryType::Image) {
+        setDocument(pictureDetails(summary, m_wording, m_look));
+    } else if (summary.type == EntryType::Files) {
+        setDocument(fileDetails(entry.files, m_wording, m_look));
+    } else {
+        Preview preview = previewOf(entry, m_look);
+        if (preview.document)
+            details << m_wording.count(text::characters, preview.characters);
+        else if (!preview.isTooComplex)
+            notes << m_wording(text::cannotShow);
+        if (preview.isTooComplex)
+            notes << m_wording(preview.document ? text::tooComplex : text::cannotShow);
+        if (preview.isCut)
+            notes << m_wording(text::onlyBeginning);
+        setDocument(std::move(preview.document));
+        mark(words);
+    }
+    if (summary.searchableInPart)
+        notes << m_wording(text::searchableInPart);
+    m_title->setText(kindOf(summary, m_wording));
+    m_details->setText(details.join(QStringLiteral(" · ")));
+    m_note->setText(notes.join(u'\n'));
+    m_note->setVisible(!notes.isEmpty());
+}
+
+void PreviewPane::clear()
+{
+    setDocument(nullptr);
+    m_title->clear();
+    m_details->clear();
+    m_note->hide();
+}
+
+void PreviewPane::mark(const QString& words)
+{
+    QList<QTextEdit::ExtraSelection> marks;
+    // The raw text has the same positions as the document.
+    for (const Match& match : matches(m_document->toRawText(), words)) {
+        QTextEdit::ExtraSelection mark;
+        mark.cursor = QTextCursor(m_document.get());
+        mark.cursor.setPosition(static_cast<int>(match.start));
+        mark.cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
+        mark.format.setBackground(m_look.colours().mark);
+        marks << mark;
+    }
+    m_text->setExtraSelections(marks);
+    if (marks.isEmpty())
+        return;
+    QTextCursor first(m_document.get());
+    first.setPosition(marks.first().cursor.selectionStart());
+    m_text->setTextCursor(first);
+    m_text->ensureCursorVisible();
+    // Not at the very edge, so that one sees what is around it.
+    const QRect place = m_text->cursorRect();
+    if (m_text->verticalScrollBar()->value() > 0)
+        m_text->verticalScrollBar()->setValue(m_text->verticalScrollBar()->value() + place.center().y() - m_text->viewport()->height() / 2);
+}
+
+} // namespace clip::app

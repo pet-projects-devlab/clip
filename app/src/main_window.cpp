@@ -39,11 +39,15 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
         m_isSlow = true;
         showCounts();
     });
+    m_previewDelay.setSingleShot(true);
+    m_previewDelay.setInterval(m_timings.previewDelayMs);
+    connect(&m_previewDelay, &QTimer::timeout, this, &MainWindow::updatePreview);
     connect(m_list, &EntryList::dayChanged, this, [this] {
         m_filters->setToday(m_list->today());
         const TimeChoice time = m_filters->filters().time;
         if (time != TimeChoice::Any && time != TimeChoice::Dates)
             inputChanged(0);
+        updatePreview(); // it names the day
     });
     m_filters->setToday(m_list->today());
 
@@ -116,7 +120,13 @@ QWidget* MainWindow::buildMiddle()
     m_splitter = new QSplitter;
     m_splitter->setChildrenCollapsible(false);
     m_splitter->addWidget(m_view);
-    m_splitter->addWidget(new QWidget);
+    m_preview = new PreviewPane(m_wording);
+    m_preview->setMinimumWidth(m_look.px(300));
+    m_splitter->addWidget(m_preview);
+    connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        m_isPreviewOutdated = true;
+        m_previewDelay.start();
+    });
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
     m_splitter->setSizes({m_look.px(540), m_look.px(610)});
@@ -172,7 +182,8 @@ void MainWindow::updateLook()
 {
     m_look = Look(m_scheme.isDark(), QApplication::font());
     setMinimumSize(m_look.px(800), m_look.px(500));
-    setPalette(paletteOf(m_look.colours()));
+    // Not of this window only: menus and dialogs need it too, and below a style sheet nothing is inherited.
+    QApplication::setPalette(paletteOf(m_look.colours()));
     setFont(m_look.font(15));
     setStyleSheet(styleSheetOf(m_look));
     m_delegate->setLook(m_look);
@@ -223,11 +234,25 @@ void MainWindow::startSearch()
     m_searchDelay.stop();
     if (m_state != State::Open)
         return; // starts when the history is open
+    askForList({});
+}
+
+void MainWindow::readAgain()
+{
+    if (!isUpToDate())
+        return; // a new list is on its way
+    const EntrySummary* entry = selected();
+    m_isOutdated = true;
+    askForList(entry ? std::optional(*entry) : std::nullopt);
+}
+
+void MainWindow::askForList(const std::optional<EntrySummary>& keep)
+{
     m_isLoading = false; // the service drops it
     m_isSlow = false;
     m_searchingNotice.start();
     m_applied = queryFor(m_search->text(), m_filters->filters(), m_list->today());
-    m_service.list(m_applied, {}, this, [this](const Result<ListPage>& page) {
+    m_service.list(m_applied, {}, this, [this, keep](const Result<ListPage>& page) {
         m_searchingNotice.stop();
         m_isSlow = false;
         if (!page)
@@ -236,7 +261,9 @@ void MainWindow::startSearch()
         showCounts();
         // While the user goes on typing, the result is shown but is not what is wanted.
         takePage(page.value(), true);
-    });
+        if (keep)
+            select(m_list->rowAt(*keep));
+    }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt);
     refreshCounts();
 }
 
@@ -306,6 +333,38 @@ void MainWindow::showPage()
     m_messageButton->setLabel(m_wording(text::clearAll));
     m_messageButton->setVisible(isLimited);
     m_pages->setCurrentIndex(isEmpty ? 1 : 0);
+}
+
+const EntrySummary* MainWindow::selected() const
+{
+    const QModelIndex current = m_view->currentIndex();
+    return current.isValid() ? &m_list->at(current.row()) : nullptr;
+}
+
+void MainWindow::updatePreview()
+{
+    m_previewDelay.stop();
+    const EntrySummary* entry = selected();
+    const auto show = [this](const Entry& entry) {
+        m_preview->show(entry, m_list->words(), m_list->today());
+        m_isPreviewOutdated = false;
+    };
+    if (!entry) {
+        m_preview->clear();
+        m_isPreviewOutdated = false;
+    } else if (entry->type == EntryType::Image) {
+        show({*entry, {}, {}}); // everything to show is known; the picture itself may be large
+    } else {
+        m_service.read(entry->id, this, [this, show, id = entry->id](const Result<Entry>& read) {
+            const EntrySummary* now = selected();
+            if (!now || now->id != id)
+                return; // it was on its way when the selection changed
+            if (read)
+                show(read.value());
+            else if (read.error() == StoreError::NotFound)
+                readAgain();
+        });
+    }
 }
 
 void MainWindow::select(int row)
