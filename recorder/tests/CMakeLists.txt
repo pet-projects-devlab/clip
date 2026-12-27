@@ -5,8 +5,10 @@ include(Catch)
 
 if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
+        active_programs_test.cpp
         desktop_entries_test.cpp
         handover_test.cpp
+        kwin_programs_test.cpp
         life_test.cpp
         limits_test.cpp
         link_test.cpp
@@ -20,8 +22,8 @@ if(CLIP_DEVELOPER_PROGRAMS)
         wayland_test.cpp
         x11_reader_test.cpp
     )
-    target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests)
-    target_link_libraries(clip_recorder_tests PRIVATE clip_recorder_lib clip_app clip_warnings Qt6::Widgets Qt6::Test Catch2::Catch2
+    target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests ../dev)
+    target_link_libraries(clip_recorder_tests PRIVATE clip_recorder_lib clip_app clip_warnings Qt6::Widgets Qt6::DBus Qt6::Test Catch2::Catch2
         SQLite::SQLite3 PkgConfig::XCB)
     target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>"
         CLIP_PROGRAM="$<TARGET_FILE:clip>"
