@@ -123,6 +123,10 @@ TEST_CASE("Row details by type")
     file.type = EntryType::Files;
     file.fileCount = 1;
     file.filesSize = 48'000;
+    EntrySummary oneFolder = file;
+    oneFolder.id = oneFolder.position = 1;
+    oneFolder.title = "Проекты";
+    oneFolder.filesSize.reset();
     EntrySummary files = entryAt(5, now, "Смета.docx, План.pdf, Акт.pdf");
     files.type = EntryType::Files;
     files.fileCount = 3;
@@ -135,7 +139,7 @@ TEST_CASE("Row details by type")
     EntrySummary unknownPicture = picture;
     unknownPicture.id = unknownPicture.position = 2;
     unknownPicture.imageSize.reset();
-    list.reset({{pinned}, {formatted, link, picture, file, files, onlyRtf, unknownPicture}, {}});
+    list.reset({{pinned}, {formatted, link, picture, file, files, onlyRtf, unknownPicture, oneFolder}, {}});
 
     const auto details = [&](int row) { return list.index(row).data(EntryList::DetailsRole).toString(); };
     const auto title = [&](int row) { return list.index(row).data(Qt::DisplayRole).toString(); };
@@ -145,13 +149,17 @@ TEST_CASE("Row details by type")
     CHECK(title(3) == u"Картинка 1600 × 1200");
     CHECK(details(3) == u"14:40 · Почта · PNG, 412 КБ");
     CHECK(title(4) == u"Договор.docx");
-    CHECK(details(4) == u"14:40 · Почта · 48 КБ");
+    CHECK(details(4) == u"14:40 · Почта · документ Word, 48 КБ");
     CHECK(title(5) == u"3 файла: Смета.docx, План.pdf, Акт.pdf");
     CHECK(details(5) == u"14:40 · Источник неизвестен");
     CHECK(title(6) == u"Текст с оформлением");
     CHECK(title(7) == u"Картинка");
     CHECK(list.index(1).data(Qt::AccessibleTextRole).toString()
           == u"Сегодня, 27 декабря, Порядок оплаты, 14:40 · Почта · текст с оформлением");
+    CHECK(details(8) == u"14:40 · Почта · файл"); // until more than its name is known
+    files.filesSize = 2'100'000;
+    list.reset({{}, {files}, {}});
+    CHECK(details(0) == u"14:40 · Источник неизвестен · всего 2,1 МБ");
     CHECK(rowIcon(link) == Icon::Link);
     CHECK(rowIcon(picture) == Icon::Image);
     CHECK(rowIcon(files) == Icon::File);

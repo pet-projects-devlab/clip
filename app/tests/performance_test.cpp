@@ -95,7 +95,7 @@ TEST_CASE("window performance with 100000 entries")
         test.window.reset();
         test.service.reset();
         test.service = std::make_unique<HistoryService>(test.file.path());
-        test.window = std::make_unique<MainWindow>(*test.service, test.scheme, Wording(test.language), test.clock, test.timings);
+        test.window = std::make_unique<MainWindow>(*test.service, test.scheme, Wording(test.language), test.clock, test.timings, test.outside);
         test.window->openHistory();
         test.window->showFresh();
         shown();

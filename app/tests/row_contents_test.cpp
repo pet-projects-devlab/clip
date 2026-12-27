@@ -1,0 +1,384 @@
+#include "row_contents.hpp"
+#include "file_fixture.hpp"
+#include "file_types.hpp"
+#include "pictures.hpp"
+#include "recording_window_fixture.hpp"
+
+#include <QPainter>
+#include <QScrollBar>
+
+#include <mutex>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+// Where this colour is in a picture of the window, in its pixels.
+QRect areaOf(const QImage& image, const QColor& colour, const QRect& within)
+{
+    QRect found;
+    for (int y = within.top(); y <= within.bottom(); ++y) {
+        for (int x = within.left(); x <= within.right(); ++x) {
+            if (image.valid(x, y) && image.pixelColor(x, y) == colour)
+                found |= QRect(x, y, 1, 1);
+        }
+    }
+    return found;
+}
+
+int rowOf(const WindowTest& test, const QString& title)
+{
+    const auto row = static_cast<int>(test.titles().indexOf(title));
+    REQUIRE(row >= 0);
+    return row;
+}
+
+QString details(const WindowTest& test, int row) { return test.list().index(row).data(EntryList::DetailsRole).toString(); }
+QString state(const WindowTest& test, int row) { return test.list().index(row).data(EntryList::StateRole).toString(); }
+bool hasPicture(const WindowTest& test, int row) { return test.window->contents().picture(test.list().at(row).id) != nullptr; }
+
+// Notes which pictures are decoded, by their width, and lets one wait.
+struct Decodings {
+    std::mutex mutex;
+    QList<int> widths;
+    std::atomic<int> waitingWidth = 0;
+    std::atomic<bool> isWaiting = false;
+
+    Decode decode()
+    {
+        return [this](QImageReader& reader) {
+            const int width = reader.size().width();
+            {
+                const std::scoped_lock lock(mutex);
+                widths << width;
+            }
+            isWaiting = width == waitingWidth;
+            while (width == waitingWidth)
+                QThread::msleep(1);
+            isWaiting = false;
+            return decodePicture(reader);
+        };
+    }
+    QList<int> all() { const std::scoped_lock lock(mutex); return widths; }
+};
+
+// Notes which files are looked up.
+struct LookUps {
+    std::mutex mutex;
+    QList<QByteArray> paths;
+
+    LookUp lookUp()
+    {
+        return [this](const QByteArray& path) {
+            const std::scoped_lock lock(mutex);
+            paths << path;
+            return FileFacts{FileFacts::Found::Yes, false, 10, 1'000};
+        };
+    }
+    QList<QByteArray> all() { const std::scoped_lock lock(mutex); return paths; }
+};
+
+const QList<std::pair<QSize, QColor>> shapes{{{1600, 1200}, QColor(200, 0, 0)}, {{1080, 2340}, QColor(0, 150, 0)},
+                                             {{2400, 600}, QColor(0, 0, 200)}, {{20, 20}, QColor(150, 0, 150)}};
+
+void checkShape(const QImage& image, const QRect& row, const Look& look, double scale, QSize size, const QColor& colour)
+{
+    const QSizeF box(look.px(74) * scale, look.px(50) * scale);
+    const QSizeF expected = size.width() <= box.width() && size.height() <= box.height() ? QSizeF(size) : QSizeF(size).scaled(box, Qt::KeepAspectRatio);
+    const QRect found = areaOf(image, colour, row);
+    INFO(size.width() << " x " << size.height() << " at " << scale << ": " << found.width() << " x " << found.height());
+    CHECK(std::abs(found.width() - expected.width()) <= 1.01);
+    CHECK(std::abs(found.height() - expected.height()) <= 1.01);
+    // In the middle of the place for the icon.
+    const double left = row.left() + (look.px(6) + look.px(14)) * scale, width = look.px(76) * scale;
+    CHECK(std::abs(found.center().x() - (left + width / 2)) <= 1.5);
+    CHECK(std::abs(found.center().y() - row.center().y()) <= 1.5);
+}
+
+} // namespace
+
+TEST_CASE("Thumbnails of visible pictures")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const auto& [size, colour] : shapes)
+            REQUIRE(store.add(pictureCopy(pngOf(size, colour), size)));
+    });
+    const Look look(false, QApplication::font());
+    SECTION("at 100 percent, in the window")
+    {
+        test.open();
+        CHECK(test.list().rowCount() == 4); // before any thumbnail
+        for (int row = 0; row < 4; ++row)
+            REQUIRE(eventually([&] { return hasPicture(test, row); }));
+        test.view()->setCurrentIndex({});
+        const QImage image = test.view()->viewport()->grab().toImage();
+        for (int row = 1; row < 4; ++row) { // the first one has the heading
+            const auto& [size, colour] = shapes[3 - row];
+            checkShape(image, test.view()->visualRect(test.list().index(row)), look, 1, size, colour);
+        }
+    }
+    SECTION("at 200 percent")
+    {
+        HistoryService service(test.file.path());
+        service.open(&service, {});
+        const QTemporaryDir marks;
+        PictureReader reader(marks.path());
+        FileChecker checker;
+        RowContents contents(service, reader, checker);
+        EntryList list(Wording(Language::Russian), [] { return QDateTime::currentDateTime(); });
+        list.setContents(contents);
+        bool isThere = false;
+        service.list({}, {}, &list, [&](const Result<ListPage>& page) { list.reset(valueOf(page)); isThere = true; });
+        REQUIRE(eventually([&] { return isThere; }));
+        QList<EntrySummary> entries;
+        for (int row = 0; row < 4; ++row)
+            entries << list.at(row);
+        contents.show(entries, QSize(look.px(74), look.px(50)) * 2);
+        const EntryDelegate delegate(look);
+        for (int row = 1; row < 4; ++row) {
+            REQUIRE(eventually([&] { return contents.picture(list.at(row).id) != nullptr; }));
+            QStyleOptionViewItem option;
+            option.rect = QRect(QPoint(0, 0), QSize(400, delegate.sizeHint(option, list.index(row)).height()));
+            QImage image(option.rect.size() * 2, QImage::Format_RGB32);
+            image.setDevicePixelRatio(2);
+            image.fill(Qt::white);
+            {
+                QPainter painter(&image);
+                delegate.paint(&painter, option, list.index(row));
+            }
+            const auto& [size, colour] = shapes[3 - row];
+            checkShape(image, image.rect(), look, 2, size, colour);
+        }
+    }
+}
+
+TEST_CASE("Several files in one row")
+{
+    WindowTest test;
+    const Files files;
+    prepare(test.file, [&](HistoryStore& store) {
+        QList<FileDetails> three{files.made("Смета.docx"), files.made("План.pdf"), files.made("Акт.pdf")};
+        three[0].size = 1'000'000;
+        three[1].size = 1'000'000;
+        three[2].size = 100'000;
+        REQUIRE(store.add(fileCopy(three)));
+        REQUIRE(store.add(textCopy("newer")));
+    });
+    test.open();
+    const EntrySummary& entry = test.list().at(1);
+    CHECK(test.list().index(1).data(Qt::DisplayRole).toString() == u"3 файла: Смета.docx, План.pdf, Акт.pdf");
+    CHECK(details(test, 1).endsWith(QString::fromUtf8(" · всего 2,1 МБ")));
+    REQUIRE(eventually([&] { return test.window->contents().files(entry) != nullptr; }));
+    const QImage image = test.view()->viewport()->grab().toImage();
+    const QRect row = test.view()->visualRect(test.list().index(1));
+    const QRect word = areaOf(image, typeOf("a.docx", false).band, row), pdf = areaOf(image, typeOf("a.pdf", false).band, row);
+    REQUIRE_FALSE(word.isEmpty());
+    REQUIRE_FALSE(pdf.isEmpty());
+    CHECK(word.left() < pdf.left()); // the first at the left,
+    CHECK(word.bottom() > pdf.bottom()); // lower
+    CHECK(word.right() > pdf.left()); // and in front
+    CHECK(state(test, 1).isEmpty());
+}
+
+TEST_CASE("Missing files in the list")
+{
+    WindowTest test;
+    const Files files;
+    prepare(test.file, [&](HistoryStore& store) {
+        const FileDetails one = files.made("one.txt"), folder{Files::uriOf(files.path("folder")), true, {}, {}};
+        const QList<FileDetails> three{files.made("a.txt"), files.made("b.txt"), files.made("c.txt")};
+        const FileDetails here = files.made("here.txt");
+        for (const char* name : {"one.txt", "a.txt", "c.txt"})
+            files.remove(name);
+        REQUIRE(store.add(fileCopy({folder})));
+        REQUIRE(store.add(fileCopy({here})));
+        REQUIRE(store.add(fileCopy(three)));
+        REQUIRE(store.add(fileCopy({one})));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return state(test, 0) == u"Файл не найден"; }));
+    CHECK(eventually([&] { return state(test, 1) == u"Не найдено: 2 из 3"; }));
+    CHECK(eventually([&] { return state(test, 3) == u"Папка не найдена"; }));
+    CHECK(state(test, 2).isEmpty());
+    const QString spoken = test.list().index(0).data(Qt::AccessibleTextRole).toString();
+    CHECK(spoken.contains(u"Файл не найден"));
+    CHECK(spoken.contains(u"текст, 10 Б"));
+    // Said in words, in the colour of warnings.
+    const QImage image = test.view()->viewport()->grab().toImage();
+    CHECK_FALSE(areaOf(image, coloursOf(false).later, test.view()->visualRect(test.list().index(0))).isEmpty());
+    CHECK(areaOf(image, coloursOf(false).later, test.view()->visualRect(test.list().index(2))).isEmpty());
+    // Its title steps back.
+    CHECK(areaOf(image, coloursOf(false).ink, test.view()->visualRect(test.list().index(0))).isEmpty());
+    CHECK_FALSE(areaOf(image, coloursOf(false).ink, test.view()->visualRect(test.list().index(2))).isEmpty());
+}
+
+TEST_CASE("State is checked again")
+{
+    WindowTest test;
+    const Files files;
+    prepare(test.file, [&](HistoryStore& store) {
+        REQUIRE(store.add(fileCopy({files.made("a.txt")})));
+        REQUIRE(store.add(textCopy("newer")));
+    });
+    SECTION("when the window gets the focus")
+    {
+        test.open();
+        REQUIRE(eventually([&] { const RowFiles* now = test.window->contents().files(test.list().at(1)); return now && now->now[0].state == FileState::Unchanged; }));
+        QWidget other;
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+        files.remove("a.txt");
+        QTest::qWait(300);
+        CHECK(state(test, 1).isEmpty());
+        test.window->activateWindow();
+        CHECK(eventually([&] { return state(test, 1) == u"Файл не найден"; }, 1'000));
+    }
+    SECTION("when it comes into view and is old")
+    {
+        test.outside.staleMs = 200;
+        test.open();
+        REQUIRE(eventually([&] { const RowFiles* now = test.window->contents().files(test.list().at(1)); return now && now->now[0].state == FileState::Unchanged; }));
+        files.remove("a.txt");
+        QTest::qWait(300);
+        test.window->resize(test.window->width(), test.window->height() - 20); // the view lays its rows out again
+        CHECK(eventually([&] { return state(test, 1) == u"Файл не найден"; }, 1'000));
+    }
+}
+
+TEST_CASE("Network files wait for the selection")
+{
+    WindowTest test;
+    LookUps lookUps;
+    test.outside.lookUp = lookUps.lookUp();
+    test.outside.drives = [] { return QList<Drive>{{"/", false}, {"/far", true}}; };
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(fileCopy({{"smb://server/c.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(fileCopy({{"file:///far/b.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(fileCopy({{"file:///near/a.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(textCopy("newer")));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return !lookUps.all().isEmpty(); }));
+    QTest::qWait(500);
+    CHECK(lookUps.all() == QList<QByteArray>{"/near/a.txt"});
+    test.select("b.txt");
+    CHECK(eventually([&] { return lookUps.all().contains("/far/b.txt"); }));
+    test.select("c.txt");
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    QTest::qWait(300);
+    for (const QByteArray& path : lookUps.all())
+        CHECK((path == "/near/a.txt" || path == "/far/b.txt"));
+}
+
+TEST_CASE("Rows scrolled past are not decoded")
+{
+    WindowTest test;
+    Decodings decodings;
+    test.outside.decode = decodings.decode();
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 1'000; ++i)
+            REQUIRE(store.add(pictureCopy(pngOf({100 + i, 10}), {100 + i, 10})));
+    });
+    test.open();
+    QScrollBar* bar = test.view()->verticalScrollBar();
+    while (test.list().next() || bar->value() < bar->maximum()) {
+        bar->setValue(bar->value() + 400);
+        QTest::qWait(2);
+    }
+    const auto before = decodings.all().size(); // of the rows seen at the start
+    const int first = test.view()->indexAt({100, 0}).row();
+    REQUIRE(first > 900);
+    for (int row = first; row < 1'000; ++row)
+        REQUIRE(eventually([&] { return hasPicture(test, row); }));
+    const QList<int> all = decodings.all();
+    CHECK(all.size() < 100);
+    CHECK(all.value(before) == test.list().at(first).imageSize->width()); // from top to bottom
+}
+
+TEST_CASE("Deleted entry gets no late picture")
+{
+    WindowTest test;
+    Decodings decodings;
+    decodings.waitingWidth = 200;
+    test.outside.decode = decodings.decode();
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(pictureCopy(pngOf({100, 10}), {100, 10})));
+        REQUIRE(store.add(pictureCopy(pngOf({200, 10}), {200, 10})));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return decodings.isWaiting.load(); }));
+    const qint64 id = test.list().at(0).id;
+    test.view()->setFocus();
+    test.press(Qt::Key_Delete);
+    decodings.waitingWidth = 0;
+    REQUIRE(eventually([&] { return hasPicture(test, 0); })); // the other one
+    CHECK(test.window->contents().picture(id) == nullptr);
+    CHECK(test.window->contents().pictureCount() == 1);
+    test.press(Qt::Key_Z, Qt::ControlModifier);
+    CHECK(eventually([&] { return test.window->contents().picture(id) != nullptr; }));
+}
+
+TEST_CASE("Memory for thumbnails is limited")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        for (int i = 0; i < 6; ++i)
+            REQUIRE(store.add(pictureCopy(pngOf({100 + i, 100}), {100 + i, 100})));
+    });
+    HistoryService service(file.path());
+    service.open(&service, {});
+    QList<EntrySummary> entries;
+    service.list({}, {}, &service, [&](const Result<ListPage>& page) { entries = valueOf(page).others; });
+    REQUIRE(eventually([&] { return entries.size() == 6; }));
+    const QTemporaryDir marks;
+    PictureReader reader(marks.path());
+    FileChecker checker;
+    RowContents contents(service, reader, checker, 30'000, 3 * 50 * 50 * 4);
+    const auto show = [&](qsizetype from, qsizetype count, QSize box = {50, 50}) {
+        const QList<EntrySummary> rows = entries.sliced(from, count);
+        contents.show(rows, box);
+        REQUIRE(eventually([&] {
+            return std::ranges::all_of(rows, [&](const EntrySummary& entry) {
+                const QPixmap* picture = contents.picture(entry.id);
+                return picture && std::max(picture->width(), picture->height()) == box.width();
+            });
+        }));
+    };
+    show(0, 2);
+    show(2, 2);
+    CHECK(contents.pictureCount() == 3);
+    CHECK(contents.picture(entries[1].id)); // used later than the first
+    CHECK_FALSE(contents.picture(entries[0].id));
+    show(0, 5); // never one that is in view
+    CHECK(contents.pictureCount() == 5);
+    show(0, 1, {100, 100}); // another scaling of the screen
+    contents.clear();
+    CHECK(contents.pictureCount() == 0);
+}
+
+TEST_CASE("Recorded picture gets its thumbnail")
+{
+    RecordingWindow test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 30; ++i)
+            REQUIRE(store.add(textCopy(QString::number(i), 1'000)));
+    });
+    test.open();
+    test.connectRecorder();
+    test.copy(pictureCopy(pngOf({300, 200}), {300, 200}, "image/png", QDateTime::currentMSecsSinceEpoch()));
+    REQUIRE(eventually([&] { return test.list().at(0).type == EntryType::Image; }));
+    CHECK(eventually([&] { return hasPicture(test, 0); }));
+
+    // The same file, copied again after a change: what is known about it is new too.
+    const Files files;
+    test.copy(fileCopy({files.made("a.txt")}, QDateTime::currentMSecsSinceEpoch()));
+    REQUIRE(eventually([&] { return test.list().at(0).title == u"a.txt"; }));
+    const auto known = [&] { const RowFiles* now = test.window->contents().files(test.list().at(0)); return now ? now->files[0].size.value_or(-1) : -1; };
+    CHECK(eventually([&] { return known() == 10; }));
+    test.copy(fileCopy({files.made("a.txt", "longer than before")}, QDateTime::currentMSecsSinceEpoch()));
+    CHECK(eventually([&] { return known() == 18; }));
+}

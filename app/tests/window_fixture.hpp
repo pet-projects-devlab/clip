@@ -50,6 +50,7 @@ public:
     HistoryFile file;
     app::SchemeSource scheme;
     app::MainWindow::Timings timings;
+    app::Outside outside;
     app::Language language = app::Language::Russian;
     app::Clock clock = [] { return QDateTime::currentDateTime(); };
     std::function<void(app::HistoryService&)> beforeOpening;
@@ -65,7 +66,7 @@ public:
     void create()
     {
         service = std::make_unique<app::HistoryService>(file.path());
-        window = std::make_unique<app::MainWindow>(*service, scheme, app::Wording(language), clock, timings);
+        window = std::make_unique<app::MainWindow>(*service, scheme, app::Wording(language), clock, timings, outside);
         if (beforeOpening)
             beforeOpening(*service);
         window->openHistory();

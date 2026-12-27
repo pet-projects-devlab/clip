@@ -285,6 +285,39 @@ TEST_CASE("Rewrite gives way to other work")
     CHECK(titles(listed(*store)) == QStringList{"stays"});
 }
 
+TEST_CASE("Contents of rows do not put off the rewrite")
+{
+    const HistoryFile file;
+    qint64 picture = 0, files = 0;
+    prepare(file, [&](HistoryStore& store) {
+        NewEntry copy;
+        copy.formats = {{"text/html", "<img>"}, {"image/png", "pixels"}};
+        copy.imageSize = QSize(30, 20);
+        picture = valueOf(store.add(copy));
+        NewEntry many;
+        for (int i = 0; i < 250; ++i)
+            many.files << FileDetails{"file:///a/" + QByteArray::number(i), false, i, i};
+        files = valueOf(store.add(many));
+        REQUIRE(store.erase(valueOf(store.remove({valueOf(store.add(textCopy("goes")))}))));
+    });
+    const ino_t before = inodeOf(file.path());
+    HistoryService service(file.path());
+    service.setIdleTime(500, 50);
+    openService(service);
+    QByteArray pixels;
+    qsizetype count = 0;
+    QElapsedTimer clock;
+    clock.start();
+    while (inodeOf(file.path()) == before && clock.elapsed() < 5'000) {
+        service.rowContents(picture, &service, [&](const Result<RowSource>& source) { pixels = valueOf(source).picture; });
+        service.rowContents(files, &service, [&](const Result<RowSource>& source) { count = valueOf(source).files.size(); });
+        QTest::qWait(150); // shorter than the idle time
+    }
+    CHECK(inodeOf(file.path()) != before);
+    CHECK(pixels == "pixels");
+    CHECK(count == 200); // more are never shown
+}
+
 TEST_CASE("Steady copying does not put off the rewrite")
 {
     const HistoryFile file;
