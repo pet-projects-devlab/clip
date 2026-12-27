@@ -1,7 +1,8 @@
+#include "controls.hpp"
 #include "icons.hpp"
 #include "printing.hpp"
+#include "recording_window_fixture.hpp"
 #include "theme.hpp"
-#include "window_fixture.hpp"
 
 #include <QImage>
 
@@ -109,4 +110,96 @@ TEST_CASE("Theme follows the desktop")
     check(false);
     test.scheme.set(Qt::ColorScheme::Dark);
     check(true);
+}
+
+TEST_CASE("Start on a dark desktop")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("text"))); });
+    // As in the program: what the desktop wants is asked for when the window has been built.
+    test.beforeOpening = [&](HistoryService&) { test.scheme.set(Qt::ColorScheme::Dark); };
+    test.open();
+    const Colours& colours = coloursOf(true);
+    const auto check = [&] {
+        QTest::qWait(50);
+        int labels = 0;
+        for (const Label* label : test.window->findChildren<Label*>()) {
+            if (!label->isVisible() || label->text().isEmpty())
+                continue;
+            ++labels;
+            const QColor colour = label->palette().color(QPalette::WindowText);
+            INFO(label->objectName().toStdString() << " '" << label->text().toStdString() << "' " << colour.name().toStdString());
+            CHECK((colour == colours.ink || colour == colours.mute));
+        }
+        CHECK(labels >= 6);
+    };
+    check();
+    test.searchFor("nothing like it");
+    REQUIRE(test.child("message")->isVisible());
+    check();
+}
+
+TEST_CASE("Every text has the colours of the theme")
+{
+    enum class Told { BeforeBuilding, BeforeShowing, WhileOpen };
+    // The window with a list, with an offer to undo, and with nothing found.
+    const auto pictures = [](bool dark, Told told) {
+        const auto wanted = dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
+        const auto other = dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark;
+        const Colours& colours = coloursOf(dark);
+        RecordingWindow test;
+        test.scheme.set(told == Told::BeforeBuilding ? wanted : other);
+        prepare(test.file, [](HistoryStore& store) {
+            REQUIRE(store.add(textCopy("first")));
+            REQUIRE(store.add(formattedCopy("second", "<b>second</b>", 2)));
+        });
+        test.beforeOpening = [&, attach = test.beforeOpening](HistoryService& service) {
+            attach(service);
+            if (told == Told::BeforeShowing)
+                test.scheme.set(wanted);
+        };
+        test.open();
+        test.connectRecorder();
+        QList<QImage> result;
+        const auto take = [&](int minLabels) {
+            if (told == Told::WhileOpen) {
+                test.scheme.set(other);
+                QTest::qWait(20);
+                test.scheme.set(wanted);
+            }
+            REQUIRE(eventually([&] { return test.window->isUpToDate() && test.window->isPreviewUpToDate(); }));
+            QTest::qWait(50);
+            int labels = 0;
+            for (const Label* label : test.window->findChildren<Label*>()) {
+                if (!label->isVisible() || label->text().isEmpty())
+                    continue;
+                ++labels;
+                const QColor colour = label->palette().color(QPalette::WindowText);
+                INFO(label->objectName().toStdString() << " '" << label->text().toStdString() << "' " << colour.name().toStdString());
+                CHECK((colour == colours.ink || colour == colours.mute));
+            }
+            CHECK(labels >= minLabels);
+            result << test.window->grab().toImage();
+        };
+        take(8);
+        test.press(Qt::Key_Delete);
+        REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+        take(9);
+        test.searchFor("nothing like it");
+        REQUIRE(test.child("message")->isVisible());
+        take(7);
+        return result;
+    };
+    QApplication::setCursorFlashTime(0); // or the pictures would differ by the cursor
+    for (const bool dark : {true, false}) {
+        const QList<QImage> right = pictures(dark, Told::BeforeBuilding);
+        for (const Told told : {Told::BeforeShowing, Told::WhileOpen}) {
+            const QList<QImage> these = pictures(dark, told);
+            REQUIRE(these.size() == right.size());
+            for (qsizetype i = 0; i < these.size(); ++i) {
+                INFO((dark ? "dark" : "light") << ", told " << (told == Told::BeforeShowing ? "before showing" : "while open") << ", picture " << i);
+                CHECK(these[i] == right[i]);
+            }
+        }
+    }
 }
