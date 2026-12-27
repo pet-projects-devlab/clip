@@ -1,0 +1,123 @@
+#pragma once
+
+#include "offer.hpp"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QDir>
+#include <QTemporaryDir>
+
+#include <map>
+#include <optional>
+
+#include <unistd.h>
+
+namespace clip::test {
+
+// KWin without a screen, with a socket for Wayland programs and an X11 display for the others.
+class KWin {
+public:
+    KWin()
+    {
+        QDir().mkdir("/tmp/.X11-unix");
+        // Debian's program has a capability that a container may not grant; a copy is without it.
+        REQUIRE(QFile::copy("/usr/bin/kwin_wayland", m_folder.filePath("kwin_wayland")));
+        QFile report(m_folder.filePath("report")); // KWin starts it with the variables of its session
+        REQUIRE(report.open(QIODevice::WriteOnly));
+        report.write(("#!/bin/sh\necho \"$DISPLAY $XAUTHORITY\" > " + m_folder.path() + "/part\nmv " + m_folder.path() + "/part "
+                      + m_folder.path() + "/display\n").toUtf8());
+        report.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        report.close();
+
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("KWIN_COMPOSE", "Q");
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        environment.insert("XDG_RUNTIME_DIR", m_folder.path());
+        environment.remove("DISPLAY");
+        m_process.setProcessEnvironment(environment);
+        m_process.setProcessChannelMode(QProcess::MergedChannels);
+        m_process.start(m_folder.filePath("kwin_wayland"), {"--virtual", "--no-lockscreen", "--no-global-shortcuts", "--socket", "clip-kwin",
+                                                            "--xwayland", m_folder.filePath("report")});
+        const bool isReady = eventually([&] { return QFile::exists(m_folder.filePath("display")); }, 20'000);
+        INFO(m_process.readAll().toStdString());
+        REQUIRE(isReady);
+        QFile display(m_folder.filePath("display"));
+        REQUIRE(display.open(QIODevice::ReadOnly));
+        const QByteArrayList parts = display.readAll().trimmed().split(' ');
+        m_x11Display = parts.first();
+        m_x11Authority = parts.value(1);
+        REQUIRE_FALSE(m_x11Display.isEmpty());
+        for (const char* name : changed)
+            m_before[name] = qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt;
+        useWayland();
+    }
+    ~KWin()
+    {
+        for (const auto& [name, value] : m_before)
+            value ? qputenv(name, *value) : qunsetenv(name);
+        m_process.terminate();
+        if (!m_process.waitForFinished(5'000))
+            m_process.kill();
+        m_process.waitForFinished();
+    }
+
+    // What the programs started from now on are.
+    void useWayland() const
+    {
+        qputenv("WAYLAND_DISPLAY", QFile::encodeName(m_folder.filePath("clip-kwin")));
+        useX11(); // as in a real session, where Wayland programs can reach both
+        qputenv("QT_QPA_PLATFORM", "wayland");
+    }
+    void useX11() const
+    {
+        qputenv("QT_QPA_PLATFORM", "xcb");
+        qputenv("DISPLAY", m_x11Display);
+        qputenv("XAUTHORITY", m_x11Authority);
+    }
+
+    // Runs this script in KWin. It stays loaded under this name, and no number is used twice as long as nothing is unloaded.
+    void run(const QByteArray& script, const QString& name)
+    {
+        QFile file(m_folder.filePath(name + ".js"));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write(script);
+        file.close();
+        const QDBusReply<int> number = call("/Scripting", "org.kde.kwin.Scripting.loadScript", {file.fileName(), name});
+        REQUIRE(number.isValid());
+        REQUIRE(number.value() >= 0);
+        call("/Scripting/Script" + QString::number(number.value()), "org.kde.kwin.Script.run");
+        call("/Scripting", "org.kde.kwin.Scripting.start"); // in case the number belongs to another script
+    }
+    bool isLoaded(const QString& name) const
+    {
+        const QDBusReply<bool> answer = call("/Scripting", "org.kde.kwin.Scripting.isScriptLoaded", {name});
+        REQUIRE(answer.isValid());
+        return answer.value();
+    }
+    // Makes the window of this program active, for so long.
+    void activate(const QByteArray& id, int ms = 1'000)
+    {
+        run("for (const w of workspace.windowList()) if (w.desktopFileName == '" + id + "' || w.resourceClass == '" + id
+                + "') workspace.activeWindow = w;", QStringLiteral("activate-%1").arg(++m_scripts));
+        QTest::qWait(ms);
+    }
+
+private:
+    static QDBusMessage call(const QString& path, const QString& method, const QVariantList& values = {})
+    {
+        QDBusMessage message = QDBusMessage::createMethodCall("org.kde.KWin", path, method.section('.', 0, -2), method.section('.', -1));
+        message.setArguments(values);
+        return QDBusConnection::sessionBus().call(message);
+    }
+
+    int m_scripts = 0;
+    static constexpr const char* changed[] = {"WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "DISPLAY", "XAUTHORITY"};
+    QTemporaryDir m_folder;
+    QProcess m_process;
+    QByteArray m_x11Display;
+    QByteArray m_x11Authority;
+    std::map<const char*, std::optional<QByteArray>> m_before;
+};
+
+} // namespace clip::test

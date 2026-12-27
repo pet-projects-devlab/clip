@@ -40,6 +40,9 @@ if(CLIP_DEVELOPER_PROGRAMS)
     # Offers clipboard contents of every kind, also bad ones, for the tests. Never installed.
     add_executable(clip-offer dev/clip_offer.cpp)
     target_link_libraries(clip-offer PRIVATE Qt6::Gui KF6::GuiAddons PkgConfig::XCB clip_warnings)
+    # A KWin that the tests can stop. Never installed.
+    add_executable(played-kwin dev/played_kwin.cpp)
+    target_link_libraries(played-kwin PRIVATE Qt6::Core Qt6::DBus clip_warnings)
 endif()
 
 if(BUILD_TESTING)

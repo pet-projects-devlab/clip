@@ -81,3 +81,19 @@ TEST_CASE("Offered formats and requests are listed")
         CHECK(eventually([&] { return offer.hasEnded(); }));
     }
 }
+
+TEST_CASE("Offer from a window")
+{
+    Offering offer({"--window", "org.example.one", "--window-title", "A title", "--text", "text", "--on-key"});
+    QTest::qWait(300);
+    CHECK(offer.offers() == 0);
+    offer.copy();
+    CHECK(seen().data("text/plain;charset=utf-8") == "text");
+    offer.copy();
+    CHECK(offer.offers() == 2);
+    const Offering other({"--text", "other"});
+    CHECK(seen().data("text/plain;charset=utf-8") == "other");
+    CHECK_FALSE(offer.hasEnded());
+    offer.copy();
+    CHECK(seen().data("text/plain;charset=utf-8") == "text");
+}

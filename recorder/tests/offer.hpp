@@ -33,7 +33,9 @@ public:
     {
         m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
         m_process.start(QStringLiteral(CLIP_OFFER), options);
-        REQUIRE(eventually([&] { return offers() > 0; }, 10'000));
+        // One that waits for a key has nothing to offer yet.
+        const QByteArray sign = options.contains(QStringLiteral("--on-key")) ? "shown" : "offered";
+        REQUIRE(eventually([&] { return lines().contains(sign); }, 10'000));
     }
     ~Offering() { close(); }
     void close()
@@ -42,12 +44,21 @@ public:
         m_process.waitForFinished();
     }
 
+    // As if the key were pressed in its window.
+    void copy()
+    {
+        const int before = offers();
+        m_process.write("\n");
+        REQUIRE(eventually([&] { return offers() > before; }));
+    }
+
     int offers() { return static_cast<int>(lines().count("offered")); }
     // The formats that somebody has asked for, in this order.
     QByteArrayList requests()
     {
         QByteArrayList result = lines();
         result.removeAll("offered");
+        result.removeAll("shown");
         return result;
     }
     bool hasEnded() { return m_process.state() == QProcess::NotRunning; }

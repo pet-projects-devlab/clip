@@ -129,3 +129,58 @@ TEST_CASE("Pause that comes before the first reading")
     reading.reader.begin({});
     CHECK(reading.clipboard.requests.isEmpty());
 }
+
+TEST_CASE("Refill names the original program")
+{
+    const Program first{"first", "First"}, second{"second", "Second"};
+    MadeReading reading;
+    QStringList order; // what was asked for, in the order of time
+    const auto copied = [&](const std::optional<Program>& program) {
+        Change change;
+        change.findProgram = [&, program] {
+            for (const QByteArray& name : std::as_const(reading.clipboard.requests))
+                order << QString::fromUtf8(name);
+            order << "program";
+            return FoundProgram{program, {}};
+        };
+        return change;
+    };
+    const auto programOf = [&](const QString& title) {
+        const EntrySummary entry = reading.newest().summary;
+        CHECK(entry.title == title);
+        return entry.program;
+    };
+
+    reading.clipboard.copy({{"text/plain", "", Outcome::Empty}}, copied(first));
+    CHECK(reading.results == QList<ReadingResult>{ReadingResult::Failed});
+    reading.clipboard.copy({{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "text"}}, copied(second));
+    CHECK(programOf("text") == first);
+    CHECK(order.count("program") == 1); // the refill's own is not even asked for
+
+    reading.clipboard.copy({{"text/plain", "", Outcome::Empty}}, copied({}));
+    reading.clipboard.copy({{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "unknown"}}, copied(second));
+    CHECK_FALSE(programOf("unknown"));
+
+    // One that fills in the program itself.
+    Change known;
+    known.program = first;
+    reading.clipboard.copy({{"text/plain", "", Outcome::Empty}}, known);
+    known.program = second;
+    reading.clipboard.copy({{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "again"}}, known);
+    CHECK(programOf("again") == first);
+
+    // Asked once, after the text and before the formatting, which may take long.
+    const auto orderOf = [&](const QList<MadeClipboard::Answer>& answers) {
+        order.clear();
+        reading.clipboard.requests.clear();
+        reading.clipboard.copy(answers, copied(second));
+        return order;
+    };
+    CHECK(orderOf({{"text/plain", "a"}, {"text/html", "<b>a"}}) == QStringList{"text/plain", "program"});
+    CHECK(programOf("a") == second);
+    CHECK(orderOf({{"text/uri-list", "file:///a"}, {"text/html", "<b>a"}}) == QStringList{"text/uri-list", "program"});
+    CHECK(orderOf({{"image/png", "picture"}, {"text/html", "<b>a"}}) == QStringList{"image/png", "program"});
+    CHECK(orderOf({{"text/html", "<b>only"}}) == QStringList{"text/html", "program"});
+    CHECK(programOf("only") == second);
+    CHECK(orderOf({{"x-kde-passwordManagerHint", "secret"}, {"text/plain", "hunter2"}}).isEmpty());
+}
