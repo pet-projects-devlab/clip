@@ -7,6 +7,7 @@
 #include <QLocalServer>
 #include <QTimer>
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -79,9 +80,11 @@ private:
     // What is compared to find out whether a content is the one that was taken last.
     struct Identity {
         EntryType type = EntryType::Text;
-        QByteArray content;
+        std::array<size_t, 2> content = {}; // of the text, the addresses, the picture or else the first format
+        QByteArray format;                  // of the picture
         std::optional<QSize> imageSize;
-        bool operator==(const Identity&) const = default;
+        // The desktop may bring back a picture in another format. Then only the size can be compared.
+        bool isSameAs(const Identity& other) const;
     };
     struct Waiting {
         quint64 id = 0; // here

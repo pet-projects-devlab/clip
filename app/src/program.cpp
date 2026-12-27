@@ -54,6 +54,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
 
 ClipApp::~ClipApp()
 {
+    m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
         bus.unregisterService(busName);

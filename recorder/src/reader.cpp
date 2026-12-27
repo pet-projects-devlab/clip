@@ -23,6 +23,7 @@ namespace {
 
 constexpr qsizetype htmlForText = 1024 * 1024;
 constexpr qsizetype filesWithDetails = 1'000;
+constexpr qsizetype maxFiles = 500'000; // many more would not fit into one message to clip
 
 QByteArray kindOf(const QByteArray& name)
 {
@@ -154,7 +155,8 @@ Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits&
 
 void Reader::begin(const Welcome& known)
 {
-    m_isPaused = known.paused;
+    if (known.paused)
+        m_isPaused = true;
     if (!m_isPaused)
         readNow({}, QDateTime::currentDateTimeUtc(), &known);
 }
@@ -260,12 +262,12 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
             limitMs = m_limits.retryMs;
     }
     const QDeadlineTimer deadline(limitMs);
-    m_listener.readingBegins(fingerprint, Stage::Mark, deadline);
+    m_listener.readingBegins(fingerprint, Stage::Mark, deadline, onlyIfNew);
     if (!isReadable(names, deadline)) {
         m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);
         return;
     }
-    m_listener.readingBegins(fingerprint, Stage::Content, deadline);
+    m_listener.readingBegins(fingerprint, Stage::Content, deadline, onlyIfNew);
 
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
@@ -274,6 +276,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     entry.copiedAtMs = copiedAt.toMSecsSinceEpoch();
     qint64 left = m_limits.bytes;
     bool hasAnswer = true;
+    bool hasEmptyAnswer = false; // the others may still have something
     bool isTooLarge = false;
     // Whether the format has been read.
     const auto take = [&](qsizetype position) {
@@ -282,6 +285,8 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         Content content = m_source.read(names[position], left, deadline);
         if (content.outcome == Outcome::TooLarge)
             isTooLarge = true;
+        else if (content.outcome == Outcome::Empty)
+            hasEmptyAnswer = true;
         else if (content.outcome != Outcome::Complete)
             hasAnswer = false;
         if (content.outcome != Outcome::Complete)
@@ -317,11 +322,12 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         const QByteArrayList addresses =
             addressesIn(taken[choice.files], kindOf(names[choice.files]) == "x-special/gnome-copied-files");
         taken.erase(choice.files); // the addresses are the content
+        isTooLarge = isTooLarge || addresses.size() > maxFiles;
         const bool isOnlyWeb = std::ranges::all_of(addresses, [](const QByteArray& address) {
             const QByteArray scheme = address.left(address.indexOf(':')).toLower();
             return scheme == "http" || scheme == "https" || scheme == "ftp" || scheme == "mailto";
         });
-        if (!hasPlainText || !isOnlyWeb)
+        if (!isTooLarge && (!hasPlainText || !isOnlyWeb))
             entry.files = detailsOf(addresses);
     }
     bool hasPicture = false;
@@ -345,7 +351,8 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     const bool hasHtml = take(choice.html);
     for (const qsizetype position : choice.otherFormatting)
         take(position);
-    if (!hasAnswer && !isMade) {
+    // If all of them are empty, the program has probably closed.
+    if (!isMade && (!hasAnswer || (hasEmptyAnswer && taken.empty() && !isBlankOffered && !isTooLarge))) {
         m_hasFailed = !onlyIfNew && !names.contains(passwordMark);
         m_listener.problem(ProblemKind::NoAnswer);
         end(ReadingResult::Failed);
@@ -357,7 +364,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         if (hasHtml) {
             m_listener.readSoFar(soFar()); // in case the next step takes too long
             QString text = textOf(taken[choice.html]);
-            if (isBlank(text))
+            if (isBlank(text) && taken[choice.html].size() <= htmlForText)
                 taken.clear();
             text.remove(QChar::ObjectReplacementCharacter); // stands for a picture
             if (!isBlank(text))

@@ -136,6 +136,7 @@ private:
     bool m_isForNews = false;  // asked for because of recorded copies, so what the user looks at must not move
     bool m_hasNews = false;    // saved since the list was asked for
     bool m_areNewsAsked = false; // they are on their way
+    bool m_haveNewsFailed = false; // and that is reported
     QTimer m_newsPause;        // not more often than this
     bool m_isLoading = false;  // a further page is on its way
     bool m_mustSelect = false; // the entry to select has not been loaded yet

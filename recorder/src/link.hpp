@@ -27,7 +27,7 @@ public:
 
     // For the reader's thread.
     void setState(const handover::State& state);
-    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) override;
+    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) override;
     void readSoFar(const NewEntry& entry) override;
     void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
     void problem(handover::ProblemKind kind) override;
@@ -69,6 +69,7 @@ private:
     struct Current {
         QDeadlineTimer deadline;
         qint64 memoryBefore = 0;
+        bool isPresent = false; // it was there already at the start
         bool isRetry = false; // that this content does not answer has been reported
         std::optional<NewEntry> soFar;
     };

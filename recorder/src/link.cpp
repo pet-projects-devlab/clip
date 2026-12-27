@@ -224,11 +224,11 @@ void Link::setState(const State& state)
     QMetaObject::invokeMethod(this, [this, state] { send(state); }, Qt::QueuedConnection);
 }
 
-void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTimer deadline)
+void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTimer deadline, bool isPresent)
 {
     const auto lock = lockUnlessGivenUp();
     if (!m_current)
-        m_current = Current{deadline, usedMemory(), m_known.tries > 0 && m_known.fingerprint == fingerprint, {}};
+        m_current = Current{deadline, usedMemory(), isPresent, isPresent && m_known.tries > 0 && m_known.fingerprint == fingerprint, {}};
     m_lastReading = Reading{fingerprint, stage};
     m_lastDone.reset();
     QMetaObject::invokeMethod(this, [this, reading = *m_lastReading] { send(reading); }, Qt::QueuedConnection);
@@ -245,7 +245,6 @@ void Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entr
 {
     const auto lock = lockUnlessGivenUp();
     m_current.reset();
-    m_known = {}; // another reading is of another content
     // The copy goes first: if this process ends in between, the content is read once more, which does no harm.
     if (entry)
         keep(*entry, onlyIfNew);
@@ -297,7 +296,7 @@ void Link::watch()
         return;
     m_hasGivenUp = true;
     if (m_current->soFar)
-        keep(*m_current->soFar, false);
+        keep(*m_current->soFar, m_current->isPresent);
     if (!m_current->isRetry && (isTooLarge || !m_current->soFar))
         count(!isTooLarge ? ProblemKind::NoAnswer : m_current->soFar ? ProblemKind::FormattingLeftOut : ProblemKind::TooLarge, 1);
     // Behind the two messages above; the answer means that clip has everything.

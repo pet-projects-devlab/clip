@@ -536,10 +536,14 @@ void MainWindow::askForNews()
         m_areNewsAsked = false;
         if (m_isOutdated)
             return; // the user has gone on typing
-        if (!news)
-            reportReadFailure(Reading::List, news.error(), [this] { readAgain(); });
-        else
+        if (news && std::exchange(m_haveNewsFailed, false))
+            readingWorks(Reading::List);
+        if (news) {
             takeNews(news.value());
+        } else {
+            m_haveNewsFailed = true;
+            reportReadFailure(Reading::List, news.error(), [this] { readAgain(); });
+        }
         if (!m_newsPause.isActive())
             askForNews();
     });

@@ -142,8 +142,10 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
     QElapsedTimer clock;
     clock.start();
     QByteArray data = mimeData->data(QString::fromUtf8(name));
-    if (data.isEmpty())
-        return {clock.elapsed() >= (m_isX11 ? silenceOnX11 : silenceOnWayland) ? Outcome::NoAnswer : Outcome::Gone, {}};
+    if (data.isEmpty()) {
+        const bool isSilent = clock.elapsed() >= (m_isX11 ? silenceOnX11 : silenceOnWayland);
+        return {isSilent ? Outcome::NoAnswer : hasChanged() ? Outcome::Gone : Outcome::Empty, {}};
+    }
     if (m_isX11 && hasChanged()) {
         // X11 asks whoever has the clipboard at that moment, so this may already be the next program's content. An
         // ordinary one is only recorded twice, which the history joins, but a password must not be used.

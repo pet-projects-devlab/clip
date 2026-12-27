@@ -404,6 +404,8 @@ def life_login():
     say('clip runs after the login, without a window', len(commands) == 1 and commands[0].endswith('--background'), commands)
     say('one recorder runs', len(pids('clip-recorder')) == 1)
     say('a copy is recorded', record(f'after the login {time.time():.0f}'))
+    limits = [pathlib.Path(f'/proc/{pid}/limits').read_text() for pid in pids('clip') + pids('clip-recorder')]
+    say('crash dumps are off', all(re.search('Max core file size +1 ', text) for text in limits) and len(limits) == 2)
     print('    unit of clip: ' + output('ps', '-o', 'unit=', '-p', str((pids('clip') or [0])[0])))
 
 

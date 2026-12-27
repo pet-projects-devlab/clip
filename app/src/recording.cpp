@@ -1,7 +1,6 @@
 #include "recording.hpp"
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -29,10 +28,35 @@ qint64 sizeOf(const NewEntry& entry)
     return size;
 }
 
-// Holds the session in which recording was paused, as long as it is.
-QString pauseFile()
+// Notes that outlast this program, but not the session, whose number is all that they hold.
+enum class Note {
+    Paused,
+    KeptOut // the clipboard may still hold what was copied during a pause
+};
+
+QString fileOf(Note note)
 {
-    return QFileInfo(socketPath()).path() + QStringLiteral("/paused");
+    return QFileInfo(socketPath()).path() + (note == Note::Paused ? QStringLiteral("/paused") : QStringLiteral("/kept-out"));
+}
+
+void setNote(Note note, bool on)
+{
+    QFile file(fileOf(note));
+    if (!on)
+        file.remove();
+    else if (!file.open(QIODevice::WriteOnly) || file.write(qgetenv("XDG_SESSION_ID")) < 0)
+        qWarning("clip: the pause will not outlast this program: %s", qPrintable(file.errorString()));
+}
+
+bool hasNote(Note note)
+{
+    QFile file(fileOf(note));
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    if (file.readAll() == qgetenv("XDG_SESSION_ID"))
+        return true;
+    file.remove();
+    return false;
 }
 
 } // namespace
@@ -70,14 +94,8 @@ void Recording::start()
 {
     const QString path = socketPath();
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    QFile file(pauseFile());
-    if (file.open(QIODevice::ReadOnly)) {
-        m_present.paused = file.readAll() == qgetenv("XDG_SESSION_ID");
-        m_present.keptOut = m_present.paused;
-        file.close();
-        if (!m_present.paused)
-            file.remove();
-    }
+    m_present.paused = hasNote(Note::Paused);
+    m_present.keptOut = m_present.paused || hasNote(Note::KeptOut);
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
@@ -110,11 +128,8 @@ void Recording::setPaused(bool on)
 {
     if (on == m_present.paused)
         return;
-    QFile file(pauseFile());
-    if (!on)
-        file.remove();
-    else if (!file.open(QIODevice::WriteOnly) || file.write(qgetenv("XDG_SESSION_ID")) < 0)
-        qWarning("clip: the pause will not outlast this program: %s", qPrintable(file.errorString()));
+    setNote(Note::KeptOut, true); // first, so that no moment is without one of them
+    setNote(Note::Paused, on);
     m_present = {};
     m_present.paused = on;
     m_present.keptOut = true; // whatever is on the clipboard during the pause
@@ -128,8 +143,7 @@ void Recording::finish(int ms)
     if (m_finish && m_finish->remainingTime() <= ms)
         return;
     m_finish = QDeadlineTimer(ms);
-    m_start.stop();
-    m_noHello.stop();
+    m_start.stop(); // one that has been started already is waited for, or nobody would tell it to end
     if (m_connection)
         m_connection->send(Finish{ms});
     m_again.stop();
@@ -144,7 +158,7 @@ void Recording::endWhenDone()
     if (!m_finish || m_isOver)
         return;
     // A recorder that is still there may have more copies on their way. A running try is not cut off.
-    if (m_finish->hasExpired() ? m_isSaving : m_connection || !m_waiting.empty())
+    if (m_finish->hasExpired() ? m_isSaving : m_connection || m_noHello.isActive() || !m_waiting.empty())
         return;
     m_isOver = true;
     if (!m_waiting.empty())
@@ -186,8 +200,10 @@ void Recording::startRecorder()
 
 void Recording::recorderCrashed()
 {
-    if (m_finish)
+    if (m_finish) {
+        endWhenDone();
         return;
+    }
     if (m_restarts.allows()) {
         m_start.start(500);
         return;
@@ -290,6 +306,8 @@ void Recording::take(const Reading& reading)
     m_reading = reading.stage;
     if (m_present.paused)
         return; // begun before the pause; the content stays kept out
+    if (m_present.keptOut)
+        setNote(Note::KeptOut, false); // another content has come
     if (m_present.fingerprint != reading.fingerprint)
         m_triesBefore = 0;
     m_present.fingerprint = reading.fingerprint;
@@ -323,21 +341,38 @@ void Recording::take(const Problem& problem)
 Recording::Identity Recording::identityOf(const QList<Format>& formats, const QList<FileDetails>& files,
                                           const std::optional<QSize>& imageSize)
 {
-    QCryptographicHash hash(QCryptographicHash::Sha256);
+    // Not cryptographic, because that would stop the window during a large copy. It never leaves this program.
+    std::array<size_t, 2> hash{1, 2};
+    const auto add = [&](const QByteArray& data) {
+        for (size_t& part : hash)
+            part = qHashBits(data.constData(), static_cast<size_t>(data.size()), part);
+    };
     if (!files.isEmpty()) {
-        for (const FileDetails& file : files) {
-            hash.addData(file.uri);
-            hash.addData("\n");
-        }
-        return {EntryType::Files, hash.result(), {}};
+        for (const FileDetails& file : files)
+            add(file.uri + '\n');
+        return {EntryType::Files, hash, {}, {}};
     }
-    for (const Format& format : formats) {
-        if (format.name.toLower().startsWith("text/plain")) {
-            hash.addData(format.data);
-            return {EntryType::Text, hash.result(), {}};
-        }
+    if (formats.isEmpty())
+        return {};
+    const auto plainText = std::ranges::find_if(formats, [](const Format& format) { return format.name.toLower().startsWith("text/plain"); });
+    if (plainText != formats.end()) {
+        add(plainText->data);
+        return {EntryType::Text, hash, {}, {}};
     }
-    return {EntryType::Image, {}, imageSize};
+    const Format& first = formats.first();
+    add(first.data);
+    if (first.name.toLower().startsWith("image/"))
+        return {EntryType::Image, hash, first.name.toLower(), imageSize};
+    return {EntryType::Text, hash, {}, {}};
+}
+
+bool Recording::Identity::isSameAs(const Identity& other) const
+{
+    if (type != other.type)
+        return false;
+    if (type == EntryType::Image && format != other.format)
+        return imageSize && imageSize == other.imageSize;
+    return content == other.content;
 }
 
 void Recording::take(const Copy& copy)
@@ -352,7 +387,7 @@ void Recording::take(const Copy& copy)
     }
     m_lastNumber = copy.number;
     const Identity identity = identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize);
-    if (copy.onlyIfNew && m_lastTaken == identity) {
+    if (copy.onlyIfNew && m_lastTaken && m_lastTaken->isSameAs(identity)) {
         m_connection->send(Settled{copy.number});
         return;
     }
@@ -415,8 +450,8 @@ void Recording::saveNext()
             return;
         }
         const std::optional<Entry>& entry = newest.value();
-        if (entry && identityOf(entry->formats, entry->files, entry->summary.imageSize) ==
-                         identityOf(first.entry.formats, first.entry.files, first.entry.imageSize))
+        if (entry && identityOf(entry->formats, entry->files, entry->summary.imageSize)
+                         .isSameAs(identityOf(first.entry.formats, first.entry.files, first.entry.imageSize)))
             savingDone(first.id, StoreError::NothingToSave);
         else
             save(first);
@@ -437,7 +472,7 @@ void Recording::savingDone(quint64 id, const Result<qint64>& result)
         setTrouble({});
         if (isWaiting)
             settleFirst();
-        else
+        else if (m_report.lost > 0) // the report may have been dismissed
             --m_report.lost;
         if (result)
             emit saved();

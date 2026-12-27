@@ -16,8 +16,8 @@ namespace clip::recorder {
 class ReadingListener {
 public:
     virtual ~ReadingListener() = default;
-    // A reading begins, or goes on with its next stage.
-    virtual void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) = 0;
+    // A reading begins, or goes on with its next stage. `isPresent`: the content was there already at the start.
+    virtual void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) = 0;
     // What would be recorded if nothing more came.
     virtual void readSoFar(const NewEntry& entry) = 0;
     // `entry` exists if something was taken.

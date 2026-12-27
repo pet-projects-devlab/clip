@@ -10,7 +10,7 @@ namespace clip::test {
 // Notes what the reader does and saves what it takes in a history, as clip will.
 class ReadingNotes : public recorder::ReadingListener {
 public:
-    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) override
+    void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool) override
     {
         fingerprints << fingerprint;
         stages << stage;

@@ -42,6 +42,9 @@ shell=$(pgrep -xo -u "$(id -u)" plasmashell || pgrep -xo -u "$(id -u)" gnome-she
   while IFS= read -r -d "" line; do case $line in XDG_*=*) export "$line";; esac; done <"/proc/$shell/environ"
 mkdir -p ~/clip-live
 '
+# Only one of Clip's own virtual machines: the steps install packages, change settings and log out.
+echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test machine";; esac' | in_machine | grep -qx "test machine" ||
+  { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() {
   { echo 'mkdir -p ~/clip-live; cat > ~/clip-live/check.py <<"END OF CHECK"'; cat "$here/check.py"; echo 'END OF CHECK'; } | in_machine
   { echo "$session"; printf 'exec </dev/null; set -o pipefail; python3 -u ~/clip-live/check.py'; printf ' %q' "$@"

@@ -55,8 +55,9 @@ int main(int argc, char** argv)
         reader = std::make_unique<recorder::Reader>(*source, link, limits);
         forLink = reader.get();
         isPaused = isPaused || known.paused;
+        if (isPaused)
+            reader->setPaused(true); // it may have come after `known`
         reader->begin(known);
-        reader->setPaused(isPaused);
     });
     // A pause counts at once, even while the reader waits for a program.
     QObject::connect(&link, &recorder::Link::pauseChanged, &link, [&](bool on) {
