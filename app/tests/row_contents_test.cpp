@@ -375,3 +375,51 @@ TEST_CASE("Recorded picture gets its thumbnail")
     test.copy(fileCopy({files.made("a.txt", "longer than before")}, QDateTime::currentMSecsSinceEpoch()));
     CHECK(eventually([&] { return known() == 18; }));
 }
+
+TEST_CASE("Closed window looks up no files")
+{
+    WindowTest test;
+    LookUps lookUps;
+    test.outside.lookUp = lookUps.lookUp();
+    test.timings.previewDelayMs = 0;
+    prepare(test.file, [&](HistoryStore& store) {
+        REQUIRE(store.add(fileCopy({FileDetails{"file:///data/a.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(textCopy("newer")));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && lookUps.all().size() == 1; }));
+    test.view()->setCurrentIndex(test.list().index(1));
+    QCoreApplication::processEvents(); // the entry is asked for
+    QThread::msleep(100);              // and its answer waits for the window
+    const auto before = lookUps.all().size();
+    test.window->close();
+    QTest::qWait(300);
+    CHECK(lookUps.all().size() == before);
+    CHECK(test.window->contents().files(test.list().at(1)) == nullptr);
+}
+
+TEST_CASE("Interrupted check of a row is made again")
+{
+    WindowTest test;
+    std::atomic<bool> isHeld = true;
+    test.outside.lookUp = [&](const QByteArray&) {
+        while (isHeld)
+            QThread::msleep(1);
+        return FileFacts{FileFacts::Found::No};
+    };
+    prepare(test.file, [&](HistoryStore& store) {
+        for (int i = 0; i < 100; ++i)
+            REQUIRE(store.add(textCopy(QString("text %1").arg(i))));
+        REQUIRE(store.add(fileCopy({FileDetails{"file:///data/a.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(textCopy("newest")));
+    });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->contents().files(test.list().at(1)) != nullptr; }));
+    auto* bar = test.view()->verticalScrollBar();
+    bar->setValue(bar->maximum());
+    QTest::qWait(200);
+    isHeld = false;
+    QTest::qWait(200);
+    bar->setValue(0);
+    CHECK(eventually([&] { return state(test, 1) == u"Файл не найден"; }, 1'000));
+}

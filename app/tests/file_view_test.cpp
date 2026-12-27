@@ -182,6 +182,9 @@ TEST_CASE("Unusual names of files")
         REQUIRE(says(test, "Файл не найден"));
         REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
         CHECK(marked(test, "fileName") == names[names.size() - row].second);
+        const QString title = test.list().index(row).data().toString(); // shortened, and with a space for the end of a line
+        CHECK_FALSE(title.contains(u'\u202E'));
+        CHECK((title.contains(u"photo") ? title : QString()) == (names[names.size() - row].second.contains(u"photo") ? "photo\uFFFDgnp.exe" : ""));
         CHECK(marked(test, "fileFolder") == u"/home/u/Папка\uFFFDx");
         CHECK(test.window->size() == test.window->minimumSize());
         test.window->grab();
@@ -226,8 +229,26 @@ TEST_CASE("Preview of files scrolls in a low window")
     CHECK(view->focusPolicy() == Qt::NoFocus);
     test.window->resize(test.window->minimumSize());
     QTest::qWait(50);
-    if (view->verticalScrollBar()->maximum() > 0)
-        CHECK(view->focusPolicy() == Qt::StrongFocus);
+    REQUIRE(view->verticalScrollBar()->maximum() > 0);
+    CHECK(view->focusPolicy() == Qt::StrongFocus);
     CHECK(list(test)->height() >= 2 * list(test)->visualRect(list(test)->currentIndex()).height());
     CHECK(test.child("copy")->visibleRegion().boundingRect().size() == test.child("copy")->size());
+}
+
+TEST_CASE("Preview forgets the files of a deleted entry")
+{
+    WindowTest test;
+    const Files files;
+    prepare(test.file, [&](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("older")));
+        REQUIRE(store.add(fileCopy({files.made("secret.txt"), files.made("other.txt")})));
+    });
+    test.open();
+    REQUIRE(says(test, "✓ Все файлы на месте"));
+    REQUIRE(list(test)->model()->rowCount() == 2);
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && !test.child("fileView")->isVisible(); }));
+    CHECK(list(test)->model()->rowCount() == 0);
+    for (const QWidget* widget : test.window->findChildren<QWidget*>())
+        CHECK_FALSE((widget->toolTip() + widget->accessibleName()).contains("secret"));
 }

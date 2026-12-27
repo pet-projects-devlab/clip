@@ -5,6 +5,7 @@
 #include "window_fixture.hpp"
 
 #include <QDirIterator>
+#include <QFileDialog>
 #include <QStandardPaths>
 #include <QThread>
 
@@ -348,4 +349,19 @@ TEST_CASE("New history drops the pictures of the damaged one")
     CHECK(test.window->contents().pictureCount() == 0);
     CHECK_FALSE(large(test)->hasPicture());
     CHECK(QDir(marks.path()).isEmpty());
+}
+
+TEST_CASE("Place that is not on this computer is refused")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(pictureCopy(pngOf({9, 9}), {9, 9}))); });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.click("savePicture");
+    QFileDialog* dialog = nullptr;
+    REQUIRE(eventually([&] { return (dialog = test.window->findChild<QFileDialog*>()) != nullptr; }));
+    emit dialog->urlSelected(QUrl("smb://server/share/a.png")); // like the desktop's own dialog
+    CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
+    CHECK(test.label("changeFailed") == u"Не удалось сохранить картинку: ошибка записи");
+    dialog->close();
 }

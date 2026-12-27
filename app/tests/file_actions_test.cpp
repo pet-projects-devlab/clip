@@ -265,6 +265,30 @@ TEST_CASE("Closed window opens nothing")
     CHECK(eventually([&] { return desktop.opened().size() == 1; }));
 }
 
+TEST_CASE("Answer on its way to a closed window opens nothing")
+{
+    const Desktop desktop;
+    const Files files;
+    WindowTest test;
+    std::atomic<bool> isExamined = false;
+    test.outside.examine = [&](const QByteArray& path) {
+        const Examined examined = examineFile(path);
+        isExamined = true;
+        return examined;
+    };
+    prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(fileCopy({files.made("a.txt")}))); });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    test.click("openFile");
+    // The window's thread does nothing meanwhile, so the answer waits for it.
+    while (!isExamined)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    test.window->close();
+    QTest::qWait(500);
+    CHECK(desktop.opened().isEmpty());
+}
+
 TEST_CASE("Link changed after the check opens the examined file")
 {
     const Desktop desktop;

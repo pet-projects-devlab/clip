@@ -99,6 +99,62 @@ TEST_CASE("Pictures are reduced to the box and never enlarged")
     CHECK(test.read(encoded(filled({8'000, 8'000}, Qt::black, QImage::Format_Mono), "png")).size() == QSize(100, 100));
 }
 
+TEST_CASE("Damaged pictures do no harm")
+{
+    // The pixels begin behind the end, just behind it, and in the middle.
+    ReaderTest test;
+    const QByteArray bmp = bmpWithPixelsAt(54);
+    for (const quint32 place : {0x7fffff00u, 0xffffff00u, static_cast<quint32>(bmp.size()) + 1, static_cast<quint32>(bmp.size()), 200u}) {
+        INFO(place);
+        test.read(bmpWithPixelsAt(place));
+        CHECK(test.marks().isEmpty());
+    }
+    CHECK(test.read(encoded(filled({9, 9}, Qt::red), "bmp")).size() == QSize(9, 9));
+
+    // Small pictures of each format with some bytes changed at random. A small memory keeps out the large sizes this gives.
+    ReaderTest changed(decodePicture, [] { return 100'000'000; }, 500);
+    QImage colours(24, 16, QImage::Format_ARGB32);
+    for (int i = 0; i < 24 * 16; ++i)
+        colours.setPixelColor(i % 24, i / 24, QColor::fromHsv(i % 360, 200, 200, 255 - i % 100));
+    const QByteArray gif = bytesOf("GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0;");
+    QRandomGenerator random(1);
+    for (const QByteArray& picture : {encoded(colours, "png"), encoded(colours, "jpg"), encoded(colours, "jpg", true), encoded(colours, "bmp"), gif}) {
+        REQUIRE_FALSE(changed.read(picture).isNull());
+        for (int i = 0; i < 400; ++i) {
+            QByteArray data = picture;
+            for (int bytes = random.bounded(1, 5); bytes > 0; --bytes)
+                data[random.bounded(3, i % 2 ? std::min<int>(60, data.size()) : data.size())] = static_cast<char>(random.bounded(256));
+            changed.read(i % 5 ? data : data.first(random.bounded(data.size())));
+        }
+    }
+    CHECK(changed.marks().isEmpty());
+}
+
+TEST_CASE("Texts in a picture take no memory")
+{
+    const auto mostUsed = [] {
+        QFile file("/proc/self/status");
+        REQUIRE(file.open(QIODevice::ReadOnly));
+        for (const QByteArray& line : file.readAll().split('\n')) {
+            if (line.startsWith("VmHWM:"))
+                return line.simplified().split(' ')[1].toLongLong() / 1'000;
+        }
+        return qint64(0);
+    };
+    ReaderTest test;
+    const QByteArray data = pngWithHugeTexts({9, 9}, 150);
+    REQUIRE(data.size() < 2'000'000);
+    REQUIRE(test.read(pngOf({9, 9})).size() == QSize(9, 9));
+    const qint64 before = mostUsed();
+    CHECK(test.read(data).size() == QSize(9, 9)); // it is shown all the same
+    CHECK(mostUsed() - before < 100);
+    // Texts that are cut off or claim a wrong length.
+    CHECK(test.read(data.first(5'000)).isNull());
+    QByteArray wrong = data;
+    qToBigEndian(0xfffffff0u, wrong.data() + pngBegin + pngHeader);
+    CHECK(test.read(wrong).isNull());
+}
+
 TEST_CASE("Pictures that cannot be shown")
 {
     const QTemporaryDir named;

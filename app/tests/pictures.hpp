@@ -31,19 +31,44 @@ inline QImage filled(QSize size, const QColor& colour, QImage::Format format = Q
 
 inline QByteArray pngOf(QSize size, const QColor& colour = Qt::red) { return encoded(filled(size, colour), "png"); }
 
-// A PNG that claims this size and has a right checksum, but hardly any pixels.
-inline QByteArray pngClaiming(quint32 width, quint32 height)
+// A part of a PNG with its length and its checksum.
+inline QByteArray pngPart(const QByteArray& name, const QByteArray& contents)
 {
-    QByteArray data = pngOf({1, 1});
-    qToBigEndian(width, data.data() + 16);
-    qToBigEndian(height, data.data() + 20);
     quint32 sum = 0xffffffff;
-    for (const char byte : data.sliced(12, 17)) {
+    for (const char byte : name + contents) {
         sum ^= static_cast<quint8>(byte);
         for (int bit = 0; bit < 8; ++bit)
             sum = (sum >> 1) ^ (sum & 1 ? 0xedb88320 : 0);
     }
-    qToBigEndian(~sum, data.data() + 29);
+    QByteArray length(4, 0), end(4, 0);
+    qToBigEndian(static_cast<quint32>(contents.size()), length.data());
+    qToBigEndian(~sum, end.data());
+    return length + name + contents + end;
+}
+
+constexpr int pngBegin = 8, pngHeader = 25; // the signature, and the first part behind it
+
+// A PNG that claims this size and has a right checksum, but hardly any pixels.
+inline QByteArray pngClaiming(quint32 width, quint32 height)
+{
+    QByteArray data = pngOf({1, 1}), header = data.sliced(pngBegin + 8, 13);
+    qToBigEndian(width, header.data());
+    qToBigEndian(height, header.data() + 4);
+    return data.replace(pngBegin, pngHeader, pngPart("IHDR", header));
+}
+
+// A small file with many texts that take almost 8 MB each when they are unpacked.
+inline QByteArray pngWithHugeTexts(QSize size, int count)
+{
+    const QByteArray text = pngPart("zTXt", bytesOf("a\0\0") + qCompress(QByteArray(7'900'000, 'x'), 9).sliced(4));
+    return pngOf(size).insert(pngBegin + pngHeader, text.repeated(count));
+}
+
+// Its header says that the pixels begin far behind the end.
+inline QByteArray bmpWithPixelsAt(quint32 place)
+{
+    QByteArray data = encoded(filled({9, 9}, Qt::red), "bmp");
+    qToLittleEndian(place, data.data() + 10);
     return data;
 }
 
