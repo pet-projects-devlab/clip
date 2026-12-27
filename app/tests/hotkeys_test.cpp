@@ -212,6 +212,10 @@ TEST_CASE("Message about a combination is dismissed")
     hotkeys.quick = {{}, true, "other"};
     WindowWithHotkeys test(std::move(played));
     CHECK(test.tells(takenOnPlasma));
+    for (const bool dark : {true, false}) {
+        test.scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        CHECK(test.child("hotkeyTaken")->palette().color(QPalette::WindowText) == coloursOf(dark).later);
+    }
     hotkeys.history = {{}, true, "R&D <b>tools</b>"};
     emit hotkeys.changed();
     CHECK(test.tells(QString(takenOnPlasma) + "\nСочетание Ctrl+Alt+H («Вся история») уже занято программой «R&D <b>tools</b>». Выберите другое в "

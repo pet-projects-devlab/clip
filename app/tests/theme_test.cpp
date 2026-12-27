@@ -5,7 +5,7 @@
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "printing.hpp"
-#include "recording_window_fixture.hpp"
+#include "quick_fixture.hpp"
 #include "theme.hpp"
 
 #include <QImage>
@@ -146,6 +146,49 @@ TEST_CASE("Start on a dark desktop")
     test.searchFor("nothing like it");
     REQUIRE(test.child("message")->isVisible());
     check();
+}
+
+// The same for the small window: with a list, with nothing found, and with a failure.
+TEST_CASE("Every text of the small window has the colours of the theme")
+{
+    QApplication::setCursorFlashTime(0);
+    const auto pictures = [](bool dark, bool isToldWhileOpen) {
+        const auto wanted = dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
+        const auto other = dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark;
+        const Colours& colours = coloursOf(dark);
+        QuickTest test;
+        test.scheme.set(wanted);
+        prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(textCopy("first"))); });
+        test.begin();
+        test.show();
+        QList<QImage> result;
+        const auto take = [&](int minLabels) {
+            if (isToldWhileOpen) {
+                test.scheme.set(other);
+                QTest::qWait(20);
+                test.scheme.set(wanted);
+            }
+            QTest::qWait(50);
+            int labels = 0;
+            for (const Label* label : test.quick->findChildren<Label*>()) {
+                if (!label->isVisible() || label->text().isEmpty())
+                    continue;
+                ++labels;
+                const QColor colour = label->palette().color(QPalette::WindowText);
+                INFO(label->objectName().toStdString() << " '" << label->text().toStdString() << "' " << colour.name().toStdString());
+                CHECK((colour == colours.ink || colour == colours.mute || colour == colours.later));
+            }
+            CHECK(labels >= minLabels);
+            result << test.quick->grab().toImage();
+        };
+        take(2);
+        test.typeWord("nothing like it");
+        REQUIRE(test.isSettled());
+        take(3);
+        return result;
+    };
+    for (const bool dark : {true, false})
+        CHECK(pictures(dark, false) == pictures(dark, true));
 }
 
 TEST_CASE("Every text has the colours of the theme")
