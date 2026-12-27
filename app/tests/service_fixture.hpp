@@ -18,7 +18,13 @@ class Occupied {
 public:
     explicit Occupied(app::HistoryService& service)
     {
-        service.occupy([gate = m_gate](HistoryStore*) { gate->acquire(); });
+        // Waits until it holds, because a reading asked for right after this would overtake it.
+        const auto holds = std::make_shared<std::binary_semaphore>(0);
+        service.occupy([gate = m_gate, holds](HistoryStore*) {
+            holds->release();
+            gate->acquire();
+        });
+        REQUIRE(holds->try_acquire_for(std::chrono::seconds(10)));
     }
     ~Occupied() { release(); }
     void release()

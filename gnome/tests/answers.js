@@ -5,7 +5,7 @@ import GLib from 'gi://GLib';
 
 const loop = GLib.MainLoop.new(null, false);
 const times = [];
-GLib.timeout_add(GLib.PRIORITY_HIGH, 50, () => {
+const calls = GLib.timeout_add(GLib.PRIORITY_HIGH, 50, () => {
     const index = times.push(null) - 1; // null: no answer yet
     const start = GLib.get_monotonic_time();
     // Answered by the Shell's own JavaScript, not by a thread of GLib.
@@ -17,6 +17,9 @@ GLib.timeout_add(GLib.PRIORITY_HIGH, 50, () => {
     return GLib.SOURCE_CONTINUE;
 });
 const input = new Gio.DataInputStream({base_stream: GioUnix.InputStream.new(0, false)});
-input.read_line_async(GLib.PRIORITY_DEFAULT, null, () => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => loop.quit()));
+input.read_line_async(GLib.PRIORITY_DEFAULT, null, () => {
+    GLib.source_remove(calls); // else the last call could be made just before the end, and have no answer
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => loop.quit());
+});
 loop.run();
 print(JSON.stringify(times));
