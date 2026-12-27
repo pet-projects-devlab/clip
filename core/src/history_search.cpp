@@ -49,6 +49,21 @@ Matching matching(const Query& query)
         result.from += " CROSS JOIN entry_text ON entry_text.entry_id = entry.id";
     for (const QString& word : shortWords)
         result.require("instr(entry_text.folded, ?) > 0", word);
+
+    if (!query.types.isEmpty()) {
+        QByteArrayList types;
+        for (const EntryType type : query.types)
+            types << QByteArray::number(static_cast<int>(type));
+        result.where += " AND entry.type IN (" + types.join(',') + ")";
+    }
+    if (query.pinnedOnly)
+        result.where += " AND entry.pinned";
+    if (query.programId)
+        result.require("entry.program_id = (SELECT id FROM program WHERE app_id = ?)", *query.programId);
+    if (query.fromMs)
+        result.require("entry.last_copied_at >= ?", *query.fromMs);
+    if (query.toMs)
+        result.require("entry.last_copied_at < ?", *query.toMs);
     return result;
 }
 
@@ -105,6 +120,27 @@ Result<QList<EntrySummary>> HistoryStore::page(const Query& query, int limit, st
         while (rows.step())
             ids << QByteArray::number(rows.integer(0));
         return d->summaries("WHERE entry.id IN (" + ids.join(',') + ") ORDER BY entry.position DESC");
+    });
+}
+
+Result<qint64> HistoryStore::count(const Query& query)
+{
+    return d->perform([&] {
+        Statement row = matching(query).select(d->db, "count(*)");
+        return row.step() ? row.integer(0) : 0;
+    });
+}
+
+Result<QList<Program>> HistoryStore::programs()
+{
+    return d->perform([&] {
+        Statement rows = d->db.prepare("SELECT program.app_id, program.name FROM program"
+                                       " JOIN entry ON entry.program_id = program.id WHERE entry.deletion IS NULL"
+                                       " GROUP BY program.id ORDER BY max(entry.position) DESC");
+        QList<Program> programs;
+        while (rows.step())
+            programs << Program{rows.text(0), rows.text(1)};
+        return programs;
     });
 }
 

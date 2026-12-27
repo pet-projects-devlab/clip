@@ -151,6 +151,10 @@ public:
 
     // The newest matching entries. For the next page give the position of the last entry of this one.
     Result<QList<EntrySummary>> page(const Query& query, int limit, std::optional<qint64> beforePosition = {});
+    // How many entries match, on all pages together.
+    Result<qint64> count(const Query& query);
+    // The programs that have entries, the most recently used first.
+    Result<QList<Program>> programs();
 
 private:
     struct Private;
