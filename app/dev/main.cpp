@@ -14,6 +14,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 using namespace clip;
 using namespace clip::app;
@@ -21,9 +22,11 @@ using namespace clip::app;
 namespace {
 
 struct Options {
-    int entries = 60;
+    int entries = samplesByHand();
     Language language = Language::Russian;
     bool isDamaged = false;
+    QStringList added = {};
+    bool isAtHome = false; // the files of the sample are shown as if they were in the home folder
 };
 
 // A window on its own new history.
@@ -31,10 +34,12 @@ class Sample {
 public:
     Sample(const Options& options, SchemeSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
     {
-        const QString path = m_folder.path() + "/clip/history.db";
+        const QString path = m_folder.path() + "/clip/history.db", home = m_folder.path() + "/home";
+        if (options.isAtHome)
+            qputenv("HOME", home.toUtf8());
         {
             auto opened = HistoryStore::open(path);
-            if (!m_folder.isValid() || !opened || !fillSample(*opened.value().store, clock(), options.entries)) {
+            if (!m_folder.isValid() || !opened || !fillSample(*opened.value().store, clock(), options.entries, home, options.added)) {
                 std::fputs("clip-sample: cannot write the sample history\n", stderr);
                 std::exit(1);
             }
@@ -45,7 +50,9 @@ public:
                 file.write(QByteArray(4'096, 'x'));
         }
         m_service = std::make_unique<HistoryService>(path);
-        m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings());
+        Outside outside;
+        outside.markFolder = m_folder.path() + "/marks"; // not that of a real Clip
+        m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings(), outside);
         m_window->openHistory();
         m_window->showFresh();
     }
@@ -100,7 +107,10 @@ void takePictures(const QString& folder)
     const auto ready = [&](Sample& sample) {
         waitFor([&] { return sample.window().isPreviewUpToDate() || (sample.window().isUpToDate() && sample.child<QWidget>("message")->isVisible()); });
         waitFor([&] { return !sample.child<QLabel>("count")->text().isEmpty(); });
-        letPass(50);
+        // Thumbnails and the states of files come one after another.
+        qsizetype thumbnails = -1;
+        while (std::exchange(thumbnails, sample.window().contents().pictureCount()) != thumbnails)
+            letPass(300);
     };
     const auto save = [&](Sample& sample, const QString& name) {
         ready(sample);
@@ -113,7 +123,7 @@ void takePictures(const QString& folder)
         scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
         const QString theme = dark ? "dark" : "light";
         {
-            Sample sample({}, scheme, day);
+            Sample sample({.isAtHome = true}, scheme, day);
             auto* search = sample.child<QLineEdit>("search");
             const auto select = [&](const QString& title) {
                 auto* list = sample.child<EntryView>("list");
@@ -135,10 +145,20 @@ void takePictures(const QString& folder)
             ready(sample);
             select(QStringLiteral("Порядок оплаты"));
             save(sample, "formatted-" + theme);
-            select(QStringLiteral("Картинка 1920"));
-            save(sample, "picture-" + theme);
-            select(QStringLiteral("230 файлов"));
-            save(sample, "files-" + theme);
+            for (const auto& [title, name] : {std::pair("Картинка 1600", "picture"), std::pair("Картинка 800", "picture-not-shown"),
+                                              std::pair("Картинка 600", "picture-transparent")}) {
+                select(QString::fromUtf8(title));
+                save(sample, name + ('-' + theme));
+            }
+            sample.child<QPushButton>("chipFiles")->click();
+            ready(sample);
+            for (const auto& [title, name] : {std::pair("Договор поставки", "file"), std::pair("3 файла", "files"), std::pair("230 файлов", "many-files"),
+                                              std::pair("Коммерческое", "file-not-found"), std::pair("Отчёт за", "file-changed")}) {
+                select(QString::fromUtf8(title));
+                save(sample, name + ('-' + theme));
+            }
+            sample.child<QPushButton>("chipAll")->click();
+            ready(sample);
             select(QStringLiteral("Созвон"));
             press(sample, Qt::Key_Delete);
             press(sample, Qt::Key_Delete);
@@ -174,7 +194,8 @@ int main(int argc, char** argv)
     parser.setApplicationDescription(QStringLiteral("Shows the window of Clip with invented data in a temporary folder."));
     parser.addHelpOption();
     parser.addOptions({
-        {"entries", "Number of entries; the first 60 are written by hand.", "n", "60"},
+        {"entries", "Number of entries; the first ones are written by hand.", "n", QString::number(samplesByHand())},
+        {"add-file", "Add an entry for this file or folder; may be given several times. The file is not opened.", "path"},
         {"theme", "Instead of the desktop's theme: light or dark.", "theme"},
         {"language", "Instead of the system's language: ru or en.", "language"},
         {"damaged", "Start with a damaged history."},
@@ -186,6 +207,7 @@ int main(int argc, char** argv)
     options.entries = parser.value("entries").toInt(&isNumber);
     options.language = languageFor(parser.isSet("language") ? QStringList(parser.value("language")) : QLocale::system().uiLanguages());
     options.isDamaged = parser.isSet("damaged");
+    options.added = parser.values("add-file");
     const QString theme = parser.value("theme");
     if (!isNumber || options.entries < 0 || !QStringList{"", "light", "dark"}.contains(theme))
         parser.showHelp(64);

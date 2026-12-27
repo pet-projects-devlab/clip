@@ -134,7 +134,7 @@ protected:
         QList<DrawnFile> drawn;
         for (qsizetype i = 0; i < std::min<qsizetype>(m_heading.m_files.files.size(), 2); ++i)
             drawn << DrawnFile{rowFileType(m_heading.m_entry, &m_heading.m_files, i), m_heading.m_files.now[i].state == FileState::NotFound};
-        drawFiles(painter, QRectF(rect()).center(), m_look.px(56), drawn, m_look.font(13));
+        drawFiles(painter, QRectF(rect()).center(), m_look.px(drawn.size() == 1 ? 56 : 45), drawn, m_look.font(13));
     }
 
 private:
