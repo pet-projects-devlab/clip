@@ -140,11 +140,12 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   fi
 
   # The recorder's tests mostly wait, so they run side by side, each group with a display, a bus and folders of its
-  # own. The window's tests follow each other, and what measures speed runs alone at the end.
+  # own. The window's tests follow each other. What measures speed runs alone at the end, and so do the two tests that
+  # copy more than 60 MB on X11: Qt gives such a copy 5 s altogether, too little on processors that others use.
   local groups=4 rc=0 i pids=()
-  names_of -L recorder | comm -12 - $names > $names-recorder
-  grep performance $names > $names-speed
-  comm -23 $names $names-recorder | comm -23 - $names-speed > $names-0
+  grep -E 'performance|^(Copy at the limit|Oversized formatting is left out)$' $names > $names-alone
+  names_of -L recorder | comm -12 - $names | comm -23 - $names-alone > $names-recorder
+  comm -23 $names $names-recorder | comm -23 - $names-alone > $names-0
   for ((i = 1; i <= groups; i++)); do awk "NR % $groups == $i - 1" $names-recorder > $names-$i; done
   for ((i = 0; i <= groups; i++)); do
     [ -s $names-$i ] || continue
@@ -155,7 +156,7 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
     wait "${pids[i]}" || rc=1
     cat $names-$i.log
   done
-  [ ! -s $names-speed ] || test_group "$dir" $names-speed 0 || rc=1
+  [ ! -s $names-alone ] || test_group "$dir" $names-alone 0 || rc=1
   return $rc
 }
 

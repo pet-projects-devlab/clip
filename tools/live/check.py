@@ -540,7 +540,7 @@ def login_watch():
     old = {name: pids(name) for name in ('plasmashell', 'clip-recorder')}
     found, end = {}, time.time() + 28
     subprocess.run(['touch', str(WORK / 'watching')])
-    while time.time() < end and len(found) < 3:
+    while time.time() < end and len(found) < 4:
         for name in old:
             if name not in found and set(pids(name)) - set(old[name]):
                 found[name] = time.time()
