@@ -1,0 +1,7 @@
+{
+  "uuid": "clip@devlab.by",
+  "name": "Clip",
+  "description": "Lets Clip record the clipboard. GNOME shows it to no ordinary program.",
+  "shell-version": ["48", "50", "51"],
+  "version-name": "@PROJECT_VERSION@"
+}

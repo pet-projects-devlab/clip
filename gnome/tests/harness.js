@@ -5,8 +5,9 @@ import System from 'system';
 
 const tests = [];
 
-export function test(name, body) {
-    tests.push({name, body});
+// A test that takes longer than `ms` has failed.
+export function test(name, body, ms = 40000) {
+    tests.push({name, body, ms});
 }
 
 export function equal(actual, expected, what = 'value') {
@@ -49,7 +50,7 @@ export function call(object, begin, finish, ...values) {
 }
 
 // Calls a method on a bus and gives its results as a list.
-export async function ask(bus, name, path, iface, method, args = null, fds = null, ms = 25000) {
+export async function ask(bus, name, path, iface, method, args = null, fds = null, ms = 10000) {
     const [result, back] = await new Promise((resolve, reject) => bus.call_with_unix_fd_list(
         name, path, iface, method, args, null, Gio.DBusCallFlags.NONE, ms, fds, null, (_bus, answer) => {
             try {
@@ -60,8 +61,21 @@ export async function ask(bus, name, path, iface, method, args = null, fds = nul
         }));
     const values = result.recursiveUnpack();
     if (back)
-        values.fds = back;
+        values.fds = back.steal_fds(); // get() would leave a second copy open
     return values;
+}
+
+function inTime(promise, ms) {
+    return new Promise((resolve, reject) => {
+        const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            reject(new Error(`no end within ${ms} ms`));
+            return GLib.SOURCE_REMOVE;
+        });
+        promise.then(resolve, reject).finally(() => {
+            const source = GLib.MainContext.default().find_source_by_id(timer);
+            source?.destroy();
+        });
+    });
 }
 
 // Runs the tests with these names, or all of them, and ends the program.
@@ -75,10 +89,10 @@ export function run(names) {
             failed = 1;
             return;
         }
-        for (const {name, body} of tests.filter(each => names.length === 0 || names.includes(each.name))) {
+        for (const {name, body, ms} of tests.filter(each => names.length === 0 || names.includes(each.name))) {
             const start = GLib.get_monotonic_time();
             try {
-                await body();
+                await inTime(body(), ms);
                 print(`ok ${name} (${Math.round((GLib.get_monotonic_time() - start) / 1000)} ms)`);
             } catch (error) {
                 ++failed;

@@ -67,7 +67,7 @@ export class Offer extends Session {
             return;
         const data = bytesOf(this.formats[name]);
         const answer = await this.ask('SelectionWrite', new GLib.Variant('(u)', [serial]));
-        const stream = GioUnix.OutputStream.new(answer.fds.get(answer[0]), true);
+        const stream = GioUnix.OutputStream.new(answer.fds[answer[0]], true);
         for (let i = 0; this.ways[name] === 'drip' && !this.isClosed; ++i) {
             await call(stream, 'write_bytes_async', 'write_bytes_finish', new GLib.Bytes(data.slice(i % data.length, i % data.length + 1)), 0, null);
             await sleep(500);
@@ -89,7 +89,7 @@ export async function readBack(name) {
     try {
         const answer = await session.ask('SelectionRead', new GLib.Variant('(s)', [name]));
         const memory = Gio.MemoryOutputStream.new_resizable();
-        await call(memory, 'splice_async', 'splice_finish', GioUnix.InputStream.new(answer.fds.get(answer[0]), true),
+        await call(memory, 'splice_async', 'splice_finish', GioUnix.InputStream.new(answer.fds[answer[0]], true),
             Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET, 0, null);
         return memory.steal_as_bytes().toArray();
     } finally {

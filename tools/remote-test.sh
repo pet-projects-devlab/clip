@@ -4,6 +4,8 @@
 #   tools/remote-test.sh --release "<test name>" ...       the same in the optimised build
 #   tools/remote-test.sh --full                            build and run every test in both builds
 #   tools/remote-test.sh --exec <command...>               any command in the container (in /src, read-only)
+#   tools/remote-test.sh --shell <name> "<test name>" ...  tests of the GNOME extension in the image of another system,
+#   tools/remote-test.sh --shell <name> --full | --exec <command...>   without a build; <name>: ubuntu2604 or fedora45
 # The laptop: CLIP_TEST_HOST, else the first line of the git-ignored tools/remote-test.local, else the ssh
 # alias clip-test-host. It is an ssh host alias, or ssh arguments such as "-i KEY -o IdentitiesOnly=yes USER@HOST".
 # Exit codes: 0 passed, 1 tests failed (or no such test), 2 build failed, 64 wrong usage,
@@ -65,6 +67,7 @@ watched() {                  # run a command at low priority; stop it when PAUSE
 
 on_laptop() {                # on_laptop <checkout key> <uploaded tree> <variant> <what...>
   local key=$1 variant=$3 cpus tag rc; stage=$2; shift 3
+  case $variant in shell-*) IMAGE=localhost/clip-$variant RECIPE=tools/$variant.Containerfile ;; esac
   local work=$BASE/work/$key
   trap 'rm -rf "$stage"' EXIT
   caller=$(ps -o ppid= $$)
@@ -107,6 +110,10 @@ in_container() {             # in_container <variant> <what...>
   export ASAN_OPTIONS=disable_coredump=0
   mkdir -p "$HOME"; mkdir -pm 700 "$XDG_RUNTIME_DIR"
   [ "$2" != --exec ] || { shift 2; exec "$@"; }
+  case $1/$2 in
+    shell-*/--full) exec gnome/tests/run-shell.sh --all ;;
+    shell-*) shift; exec gnome/tests/run-shell.sh --tests "$@" ;;
+  esac
   # Test discovery starts the test programs during the build, so the build needs the display too.
   exec dbus-run-session -- xvfb-run -a bash "$0" --in-session "$@"
 }
@@ -145,9 +152,12 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   local groups=4 rc=0 i pids=()
   grep -E 'performance|^(Copy at the limit|Oversized formatting is left out|Window does not wait for icons)$' $names > $names-alone
   names_of -L recorder | comm -12 - $names | comm -23 - $names-alone > $names-recorder
-  comm -23 $names $names-recorder | comm -23 - $names-alone > $names-0
+  names_of -L gnome | comm -12 - $names | comm -23 - $names-alone > $names-gnome
+  comm -23 $names $names-recorder | comm -23 - $names-gnome | comm -23 - $names-alone > $names-0
   for ((i = 1; i <= groups; i++)); do awk "NR % $groups == $i - 1" $names-recorder > $names-$i; done
-  for ((i = 0; i <= groups; i++)); do
+  # Each test in GNOME Shell mostly waits for the start of its own.
+  for i in 1 2 3; do awk "NR % 3 == $i - 1" $names-gnome > $names-$((groups + i)); done
+  for ((i = 0; i <= groups + 3; i++)); do
     [ -s $names-$i ] || continue
     test_group "$dir" $names-$i $i > $names-$i.log 2>&1 &
     pids[i]=$!
@@ -180,10 +190,13 @@ esac
 
 usage() { sed -n '2,/^set /{/^#/p}' "$0" >&2; exit 64; }
 variant=debug
-[ "${1-}" != --release ] || { variant=release; shift; }
+case ${1-} in
+  --release) variant=release; shift ;;
+  --shell) variant=shell-${2-}; [ -r "$(dirname "$0")/$variant.Containerfile" ] || usage; shift 2 ;;
+esac
 case ${1-} in
   --exec) [ $# -ge 2 ] || usage ;;
-  --full) [ $# = 1 ] && [ $variant = debug ] || usage ;;
+  --full) [ $# = 1 ] && [ $variant != release ] || usage ;;
   *) [ $# -ge 1 ] || usage
      for name; do case $name in '' | -* | *$'\n'*) usage ;; esac; done ;;
 esac
