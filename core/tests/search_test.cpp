@@ -77,7 +77,7 @@ TEST_CASE("One and two letter words")
 TEST_CASE("Case does not matter")
 {
     const HistoryFile file;
-    const auto store = historyOf(file, {"Договор ПОСТАВКИ Invoice"});
+    const auto store = historyOf(file, {"Договор ПОСТАВКИ Invoice", "иное"});
     CHECK(found(*store, "ДОГОВОР поставки iNVOICE").size() == 1);
     CHECK(found(*store, "до").size() == 1);
 }
@@ -85,7 +85,7 @@ TEST_CASE("Case does not matter")
 TEST_CASE("Yo and ye are the same")
 {
     const HistoryFile file;
-    const auto store = historyOf(file, {"Ёлка", "елка"});
+    const auto store = historyOf(file, {"Ёлка", "елка", "палка"});
     CHECK(found(*store, "елка") == QStringList{"елка", "Ёлка"});
     CHECK(found(*store, "ёлка") == QStringList{"елка", "Ёлка"});
 }
@@ -93,7 +93,7 @@ TEST_CASE("Yo and ye are the same")
 TEST_CASE("Separate marks do not matter")
 {
     const HistoryFile file;
-    const auto store = historyOf(file, {QStringLiteral("договорнои\u0306")});
+    const auto store = historyOf(file, {QStringLiteral("договорнои\u0306"), "другое"});
     CHECK(found(*store, "договорной").size() == 1);
     CHECK(found(*store, "й").size() == 1);
 }
