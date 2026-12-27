@@ -7,6 +7,7 @@
 #include <QProcess>
 
 #include <algorithm>
+#include <cstdio>
 
 namespace clip::app {
 
@@ -28,6 +29,12 @@ qint64 sizeOf(const NewEntry& entry)
     return size;
 }
 
+// Holds the session in which recording was paused, as long as it is.
+QString pauseFile()
+{
+    return QFileInfo(socketPath()).path() + QStringLiteral("/paused");
+}
+
 } // namespace
 
 Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings)
@@ -46,15 +53,77 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     connect(&m_again, &QTimer::timeout, this, &Recording::saveNext);
 }
 
-Recording::~Recording() = default;
+Recording::~Recording()
+{
+    if (m_connection) {
+        // Without it the recorder would take this for a crash.
+        m_connection->disconnect(this);
+        m_connection->send(Goodbye{});
+        m_connection->waitUntilWritten();
+    }
+}
 
 void Recording::start()
 {
     const QString path = socketPath();
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QFile file(pauseFile());
+    if (file.open(QIODevice::ReadOnly)) {
+        m_present.paused = file.readAll() == qgetenv("XDG_SESSION_ID");
+        m_present.keptOut = m_present.paused;
+        file.close();
+        if (!m_present.paused)
+            file.remove();
+    }
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
+}
+
+void Recording::setPaused(bool on)
+{
+    if (on == m_present.paused)
+        return;
+    QFile file(pauseFile());
+    if (!on)
+        file.remove();
+    else if (!file.open(QIODevice::WriteOnly) || file.write(qgetenv("XDG_SESSION_ID")) < 0)
+        qWarning("clip: the pause will not outlast this program: %s", qPrintable(file.errorString()));
+    m_present = {};
+    m_present.paused = on;
+    m_present.keptOut = true; // whatever is on the clipboard during the pause
+    if (m_connection)
+        m_connection->send(Pause{on});
+    emit changed();
+}
+
+void Recording::finish(int ms)
+{
+    if (m_finish && m_finish->remainingTime() <= ms)
+        return;
+    m_finish = QDeadlineTimer(ms);
+    m_start.stop();
+    m_noHello.stop();
+    if (m_connection)
+        m_connection->send(Finish{ms});
+    m_again.stop();
+    m_again.setInterval(250);
+    saveNext();
+    QTimer::singleShot(ms, this, &Recording::endWhenDone);
+    endWhenDone();
+}
+
+void Recording::endWhenDone()
+{
+    if (!m_finish || m_isOver)
+        return;
+    // A recorder that is still there may have more copies on their way. A running try is not cut off.
+    if (m_finish->hasExpired() ? m_isSaving : m_connection || !m_waiting.empty())
+        return;
+    m_isOver = true;
+    if (!m_waiting.empty())
+        std::fprintf(stderr, "clip: %zu copies could not be saved\n", m_waiting.size());
+    emit finished();
 }
 
 void Recording::historyOpened(const Result<Opening>& opening)
@@ -64,7 +133,7 @@ void Recording::historyOpened(const Result<Opening>& opening)
     setTrouble(opening ? std::nullopt : std::optional(opening.error()));
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
         return; // copies would wait without hope
-    if (!m_connection && !m_isGivenUp && !m_start.isActive() && !m_noHello.isActive())
+    if (!m_finish && !m_connection && !m_isGivenUp && !m_start.isActive() && !m_noHello.isActive())
         m_start.start(m_settings.adoptMs);
     if (m_isOpen)
         saveNext();
@@ -90,6 +159,8 @@ void Recording::startRecorder()
 
 void Recording::recorderCrashed()
 {
+    if (m_finish)
+        return;
     if (m_restarts.allows()) {
         m_start.start(500);
         return;
@@ -132,14 +203,21 @@ void Recording::disconnected()
     m_connection.release()->deleteLater();
     // What it was reading has not become a copy.
     const std::optional<Stage> reading = std::exchange(m_reading, {});
-    if (reading == Stage::Mark)
+    if (m_present.paused)
+        m_present.keptOut = true;
+    else if (reading == Stage::Mark)
         m_present.keptOut = true; // it may be a password
     else if (reading)
         m_present.tries = static_cast<quint8>(m_triesBefore + 1);
-    if (m_farewell == Farewell::GaveUp)
+    if (m_finish)
+        endWhenDone();
+    else if (m_farewell == Farewell::GaveUp)
         startRecorder();
-    else if (!m_farewell)
+    else if (!m_farewell || m_isOutdated)
         recorderCrashed();
+    else
+        m_isGivenUp = true; // it was asked to end, but not from here
+    emit changed();
 }
 
 void Recording::take(const Message& message)
@@ -162,6 +240,10 @@ void Recording::take(const Hello& hello)
     if (std::exchange(m_isGivenUp, false))
         emit changed();
     m_connection->send(m_present);
+    // After an update the old one is still running. It hands over what it has and makes room.
+    m_isOutdated = hello.version != protocolVersion;
+    if (m_isOutdated || m_finish)
+        m_connection->send(Finish{m_finish ? static_cast<qint32>(m_finish->remainingTime()) : 5'000});
 }
 
 void Recording::take(const Goodbye& goodbye)
@@ -171,16 +253,20 @@ void Recording::take(const Goodbye& goodbye)
 
 void Recording::take(const Reading& reading)
 {
+    m_reading = reading.stage;
+    if (m_present.paused)
+        return; // begun before the pause; the content stays kept out
     if (m_present.fingerprint != reading.fingerprint)
         m_triesBefore = 0;
     m_present.fingerprint = reading.fingerprint;
     m_present.keptOut = false;
-    m_reading = reading.stage;
 }
 
 void Recording::take(const ReadingDone& done)
 {
     m_reading.reset();
+    if (m_present.paused)
+        return;
     m_present.keptOut = done.result == ReadingResult::KeptOut;
     if (done.result != ReadingResult::Failed)
         m_triesBefore = 0;
@@ -265,6 +351,10 @@ void Recording::saveNext()
 {
     if (m_isSaving || m_again.isActive())
         return;
+    if (m_finish && (m_waiting.empty() || m_finish->hasExpired())) {
+        endWhenDone();
+        return;
+    }
     if (!m_isOpen) {
         if (m_trouble && !std::exchange(m_isOpening, true))
             m_service.open(this, {});

@@ -22,6 +22,9 @@ public:
 
     void start();
 
+    // Hands over what waits, for at most this time, and then ends the program.
+    void finish(int ms);
+
     // For the reader's thread.
     void setState(const handover::State& state);
     void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline) override;
@@ -32,6 +35,9 @@ public:
 signals:
     // clip has answered for the first time.
     void welcomed(const clip::handover::Welcome& known);
+    // Nothing more is to be read, or it is again. Take it at once, in this object's thread.
+    void pauseChanged(bool on);
+    void finished();
 
 private:
     void connectToClip();
@@ -42,6 +48,8 @@ private:
     void send(const handover::Message& message);
     void sendEverything(); // that clip does not have, or may not have
     void watch();
+    void endWhenDone();
+    void end();
     std::unique_lock<std::mutex> lockUnlessGivenUp();
     void keep(const NewEntry& entry, bool onlyIfNew); // under the lock
     void count(handover::ProblemKind kind, int number); // under the lock
@@ -50,6 +58,8 @@ private:
     std::unique_ptr<handover::Connection> m_connection;
     bool m_isWelcomed = false;
     bool m_wasWelcomed = false;
+    bool m_isOver = false; // the end is intended
+    std::optional<QDeadlineTimer> m_finish;
     QTimer m_reconnect;
     QTimer m_startClip; // runs while clip is away although it has not said goodbye
     handover::RestartLimit m_restarts;

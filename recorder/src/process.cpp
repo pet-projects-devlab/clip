@@ -5,7 +5,12 @@
 
 #include <algorithm>
 
+#include <cerrno>
+#include <csignal>
+
+#include <fcntl.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
 namespace clip::handover {
 
@@ -37,6 +42,53 @@ bool RestartLimit::allows()
         return false;
     m_recent.emplace_back(5 * 60'000);
     return true;
+}
+
+namespace {
+
+int signalPipe[2] = {-1, -1};
+
+void passOn(int)
+{
+    const int before = errno;
+    // Nothing can be done here if it fails; the pipe is full only if the request has long been passed on.
+    [[maybe_unused]] const auto written = ::write(signalPipe[1], "x", 1);
+    errno = before;
+}
+
+int openedSignalPipe()
+{
+    if (::pipe2(signalPipe, O_CLOEXEC | O_NONBLOCK) != 0)
+        qFatal("no pipe for signals");
+    return signalPipe[0];
+}
+
+void setHandler(void (*handler)(int))
+{
+    struct sigaction action {};
+    action.sa_handler = handler;
+    action.sa_flags = SA_RESTART;
+    for (const int signal : {SIGTERM, SIGINT, SIGHUP})
+        ::sigaction(signal, &action, nullptr);
+}
+
+} // namespace
+
+TerminationRequest::TerminationRequest() : m_notifier(openedSignalPipe(), QSocketNotifier::Read)
+{
+    connect(&m_notifier, &QSocketNotifier::activated, this, [this] {
+        char byte = 0;
+        while (::read(signalPipe[0], &byte, 1) == 1) {}
+        emit received();
+    });
+    setHandler(&passOn);
+}
+
+TerminationRequest::~TerminationRequest()
+{
+    setHandler(SIG_DFL);
+    ::close(signalPipe[0]);
+    ::close(signalPipe[1]);
 }
 
 } // namespace clip::handover

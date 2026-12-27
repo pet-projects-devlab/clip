@@ -20,6 +20,8 @@ public:
     explicit PlayedClip(const QString& times = {}) : m_times(times)
     {
         REQUIRE(QDir(m_runtime.path()).mkdir("clip"));
+        // In a folder without clip, or it would start the real one when this one goes away.
+        REQUIRE(QFile::copy(QStringLiteral(CLIP_RECORDER), m_runtime.filePath("clip-recorder")));
         listen();
         startRecorder();
     }
@@ -61,7 +63,7 @@ public:
             const rlimit cores{0, 1};
             ::setrlimit(RLIMIT_CORE, &cores);
         });
-        process->start(CLIP_RECORDER, {});
+        process->start(m_runtime.filePath("clip-recorder"), QStringList());
         REQUIRE(process->waitForStarted());
         m_processes.push_back(std::move(process));
         isReady = false;

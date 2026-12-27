@@ -1,5 +1,4 @@
 #pragma once
-
 #include "clipboard_source.hpp"
 #include "handover.hpp"
 
@@ -8,6 +7,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <atomic>
 #include <deque>
 
 namespace clip::recorder {
@@ -46,7 +46,7 @@ public:
 
     // The content that is already there is read as far as clip's knowledge of it allows.
     void begin(const handover::Welcome& known);
-    void setPaused(bool on);
+    void setPaused(bool on); // from any thread
 
 private:
     void takeChange(const Change& change);
@@ -63,7 +63,7 @@ private:
     ReadingListener& m_listener;
     const Limits m_limits;
     const FileLookup m_lookUp;
-    bool m_isPaused = false;
+    std::atomic<bool> m_isPaused = false;
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.
     bool m_hasFailed = false;

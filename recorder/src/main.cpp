@@ -8,6 +8,7 @@
 #include <QLockFile>
 #include <QThread>
 
+#include <atomic>
 #include <cstdio>
 
 using namespace clip;
@@ -31,10 +32,14 @@ int main(int argc, char** argv)
         return 4;
 
     QThread linkThread;
-    recorder::Link link;
+    auto* const inThread = new recorder::Link;
+    recorder::Link& link = *inThread;
     link.moveToThread(&linkThread);
+    QObject::connect(&linkThread, &QThread::finished, inThread, &QObject::deleteLater); // in that thread, where its timers run
     std::unique_ptr<recorder::KguiSource> source;
     std::unique_ptr<recorder::Reader> reader;
+    std::atomic<recorder::Reader*> forLink = nullptr;
+    std::atomic<bool> isPaused = false;
     recorder::Limits limits;
     limits.readingMs = handover::timeFor("reading", limits.readingMs);
     limits.retryMs = handover::timeFor("retry", limits.retryMs);
@@ -43,8 +48,28 @@ int main(int argc, char** argv)
         source = std::make_unique<recorder::KguiSource>();
         link.setState({handover::RecorderState::Recording, {}});
         reader = std::make_unique<recorder::Reader>(*source, link, limits);
+        forLink = reader.get();
+        isPaused = isPaused || known.paused;
         reader->begin(known);
+        reader->setPaused(isPaused);
     });
+    // A pause counts at once, even while the reader waits for a program.
+    QObject::connect(&link, &recorder::Link::pauseChanged, &link, [&](bool on) {
+        isPaused = on;
+        if (recorder::Reader* const current = forLink; on && current)
+            current->setPaused(true);
+    }, Qt::DirectConnection);
+    // It ends only after the changes from before have been handled, because they belong to the pause.
+    QObject::connect(&link, &recorder::Link::pauseChanged, &app, [&](bool on) {
+        if (on)
+            return;
+        QCoreApplication::processEvents();
+        if (reader && !isPaused)
+            reader->setPaused(false);
+    }, Qt::QueuedConnection);
+    QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    const handover::TerminationRequest termination;
+    QObject::connect(&termination, &handover::TerminationRequest::received, &link, [&link] { link.finish(1'000); });
     QObject::connect(&linkThread, &QThread::started, &link, &recorder::Link::start);
     linkThread.start();
     const int result = QGuiApplication::exec();

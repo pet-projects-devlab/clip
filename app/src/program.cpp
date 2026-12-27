@@ -38,15 +38,16 @@ private:
 
 } // namespace
 
-ClipApp::ClipApp(const QString& historyPath, Language language)
+ClipApp::ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings)
     : m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
       m_recording(std::make_unique<Recording>(
-          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, Recording::Settings()))
+          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, settings))
 {
     m_scheme.followDesktop();
     new Activation(this);
+    connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
 }
 
 ClipApp::~ClipApp()
@@ -102,6 +103,12 @@ void ClipApp::activate(const QString& token)
     m_window->showFresh();
 }
 
+void ClipApp::quit()
+{
+    m_window->close();
+    m_recording->finish(5'000);
+}
+
 int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
 {
     QApplication::setApplicationName(QStringLiteral("clip"));
@@ -132,6 +139,10 @@ int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
     case ClipApp::Start::Running:
         break;
     }
+    QObject::connect(&program, &ClipApp::finished, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    // The end of the session. Deleted entries are erased at the next start.
+    const handover::TerminationRequest termination;
+    QObject::connect(&termination, &handover::TerminationRequest::received, &program, [&program] { program.recording().finish(1'000); });
     if (started)
         started(program);
     return QApplication::exec();

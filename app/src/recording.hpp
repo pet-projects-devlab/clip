@@ -40,6 +40,13 @@ public:
     // Call it before the history is opened.
     void start();
 
+    // Nothing is read during a pause. It ends with the session.
+    void setPaused(bool on);
+    bool isPaused() const { return m_present.paused; }
+
+    // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
+    void finish(int ms);
+
     // Why nothing can be saved at the moment.
     std::optional<StoreError> trouble() const { return m_trouble; }
     const Report& report() const { return m_report; }
@@ -52,6 +59,7 @@ public:
 signals:
     void changed(); // anything of the above
     void saved();
+    void finished();
     // Everything the recorder says.
     void received(const clip::handover::Message& message);
 
@@ -80,6 +88,7 @@ private:
     void connected();
     void disconnected();
     void recorderCrashed();
+    void endWhenDone();
 
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
@@ -111,6 +120,7 @@ private:
     QTimer m_noHello;
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
+    bool m_isOutdated = false; // it has another version
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
@@ -125,6 +135,9 @@ private:
     bool m_isOpening = false; // asked for from here
     bool m_isSaving = false; // the first one
     QTimer m_again;
+
+    std::optional<QDeadlineTimer> m_finish;
+    bool m_isOver = false;
 
     std::optional<StoreError> m_trouble;
     Report m_report;

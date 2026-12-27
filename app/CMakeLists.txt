@@ -31,6 +31,7 @@ target_link_libraries(clip PRIVATE clip_app clip_warnings)
 
 install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/org.clip.Clip-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME org.clip.Clip.desktop)
 install(FILES data/org.clip.Clip.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 if(CLIP_DEVELOPER_PROGRAMS)

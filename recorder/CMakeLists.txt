@@ -6,7 +6,7 @@ include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
 
 # The messages between clip and clip-recorder, used by both.
-add_library(clip_handover STATIC src/handover.cpp src/process.cpp)
+add_library(clip_handover STATIC src/handover.cpp src/process.cpp src/process.hpp)
 target_include_directories(clip_handover PUBLIC src)
 target_link_libraries(clip_handover PUBLIC clip::core Qt6::Core Qt6::Network PRIVATE clip_warnings)
 

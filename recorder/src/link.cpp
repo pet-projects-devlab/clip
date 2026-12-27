@@ -5,6 +5,7 @@
 #include <QProcess>
 
 #include <chrono>
+#include <cstdio>
 #include <thread>
 
 #include <unistd.h>
@@ -47,8 +48,51 @@ void Link::start()
     connectToClip();
 }
 
+void Link::finish(int ms)
+{
+    if (m_finish && m_finish->remainingTime() <= ms)
+        return;
+    m_finish = QDeadlineTimer(ms);
+    m_startClip.stop();
+    emit pauseChanged(true);
+    // Later, so that the messages of the reader's thread that are on their way go first.
+    QMetaObject::invokeMethod(this, &Link::endWhenDone, Qt::QueuedConnection);
+}
+
+void Link::endWhenDone()
+{
+    if (!m_finish || m_isOver)
+        return;
+    std::size_t waiting = 0;
+    {
+        const std::scoped_lock lock(m_mutex);
+        waiting = m_copies.all().size();
+        if ((waiting > 0 || m_current) && !m_finish->hasExpired())
+            return;
+    }
+    if (waiting > 0 && !m_connection) // else clip says it
+        std::fprintf(stderr, "clip-recorder: %zu copies could not be saved\n", waiting);
+    end();
+}
+
+void Link::end()
+{
+    if (std::exchange(m_isOver, true))
+        return;
+    m_startClip.stop();
+    if (m_connection) {
+        m_connection->send(Goodbye{Farewell::Ended});
+        m_connection->waitUntilWritten();
+    }
+    emit finished();
+    // If the reader is stuck, nothing else would end this program.
+    QTimer::singleShot(500, this, [] { ::_exit(0); });
+}
+
 void Link::connectToClip()
 {
+    if (m_isOver)
+        return;
     auto* socket = new QLocalSocket;
     connect(socket, &QLocalSocket::connected, this, [this, socket] { connected(std::make_unique<Connection>(socket)); });
     connect(socket, &QLocalSocket::errorOccurred, this, [this, socket] {
@@ -90,7 +134,7 @@ void Link::disconnected()
         m_isClipAway = true;
     }
     m_connection.release()->deleteLater(); // it is just telling us
-    if (m_wasWelcomed)
+    if (m_wasWelcomed && !m_finish && !m_isOver)
         m_startClip.start(1'000);
     m_reconnect.start();
 }
@@ -106,10 +150,20 @@ void Link::take(const Message& message)
                 m_known = *welcome;
             }
             emit welcomed(*welcome);
+        } else {
+            emit pauseChanged(welcome->paused || m_finish);
         }
     } else if (const auto* settled = std::get_if<Settled>(&message)) {
         const std::scoped_lock lock(m_mutex);
         m_copies.settle(settled->number);
+        if (m_finish)
+            QMetaObject::invokeMethod(this, &Link::endWhenDone, Qt::QueuedConnection);
+    } else if (const auto* pause = std::get_if<Pause>(&message)) {
+        emit pauseChanged(pause->on || m_finish);
+    } else if (const auto* finish = std::get_if<Finish>(&message)) {
+        this->finish(finish->milliseconds);
+    } else if (std::holds_alternative<Goodbye>(message)) {
+        end();
     } else if (std::holds_alternative<Ping>(message)) {
         send(Pong{});
     } else if (std::holds_alternative<Pong>(message)) {
@@ -234,6 +288,7 @@ void Link::count(ProblemKind kind, int number)
 
 void Link::watch()
 {
+    endWhenDone();
     const std::scoped_lock lock(m_mutex);
     if (!m_current || m_hasGivenUp)
         return;

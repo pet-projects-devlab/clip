@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Clip
+Comment=Records the clipboard history
+Comment[ru]=Записывает историю буфера обмена
+Exec=clip --background
+Icon=org.clip.Clip
+Terminal=false
+NoDisplay=true
+StartupNotify=false

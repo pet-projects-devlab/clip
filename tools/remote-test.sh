@@ -166,7 +166,7 @@ test_group() {               # test_group <build folder> <file with test names> 
   mkdir -p "$home"; mkdir -pm 700 "$home/runtime"
   HOME=$home XDG_RUNTIME_DIR=$home/runtime dbus-run-session -- xvfb-run -n $((100 + $3)) bash -c '
     openbox >/dev/null 2>&1 &  # window activation and shortcuts need a window manager
-    ctest --test-dir "$1" --output-on-failure --no-tests=error --tests-from-file "$2"' - "$1" "$2"
+    ctest --test-dir "$1" --timeout 300 --output-on-failure --no-tests=error --tests-from-file "$2"' - "$1" "$2"
 }
 
 case ${1-} in

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QDeadlineTimer>
+#include <QObject>
+#include <QSocketNotifier>
 
 #include <deque>
 
@@ -23,6 +25,20 @@ public:
 
 private:
     std::deque<QDeadlineTimer> m_recent;
+};
+
+// Tells the event loop that this program is asked to end: SIGTERM, SIGINT or SIGHUP. Only one can exist.
+class TerminationRequest : public QObject {
+    Q_OBJECT
+public:
+    TerminationRequest();
+    ~TerminationRequest() override;
+
+signals:
+    void received();
+
+private:
+    QSocketNotifier m_notifier;
 };
 
 } // namespace clip::handover

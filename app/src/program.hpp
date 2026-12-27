@@ -21,16 +21,23 @@ public:
         NoAnswer // another Clip runs, but it does not react
     };
 
-    ClipApp(const QString& historyPath, Language language);
+    ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {});
     ~ClipApp() override;
 
     enum class Show { Window, Nothing };
     Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
+    Recording& recording() { return *m_recording; }
+
+    // Closes the window, saves the waiting copies and ends both programs; then comes finished().
+    void quit();
 
     // Called by a further start.
     void activate(const QString& token);
+
+signals:
+    void finished();
 
 private:
     SchemeSource m_scheme; // follows the desktop
