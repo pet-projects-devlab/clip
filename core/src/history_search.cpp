@@ -8,6 +8,12 @@ namespace clip {
 
 namespace {
 
+// Inside quotes no character has a special meaning for the index.
+QString quotedForIndex(QString word)
+{
+    return u'"' + word.replace(u'"', QStringLiteral("\"\"")) + u'"';
+}
+
 // The entries that match a query: what follows SELECT, and the values for its parameters.
 struct Matching {
     QByteArray from = " FROM entry";
@@ -36,7 +42,7 @@ Matching matching(const Query& query)
     QStringList quoted, shortWords;
     for (const QString& word : searchWords(query.words)) {
         if (word.toUcs4().size() >= 3)
-            quoted << u'"' + QString(word).replace(u'"', QStringLiteral("\"\"")) + u'"';
+            quoted << quotedForIndex(word);
         else
             shortWords << word;
     }
@@ -105,6 +111,44 @@ QList<EntrySummary> HistoryStore::Private::readSummaries(Statement& rows)
         result << entry;
     }
     return result;
+}
+
+bool HistoryStore::Private::isIndexDamage(const SqliteError& error)
+{
+    if (error.code == SQLITE_CORRUPT_VTAB)
+        return true;
+    if ((error.code & 0xff) != SQLITE_CORRUPT)
+        return false;
+    // With a damaged structure record the index cannot even be opened, which gives the general code.
+    try {
+        db.prepare("SELECT rowid FROM entry_search");
+        return false;
+    } catch (const SqliteError&) {
+        return true;
+    }
+}
+
+void HistoryStore::Private::rebuildIndex()
+{
+    Transaction transaction(db);
+    // An empty index, as FTS5 itself writes it; without a readable one it would refuse to rebuild.
+    db.exec("DELETE FROM entry_search_data; DELETE FROM entry_search_idx;"
+            " INSERT INTO entry_search_data(id, block) VALUES (1, x''), (10, zeroblob(7))");
+    db.exec("INSERT INTO entry_search(entry_search) VALUES ('rebuild')");
+    transaction.commit();
+}
+
+bool HistoryStore::Private::indexAnswers()
+{
+    for (const char* order : {"ASC", "DESC"}) {
+        Statement text = db.prepare((QByteArray("SELECT entry_id, substr(folded, 1, 3) FROM entry_text"
+                                                " WHERE substr(folded, 3, 1) <> '' ORDER BY entry_id ") + order + " LIMIT 1").constData());
+        if (text.step()
+            && db.number("SELECT count(*) FROM entry_search WHERE entry_search MATCH ? AND rowid = ?",
+                         quotedForIndex(text.text(1)), text.integer(0)) == 0)
+            return false;
+    }
+    return true;
 }
 
 Result<QList<EntrySummary>> HistoryStore::page(const Query& query, int limit, std::optional<qint64> beforePosition)

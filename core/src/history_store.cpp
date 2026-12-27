@@ -2,6 +2,7 @@
 #include "text.hpp"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +21,7 @@ namespace {
 
 const auto walSuffix = QStringLiteral("-wal");
 const auto shmSuffix = QStringLiteral("-shm");
+const auto journalSuffix = QStringLiteral("-journal"); // exists only while a history is being created
 
 StoreError systemError()
 {
@@ -109,6 +111,32 @@ void restrictAccess(const QString& path)
     restrictMode(QFileInfo(path).path(), 0700);
     for (const QString& suffix : {QString(), walSuffix, shmSuffix})
         restrictMode(path + suffix, 0600);
+}
+
+// Renames a damaged history and its log; returns the new name. Nothing is overwritten.
+QString putAside(const QString& path)
+{
+    const QFileInfo file(path);
+    const QString base = file.path() + u'/' + file.completeBaseName() + QStringLiteral(".damaged-")
+        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString ending = file.suffix().isEmpty() ? QString() : u'.' + file.suffix();
+    const auto isTaken = [&](const QString& name) {
+        return QFileInfo::exists(name) || QFileInfo::exists(name + walSuffix) || QFileInfo::exists(name + journalSuffix);
+    };
+    QString newPath = base + ending;
+    for (int number = 2; isTaken(newPath); ++number)
+        newPath = base + u'-' + QString::number(number) + ending;
+
+    // The logs go first: a left-over log must never stand beside a new history.
+    for (const QString& suffix : {walSuffix, journalSuffix, QString()}) {
+        errno = 0;
+        if (QFileInfo::exists(path + suffix) && !QFile::rename(path + suffix, newPath + suffix))
+            throw systemError();
+        restrictMode(newPath + suffix, 0600);
+    }
+    if (QFileInfo::exists(path + shmSuffix) && !QFile::remove(path + shmSuffix))
+        throw systemError();
+    return newPath;
 }
 
 enum class FormatKind { PlainText, Formatted, Image, Unknown };
@@ -287,35 +315,57 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path)
 Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const SchemaSteps& steps)
 {
     try {
-        createFile(path);
-        const FileKind kind = fileKind(path);
-        if (kind == FileKind::Other)
-            throw StoreError::Damaged;
-        const bool isNew = kind == FileKind::Empty || checkOwner(path, steps.size());
-        restrictAccess(path);
+        return Opened{openFile(path, steps), std::nullopt};
+    } catch (const SqliteError& error) {
+        if (storeError(error) != StoreError::Damaged)
+            return storeError(error);
+    } catch (StoreError error) {
+        if (error != StoreError::Damaged)
+            return error;
+    }
+    return replaceDamaged(path);
+}
 
-        auto priv = std::make_unique<Private>(path);
-        Database& db = priv->db;
-        sqlite3_busy_timeout(db.handle(), Private::busyWaitMs);
-        db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
-                " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
-        if (isNew) // has no effect, and gives no error, once the write-ahead log is on
-            db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-        db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
-        upgradeSchema(db, steps);
-        priv->eraseDeleted(std::nullopt);
-        try {
-            priv->cleanUp(Private::busyWaitMs);
-        } catch (const SqliteError& error) {
-            if (storeError(error) != StoreError::Busy)
-                throw;
-        }
-        return Opened{std::unique_ptr<HistoryStore>(new HistoryStore(std::move(priv))), std::nullopt};
+Result<HistoryStore::Opened> HistoryStore::replaceDamaged(const QString& path)
+{
+    try {
+        const QString damagedFile = putAside(path);
+        return Opened{openFile(path, schemaSteps()), damagedFile};
     } catch (const SqliteError& error) {
         return storeError(error);
     } catch (StoreError error) {
         return error;
     }
+}
+
+std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const SchemaSteps& steps)
+{
+    createFile(path);
+    const FileKind kind = fileKind(path);
+    if (kind == FileKind::Other)
+        throw StoreError::Damaged;
+    const bool isNew = kind == FileKind::Empty || checkOwner(path, steps.size());
+    restrictAccess(path);
+
+    auto priv = std::make_unique<Private>(path);
+    Database& db = priv->db;
+    sqlite3_busy_timeout(db.handle(), Private::busyWaitMs);
+    db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
+            " PRAGMA temp_store = MEMORY"); // sorting must not leave texts in files elsewhere
+    if (isNew) // has no effect, and gives no error, once the write-ahead log is on
+        db.exec("PRAGMA auto_vacuum = INCREMENTAL");
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
+    upgradeSchema(db, steps);
+    if (!priv->withIndexRepair([&] { return priv->indexAnswers(); }))
+        priv->rebuildIndex();
+    priv->withIndexRepair([&] { priv->eraseDeleted(std::nullopt); });
+    try {
+        priv->cleanUp(Private::busyWaitMs);
+    } catch (const SqliteError& error) {
+        if (storeError(error) != StoreError::Busy)
+            throw;
+    }
+    return std::unique_ptr<HistoryStore>(new HistoryStore(std::move(priv)));
 }
 
 Result<qint64> HistoryStore::add(const NewEntry& copy)

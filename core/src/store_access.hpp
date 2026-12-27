@@ -17,10 +17,10 @@ struct HistoryStore::Private {
     {
         try {
             if constexpr (std::is_void_v<std::invoke_result_t<Operation>>) {
-                operation();
+                withIndexRepair(operation);
                 return {};
             } else {
-                return operation();
+                return withIndexRepair(operation);
             }
         } catch (const SqliteError& error) {
             return storeError(error);
@@ -28,6 +28,26 @@ struct HistoryStore::Private {
             return error;
         }
     }
+
+    // The search index can be made again from the entries, so damage to it alone loses nothing: whatever meets
+    // it, rebuild it and run the operation once more.
+    template <class Operation>
+    auto withIndexRepair(Operation operation)
+    {
+        try {
+            return operation();
+        } catch (const SqliteError& error) {
+            if (!isIndexDamage(error))
+                throw;
+        }
+        rebuildIndex();
+        return operation();
+    }
+    bool isIndexDamage(const SqliteError& error);
+    void rebuildIndex();
+    // Whether the index still finds the oldest and the newest text. Damage can also look like an empty index,
+    // which gives no error.
+    bool indexAnswers();
 
     // Reads entries as summaries; `rest` begins with WHERE, and `entry` is the entry's table there.
     template <class... Values>

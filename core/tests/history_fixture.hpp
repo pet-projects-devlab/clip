@@ -70,6 +70,9 @@ inline void overwrite(const QString& path, qint64 offset, const QByteArray& byte
 // A history file in its own temporary folder.
 class HistoryFile {
 public:
+    HistoryFile() = default;
+    explicit HistoryFile(const QString& folderTemplate) : m_temporary(folderTemplate) {}
+
     QString folder() const { return m_temporary.path() + QStringLiteral("/clip"); }
     QString path() const { return folder() + QStringLiteral("/history.db"); }
     QStringList names() const

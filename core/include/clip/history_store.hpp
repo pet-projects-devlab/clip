@@ -139,8 +139,11 @@ public:
         std::optional<QString> damagedFile; // where a damaged history was put aside
     };
 
-    // Creates the file if there is none. Entries that are still deleted are erased.
+    // Creates the file if there is none. Entries that are still deleted are erased. A damaged history is put
+    // aside, and an empty one takes its place.
     static Result<Opened> open(const QString& path);
+    // Does the same after an operation has reported Damaged. Destroy the store first.
+    static Result<Opened> replaceDamaged(const QString& path);
 
     ~HistoryStore();
 
@@ -170,6 +173,8 @@ private:
 
     explicit HistoryStore(std::unique_ptr<Private> d);
     static Result<Opened> open(const QString& path, const std::vector<std::function<void(Database&)>>& schemaSteps);
+    static std::unique_ptr<HistoryStore> openFile(const QString& path,
+                                                  const std::vector<std::function<void(Database&)>>& schemaSteps);
 
     std::unique_ptr<Private> d;
 };
