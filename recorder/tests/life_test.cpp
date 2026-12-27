@@ -46,6 +46,8 @@ TEST_CASE("Clip is killed")
     CHECK(clip.records("after"));
     CHECK(clip.clips().size() == 1);
     CHECK(clip.recorders() == recorder);
+    for (const qint64 pid : clip.clips() + recorder)
+        CHECK(bytesOf(QStringLiteral("/proc/%1/limits").arg(pid)).contains("Max core file size        1 "));
 }
 
 TEST_CASE("Recorder keeps crashing")

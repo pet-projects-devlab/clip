@@ -13,7 +13,8 @@ enum class Outcome {
     Complete,
     NoAnswer, // the program did not answer in time
     TooLarge,
-    Gone // there is another content now, the program has closed, or it had nothing to give
+    Empty, // it had nothing to give, or has just closed
+    Gone // there is another content now
 };
 
 struct Change {

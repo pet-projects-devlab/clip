@@ -58,6 +58,9 @@ TEST_CASE("Each outcome of a reading")
         {"endless mark", {Outcome::TooLarge, Outcome::Complete, Outcome::Complete}, "", {ReadingResult::KeptOut}, 0, {}},
         {"text without answer", {Outcome::Complete, Outcome::NoAnswer, Outcome::Complete}, "", {ReadingResult::Failed}, 0, {ProblemKind::NoAnswer}},
         {"text gone", {Outcome::Complete, Outcome::Gone, Outcome::Complete}, "", {ReadingResult::Failed}, 0, {ProblemKind::NoAnswer}},
+        {"empty mark", {Outcome::Empty, Outcome::Complete, Outcome::Complete}, "", {ReadingResult::KeptOut}, 0, {}},
+        {"empty formatting", {Outcome::Complete, Outcome::Complete, Outcome::Empty}, "", {ReadingResult::Taken}, 1, {}},
+        {"everything empty", {Outcome::Complete, Outcome::Empty, Outcome::Empty}, "", {ReadingResult::Failed}, 0, {ProblemKind::NoAnswer}},
         {"text too large", {Outcome::Complete, Outcome::TooLarge, Outcome::Complete}, "", {ReadingResult::Nothing}, 0, {ProblemKind::TooLarge}},
         {"formatting without answer", {Outcome::Complete, Outcome::Complete, Outcome::NoAnswer}, "", {ReadingResult::Taken}, 1, {}},
         {"formatting gone", {Outcome::Complete, Outcome::Complete, Outcome::Gone}, "", {ReadingResult::Taken}, 1, {}},
@@ -88,4 +91,41 @@ TEST_CASE("Content that changes during a reading")
     CHECK(eventually([&] { return reading.results.size() == 2; }));
     CHECK(reading.listed().size() == 2);
     CHECK(reading.newest().summary.title == u"second");
+}
+
+TEST_CASE("Empty text beside other formats")
+{
+    MadeReading reading;
+    reading.clipboard.copy({{"text/plain", "", Outcome::Empty}, {"image/bmp", "BM"}});
+    CHECK(reading.results == QList<ReadingResult>{ReadingResult::Taken});
+    CHECK(reading.newest().summary.type == EntryType::Image);
+    reading.clipboard.copy({{"text/plain", "", Outcome::Empty}, {"text/html", "<b>words</b>"}});
+    CHECK(reading.newest().summary.title == u"words");
+    CHECK(reading.problems.isEmpty());
+}
+
+TEST_CASE("Long beginning without words")
+{
+    MadeReading reading;
+    const QByteArray html = "<style>" + QByteArray(1'100'000, 'x') + "</style><b>words</b>";
+    reading.clipboard.copy({{"text/html", html}});
+    CHECK(reading.results == QList<ReadingResult>{ReadingResult::Taken});
+    CHECK(reading.entries.value(0).formats.value(0).data == html);
+}
+
+TEST_CASE("Endless list of files")
+{
+    MadeReading reading;
+    reading.clipboard.copy({{"text/uri-list", QByteArray("a:\n").repeated(500'001)}});
+    CHECK(reading.entries.isEmpty());
+    CHECK(reading.problems == QList<ProblemKind>{ProblemKind::TooLarge});
+}
+
+TEST_CASE("Pause that comes before the first reading")
+{
+    MadeReading reading;
+    reading.clipboard.content = {{"text/plain", "private"}};
+    reading.reader.setPaused(true);
+    reading.reader.begin({});
+    CHECK(reading.clipboard.requests.isEmpty());
 }

@@ -103,9 +103,12 @@ TEST_CASE("Clip goes on by itself after damage")
     REQUIRE(eventually([&] { return isForgotten.load(); }));
     overwrite(test.file.path(), 4'096, QByteArray(bytesOf(test.file.path()).size() - 4'096, '\xff'));
     test.copy("after the damage");
-    REQUIRE(eventually([&] { return isShown(test, "damageFound"); }));
-    CHECK(test.label("damageFound") == u"Часть истории повреждена. Через 2 минуты или при закрытии окна Clip сам начнёт новую, "
-                                       u"повреждённый файл сохранится.");
+    // If the window has met the damage first, this replaces its shorter notice.
+    REQUIRE(eventually([&] {
+        return isShown(test, "damageFound")
+            && test.label("damageFound") == u"Часть истории повреждена. Через 2 минуты или при закрытии окна Clip сам начнёт новую, "
+                                            u"повреждённый файл сохранится.";
+    }));
     CHECK(test.says("Запись не работает: история повреждена"));
     QTest::qWait(500);
     CHECK(test.recording->waitingCopies() == 1);

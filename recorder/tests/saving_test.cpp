@@ -1,4 +1,11 @@
 #include "recording_fixture.hpp"
+#include "running_clip.hpp"
+
+#include <QBuffer>
+#include <QImage>
+#include <QSignalSpy>
+
+#include <catch2/generators/catch_generators_all.hpp>
 
 #include "main_window.hpp"
 
@@ -114,6 +121,69 @@ TEST_CASE("Content present at the start")
     clip.start();
     clip.wait(1);
     CHECK(clip.titles() == QStringList{"new", "newest", "earlier"});
+}
+
+TEST_CASE("Content of the same kind present at the start")
+{
+    const auto png = [](Qt::GlobalColor colour) {
+        QImage image(40, 30, QImage::Format_RGB32);
+        image.fill(colour);
+        QByteArray data;
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        QString option = "image/png=";
+        for (const char byte : data)
+            option += "\\x" + QString::number(static_cast<uchar>(byte), 16).rightJustified(2, u'0');
+        return QStringList{"--format", option};
+    };
+    const auto [first, second] = GENERATE_COPY(table<QStringList, QStringList>({
+        {png(Qt::red), png(Qt::blue)},
+        {QStringList{"--rtf", "{first}"}, QStringList{"--rtf", "{second}"}},
+    }));
+    const bool isClipNew = GENERATE(false, true); // then only the history knows the last copy
+    ClipRecording clip;
+    auto offer = std::make_unique<Offering>(first);
+    clip.wait(1);
+    const auto restart = [&] {
+        clip.results.clear();
+        if (isClipNew) {
+            clip.stop();
+            clip.start();
+        } else {
+            clip.killRecorder();
+        }
+        clip.wait(1);
+    };
+    restart();
+    CHECK(clip.listed().size() == 1);
+    clip.recording->setPaused(true); // so that nobody sees the next one come
+    clip.recording->setPaused(false);
+    clip.stop();
+    QFile::remove(QDir(qEnvironmentVariable("XDG_RUNTIME_DIR")).filePath("clip/kept-out"));
+    offer = std::make_unique<Offering>(second);
+    clip.results.clear();
+    clip.start();
+    clip.wait(1);
+    CHECK(clip.listed().size() == 2);
+}
+
+TEST_CASE("Quitting while the recorder starts")
+{
+    const QTemporaryDir folder;
+    ClipRecording clip(ClipRecording::Later);
+    clip.settings.recorder = QFileInfo(folder.path()).canonicalFilePath() + "/clip-recorder";
+    REQUIRE(QFile::copy(QStringLiteral(CLIP_RECORDER), clip.settings.recorder));
+    clip.create();
+    clip.service->open(clip.service.get(), {});
+    REQUIRE(eventually([&] { return !processesOf(clip.settings.recorder).isEmpty(); }));
+    QSignalSpy finished(clip.recording.get(), &app::Recording::finished);
+    clip.recording->finish(5'000);
+    CHECK(eventually([&] { return finished.size() == 1; }, 6'000));
+    clip.recording.reset();
+    CHECK(eventually([&] { return processesOf(clip.settings.recorder).isEmpty(); }, 3'000));
+    for (const qint64 pid : processesOf(clip.settings.recorder))
+        killProcess(pid);
 }
 
 TEST_CASE("Damage without a window")

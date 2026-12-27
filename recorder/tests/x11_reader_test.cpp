@@ -279,7 +279,7 @@ TEST_CASE("Outcomes on the display")
     {
         const Offering offer({"--text", "a", "--size", "2", "--html", "", "--silent", "own"});
         CHECK(read(text) == Outcome::TooLarge);
-        CHECK(read("text/html") == Outcome::Gone);
+        CHECK(read("text/html") == Outcome::Empty);
         CHECK(read("own") == Outcome::NoAnswer);
         source.offer();
         CHECK(source.read(text, 10, QDeadlineTimer(0)).outcome == Outcome::NoAnswer);

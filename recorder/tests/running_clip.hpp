@@ -9,6 +9,8 @@
 
 #include <csignal>
 
+#include <sys/resource.h>
+
 namespace clip::test {
 
 // The programs that run from this file, also those nobody here has started.
@@ -73,6 +75,10 @@ public:
     void start()
     {
         process.setProcessEnvironment(environment);
+        process.setChildProcessModifier([] { // as in a system where crash dumps are off, but not for good
+            const rlimit cores{0, 1};
+            ::setrlimit(RLIMIT_CORE, &cores);
+        });
         process.start(clipProgram(), {"--background"});
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
         INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << process.readAllStandardError().toStdString());

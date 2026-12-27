@@ -128,6 +128,19 @@ TEST_CASE("Program that delivers very slowly")
     clip.settle();
     CHECK(clip.texts() == QStringList{"text 1", "text 2", "text 3", "text 4", "text 5", "next"});
     CHECK(clip.problems == std::map<ProblemKind, int>{{ProblemKind::NoAnswer, 1}}); // it was one copy
+
+    const Offering another({"--text", "another", "--silent", text}); // the same formats, but not the same copy
+    CHECK(eventually([&] { return clip.problems[ProblemKind::NoAnswer] == 2; }, 10'000));
+}
+
+TEST_CASE("Formatting without an end is one copy")
+{
+    PlayedClip clip("reading=1500,retry=800");
+    const Offering offer({"--text", "text", "--html", "x", "--drip"});
+    CHECK(eventually([&] { return clip.starts() == 3; }, 10'000));
+    REQUIRE(clip.copies.size() == 2);
+    CHECK_FALSE(clip.copies[0].onlyIfNew);
+    CHECK(clip.copies[1].onlyIfNew); // the same once more, which must not change its time
 }
 
 TEST_CASE("Copy made while a program does not answer")

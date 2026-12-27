@@ -181,7 +181,25 @@ TEST_CASE("Deleted entry that is copied again")
     REQUIRE(eventually([&] { return test.label("count") == u"60 записей"; }));
 }
 
-TEST_CASE("Window answers during many copies")
+TEST_CASE("Failed look for new copies")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    test.copy("first");
+    REQUIRE(eventually([&] { return test.titles().value(0) == u"first"; }));
+    QObject::connect(test.recording.get(), &Recording::saved, test.window.get(), [&] { test.service->failNext(StoreError::Busy); },
+                     Qt::SingleShotConnection);
+    test.copy("second"); // the window looks a little later, because it has just looked
+    REQUIRE(eventually([&] { return test.child("readFailed")->isVisible(); }));
+    test.copy("third");
+    REQUIRE(eventually([&] { return test.titles().value(0) == u"third"; }));
+    CHECK(test.titles().value(1) == u"second");
+    CHECK_FALSE(test.child("readFailed")->isVisible());
+}
+
+TEST_CASE("window performance during many copies")
 {
     RecordingWindow test;
     prepare(test.file, fill);
@@ -220,4 +238,20 @@ TEST_CASE("Window closed and opened while a copy is being saved")
     REQUIRE(eventually([&] { return test.settled() && test.titles().value(0) == u"new"; }));
     CHECK(test.titles().count("new") == 1);
     CHECK(test.titles().size() == 61);
+}
+
+TEST_CASE("window performance during a large copy")
+{
+    RecordingWindow test;
+    prepare(test.file, fill);
+    test.open();
+    test.connectRecorder();
+    const NewEntry large = textCopy(QString(60 * 1024 * 1024, u'x'));
+    QTest::qWait(200);
+    // The test sends it from the same thread, so only what follows is measured.
+    test.copy(large);
+    PauseMeter meter;
+    REQUIRE(eventually([&] { return test.list().rowCount() == 61; }, 30'000));
+    std::printf("copy of 60 MB: longest pause of the window %lld ms\n", static_cast<long long>(meter.longestMs()));
+    CHECK(meter.longestMs() <= 1'000);
 }

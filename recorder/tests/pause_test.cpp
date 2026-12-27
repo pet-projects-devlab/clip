@@ -19,6 +19,24 @@ TEST_CASE("Content kept out stays out")
         const Offering next({"--text", "next"}); // the same formats
         CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
     }
+    SECTION("copied during a pause, and both programs run again")
+    {
+        clip.recording->setPaused(true);
+        auto offer = std::make_unique<Offering>(QStringList{"--text", "private"});
+        QTest::qWait(300);
+        clip.recording->setPaused(false);
+        clip.stop();
+        clip.start();
+        QTest::qWait(300);
+        CHECK(offer->requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+        offer = std::make_unique<Offering>(QStringList{"--text", "next"});
+        REQUIRE(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+        clip.stop();
+        offer = std::make_unique<Offering>(QStringList{"--text", "while Clip was away"}); // the pause is long over
+        clip.start();
+        CHECK(eventually([&] { return clip.titles() == QStringList{"while Clip was away", "next"}; }));
+    }
     SECTION("deleted in the window")
     {
         const Offering offer({"--text", "deleted"});
