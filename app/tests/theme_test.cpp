@@ -94,6 +94,7 @@ TEST_CASE("Theme follows the desktop")
             CHECK((countOf(test.window.get(), these.win) > 20'000) == expected);
             CHECK((countOf(test.child("previewText"), these.field) > 20'000) == expected);
             CHECK((countOf(test.view(), these.accbg) > 2'000) == expected);
+            CHECK((countOf(test.view(), these.win) > 20'000) == expected);
         }
         // Thin lines and letters are smoothed, so they only come near their colour.
         CHECK(countOf(test.child("previewText"), colours.ink, 30) > 5);

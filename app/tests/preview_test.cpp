@@ -165,7 +165,19 @@ TEST_CASE("Formatting is shown")
     REQUIRE(table);
     CHECK(table->rows() == 2);
     CHECK(table->columns() == 2);
-    CHECK(table->format().border() > 0);
+    // Its lines are really drawn: above, between and below the two rows.
+    QTest::qWait(50);
+    const QImage image = view(test)->viewport()->grab().toImage();
+    int lines = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        int run = 0, longest = 0;
+        for (int x = 0; x < image.width(); ++x) {
+            run = image.pixelColor(x, y) == coloursOf(false).mute ? run + 1 : 0;
+            longest = std::max(longest, run);
+        }
+        lines += longest > 60 ? 1 : 0;
+    }
+    CHECK(lines == 3);
 }
 
 TEST_CASE("Own colours are left out")
