@@ -434,6 +434,7 @@ TEST_CASE("Source of copies on X11")
     const ClipRecording reading;
     Offering first(window("org.example.one", "from one"));
     Offering second(window("org.example.two", "from two"));
+    x11.activate("org.example.two"); // as the window manager does with a new window, perhaps only after the next line
     for (int round = 0; round < 2; ++round) {
         x11.activate("org.example.one");
         first.copy();
