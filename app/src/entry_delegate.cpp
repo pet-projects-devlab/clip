@@ -1,6 +1,8 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 
+#include "clip/text_match.hpp"
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
@@ -11,13 +13,24 @@ namespace clip::app {
 namespace {
 
 // Draws one line, cut with an ellipsis where it does not fit.
-void drawTitle(QPainter& painter, const QRect& area, const QString& title, const QFont& font, const Colours& colours)
+void drawTitle(QPainter& painter, const QRect& area, const QString& title, const QString& words, const QFont& font,
+               const Colours& colours)
 {
     const QString shown = QFontMetrics(font).elidedText(title, Qt::ElideRight, area.width());
     QTextLayout layout(shown, font, painter.device());
     QTextOption option(Qt::AlignLeft | Qt::AlignAbsolute);
     option.setWrapMode(QTextOption::NoWrap);
     layout.setTextOption(option);
+    // Marked by the whole title, so that a word that is cut off keeps the mark on what is left of it.
+    const qsizetype visible = shown == title ? title.size() : shown.size() - 1;
+    QList<QTextLayout::FormatRange> marks;
+    QTextCharFormat mark;
+    mark.setBackground(colours.mark);
+    for (const Match& match : matches(title, words)) {
+        if (match.start < visible)
+            marks << QTextLayout::FormatRange{static_cast<int>(match.start), static_cast<int>(std::min(match.length, visible - match.start)), mark};
+    }
+    layout.setFormats(marks);
     layout.beginLayout();
     QTextLine line = layout.createLine();
     line.setLineWidth(area.width());
@@ -98,7 +111,7 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const int titleHeight = QFontMetrics(titleFont).height(), detailsHeight = QFontMetrics(detailsFont).height();
     const int top = row.top() + (row.height() - titleHeight - detailsHeight) / 2;
     drawTitle(*painter, QRect(texts.left(), top, texts.width(), titleHeight), index.data(Qt::DisplayRole).toString(),
-              titleFont, colours);
+              list.words(), titleFont, colours);
     painter->setFont(detailsFont);
     painter->setPen(colours.mute);
     const QString details = QFontMetrics(detailsFont)

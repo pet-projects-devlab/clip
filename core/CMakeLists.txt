@@ -8,6 +8,7 @@ add_library(clip_core STATIC
     src/history_store.cpp
     src/schema.cpp
     src/text.cpp
+    src/text_match.cpp
 )
 add_library(clip::core ALIAS clip_core)
 

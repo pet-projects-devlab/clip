@@ -39,8 +39,9 @@ TEST_CASE("Matches are marked in titles")
     }
     SECTION("letters that change their length")
     {
-        CHECK(marked("Große Straße", "strasse") == u"Große [Straße]");
-        CHECK(marked("Straße", "ras") == u"St[raß]e"); // half of the ß is the whole ß
+        // U+0958 is searched as two characters; half of it is the whole letter.
+        CHECK(marked(QString(u"x\u0958yz"), QString(u"\u0915")) == u"x[\u0958]yz");
+        CHECK(marked(QString(u"x\u0958yz"), "yz") == u"x\u0958[yz]");
     }
     SECTION("characters outside the basic plane, right-to-left letters, zero characters")
     {
