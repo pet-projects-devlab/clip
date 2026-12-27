@@ -163,11 +163,12 @@ public:
 
 } // namespace
 
-TEST_CASE("Source of copies on KDE Wayland")
+namespace {
+
+void checkNames(KWin& kwin, const ClipRecording& reading)
 {
-    KWin kwin;
     const Installed one("org.example.one"), two("org.example.two"), x11("org.example.x11");
-    const ClipRecording reading;
+    kwin.useWayland();
     Offering first(window("org.example.one", "from one"));
     Offering second(window("org.example.two", "from two"));
     kwin.useX11();
@@ -190,6 +191,30 @@ TEST_CASE("Source of copies on KDE Wayland")
     kwin.activate("org.example.two");
     first.copy();
     CHECK(programOf(reading, "from one") == Program(two));
+}
+
+} // namespace
+
+TEST_CASE("Source of copies on KDE Wayland")
+{
+    KWin kwin;
+    const ClipRecording reading;
+    checkNames(kwin, reading);
+}
+
+TEST_CASE("Names after KWin has crashed")
+{
+    KWin kwin;
+    qputenv("QT_WAYLAND_RECONNECT", "1"); // as Plasma does
+    const ClipRecording reading;
+    qunsetenv("QT_WAYLAND_RECONNECT");
+    const qint64 recorder = reading.recording->recorderPid();
+    const Offering offer({"--text", "before"});
+    REQUIRE(eventually([&] { return reading.titles().value(0) == u"before"; }));
+    kwin.replace();
+    REQUIRE(eventually([&] { return kwin.isLoaded("clip-source"); }, 10'000));
+    checkNames(kwin, reading);
+    CHECK(reading.recording->recorderPid() == recorder);
 }
 
 TEST_CASE("Copy while Clip was reading")

@@ -8,9 +8,13 @@
 #include <QDir>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 namespace clip::test {
@@ -30,36 +34,37 @@ public:
         report.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         report.close();
 
-        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("KWIN_COMPOSE", "Q");
-        environment.insert("QT_QPA_PLATFORM", "offscreen");
-        environment.insert("XDG_RUNTIME_DIR", m_folder.path());
-        environment.remove("DISPLAY");
-        m_process.setProcessEnvironment(environment);
-        m_process.setProcessChannelMode(QProcess::MergedChannels);
-        m_process.start(m_folder.filePath("kwin_wayland"), {"--virtual", "--no-lockscreen", "--no-global-shortcuts", "--socket", "clip-kwin",
-                                                            "--xwayland", m_folder.filePath("report")});
-        const bool isReady = eventually([&] { return QFile::exists(m_folder.filePath("display")); }, 20'000);
-        INFO(m_process.readAll().toStdString());
-        REQUIRE(isReady);
-        QFile display(m_folder.filePath("display"));
-        REQUIRE(display.open(QIODevice::ReadOnly));
-        const QByteArrayList parts = display.readAll().trimmed().split(' ');
-        m_x11Display = parts.first();
-        m_x11Authority = parts.value(1);
-        REQUIRE_FALSE(m_x11Display.isEmpty());
         for (const char* name : changed)
             m_before[name] = qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt;
+        // This process has the socket, as Plasma's wrapper has it, so that it stays when KWin goes.
+        sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+        const QByteArray path = QFile::encodeName(m_folder.filePath("clip-kwin"));
+        REQUIRE(path.size() < qsizetype(sizeof address.sun_path));
+        std::ranges::copy(path, address.sun_path);
+        REQUIRE(::bind(m_socket, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0);
+        REQUIRE(::listen(m_socket, 128) == 0);
+        start();
         useWayland();
     }
     ~KWin()
     {
+        ::close(m_socket);
         for (const auto& [name, value] : m_before)
             value ? qputenv(name, *value) : qunsetenv(name);
         m_process.terminate();
         if (!m_process.waitForFinished(5'000))
             m_process.kill();
         m_process.waitForFinished();
+    }
+
+    // As after a crash: another one takes its place, and programs may connect to it again.
+    void replace()
+    {
+        m_process.kill();
+        m_process.waitForFinished();
+        QFile::remove(m_folder.filePath("display"));
+        start();
+        useWayland();
     }
 
     // What the programs started from now on are.
@@ -104,6 +109,28 @@ public:
     }
 
 private:
+    void start()
+    {
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("KWIN_COMPOSE", "Q");
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        environment.insert("XDG_RUNTIME_DIR", m_folder.path());
+        environment.remove("DISPLAY");
+        m_process.setProcessEnvironment(environment);
+        m_process.setProcessChannelMode(QProcess::MergedChannels);
+        m_process.setChildProcessModifier([this] { ::fcntl(m_socket, F_SETFD, 0); });
+        m_process.start(m_folder.filePath("kwin_wayland"), {"--wayland-fd", QString::number(m_socket), "--virtual", "--no-lockscreen", "--no-global-shortcuts", "--socket", "clip-kwin",
+                                                            "--xwayland", m_folder.filePath("report")});
+        const bool isReady = eventually([&] { return QFile::exists(m_folder.filePath("display")); }, 20'000);
+        INFO(m_process.readAll().toStdString());
+        REQUIRE(isReady);
+        QFile display(m_folder.filePath("display"));
+        REQUIRE(display.open(QIODevice::ReadOnly));
+        const QByteArrayList parts = display.readAll().trimmed().split(' ');
+        m_x11Display = parts.first();
+        m_x11Authority = parts.value(1);
+        REQUIRE_FALSE(m_x11Display.isEmpty());
+    }
     static QDBusMessage call(const QString& path, const QString& method, const QVariantList& values = {})
     {
         QDBusMessage message = QDBusMessage::createMethodCall("org.kde.KWin", path, method.section('.', 0, -2), method.section('.', -1));
@@ -112,6 +139,7 @@ private:
     }
 
     int m_scripts = 0;
+    const int m_socket = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     static constexpr const char* changed[] = {"WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "DISPLAY", "XAUTHORITY"};
     QTemporaryDir m_folder;
     QProcess m_process;
