@@ -1,0 +1,205 @@
+// The window of Clip with invented data in a temporary folder. It cannot reach a real history: it takes no path.
+#include "main_window.hpp"
+#include "sample_data.hpp"
+
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTemporaryDir>
+
+#include <cstdio>
+#include <memory>
+
+using namespace clip;
+using namespace clip::app;
+
+namespace {
+
+struct Options {
+    int entries = 60;
+    Language language = Language::Russian;
+    bool isDamaged = false;
+};
+
+// A window on its own new history.
+class Sample {
+public:
+    Sample(const Options& options, SchemeSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
+    {
+        const QString path = m_folder.path() + "/clip/history.db";
+        {
+            auto opened = HistoryStore::open(path);
+            if (!m_folder.isValid() || !opened || !fillSample(*opened.value().store, clock(), options.entries)) {
+                std::fputs("clip-sample: cannot write the sample history\n", stderr);
+                std::exit(1);
+            }
+        }
+        if (options.isDamaged) {
+            QFile file(path);
+            if (file.open(QIODevice::ReadWrite))
+                file.write(QByteArray(4'096, 'x'));
+        }
+        m_service = std::make_unique<HistoryService>(path);
+        m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings());
+        m_window->openHistory();
+        m_window->showFresh();
+    }
+    MainWindow& window() { return *m_window; }
+    template <class T>
+    T* child(const char* name) { return m_window->findChild<T*>(QString::fromLatin1(name)); }
+
+private:
+    QTemporaryDir m_folder; // goes last
+    std::unique_ptr<HistoryService> m_service;
+    std::unique_ptr<MainWindow> m_window;
+};
+
+void letPass(int ms)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < ms)
+        QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 10);
+}
+
+template <class Condition>
+void waitFor(Condition condition)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition()) {
+        if (clock.elapsed() > 20'000) {
+            std::fputs("clip-sample: the window did not get ready\n", stderr);
+            std::exit(1);
+        }
+        letPass(10);
+    }
+}
+
+void press(Sample& sample, Qt::Key key)
+{
+    for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent event(type, key, Qt::NoModifier);
+        QApplication::sendEvent(sample.child<QLineEdit>("search"), &event);
+    }
+}
+
+void takePictures(const QString& folder)
+{
+    // The text size and the day of the mockups.
+    QFont font = QApplication::font();
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    const Clock day = [] { return QDateTime(QDate(2026, 12, 27), QTime(15, 0)); };
+    SchemeSource scheme;
+    const auto ready = [&](Sample& sample) {
+        waitFor([&] { return sample.window().isPreviewUpToDate() || (sample.window().isUpToDate() && sample.child<QWidget>("message")->isVisible()); });
+        waitFor([&] { return !sample.child<QLabel>("count")->text().isEmpty(); });
+        letPass(50);
+    };
+    const auto save = [&](Sample& sample, const QString& name) {
+        ready(sample);
+        if (!sample.window().grab().save(folder + '/' + name + ".png")) {
+            std::fprintf(stderr, "clip-sample: cannot write to %s\n", qPrintable(folder));
+            std::exit(1);
+        }
+    };
+    for (const bool dark : {false, true}) {
+        scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        const QString theme = dark ? "dark" : "light";
+        {
+            Sample sample({}, scheme, day);
+            auto* search = sample.child<QLineEdit>("search");
+            const auto select = [&](const QString& title) {
+                auto* list = sample.child<EntryView>("list");
+                for (int row = 0; row < list->model()->rowCount(); ++row) {
+                    if (list->model()->index(row, 0).data().toString().startsWith(title)) {
+                        list->setCurrentIndex(list->model()->index(row, 0));
+                        return;
+                    }
+                }
+                std::fprintf(stderr, "clip-sample: no entry %s\n", qPrintable(title));
+                std::exit(1);
+            };
+            ready(sample);
+            search->setText(QStringLiteral("договор"));
+            save(sample, "search-" + theme);
+            search->setText(QStringLiteral("абракадабра"));
+            save(sample, "nothing-found-" + theme);
+            search->clear();
+            ready(sample);
+            select(QStringLiteral("Порядок оплаты"));
+            save(sample, "formatted-" + theme);
+            select(QStringLiteral("Картинка 1920"));
+            save(sample, "picture-" + theme);
+            select(QStringLiteral("230 файлов"));
+            save(sample, "files-" + theme);
+            select(QStringLiteral("Созвон"));
+            press(sample, Qt::Key_Delete);
+            press(sample, Qt::Key_Delete);
+            waitFor([&] { return sample.child<QLabel>("undoOffer")->isVisible(); });
+            save(sample, "undo-" + theme);
+        }
+        {
+            Sample sample({.entries = 0}, scheme, day);
+            save(sample, "empty-" + theme);
+        }
+        {
+            Sample sample({.isDamaged = true}, scheme, day);
+            save(sample, "damaged-" + theme);
+        }
+    }
+    scheme.set(Qt::ColorScheme::Light);
+    Sample sample({.language = Language::English}, scheme, day);
+    ready(sample);
+    sample.child<QLineEdit>("search")->setText(QStringLiteral("договор"));
+    save(sample, "search-light-english");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    const QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("clip-sample"));
+    QApplication::setStyle(QStringLiteral("Fusion"));
+    QApplication::setQuitOnLastWindowClosed(false);
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Shows the window of Clip with invented data in a temporary folder."));
+    parser.addHelpOption();
+    parser.addOptions({
+        {"entries", "Number of entries; the first 60 are written by hand.", "n", "60"},
+        {"theme", "Instead of the desktop's theme: light or dark.", "theme"},
+        {"language", "Instead of the system's language: ru or en.", "language"},
+        {"damaged", "Start with a damaged history."},
+        {"screenshots", "Write pictures of the window into this folder and end.", "folder"},
+    });
+    parser.process(app);
+    bool isNumber = false;
+    Options options;
+    options.entries = parser.value("entries").toInt(&isNumber);
+    options.language = languageFor(parser.isSet("language") ? QStringList(parser.value("language")) : QLocale::system().uiLanguages());
+    options.isDamaged = parser.isSet("damaged");
+    const QString theme = parser.value("theme");
+    if (!isNumber || options.entries < 0 || !QStringList{"", "light", "dark"}.contains(theme))
+        parser.showHelp(64);
+
+    if (parser.isSet("screenshots")) {
+        takePictures(parser.value("screenshots"));
+        return 0;
+    }
+    SchemeSource scheme;
+    if (theme.isEmpty())
+        scheme.followDesktop();
+    else
+        scheme.set(theme == u"dark" ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    Sample sample(options, scheme, [] { return QDateTime::currentDateTime(); });
+    QObject::connect(&sample.window(), &MainWindow::closed, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    return QApplication::exec();
+}
