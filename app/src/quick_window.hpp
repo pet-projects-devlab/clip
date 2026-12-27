@@ -120,6 +120,7 @@ private:
     bool m_isSlow = false;
     bool m_wasActive = false; // since it was opened
     quint64 m_choice = 0;     // the number of the last one
+    quint64 m_opening = 0;    // the same for the times it was opened
     bool m_isCopied = false;  // it is on the clipboard, and nobody has been told yet
     std::set<quint32> m_pressed; // the keys that have been pressed in the window and not released yet
     CopyNotification m_notification;

@@ -99,6 +99,7 @@ void QuickWindow::build()
     m_view->setItemDelegate(m_delegate);
     m_view->setFocusPolicy(Qt::NoFocus);
     m_view->viewport()->setFocusPolicy(Qt::NoFocus);
+    m_view->viewport()->setAutoFillBackground(false); // the ground is that of the window
     m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     connect(m_view, &EntryView::rested, this, &QuickWindow::showRowContents);
@@ -110,6 +111,7 @@ void QuickWindow::build()
     m_bar = new QScrollBar(Qt::Vertical, m_area);
     m_bar->setObjectName(QStringLiteral("quickScroll"));
     m_bar->setFocusPolicy(Qt::NoFocus);
+    m_bar->hide();
     QScrollBar* real = m_view->verticalScrollBar();
     connect(real, &QScrollBar::rangeChanged, this, [this, real](int least, int most) {
         m_bar->setPageStep(real->pageStep());
@@ -172,9 +174,6 @@ void QuickWindow::updateLook()
         #quickFailure { background: %5; border-radius: %6px; }
     )").arg(colours.line.name(), colours.mute.name(), QString::number(m_look.px(6) / 2), QString::number(m_look.px(28)),
             colours.laterbg.name(), QString::number(m_look.px(8))));
-    QPalette palette = paletteOf(colours);
-    palette.setColor(QPalette::Base, colours.win);
-    m_view->viewport()->setPalette(palette);
     m_delegate->setLook(m_look);
     applyLook(this, m_look);
     layOut();
@@ -257,6 +256,7 @@ void QuickWindow::paintEvent(QPaintEvent* event)
 void QuickWindow::open()
 {
     if (!isVisible()) {
+        ++m_opening;
         m_icons.refresh();
         m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
         m_waiting.clear();
@@ -296,8 +296,8 @@ bool QuickWindow::event(QEvent* event)
     if (event->type() == QEvent::WindowActivate)
         m_wasActive = true;
     else if (event->type() == QEvent::WindowDeactivate && m_wasActive)
-        QMetaObject::invokeMethod(this, [this] {
-            if (!isActiveWindow())
+        QMetaObject::invokeMethod(this, [this, opening = m_opening] {
+            if (opening == m_opening && !isActiveWindow()) // it may be open anew meanwhile
                 close();
         }, Qt::QueuedConnection); // not in the middle of the change
     return QWidget::event(event);

@@ -3,6 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QDirIterator>
+#include <QStandardPaths>
 
 using namespace clip;
 using namespace clip::test;

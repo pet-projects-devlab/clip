@@ -16,7 +16,7 @@ public:
         settings.adoptMs = 60'000;
         settings.saveAgainMs = 100;
         beforeOpening = [this](app::HistoryService& service) {
-            recording = std::make_unique<app::Recording>(service, [this] { return window->isVisible() && !window->isMinimized(); }, settings);
+            recording = std::make_unique<app::Recording>(service, [this] { return isSomeWindowVisible(); }, settings);
             window->attach(*recording);
             QObject::connect(window.get(), &app::MainWindow::closed, recording.get(), &app::Recording::windowClosed, Qt::QueuedConnection);
             recording->start();
@@ -33,6 +33,7 @@ public:
         recorder->send(handover::State{state, {}});
         REQUIRE(eventually([&] { return !received.isEmpty(); }));
     }
+    virtual bool isSomeWindowVisible() const { return window->isVisible() && !window->isMinimized(); }
     void copy(const QString& text) { copy(textCopy(text, QDateTime::currentMSecsSinceEpoch())); }
     void copy(const NewEntry& entry) { recorder->send(handover::Copy{++m_number, false, entry}); }
     [[nodiscard]] bool says(const QString& state) { return eventually([&] { return label("recordingState") == state; }); }

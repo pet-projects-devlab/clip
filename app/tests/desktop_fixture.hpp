@@ -2,6 +2,7 @@
 
 #include "helpers.hpp"
 #include "kwin.hpp"
+#include "printing.hpp"
 #include "running_clip.hpp"
 
 #include <QJsonArray>

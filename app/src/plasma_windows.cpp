@@ -28,7 +28,7 @@ struct PlasmaWindows::Attempt {
         Attempt* attempt;
         org_kde_plasma_window* handle;
         quint32 pid = 0;
-        QByteArray appId;
+        QByteArray appId{};
         bool isComplete = false;
         bool isAsked = false;
         bool isActive = false;

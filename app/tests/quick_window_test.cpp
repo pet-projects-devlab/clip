@@ -218,6 +218,7 @@ TEST_CASE("Search finds more than the list shows")
     test.typeWord("находка");
     REQUIRE(test.isSettled());
     CHECK(test.quickTitles() == QStringList{"самая старая находка"});
+    CHECK_FALSE(test.part("quickScroll")->isVisible());
     CHECK(test.number() == u"1 запись");
     // More than the list shows, but not more than one page of the store.
     test.part<QLineEdit>("quickSearch")->clear();
@@ -263,7 +264,7 @@ TEST_CASE("Pictures and files in the small window")
     };
     REQUIRE(eventually(complete));
     const Look look(false, QApplication::font());
-    const QSize box = QSize(look.px(54), look.px(36));
+    const QSize box = QSize(look.px(56) - 2, look.px(38) - 2);
     CHECK(test.listed().picture(0)->size() == QSize(540, 360).scaled(box * test.rows()->devicePixelRatioF(), Qt::KeepAspectRatio));
     // Whole in its row, not cut and not enlarged.
     const QImage image = test.rows()->viewport()->grab().toImage();
@@ -547,7 +548,7 @@ TEST_CASE("Copy during the choice")
 TEST_CASE("History replaced while the window is open")
 {
     QuickTest test;
-    test.settings.replaceMs = 500;
+    test.settings.replaceMs = 2'000;
     prepare(test.file, [](HistoryStore& store) {
         for (int i = 0; i < 30; ++i)
             REQUIRE(store.add(textCopy(QString("entry %1 ").arg(i) + QString(20'000, u'x'))));
@@ -570,7 +571,7 @@ TEST_CASE("History replaced while the window is open")
     QApplication::clipboard()->setText("before");
     {
         Occupied busy(*test.service);
-        QTest::qWait(700); // the replacement waits in the store's queue
+        QTest::qWait(2'200); // the replacement waits in the store's queue
         test.hit(Qt::Key_Return);
         busy.release();
     }
@@ -666,7 +667,7 @@ TEST_CASE("Copied and told")
     CHECK(told.actions.isEmpty());
     CHECK(told.hints.value("transient").toBool());
     CHECK(told.hints.value("urgency").toInt() == 0);
-    CHECK(told.hints.value("desktop-entry") == u"org.clip.Clip");
+    CHECK(told.hints.value("desktop-entry").toString() == u"org.clip.Clip");
     CHECK(told.replaced == 0);
 
     // The next one takes its place.
@@ -747,7 +748,9 @@ TEST_CASE("Window loses the keyboard after the choice")
     const bool isGone = GENERATE(false, true);
     if (isGone) {
         test.hit(Qt::Key_Control); // so that the list stands still
-        test.service->remove({test.listed().at(0).id}, test.quick.get(), {});
+        bool isRemoved = false;
+        test.service->remove({test.listed().at(0).id}, test.quick.get(), [&](const Result<qint64>& done) { isRemoved = done.ok(); });
+        REQUIRE(eventually([&] { return isRemoved; }));
     }
     QWidget other;
     {

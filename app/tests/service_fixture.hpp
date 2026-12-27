@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../recorder/tests/eventually.hpp"
 #include "history_service.hpp"
 #include "printing.hpp"
 
@@ -31,10 +32,11 @@ private:
     bool m_released = false;
 };
 
-template <class Condition>
-[[nodiscard]] bool eventually(Condition condition, int ms = 5'000)
+inline void openService(app::HistoryService& service)
 {
-    return QTest::qWaitFor(condition, ms);
+    bool opened = false;
+    service.open(&service, [&](const Result<app::Opening>& result) { opened = result.ok(); });
+    REQUIRE(eventually([&] { return opened; }));
 }
 
 // Fills a history before the window or the service opens it.

@@ -34,6 +34,7 @@ public:
             chosen << listed().at(listed().rowOf(id)).title + (plain ? " plain" : "");
         });
     }
+    bool isSomeWindowVisible() const override { return RecordingWindow::isSomeWindowVisible() || (quick && quick->isVisible()); }
     void show()
     {
         quick->open();

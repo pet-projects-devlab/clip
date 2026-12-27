@@ -60,6 +60,7 @@ public:
     {
         if (!m_display)
             refuse("no Wayland display", 1);
+        m_registry = wl_display_get_registry(m_display);
         static constexpr wl_registry_listener listener{
             [](void* self, wl_registry* registry, uint32_t name, const char* interface, uint32_t version) {
                 if (std::strcmp(interface, org_kde_kwin_fake_input_interface.name) == 0 && version >= 4)
@@ -67,14 +68,19 @@ public:
                         static_cast<org_kde_kwin_fake_input*>(wl_registry_bind(registry, name, &org_kde_kwin_fake_input_interface, 4));
             },
             [](void*, wl_registry*, uint32_t) {}};
-        wl_registry_add_listener(wl_display_get_registry(m_display), &listener, this);
+        wl_registry_add_listener(m_registry, &listener, this);
         wl_display_roundtrip(m_display);
         if (!m_input)
             refuse("this desktop does not take keys from programs", 1);
         org_kde_kwin_fake_input_authenticate(m_input, "clip-keys", "tests");
         wl_display_roundtrip(m_display);
     }
-    ~WaylandKeyboard() override { wl_display_disconnect(m_display); }
+    ~WaylandKeyboard() override
+    {
+        org_kde_kwin_fake_input_destroy(m_input);
+        wl_registry_destroy(m_registry);
+        wl_display_disconnect(m_display);
+    }
     void set(unsigned key, bool isDown) override
     {
         org_kde_kwin_fake_input_keyboard_key(m_input, key, isDown ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -84,6 +90,7 @@ public:
 
 private:
     wl_display* const m_display;
+    wl_registry* m_registry = nullptr;
     org_kde_kwin_fake_input* m_input = nullptr;
 };
 

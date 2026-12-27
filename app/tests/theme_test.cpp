@@ -187,8 +187,13 @@ TEST_CASE("Every text of the small window has the colours of the theme")
         take(3);
         return result;
     };
-    for (const bool dark : {true, false})
-        CHECK(pictures(dark, false) == pictures(dark, true));
+    for (const bool dark : {true, false}) {
+        const QList<QImage> right = pictures(dark, false), changed = pictures(dark, true);
+        for (qsizetype i = 0; i < right.size(); ++i) {
+            INFO((dark ? "dark" : "light") << ", picture " << i);
+            CHECK(right[i] == changed[i]);
+        }
+    }
 }
 
 TEST_CASE("Every text has the colours of the theme")

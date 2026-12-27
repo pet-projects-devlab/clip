@@ -152,9 +152,9 @@ TEST_CASE("Measures of spacious and compact rows")
 {
     const Look look(false, QApplication::font());
     EntryDelegate delegate(look);
-    CHECK(delegate.pictureSize() == QSizeF(look.px(74), look.px(50)));
+    CHECK(delegate.pictureSize() == QSizeF(look.px(76) - 2, look.px(52) - 2));
     delegate.setStyle({.density = Density::Compact});
-    CHECK(delegate.pictureSize() == QSizeF(look.px(54), look.px(36)));
+    CHECK(delegate.pictureSize() == QSizeF(look.px(56) - 2, look.px(38) - 2));
     EntryList list(Wording(Language::Russian), [] { return QDateTime::currentDateTime(); }, EntryList::Order::Quick, 32);
     EntrySummary text, picture;
     text.id = 1;

@@ -24,8 +24,8 @@ const EntryDelegate::Measures& EntryDelegate::measures() const
 
 QSizeF EntryDelegate::pictureSize() const
 {
-    const QSize symbol = measures().symbol - QSize(2, 2);
-    return QSizeF(m_look.px(symbol.width()), m_look.px(symbol.height()));
+    // The border is one pixel wide in every size.
+    return QSizeF(m_look.px(measures().symbol.width()) - 2, m_look.px(measures().symbol.height()) - 2);
 }
 
 void EntryDelegate::setStyle(const RowStyle& style)
@@ -66,8 +66,12 @@ void EntryDelegate::drawSymbol(QPainter& painter, const QRect& area, const Entry
         return QRectF(area.left() + (area.width() - width) / 2, area.top() + (area.height() - height) / 2, width, height);
     };
     if (const QPixmap* picture = list.picture(row)) {
-        const QRectF frame = centred(m_look.px(measures().symbol.width()), m_look.px(measures().symbol.height()));
         const double radius = m_look.px(5), scale = painter.deviceTransform().m11();
+        const auto inRaster = [&](QRectF place) {
+            const QPointF corner = painter.deviceTransform().map(place.topLeft());
+            return place.translated(QPointF(std::round(corner.x()) - corner.x(), std::round(corner.y()) - corner.y()) / scale);
+        };
+        const QRectF frame = inRaster(centred(m_look.px(measures().symbol.width()), m_look.px(measures().symbol.height())));
         QPainterPath shape;
         shape.addRoundedRect(frame, radius, radius);
         painter.save();
@@ -77,9 +81,9 @@ void EntryDelegate::drawSymbol(QPainter& painter, const QRect& area, const Entry
         QSizeF size = QSizeF(picture->size()) / scale;
         if (const QSizeF most = frame.size() - QSizeF(2, 2); size.width() > most.width() + 1 || size.height() > most.height() + 1)
             size.scale(most, Qt::KeepAspectRatio); // made for another scaling of the screen; the right one follows
-        QRectF place = centred(size.width(), size.height());
-        const QPointF corner = painter.deviceTransform().map(place.topLeft());
-        place.translate(QPointF(std::round(corner.x()) - corner.x(), std::round(corner.y()) - corner.y()) / scale);
+        QRectF place({}, size);
+        place.moveCenter(frame.center());
+        place = inRaster(place);
         if (picture->hasAlphaChannel())
             drawChequered(painter, place, m_look.px(8));
         painter.drawPixmap(place, *picture, QRectF(picture->rect()));

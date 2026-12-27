@@ -17,13 +17,6 @@ ino_t inodeOf(const QString& path)
     return info.st_ino;
 }
 
-void openService(HistoryService& service)
-{
-    bool opened = false;
-    service.open(&service, [&](const Result<Opening>& result) { opened = result.ok(); });
-    REQUIRE(eventually([&] { return opened; }));
-}
-
 Query wordsQuery(const QString& words)
 {
     Query query;
