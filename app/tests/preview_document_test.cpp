@@ -154,7 +154,7 @@ TEST_CASE("Oversized formatting falls back to plain text")
                           Case{"130 cells four deep", nested(3).replace("x", "<table><tr>" + QByteArray("<td>y").repeated(130) + "</table>"), false},
                           // Tags that are easily read otherwise than Qt does.
                           Case{"comment in an attribute", "<a title=\"<!--\">" + QByteArray("<div>").repeated(101) + "x", false},
-                          Case{"end of a tag in an attribute", QByteArray("<div title='a>b' / title='>'>").repeated(101) + "x", false},
+                          Case{"end of a tag in an attribute", QByteArray("<div title='/>'>").repeated(101) + "x", false},
                           Case{"space before the name", QByteArray("< div>").repeated(101) + "x", false},
                           Case{"unusual names", QByteArray("<_x>").repeated(101) + "x", false},
                           Case{"quoted names", QByteArray("<\"div\">").repeated(101) + "x", false},

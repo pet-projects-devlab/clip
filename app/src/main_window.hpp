@@ -10,6 +10,9 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <map>
+#include <set>
+
 class QLineEdit;
 class QSplitter;
 class QStackedWidget;
@@ -57,8 +60,8 @@ private:
     void inputChanged(int delayMs);
     void clearInput();
     void startSearch();
-    // Reads the list again and keeps the selected entry, or selects the one that has taken its place.
-    void readAgain();
+    // Reads the list again and selects the wanted entry, else the one selected now, or what has taken its place.
+    void readAgain(const std::optional<EntrySummary>& wanted = {});
     void askForList(const std::optional<EntrySummary>& keep);
     void loadMore();
     void takePage(const ListPage& page, bool isFirst);
@@ -79,6 +82,7 @@ private:
     enum class Reading { List, Preview };
     void reportReadFailure(Reading what, StoreError error, const std::function<void()>& again);
     void readingWorks(Reading what);
+    void showReadFailure();
     void reportFailure(const Text& sentence, StoreError error);
     const EntrySummary* selected() const;
     void refreshCounts();
@@ -95,13 +99,21 @@ private:
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;
-    Reading m_failedReading = Reading::List;
+    struct ReadFailure {
+        StoreError error;
+        std::function<void()> again;
+    };
+    std::map<Reading, ReadFailure> m_readFailures; // the first one is shown
     bool m_isOutdated = true;  // the list belongs to an earlier input
+    bool m_isListAsked = false;  // its first page is on its way
     bool m_isListFailed = false; // there is an input, but no result for it
     bool m_isLoading = false;  // a further page is on its way
     bool m_mustSelect = false; // the entry to select has not been loaded yet
     std::optional<EntrySummary> m_keep; // to be selected again in the list that is on its way
-    Query m_applied;           // what the list shows
+    Query m_applied;           // what has been asked for last
+    Query m_shown;             // what the list shows; another one after a failure
+    quint64 m_listNumber = 0;   // grows with every list that is asked for
+    quint64 m_searchNumber = 0; // grows with every change of search or filters
     std::optional<Counts> m_counts;
     bool m_isPreviewOutdated = true;
     QTimer m_previewDelay;
@@ -113,11 +125,13 @@ private:
         QList<EntrySummary> entries;
         int unconfirmed = 0;
         bool isUndoWanted = false; // as soon as all are confirmed
-        bool isSameList = true;    // the entries can be put back into the list as it is
-        bool isSameSearch = true;
+        // From when the first one was deleted. The entries can be put back only into the same list.
+        quint64 list = 0;
+        quint64 search = 0;
     };
     Offer m_offer;
     quint64 m_offerNumber = 0;
+    std::set<quint64> m_undoneOffers; // closed before all was confirmed, but the user wanted the entries back
     QTimer m_undoTime;
     QTimer m_searchDelay;
     QTimer m_searchingNotice;

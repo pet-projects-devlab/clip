@@ -5,6 +5,7 @@
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusError>
 #include <QDBusMessage>
 #include <QLibraryInfo>
 #include <QSessionManager>
@@ -66,6 +67,7 @@ ClipApp::Start ClipApp::start()
     if (!bus.isConnected() || !bus.registerObject(busPath, this))
         return Start::NoBus;
     // The Clip that has the name may be just ending; then it is this one's turn.
+    Start failure = Start::NoBus;
     for (int attempt = 0; attempt < 10; ++attempt) {
         const auto name = bus.interface()->registerService(busName);
         if (!name.isValid())
@@ -78,12 +80,16 @@ ClipApp::Start ClipApp::start()
         }
         QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface, QStringLiteral("Activate"));
         call << QVariantMap{{tokenName, qEnvironmentVariable("XDG_ACTIVATION_TOKEN")}};
-        if (bus.call(call, QDBus::Block, 5'000).type() == QDBusMessage::ReplyMessage)
+        const QDBusMessage answer = bus.call(call, QDBus::Block, 5'000);
+        if (answer.type() == QDBusMessage::ReplyMessage)
             return Start::HandedOver;
+        failure = Start::NoAnswer;
+        if (const auto error = QDBusError(answer).type(); error == QDBusError::NoReply || error == QDBusError::Timeout)
+            break; // it hangs; asking again would only take longer
         QThread::msleep(100);
     }
     bus.unregisterObject(busPath);
-    return Start::NoBus;
+    return failure;
 }
 
 void ClipApp::activate(const QString& token)
@@ -128,6 +134,9 @@ int runClip(const std::function<void(ClipApp&)>& started)
         return 0;
     case ClipApp::Start::NoBus:
         std::fputs("clip: no connection to the D-Bus session bus\n", stderr);
+        return 1;
+    case ClipApp::Start::NoAnswer:
+        std::fputs("clip: Clip is running but does not answer\n", stderr);
         return 1;
     case ClipApp::Start::Running:
         break;

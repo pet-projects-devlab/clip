@@ -12,6 +12,7 @@ namespace clip::app {
 namespace {
 
 constexpr int shownFiles = 200;
+constexpr int isAdded = QTextFormat::UserProperty; // text that does not come from the entry
 
 QString shortened(const QString& text, qsizetype limit)
 {
@@ -90,6 +91,8 @@ std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, cons
     QTextCharFormat second;
     second.setForeground(look.colours().mute);
     second.setProperty(QTextFormat::FontPixelSize, look.px(13));
+    QTextCharFormat added = second;
+    added.setProperty(isAdded, true);
     QTextBlockFormat first;
     QTextBlockFormat later;
     later.setTopMargin(look.px(8));
@@ -99,16 +102,14 @@ std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, cons
         if (i > 0)
             cursor.insertBlock(later, plain);
         cursor.insertText(place.name, plain);
-        QStringList details;
-        if (!place.folder.isEmpty())
-            details << place.folder;
-        if (files[i].size && !files[i].isFolder.value_or(false))
-            details << wording.size(*files[i].size);
         cursor.insertBlock(first, second);
-        cursor.insertText(details.join(QStringLiteral(" · ")), second);
+        cursor.insertText(place.folder, second);
+        if (files[i].size && !files[i].isFolder.value_or(false))
+            cursor.insertText((place.folder.isEmpty() ? QString() : QStringLiteral(" · ")) + wording.size(*files[i].size), added);
     }
     if (files.size() > shown) {
         cursor.insertBlock(later, plain);
+        plain.setProperty(isAdded, true);
         cursor.insertText(wording(text::andMore, wording.number(files.size() - shown)), plain);
     }
     return document;
@@ -128,6 +129,7 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
     rows->setSpacing(m_look.px(12));
+    rows->addStrut(m_look.px(260)); // at least; the buttons may need more
 
     // A long name must not make the pane wider.
     for (Label* label : {m_title, m_details, m_note}) {
@@ -209,6 +211,7 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today)
         setDocument(pictureDetails(summary, m_wording, m_look));
     } else if (summary.type == EntryType::Files) {
         setDocument(fileDetails(entry.files, m_wording, m_look));
+        mark(words);
     } else {
         Preview preview = previewOf(entry, m_look);
         if (preview.document)
@@ -278,6 +281,8 @@ void PreviewPane::mark(const QString& words)
         mark.cursor = QTextCursor(m_document.get());
         mark.cursor.setPosition(static_cast<int>(match.start));
         mark.cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
+        if (mark.cursor.charFormat().boolProperty(isAdded))
+            continue;
         mark.format.setBackground(m_look.colours().mark);
         marks << mark;
     }

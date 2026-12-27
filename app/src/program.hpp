@@ -16,7 +16,8 @@ public:
     enum class Start {
         Running,    // the window opens
         HandedOver, // another Clip runs and has been asked to show its window
-        NoBus
+        NoBus,
+        NoAnswer // another Clip runs, but it does not react
     };
 
     ClipApp(const QString& historyPath, Language language);

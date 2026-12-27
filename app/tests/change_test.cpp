@@ -208,7 +208,7 @@ TEST_CASE("Undone entry is selected in a list that was read again")
     test.select("today 1");
     test.press(Qt::Key_Delete);
     REQUIRE(eventually([&] { return offersUndo(test) && test.window->isPreviewUpToDate(); }));
-    test.service->occupy([](HistoryStore* store) { REQUIRE(store->remove({store->page({}, 100).value().last().id})); });
+    test.service->occupy([gone = test.list().at(4).id](HistoryStore* store) { REQUIRE(store->remove({gone})); });
     test.select("yesterday 1");
     REQUIRE(eventually([&] { return !test.titles().contains("yesterday 1") && test.window->isPreviewUpToDate(); }));
     test.press(Qt::Key_Z, Qt::ControlModifier);

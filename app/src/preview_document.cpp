@@ -3,6 +3,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontDatabase>
+#include <QHash>
 #include <QMimeData>
 #include <QPainter>
 #include <QSet>
@@ -12,6 +13,8 @@
 #include <QTextTable>
 
 #include <algorithm>
+#include <optional>
+#include <vector>
 
 namespace clip::app {
 
@@ -71,109 +74,264 @@ protected:
     }
 };
 
-// Style sheets mostly set colours and fonts, which are not shown anyway, and make every element slow.
-QString withoutStyleSheets(QString html)
-{
-    for (qsizetype start = 0; (start = html.indexOf(QStringLiteral("<style"), start, Qt::CaseInsensitive)) >= 0;) {
-        const qsizetype end = html.indexOf(QStringLiteral("</style"), start, Qt::CaseInsensitive);
-        html.remove(start, end < 0 ? html.size() - start : end - start);
-        start += end < 0 ? 0 : 1; // the end tag stays and does no harm
-    }
-    return html;
-}
+// Goes once over HTML before Qt parses it, estimates how long parsing and laying out would take, and leaves out what
+// Qt would not show. Deep nesting and large tables take Qt seconds or minutes. It reads tags and finds their parents
+// exactly as Qt 6.8 does (qtexthtmlparser.cpp), because every difference would be a way around the limits.
+class FormattingCheck {
+public:
+    explicit FormattingCheck(const QString& html) : m_html(html) { m_result.reserve(html.size()); }
 
-int spanIn(QStringView tag, QStringView attribute)
-{
-    const qsizetype at = tag.indexOf(attribute, 0, Qt::CaseInsensitive);
-    qint64 value = 0;
-    if (at >= 0) {
-        for (const QChar character : tag.sliced(at + attribute.size()).first(std::min<qsizetype>(tag.size() - at - attribute.size(), 20))) {
-            if (character.isDigit())
-                value = std::min<qint64>(value * 10 + character.digitValue(), 1'000'000);
-            else if (value > 0)
+    // Nothing if it is too complex.
+    std::optional<QString> run()
+    {
+        while (m_at < m_html.size()) {
+            const qsizetype start = m_html.indexOf(u'<', m_at);
+            m_result += m_html.sliced(m_at, (start < 0 ? m_html.size() : start) - m_at);
+            if (start < 0)
                 break;
+            m_at = start + 1;
+            const bool isKept = readTag();
+            if (m_isTooComplex)
+                return {};
+            if (isKept)
+                m_result += m_html.sliced(start, m_at - start);
         }
+        return m_result;
     }
-    return static_cast<int>(std::max<qint64>(value, 1));
-}
 
-// Estimates without parsing how long parsing and laying out would take. Deep nesting and large tables are what takes
-// Qt seconds or minutes; tags that Qt would not understand are counted as if it did.
-bool isTooComplex(const QString& html)
-{
-    static const QSet<QString> alone{"br", "img", "hr", "input", "meta", "link", "col", "area", "base", "wbr", "embed", "source"};
-    static const QSet<QString> endingThemselves{"p", "li", "td", "th", "tr", "dt", "dd", "option", "thead", "tbody", "tfoot", "colgroup"};
+private:
+    struct Element {
+        QString tag;
+        bool isRestyled = false; // its own style may make a block of it, or none
+    };
     struct Table { qint64 row = 0, columns = 0, height = 1, widest = 1, counted = 0; };
-    QStringList open;
-    std::vector<Table> tables;
-    int tags = 0, items = 0, pictures = 0, tableCount = 0;
-    qint64 cells = 0;
 
-    for (qsizetype at = html.indexOf(u'<'); at >= 0; at = html.indexOf(u'<', at + 1)) {
-        if (QStringView(html).sliced(at).startsWith(u"<!--")) {
-            const qsizetype end = html.indexOf(QStringLiteral("-->"), at + 4);
-            if (end < 0)
+    bool has(QChar character) const { return m_at < m_html.size() && m_html[m_at] == character; }
+    void skipSpace()
+    {
+        while (m_at < m_html.size() && m_html[m_at].isSpace())
+            ++m_at;
+    }
+    void skipTo(qsizetype end) { m_at = end < 0 ? m_html.size() : end; }
+
+    QStringView word()
+    {
+        const qsizetype start = m_at;
+        if (has(u'"') || has(u'\'')) {
+            const QChar quote = m_html[m_at++];
+            while (m_at < m_html.size() && (m_html[m_at] != quote || (quote == u'\'' && m_html[m_at - 1] == u'\\')))
+                ++m_at;
+            const QStringView inside = m_html.sliced(start + 1, m_at - start - 1);
+            m_at = std::min(m_at + 1, m_html.size());
+            return inside;
+        }
+        for (; m_at < m_html.size(); ++m_at) {
+            const QChar c = m_html[m_at];
+            if (c == u'>' || c == u'<' || c == u'=' || c.isSpace() || (c == u'/' && m_at + 1 < m_html.size() && m_html[m_at + 1] == u'>'))
                 break;
-            at = end;
-            continue;
         }
-        const bool isEnd = at + 1 < html.size() && html[at + 1] == u'/';
-        qsizetype nameEnd = at + (isEnd ? 2 : 1);
-        const qsizetype nameStart = nameEnd;
-        while (nameEnd < html.size() && nameEnd - nameStart < 20 && (html[nameEnd].isLetterOrNumber() || html[nameEnd] == u':'))
-            ++nameEnd;
-        const QString name = html.sliced(nameStart, nameEnd - nameStart).toLower();
-        if (name.isEmpty())
-            continue;
-        if (++tags > maxTags)
-            return true;
-        const qsizetype tagEnd = html.indexOf(u'>', nameEnd);
-        const QStringView tag = QStringView(html).sliced(nameEnd, (tagEnd < 0 ? html.size() : tagEnd) - nameEnd);
+        return m_html.sliced(start, m_at - start);
+    }
 
-        if (isEnd) {
-            for (qsizetype i = open.size() - 1; i >= 0; --i) {
-                if (open[i] == name) {
-                    if (name == u"table")
-                        tables.pop_back();
-                    open.resize(i);
-                    break;
-                }
-                if (open[i] == u"table")
-                    break; // a cell does not end what stands around its table
-            }
-            continue;
+    // A name written with codes for its letters only hides something.
+    QString name()
+    {
+        const QStringView written = word();
+        m_isTooComplex = m_isTooComplex || written.contains(u'&');
+        return written.toString().toLower();
+    }
+
+    // Reads a tag after its "<". False if it is left out.
+    bool readTag()
+    {
+        skipSpace();
+        if (has(u'!')) {
+            ++m_at;
+            const bool isComment = m_html.sliced(m_at).startsWith(u"--");
+            const qsizetype end = isComment ? m_html.indexOf(u"-->", m_at + 2) : m_html.indexOf(u'>', m_at);
+            skipTo(end < 0 ? end : end + (isComment ? 3 : 1));
+            return false;
         }
-        if ((name == u"li" && ++items > maxListItems) || (name == u"img" && ++pictures > maxPictures))
+        if (has(u'/')) {
+            ++m_at;
+            const QString ended = name().trimmed();
+            finishTag();
+            const auto last = std::ranges::find(m_open.rbegin(), m_open.rend(), ended, &Element::tag);
+            if (last != m_open.rend())
+                closeTo(m_open.rend() - last - 1);
+            count(m_tags, maxTags);
             return true;
-        if (name == u"table") {
-            tables.emplace_back();
-            if (++tableCount > maxTables || tables.size() > maxTableDepth)
-                return true;
-        } else if (!tables.empty() && (name == u"tr" || name == u"td" || name == u"th")) {
-            Table& table = tables.back();
-            if (name == u"tr") {
-                ++table.row;
-                table.columns = 0;
-            } else {
-                table.columns += spanIn(tag, u"colspan");
-                table.widest = std::max(table.widest, table.columns);
-                table.height = std::max(table.height, std::max<qint64>(table.row, 1) + spanIn(tag, u"rowspan") - 1);
-            }
-            // Every cell is laid out twice, so each level of tables doubles the work of those inside.
-            const qint64 now = table.height * table.widest << (tables.size() - 1);
-            cells += now - table.counted;
-            table.counted = now;
-            if (cells > maxCells)
-                return true;
         }
-        if (!alone.contains(name) && !endingThemselves.contains(name) && !tag.endsWith(u'/')) {
-            open << name;
-            if (open.size() > maxDepth)
-                return true;
+
+        const QString tag = name();
+        Attributes attributes;
+        if (m_at < m_html.size() && m_html[m_at].isSpace())
+            attributes = readAttributes();
+        const bool isClosed = finishTag();
+        if (tag == u"style") {
+            // Style sheets mostly set colours and fonts, which are not shown anyway, and make every element slow.
+            if (!isClosed)
+                skipTo(m_html.indexOf(u"</style", m_at, Qt::CaseInsensitive));
+            return false;
+        }
+        // Qt does not know them and would put all that follows inside them.
+        static const QSet<QString> holdNothing{"input", "link", "col", "area", "base", "wbr", "embed", "source", "param", "track"};
+        if (holdNothing.contains(tag))
+            return false;
+
+        count(m_tags, maxTags);
+        if (tag == u"li")
+            count(m_items, maxListItems);
+        else if (tag == u"img")
+            count(m_pictures, maxPictures);
+        findParent(tag);
+        open(tag, attributes.areRestyling);
+        if (tag == u"td" || tag == u"th" || tag == u"tr")
+            countCells(tag, attributes);
+        static const QSet<QString> empty{"img", "hr", "br", "meta"};
+        if (isClosed || empty.contains(tag))
+            closeLast();
+        return true;
+    }
+
+    struct Attributes {
+        qint64 columnSpan = 1, rowSpan = 1;
+        bool areRestyling = false;
+    };
+    Attributes readAttributes()
+    {
+        Attributes result;
+        while (m_at < m_html.size()) {
+            skipSpace();
+            if (has(u'>') || has(u'/'))
+                break;
+            const QString key = name();
+            if (key.isEmpty())
+                break;
+            skipSpace();
+            if (!has(u'='))
+                continue;
+            ++m_at;
+            skipSpace();
+            const QStringView value = word();
+            if (key == u"colspan")
+                result.columnSpan = std::max(result.columnSpan, spanOf(value));
+            else if (key == u"rowspan")
+                result.rowSpan = std::max(result.rowSpan, spanOf(value));
+            else if (key == u"style") // the word itself, or a way to hide it
+                result.areRestyling = result.areRestyling || value.contains(u"display", Qt::CaseInsensitive) || value.contains(u'&')
+                    || value.contains(u'\\') || value.contains(u"/*");
+        }
+        return result;
+    }
+
+    qint64 spanOf(QStringView value)
+    {
+        m_isTooComplex = m_isTooComplex || value.contains(u'&');
+        bool isNumber = false;
+        const int span = value.toInt(&isNumber);
+        return isNumber ? span : 1;
+    }
+
+    // True if the element ends with its own tag.
+    bool finishTag()
+    {
+        const qsizetype start = m_at;
+        const qsizetype end = m_html.indexOf(u'>', m_at);
+        skipTo(end < 0 ? end : end + 1);
+        return m_html.sliced(start, m_at - start).contains(u'/');
+    }
+
+    // Ends what the new element cannot stand in, and adds the table and row that a lone cell gets.
+    void findParent(const QString& tag)
+    {
+        static const QSet<QString> blocks{"blockquote", "body", "caption", "center", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4",
+                                          "h5", "h6", "li", "ol", "p", "pre", "qt", "td", "th", "ul"};
+        static const QSet<QString> inTable{"table"}, inRow{"tr"}, inList{"dl"}, aroundRow{"table", "thead", "tbody", "tfoot"};
+        static const QHash<QString, QSet<QString>> parents{{"td", inRow}, {"th", inRow}, {"tr", aroundRow}, {"thead", inTable}, {"tbody", inTable},
+                                                           {"tfoot", inTable}, {"dt", inList}, {"dd", inList}};
+        if (tag == u"td" && !isInside(u"tr")) {
+            open(QStringLiteral("table"));
+            open(QStringLiteral("tr"));
+            m_tables.back().row = 1;
+        } else if (tag == u"tr" && !isInside(u"table")) {
+            open(QStringLiteral("table"));
+        }
+        if (tag == u"p" && !isInside(u"head") && !isInside(u"title") && !isInside(u"script")) { // nothing in those is a block
+            const auto last = std::ranges::find_if(m_open.rbegin(), m_open.rend(),
+                                                   [](const Element& element) { return element.isRestyled || blocks.contains(element.tag); });
+            if (last != m_open.rend() && last->tag == u"p" && !last->isRestyled)
+                closeTo(m_open.rend() - last);
+        }
+        if ((tag == u"p" || tag == u"li") && !m_open.empty() && m_open.back().tag == tag)
+            closeLast();
+        if (const auto allowed = parents.constFind(tag); allowed != parents.cend()) {
+            while (!m_open.empty() && !allowed->contains(m_open.back().tag))
+                closeLast();
         }
     }
-    return false;
-}
+
+    bool isInside(QStringView tag) const { return std::ranges::find(m_open, tag, &Element::tag) != m_open.end(); }
+
+    void open(const QString& tag, bool isRestyled = false)
+    {
+        m_open.push_back({tag, isRestyled});
+        if (tag == u"table") {
+            m_tables.emplace_back();
+            count(m_tableCount, maxTables);
+        }
+        if (std::ssize(m_open) > maxDepth || m_tables.size() > maxTableDepth)
+            m_isTooComplex = true;
+    }
+
+    void closeLast()
+    {
+        if (m_open.back().tag == u"table")
+            m_tables.pop_back();
+        m_open.pop_back();
+    }
+    void closeTo(std::ptrdiff_t size)
+    {
+        while (std::ssize(m_open) > size)
+            closeLast();
+    }
+
+    void countCells(const QString& tag, const Attributes& attributes)
+    {
+        if (m_tables.empty())
+            return;
+        Table& table = m_tables.back();
+        if (tag == u"tr") {
+            ++table.row;
+            table.columns = 0;
+        } else {
+            table.columns += attributes.columnSpan;
+            table.widest = std::max(table.widest, table.columns);
+            table.height = std::max(table.height, std::max<qint64>(table.row, 1) + attributes.rowSpan - 1);
+        }
+        // Every cell is laid out twice, so each level of tables doubles the work of those inside.
+        const qint64 now = std::min<qint64>(table.height, maxCells + 1) * std::min<qint64>(table.widest, maxCells + 1) << (m_tables.size() - 1);
+        m_cells += now - table.counted;
+        table.counted = now;
+        if (m_cells > maxCells)
+            m_isTooComplex = true;
+    }
+
+    void count(int& number, int limit)
+    {
+        if (++number > limit)
+            m_isTooComplex = true;
+    }
+
+    const QStringView m_html;
+    qsizetype m_at = 0;
+    QString m_result;
+    std::vector<Element> m_open; // the elements around the current place
+    std::vector<Table> m_tables; // those among them
+    int m_tags = 0, m_items = 0, m_pictures = 0, m_tableCount = 0;
+    qint64 m_cells = 0;
+    bool m_isTooComplex = false;
+};
 
 QByteArray formatOf(const Entry& entry, const char* name)
 {
@@ -423,17 +581,17 @@ Preview previewOf(const Entry& entry, const Look& look)
     preview.characters = charactersIn(plain);
 
     if (const QByteArray data = formatOf(entry, "text/html"); !data.isEmpty()) {
-        QString html;
+        std::optional<QString> html;
         if (data.size() <= maxFormattingBytes) {
             QStringDecoder decoder = QStringDecoder::decoderForHtml(data);
-            html = withoutStyleSheets(displayable(decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data)));
+            html = FormattingCheck(displayable(decoder.isValid() ? QString(decoder(data)) : QString::fromUtf8(data))).run();
         }
-        if (html.isEmpty() || isTooComplex(html)) {
+        if (!html || html->isEmpty()) {
             preview.isTooComplex = true;
         } else {
             auto document = std::make_unique<ClosedDocument>();
             document->setDefaultFont(look.font(15));
-            document->setHtml(html);
+            document->setHtml(*html);
             if (plain.isNull())
                 preview.characters = charactersIn(document->toPlainText());
             const QString shown = document->toRawText();
