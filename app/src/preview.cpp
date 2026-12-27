@@ -2,6 +2,7 @@
 #include "clip/text_match.hpp"
 #include "clipboard.hpp"
 #include "entry_list.hpp"
+#include "flow_layout.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -55,12 +56,15 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
       m_fileHeading(new FileHeading(wording)), m_files(new FileView(wording)),
       m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
       m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain"))),
-      m_save(new Button(Button::Kind::Normal, QStringLiteral("savePicture")))
+      m_save(new Button(Button::Kind::Normal, QStringLiteral("savePicture"))),
+      m_copyPath(new Button(Button::Kind::Normal, QStringLiteral("copyPath"))),
+      m_open(new Button(Button::Kind::Normal, QStringLiteral("openFile"))),
+      m_showInFolder(new Button(Button::Kind::Normal, QStringLiteral("showFile")))
 {
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
     rows->setSpacing(m_look.px(12));
-    rows->addStrut(m_look.px(260)); // at least; the buttons may need more
+    rows->addStrut(m_look.px(364)); // the four buttons for files need two rows then
 
     // A long name must not make the pane wider.
     for (Label* label : {m_title, m_details, m_note}) {
@@ -116,12 +120,17 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     m_save->setLabel(m_wording(text::saveAs));
     m_save->setSymbol(Icon::Save);
     connect(m_save, &Button::clicked, this, &PreviewPane::saveWanted);
-    auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(m_look.px(10));
-    buttons->addWidget(m_copy);
-    buttons->addWidget(m_copyPlain);
-    buttons->addWidget(m_save);
-    buttons->addStretch();
+    m_copyPath->setSymbol(Icon::Copy);
+    m_open->setLabel(m_wording(text::open));
+    m_open->setSymbol(Icon::Open);
+    m_showInFolder->setLabel(m_wording(text::showInFolder));
+    m_showInFolder->setSymbol(Icon::ShowInFolder);
+    connect(m_copyPath, &Button::clicked, this, &PreviewPane::copyPathWanted);
+    connect(m_open, &Button::clicked, this, &PreviewPane::openWanted);
+    connect(m_showInFolder, &Button::clicked, this, &PreviewPane::showInFolderWanted);
+    auto* buttons = new FlowLayout(m_look.px(10));
+    for (Button* button : {m_copy, m_copyPlain, m_save, m_copyPath, m_open, m_showInFolder})
+        buttons->addWidget(button);
     rows->addLayout(buttons);
     m_note->hide();
     hideOthers(EntryType::Text);
@@ -178,6 +187,17 @@ void PreviewPane::setFilesNow(const QList<FileNow>& now)
     m_files->setNow(now);
 }
 
+std::optional<FileDetails> PreviewPane::chosenFile() const
+{
+    return m_files->isHidden() ? std::nullopt : m_files->chosen();
+}
+
+void PreviewPane::setWaiting(bool waiting)
+{
+    m_open->setWaiting(waiting);
+    m_showInFolder->setWaiting(waiting);
+}
+
 void PreviewPane::setLook(const Look& look)
 {
     Area::setLook(look);
@@ -213,6 +233,9 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bo
         const QList<FileDetails> files = entry.files.first(std::min<qsizetype>(entry.files.size(), RowSource::mostFiles));
         m_fileHeading->show(summary, files, details, words);
         m_files->show(summary, files, details, words);
+        m_copyPath->setLabel(m_wording(summary.fileCount == 1 ? text::copyPath : text::copyPaths));
+        for (Button* button : {m_copyPath, m_open, m_showInFolder})
+            button->show();
     } else {
         Preview preview = previewOf(entry, m_look);
         if (preview.document)
@@ -243,8 +266,8 @@ void PreviewPane::hideOthers(EntryType type)
             widget->hide();
     }
     if (!isFiles) {
-        m_fileHeading->hide();
-        m_files->hide();
+        for (QWidget* widget : std::initializer_list<QWidget*>{m_fileHeading, m_files, m_copyPath, m_open, m_showInFolder})
+            widget->hide();
     }
     m_heading->setVisible(!isFiles);
 }

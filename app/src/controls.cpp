@@ -43,6 +43,12 @@ void Button::setLabel(const QString& label)
     update();
 }
 
+void Button::setWaiting(bool waiting)
+{
+    m_isWaiting = waiting;
+    update();
+}
+
 void Button::setLook(const Look& look)
 {
     m_look = look;
@@ -98,7 +104,7 @@ void Button::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
 
     const bool isMain = m_kind == Kind::Main;
-    const bool isActive = isEnabled() && (underMouse() || isDown());
+    const bool isActive = isEnabled() && !m_isWaiting && (underMouse() || isDown());
     QColor back = isMain ? colours.acc : m_kind == Kind::Normal ? colours.field : colours.win;
     QColor border = isMain ? colours.acc : colours.line;
     if (!isMain && (isActive || isChecked()))
@@ -112,7 +118,7 @@ void Button::paintEvent(QPaintEvent*)
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     }
 
-    const QColor ink = isMain ? colours.onacc : isEnabled() ? colours.ink : colours.mute;
+    const QColor ink = isMain ? colours.onacc : isEnabled() && !m_isWaiting ? colours.ink : colours.mute;
     const int gap = m_look.px(8);
     int left = (width() - contentWidth()) / 2;
     const auto drawIcon = [&](Icon symbol, int size) {
@@ -146,7 +152,12 @@ void Button::keyPressEvent(QKeyEvent* event)
     switch (event->key()) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        click();
+        if (!m_isWaiting)
+            click();
+        break;
+    case Qt::Key_Space:
+        if (!m_isWaiting)
+            QPushButton::keyPressEvent(event);
         break;
     case Qt::Key_Up: // Qt would move the focus; here these keys move the selection in the list
     case Qt::Key_Down:
@@ -155,6 +166,12 @@ void Button::keyPressEvent(QKeyEvent* event)
     default:
         QPushButton::keyPressEvent(event);
     }
+}
+
+void Button::mousePressEvent(QMouseEvent* event)
+{
+    if (!m_isWaiting)
+        QPushButton::mousePressEvent(event);
 }
 
 KeyCap::KeyCap(const QString& key, QWidget* parent) : QWidget(parent), m_key(key), m_look(startingLook())

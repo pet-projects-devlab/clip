@@ -35,6 +35,9 @@ public:
     void setTrailingSymbol(Icon symbol) { m_trailing = symbol; }
     void setKey(const QString& key) { m_key = key; } // the key that does the same
 
+    // It does nothing for a moment and looks like that, but keeps the keyboard focus, which a disabled one would lose.
+    void setWaiting(bool waiting);
+
     bool isRound() const { return m_kind == Kind::Chip; }
 
     void setLook(const Look& look) override;
@@ -44,6 +47,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
 
 private:
     QFont labelFont() const;
@@ -56,6 +60,7 @@ private:
     std::optional<Icon> m_symbol;
     std::optional<Icon> m_trailing;
     QString m_key;
+    bool m_isWaiting = false;
 };
 
 // The picture of a key, for hints.

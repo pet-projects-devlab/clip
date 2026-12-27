@@ -143,7 +143,7 @@ private:
 };
 
 FileHeading::FileHeading(const Wording& wording, QWidget* parent)
-    : QWidget(parent), m_wording(wording), m_types(new Types(*this)), m_name(new MarkedText(QStringLiteral("fileName"), 17, QFont::DemiBold, 3)),
+    : QWidget(parent), m_wording(wording), m_types(new Types(*this)), m_name(new MarkedText(QStringLiteral("fileName"), 17, QFont::DemiBold, 2)),
       m_second(new Label(QStringLiteral("fileType"), 14, &Colours::mute)),
       m_state(new Label(QStringLiteral("fileState"), 13, &Colours::mute, QFont::DemiBold))
 {
@@ -417,7 +417,7 @@ FileView::FileView(const Wording& wording, QWidget* parent)
     setFrameShape(NoFrame);
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setMinimumHeight(look.px(90));
+    setMinimumHeight(look.px(48));
     setProperty(FocusRing::wanted, true);
     // A stop for the keyboard only while there is something to scroll.
     setFocusPolicy(Qt::NoFocus);
@@ -446,6 +446,12 @@ FileView::FileView(const Wording& wording, QWidget* parent)
         widget->setAutoFillBackground(false); // both stand on the ground of the pane
 }
 
+std::optional<FileDetails> FileView::chosen() const
+{
+    const int row = m_list->isHidden() ? 0 : m_list->currentIndex().row();
+    return row >= 0 && row < m_files.size() ? std::optional(m_files[row]) : std::nullopt;
+}
+
 QWidget* FileView::buildRow(const Text& meaning, QWidget* value)
 {
     const Look look(false, QApplication::font());
@@ -470,6 +476,7 @@ QWidget* FileView::buildRow(const Text& meaning, QWidget* value)
 
 void FileView::show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words)
 {
+    m_files = files;
     const bool isOne = entry.fileCount == 1;
     m_table->setVisible(isOne);
     m_list->setVisible(!isOne);

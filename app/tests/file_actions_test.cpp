@@ -91,7 +91,7 @@ public slots:
 
 private:
     const Answer m_answer;
-    QDBusConnection m_bus = QDBusConnection::sessionBus();
+    QDBusConnection m_bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "file manager"); // of its own, as another program
 };
 
 [[nodiscard]] bool fails(const WindowTest& test, const QString& words)

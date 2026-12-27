@@ -3,6 +3,7 @@
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
+#include "file_actions.hpp"
 #include "filter_bar.hpp"
 #include "notices.hpp"
 #include "picture_saver.hpp"
@@ -37,6 +38,8 @@ struct Outside {
     int staleMs = 30'000; // older states of files are checked again
     ChooseFile chooseFile = askForFile;
     WriteSome write = writeSome;
+    Examine examine = examineFile;
+    int fileManagerMs = 10'000;
 };
 
 class MainWindow : public QWidget {
@@ -113,6 +116,9 @@ private:
     void showFileStates();
     void previewFailed(const EntrySummary& entry, StoreError error);
     void savePicture();
+    void copyPaths();
+    void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
+    void acted(const FileDetails& file, FileActions::Outcome outcome);
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(bool plain);
     void changePin();
@@ -153,6 +159,7 @@ private:
     PictureReader m_pictures;
     FileChecker m_files;
     RowContents m_contents;
+    FileActions m_actions;
     const ChooseFile m_chooseFile;
     PictureSaver m_saver;
     QString m_saveFolder; // the last one the user chose

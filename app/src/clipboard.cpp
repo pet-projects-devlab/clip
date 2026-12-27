@@ -1,4 +1,5 @@
 #include "clipboard.hpp"
+#include "file_checker.hpp"
 #include "format_names.hpp"
 
 #include <QMimeData>
@@ -64,6 +65,24 @@ std::unique_ptr<QMimeData> plainClipboardDataOf(const Entry& entry)
         return nullptr;
     auto data = std::make_unique<QMimeData>();
     data->setData(plainText, plain->data);
+    addOwnMark(*data);
+    return data;
+}
+
+std::unique_ptr<QMimeData> pathsDataOf(const Entry& entry)
+{
+    QByteArrayList lines;
+    for (const FileDetails& file : entry.files) {
+        const QByteArray path = FileChecker::localPath(file.uri).value_or(QByteArray());
+        const QString text = QString::fromUtf8(path);
+        const bool isLine = !path.isEmpty() && text.toUtf8() == path && std::ranges::none_of(text, [](QChar character) {
+            return character.category() == QChar::Other_Control || character.category() == QChar::Separator_Line
+                || character.category() == QChar::Separator_Paragraph;
+        });
+        lines << (isLine ? path : file.uri);
+    }
+    auto data = std::make_unique<QMimeData>();
+    data->setData(plainText, lines.join('\n'));
     addOwnMark(*data);
     return data;
 }

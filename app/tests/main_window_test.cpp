@@ -241,6 +241,8 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     RecordingWindow test;
     enum { Text, Picture, File, SeveralFiles };
     const int kind = GENERATE(+Text, +Picture, +File, +SeveralFiles);
+    // The longest thing that can be said of a file.
+    test.outside.lookUp = [](const QByteArray&) { return FileFacts{FileFacts::Found::Yes, false, 123'456'789, 1'800'000'000'000}; };
     prepare(test.file, [&](HistoryStore& store) {
         NewEntry picture = pictureCopy("not a picture", {30'000, 20'000});
         picture.program = Program{"long", "Очень длинное название программы для обработки фотографий"};

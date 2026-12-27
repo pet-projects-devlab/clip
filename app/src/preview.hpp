@@ -19,7 +19,8 @@ public:
     void dropPicture();
     // What is known now of the files that are shown.
     void setFilesNow(const QList<FileNow>& now);
-    int chosenFile() const { return m_files->chosen(); }
+    std::optional<FileDetails> chosenFile() const;
+    void setWaiting(bool waiting); // for the file that is to be opened or shown
     void clear();
     // Only what the list knows about it, because the rest could not be read.
     void showUnread(const EntrySummary& entry, QDate today);
@@ -34,6 +35,9 @@ signals:
     void pinWanted();
     void deleteWanted();
     void saveWanted();
+    void copyPathWanted();
+    void openWanted();
+    void showInFolderWanted();
 
 private:
     QWidget* buildPictureDetails();
@@ -65,6 +69,9 @@ private:
     Button* m_copy;
     Button* m_copyPlain;
     Button* m_save;
+    Button* m_copyPath;
+    Button* m_open;
+    Button* m_showInFolder;
 };
 
 } // namespace clip::app

@@ -81,13 +81,14 @@ public:
 
     void show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words);
     void setNow(const QList<FileNow>& now) { m_list->setNow(now); }
-    // Which of the files the user has chosen.
-    int chosen() const { return m_list->isHidden() ? 0 : m_list->currentIndex().row(); }
+    // The file that the user has chosen; the only one if there is one.
+    std::optional<FileDetails> chosen() const;
 
 private:
     QWidget* buildRow(const Text& meaning, QWidget* value);
 
     const Wording m_wording;
+    QList<FileDetails> m_files;
     QWidget* m_table;
     MarkedText* m_folder;
     Label* m_size;

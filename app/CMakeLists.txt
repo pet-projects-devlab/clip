@@ -8,10 +8,12 @@ add_library(clip_app STATIC
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/file_actions.cpp
     src/file_checker.cpp
     src/file_types.cpp
     src/file_view.cpp
     src/filter_bar.cpp
+    src/flow_layout.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp

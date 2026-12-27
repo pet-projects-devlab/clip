@@ -44,6 +44,7 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
       m_look(scheme.isDark(), QApplication::font()),
       m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
+      m_actions(m_files, outside.examine, outside.fileManagerMs),
       m_chooseFile(outside.chooseFile), m_saver(outside.write), m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
@@ -202,6 +203,9 @@ QWidget* MainWindow::buildMiddle()
     connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
     connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
     connect(m_preview, &PreviewPane::saveWanted, this, &MainWindow::savePicture);
+    connect(m_preview, &PreviewPane::copyPathWanted, this, &MainWindow::copyPaths);
+    connect(m_preview, &PreviewPane::openWanted, this, [this] { act(&FileActions::open); });
+    connect(m_preview, &PreviewPane::showInFolderWanted, this, [this] { act(&FileActions::show); });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         m_waitingCopy.reset();
         if (m_isListFailed && !m_searchDelay.isActive())
@@ -406,6 +410,8 @@ void MainWindow::forgetHistory()
     m_waitingCopy.reset();
     m_isListFailed = false;
     m_isOutdated = true;
+    m_actions.cancel();
+    m_preview->setWaiting(false);
     m_contents.clear(); // the numbers of the entries begin again
     dropPicture();
     m_pictures.forgetCrashes();
@@ -888,6 +894,59 @@ void MainWindow::savePicture()
     });
 }
 
+void MainWindow::copyPaths()
+{
+    const EntrySummary* entry = selected();
+    if (m_isOutdated || !entry || entry->type != EntryType::Files)
+        return;
+    m_service.copySource(entry->id, this, [this](const Result<Entry>& read) {
+        if (!read) {
+            reportFailure(text::copyFailed, read.error());
+            return;
+        }
+        QApplication::clipboard()->setMimeData(pathsDataOf(read.value()).release());
+        m_notices->hide(Notices::Kind::ChangeFailed);
+        showSaid();
+    });
+}
+
+void MainWindow::act(void (FileActions::*action)(const FileDetails&, FileActions::Callback))
+{
+    const std::optional<FileDetails> file = m_preview->chosenFile();
+    if (!file || m_actions.isBusy())
+        return;
+    m_preview->setWaiting(true);
+    (m_actions.*action)(*file, [this, file = *file](FileActions::Outcome outcome) {
+        m_preview->setWaiting(false);
+        acted(file, outcome);
+    });
+}
+
+void MainWindow::acted(const FileDetails& file, FileActions::Outcome outcome)
+{
+    const auto reason = [&]() -> const Text* {
+        switch (outcome) {
+        case FileActions::Outcome::Done: break;
+        case FileActions::Outcome::Program: return &text::refusedProgram;
+        case FileActions::Outcome::UnknownType: return &text::refusedUnknown;
+        case FileActions::Outcome::Elsewhere: return &text::refusedElsewhere;
+        case FileActions::Outcome::NoAnswer: return &text::noFileAnswer;
+        case FileActions::Outcome::FileNotFound: return file.isFolder.value_or(false) ? &text::stateFolderNotFound : &text::stateNotFound;
+        case FileActions::Outcome::FolderNotFound: return &text::stateFolderNotFound;
+        case FileActions::Outcome::NoXdgOpen: return &text::noXdgOpen;
+        case FileActions::Outcome::NoFileManager: return &text::noFileManager;
+        }
+        return nullptr;
+    }();
+    if (!reason) {
+        m_notices->hide(Notices::Kind::ChangeFailed);
+        return;
+    }
+    m_notices->show(Notices::Kind::ChangeFailed, m_wording(*reason), m_timings.failureNoticeMs);
+    if (outcome == FileActions::Outcome::FileNotFound)
+        m_contents.checkAgain(); // the preview shall say so too
+}
+
 void MainWindow::copy(bool plain)
 {
     if (m_state == State::Failed)
@@ -1233,6 +1292,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_waitingCopy.reset();
     endOffer();
+    m_actions.cancel();
+    m_preview->setWaiting(false);
     m_contents.clear();
     m_previewDelay.stop();
     dropPicture();
