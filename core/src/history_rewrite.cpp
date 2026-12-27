@@ -206,13 +206,12 @@ void HistoryStore::Private::exchange(const QString& copy, qint64 othersBefore)
     };
     const auto replace = [&] {
         const qint64 others = dataVersion();
-        if (QFileInfo::exists(path + walSuffix) || QFileInfo::exists(path + journalSuffix))
-            throw StoreError::Busy;
         reached(RewriteStep::LogLeft);
         const Descriptor folder(QFileInfo(path).path(), O_RDONLY | O_DIRECTORY);
         folder.sync(); // the log must be gone for good before the new file is there
         // What another program writes from here on until the exchange would be lost, so nothing slow may follow.
-        if (dataVersion() != others)
+        // A journal is there while another program is writing; it would be applied to the new file.
+        if (dataVersion() != others || QFileInfo::exists(path + walSuffix) || QFileInfo::exists(path + journalSuffix))
             throw StoreError::Busy;
         db.close();
         reached(RewriteStep::Closed);

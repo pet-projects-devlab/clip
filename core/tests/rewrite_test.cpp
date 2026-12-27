@@ -301,12 +301,19 @@ TEST_CASE("Another program writes just before the exchange")
     const HistoryFile file;
     const auto store = filled(file);
     const QList<EntrySummary> before = listed(*store);
+    std::optional<Database> other;
     StoreAccess::onRewriteStep(*store, [&](RewriteStep step) {
-        if (step == RewriteStep::LogLeft)
-            Database(file.path(), SQLITE_OPEN_READWRITE).exec("UPDATE entry SET pinned = 1 WHERE id = 7");
+        if (step != RewriteStep::LogLeft)
+            return;
+        other.emplace(file.path(), SQLITE_OPEN_READWRITE);
+        SECTION("finished") { other->exec("UPDATE entry SET pinned = 1 WHERE id = 7"); }
+        SECTION("not finished") { other->exec("BEGIN; UPDATE entry SET pinned = 1 WHERE id = 7"); }
     });
 
     CHECK(errorOf(store->rewrite()) == StoreError::Busy);
+    if (sqlite3_get_autocommit(other->handle()) == 0)
+        other->exec("COMMIT");
+    other.reset();
 
     CHECK(valueOf(store->entry(7)).summary.pinned);
     CHECK(listed(*store).size() == before.size());
