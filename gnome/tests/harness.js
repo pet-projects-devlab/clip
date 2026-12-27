@@ -10,8 +10,12 @@ export function test(name, body, ms = 40000) {
     tests.push({name, body, ms});
 }
 
+// The names in objects may come in any order.
+const inOrder = (_name, value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => a < b ? -1 : 1)) : value;
+
 export function equal(actual, expected, what = 'value') {
-    const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];
+    const [a, e] = [actual, expected].map(value => JSON.stringify(value, inOrder));
     if (a !== e)
         throw new Error(`${what}: got ${a}, expected ${e}`);
 }

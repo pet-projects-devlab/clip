@@ -91,7 +91,7 @@ export async function readBack(name) {
         const memory = Gio.MemoryOutputStream.new_resizable();
         await call(memory, 'splice_async', 'splice_finish', GioUnix.InputStream.new(answer.fds[answer[0]], true),
             Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET, 0, null);
-        return memory.steal_as_bytes().toArray();
+        return memory.steal_as_bytes();
     } finally {
         await session.close();
     }

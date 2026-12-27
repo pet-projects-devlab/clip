@@ -205,7 +205,9 @@ test('Fault inside the extension', async () => {
         equal(shell.logged.length, 1, `messages when ${name} fails`);
         check(shell.logged[0].includes(`the Shell's ${name} failed`), shell.logged[0]);
         check(!shell.logged[0].includes('secret-name'), 'no format name is logged');
-        equal((await reported(shell, watcher, ofProgram)).length, 1, `reports of the next copy after ${name} has failed`);
+        // A report that was lost is counted, because the recorder takes a refill only if it has missed nothing.
+        const [next, ...more] = await reported(shell, watcher, ofProgram);
+        equal([next.changes, more.length], [name === 'mimetypes' ? 2 : 1, 0], `the next copy after ${name} has failed`);
     }
     shell.logged = [];
     shell.failsNext = 'app';

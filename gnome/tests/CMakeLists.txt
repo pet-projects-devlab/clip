@@ -2,12 +2,20 @@
 function(clip_shell_tests file)
     foreach(name IN LISTS ARGN)
         add_test(NAME "${name}" COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-shell.sh gjs -m ${CMAKE_CURRENT_SOURCE_DIR}/${file} "${name}")
-        set_tests_properties("${name}" PROPERTIES LABELS gnome TIMEOUT 90)
+        set_tests_properties("${name}" PROPERTIES LABELS gnome TIMEOUT 90 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endforeach()
 endfunction()
 
 clip_shell_tests(shell_test.js
-    "Shell loads the extension")
+    "Shell loads the extension"
+    "Supported GNOME versions"
+    "Refill in the Shell"
+    "Programs in the Shell"
+    "Fault in the Shell"
+    "Open files of the Shell"
+    "Extension is switched off and on"
+    "Desktop answers during slow and large copies"
+    "Time for 63 MB")
 
 add_test(NAME "Installed extension" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/installed.sh ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR}/gnome)
 set_tests_properties("Installed extension" PROPERTIES LABELS gnome)

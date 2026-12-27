@@ -29,7 +29,7 @@ export function pipe() {
     const file = Gio.File.new_for_path(`${GLib.get_user_runtime_dir()}/pipe-${GLib.uuid_string_random()}-${++pipes}`);
     GLib.spawn_sync(null, ['mkfifo', file.get_path()], null, GLib.SpawnFlags.SEARCH_PATH, null);
     const holder = file.open_readwrite(null); // else the next two would wait for each other
-    const ends = [file.read(null), file.append_to(null)];
+    const ends = [file.read(null), file.append_to(Gio.FileCreateFlags.NONE, null)];
     holder.close(null);
     file.delete(null);
     return ends;

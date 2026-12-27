@@ -1,0 +1,88 @@
+// Only for the tests: lets them look into the Shell and make it fail. Loaded before Clip's extension.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const TEST = `<node><interface name="org.clip.Test1">
+  <method name="SetPicture"><arg type="ay" direction="in"/></method>
+  <method name="Counts"><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
+  <method name="FailNext"><arg type="s" direction="in"/></method>
+  <method name="HideOverview"/>
+</interface></node>`;
+
+const isClips = () => new Error().stack.includes('clip@devlab.by');
+
+export default class ClipTestHelper extends Extension {
+    enable() {
+        this._handlers = 0;
+        this._timers = new Set();
+        this._selection = global.display.get_selection(); // kept, or the changes below would be lost
+        this._tracker = Shell.WindowTracker.get_default();
+        for (const object of [this._selection, this._tracker])
+            this._count(object);
+        for (const name of ['timeout_add', 'idle_add'])
+            this._countTimers(name);
+        const remove = GLib.source_remove;
+        GLib.source_remove = id => {
+            this._timers.delete(id);
+            return remove(id);
+        };
+        this._object = Gio.DBusExportedObject.wrapJSObject(TEST, this);
+        this._object.export(Gio.DBus.session, '/org/clip/Test');
+    }
+    disable() {}
+
+    _count(object) {
+        const {connect, disconnect} = object;
+        const ids = new Set();
+        object.connect = (...values) => {
+            const id = connect.apply(object, values);
+            if (isClips()) {
+                ids.add(id);
+                ++this._handlers;
+            }
+            return id;
+        };
+        object.disconnect = id => {
+            if (ids.delete(id))
+                --this._handlers;
+            disconnect.call(object, id);
+        };
+    }
+    _countTimers(name) {
+        const add = GLib[name];
+        GLib[name] = (...values) => {
+            if (!isClips())
+                return add(...values);
+            const action = values.pop();
+            const id = add(...values, () => {
+                const goesOn = action();
+                if (!goesOn)
+                    this._timers.delete(id);
+                return goesOn;
+            });
+            this._timers.add(id);
+            return id;
+        };
+    }
+
+    SetPicture(bytes) {
+        St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'image/png', new GLib.Bytes(bytes));
+    }
+    Counts() {
+        return [this._handlers, this._timers.size];
+    }
+    FailNext(name) {
+        this._selection[name] = () => {
+            delete this._selection[name];
+            throw new Error(`${name} fails for the test`);
+        };
+    }
+    HideOverview() {
+        Main.overview.hide();
+    }
+}

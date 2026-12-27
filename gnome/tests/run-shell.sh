@@ -33,7 +33,7 @@ mkdir -p "$extensions"
 cp -r "$here/../extension" "$extensions/clip@devlab.by"
 sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
 enabled="'clip@devlab.by'"
-[ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled+=", 'clip-test@localhost'"; }
+[ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled="'clip-test@localhost', $enabled"; }
 gsettings set org.gnome.shell enabled-extensions "[$enabled]"
 gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version 999

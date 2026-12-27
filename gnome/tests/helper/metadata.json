@@ -1,0 +1,6 @@
+{
+  "uuid": "clip-test@localhost",
+  "name": "Helper of Clip's tests",
+  "description": "Never installed",
+  "shell-version": ["48", "50", "51"]
+}
