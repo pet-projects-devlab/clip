@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QProcess>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QScreen>
@@ -21,6 +22,11 @@
 
 namespace clip::app {
 
+bool openPlasmaHotkeys()
+{
+    return QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_keys")});
+}
+
 MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
@@ -28,7 +34,8 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
       m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
-      m_chooseFile(outside.chooseFile), m_saver(outside.write), m_list(new EntryList(wording, clock, this)),
+      m_chooseFile(outside.chooseFile), m_openHotkeySettings(outside.openHotkeySettings), m_saver(outside.write),
+      m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
     m_list->setContents(m_contents);
@@ -298,6 +305,36 @@ void MainWindow::attach(Recording& recording)
     showRecording();
 }
 
+void MainWindow::attach(Hotkeys& hotkeys)
+{
+    m_hotkeys = &hotkeys;
+    connect(&hotkeys, &Hotkeys::changed, this, &MainWindow::showHotkeys);
+    connect(m_notices, &Notices::dismissed, &hotkeys, [&hotkeys](Notices::Kind kind) {
+        if (kind == Notices::Kind::HotkeyTaken)
+            hotkeys.dismissReport();
+    });
+    showHotkeys();
+}
+
+void MainWindow::showHotkeys()
+{
+    const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
+    if (taken.isEmpty()) {
+        m_notices->hide(Notices::Kind::HotkeyTaken);
+        return;
+    }
+    Notices::Action action;
+    if (m_hotkeys->kind() == Hotkeys::Kind::Plasma)
+        action = {m_wording(text::openSettings), {}, [this] { openHotkeySettings(); }};
+    m_notices->show(Notices::Kind::HotkeyTaken, taken, 0, action);
+}
+
+void MainWindow::openHotkeySettings()
+{
+    if (!m_openHotkeySettings())
+        m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened), m_timings.failureNoticeMs);
+}
+
 void MainWindow::showRecording()
 {
     const Recording::State state = m_recording->state();
@@ -344,6 +381,17 @@ void MainWindow::openMenu()
 {
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_hotkeys) {
+        for (const Function function : {Function::Quick, Function::History}) {
+            connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
+                if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
+                    openHotkeySettings();
+                else
+                    m_notices->show(Notices::Kind::HotkeyHelp, helpText(function, m_wording));
+            });
+        }
+        menu->addSeparator();
+    }
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));

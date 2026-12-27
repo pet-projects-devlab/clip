@@ -1,10 +1,13 @@
 #include "desktop_fixture.hpp"
 #include "hotkeys.hpp"
+#include "program.hpp"
+#include "recording_window_fixture.hpp"
 
 #include <KGlobalAccel>
 #include <KGlobalShortcutInfo>
 
 #include <QDBusConnectionInterface>
+#include <QMenu>
 
 using namespace clip;
 using namespace clip::app;
@@ -15,10 +18,10 @@ namespace {
 const KWin::Options plasma{.hasShortcuts = true};
 
 // As the page of Plasma's settings does it. Plasma tells Clip.
-void setInPlasma(const QString& action, const QKeySequence& keys)
+void setInPlasma(const QString& action, const QKeySequence& keys, const QString& component = "clip")
 {
     QDBusMessage call = QDBusMessage::createMethodCall("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "setForeignShortcut");
-    call << QStringList{"clip", action, "Clip", action} << QVariant::fromValue(QList<int>{keys.isEmpty() ? 0 : keys[0].toCombined()});
+    call << QStringList{component, action, component, action} << QVariant::fromValue(QList<int>{keys.isEmpty() ? 0 : keys[0].toCombined()});
     const QDBusMessage answer = QDBusConnection::sessionBus().call(call);
     INFO(answer.errorMessage().toStdString());
     REQUIRE(answer.type() == QDBusMessage::ReplyMessage);
@@ -87,7 +90,183 @@ void checkBoth(QuickClip& clip, Desktop& desktop)
     }
 }
 
+// Of a desktop that the test plays.
+class PlayedHotkeys : public Hotkeys {
+public:
+    explicit PlayedHotkeys(Kind kind) : m_kind(kind) {}
+    Kind kind() const override { return m_kind; }
+    HotkeyState state(Function function) const override { return function == Function::Quick ? quick : history; }
+
+    HotkeyState quick{defaultHotkey(Function::Quick), false, {}};
+    HotkeyState history{defaultHotkey(Function::History), false, {}};
+
+private:
+    const Kind m_kind;
+};
+
+const char* const takenOnPlasma = "Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято программой «other». Выберите другое в настройках системы или "
+                                  "назначьте сами сочетание для команды clip --quick.";
+const char* const takenOnX11 = "Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято другой программой. Назначьте в настройках системы своё "
+                               "сочетание для команды clip --quick.";
+
+// The part of Clip that talks to the desktop, here in the test, with the main window beside it.
+class WindowWithHotkeys : public RecordingWindow {
+public:
+    explicit WindowWithHotkeys(std::unique_ptr<Hotkeys> made, Language spoken = Language::Russian) : hotkeys(std::move(made))
+    {
+        language = spoken;
+        beforeOpening = [this, before = beforeOpening](HistoryService& service) {
+            before(service);
+            window->attach(*hotkeys);
+        };
+        open();
+        window->activateWindow();
+    }
+    ~WindowWithHotkeys() { window.reset(); }
+    [[nodiscard]] bool tells(const QString& words)
+    {
+        return eventually([&] { return child("hotkeyTaken")->isVisible() && label("hotkeyTaken") == words; });
+    }
+    QStringList menu(int chosen = -1)
+    {
+        click("menu");
+        auto* menu = window->findChild<QMenu*>();
+        REQUIRE(menu);
+        QStringList texts;
+        for (const QAction* action : menu->actions()) {
+            if (!action->isSeparator())
+                texts << action->text();
+        }
+        if (chosen >= 0)
+            menu->actions().at(chosen)->trigger();
+        menu->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return texts;
+    }
+
+    std::unique_ptr<Hotkeys> hotkeys;
+};
+
 } // namespace
+
+TEST_CASE("Combination taken on Plasma")
+{
+    Desktop desktop(true, plasma);
+    OtherProgram other(thisProgram(), {"--plasma-hotkey", "other", "Ctrl+Alt+V"});
+    other.waitForOutput();
+    REQUIRE(other.output() == "has Ctrl+Alt+V\n");
+    {
+        QuickClip clip(desktop, {"alpha"});
+        CHECK(ownersOf(defaultHotkey(Function::Quick)) == QStringList{"other"});
+        CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+        CHECK(eventually([&] { return other.output().contains("pressed"); }));
+        CHECK(opens(clip, desktop, "ctrl+alt+h"));
+        clip.command();
+        CHECK(clip.isOpen());
+    }
+    // What the window says about it.
+    const QTemporaryDir config;
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    WindowWithHotkeys test(makePlasmaHotkeys(Wording(Language::Russian)));
+    qunsetenv("XDG_CONFIG_HOME");
+    CHECK(test.tells(takenOnPlasma));
+    CHECK(test.child("hotkeyTakenButton")->isVisible());
+    CHECK(test.hotkeys->state(Function::History).works == defaultHotkey(Function::History));
+}
+
+TEST_CASE("Taken combination becomes free")
+{
+    Desktop desktop(true, plasma);
+    auto other = std::make_unique<OtherProgram>(thisProgram(), QStringList{"--plasma-hotkey", "other", "Ctrl+Alt+V"});
+    other->waitForOutput();
+    QuickClip clip(desktop, {"alpha"});
+    CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+    clip.end();
+    setInPlasma("other-action", {}, "other");
+    clip.start();
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"clip"}; }));
+    CHECK(opens(clip, desktop, "ctrl+alt+v"));
+}
+
+TEST_CASE("Combination taken on X11")
+{
+    OtherProgram other(thisProgram(), {"--x11-hotkey"});
+    other.waitForOutput();
+    REQUIRE(other.output() == "has\n");
+    WindowWithHotkeys test(makeX11Hotkeys());
+    CHECK(test.tells(takenOnX11));
+    CHECK_FALSE(test.child("hotkeyTakenButton")->isVisible());
+    QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
+    const Desktop desktop(false);
+    desktop.press({"ctrl+alt+v"});
+    desktop.press({"ctrl+alt+h"});
+    REQUIRE(eventually([&] { return !pressed.isEmpty(); }));
+    CHECK(pressed.size() == 1);
+    CHECK(pressed.first().first().value<Function>() == Function::History);
+}
+
+TEST_CASE("Message about a combination is dismissed")
+{
+    auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
+    PlayedHotkeys& hotkeys = *played;
+    hotkeys.quick = {{}, true, "other"};
+    WindowWithHotkeys test(std::move(played));
+    CHECK(test.tells(takenOnPlasma));
+    hotkeys.history = {{}, true, "R&D <b>tools</b>"};
+    emit hotkeys.changed();
+    CHECK(test.tells(QString(takenOnPlasma) + "\nСочетание Ctrl+Alt+H («Вся история») уже занято программой «R&D <b>tools</b>». Выберите другое в "
+                                              "настройках системы или назначьте сами сочетание для команды clip."));
+    test.click("hotkeyTakenDismiss");
+    CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+    test.window->close();
+    emit hotkeys.changed();
+    test.window->showFresh();
+    REQUIRE(test.settled());
+    CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+}
+
+TEST_CASE("Menu names the hotkeys")
+{
+    SECTION("on Plasma")
+    {
+        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
+        PlayedHotkeys& hotkeys = *played;
+        WindowWithHotkeys test(std::move(played));
+        hotkeys.quick.works = QKeySequence("Meta+B");
+        emit hotkeys.changed();
+        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Выйти"});
+        // There is no systemsettings here.
+        test.menu(0);
+        CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
+        CHECK(test.label("changeFailed") == u"Не удалось открыть настройки системы.");
+    }
+    SECTION("on GNOME")
+    {
+        WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::None));
+        static_cast<PlayedHotkeys&>(*test.hotkeys).quick = static_cast<PlayedHotkeys&>(*test.hotkeys).history = {};
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+        CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
+        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Выйти"});
+        CHECK(test.child("hotkeyHelp")->isVisible());
+        CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
+    }
+}
+
+TEST_CASE("Longest message about a combination fits into the smallest window")
+{
+    for (const Language language : {Language::Russian, Language::English}) {
+        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
+        played->quick = played->history = {{}, true, "A program with an unusually long name for its settings"};
+        WindowWithHotkeys test(std::move(played), language);
+        test.window->resize(test.window->minimumSize());
+        QTest::qWait(100);
+        CHECK(test.window->size() == test.window->minimumSize());
+        const auto* message = test.child<QLabel>("hotkeyTaken");
+        CHECK(message->height() >= message->heightForWidth(message->width()));
+        CHECK(test.view()->height() > 100);
+        test.window->grab().save(language == Language::Russian ? "hotkeys-taken-ru.png" : "hotkeys-taken-en.png");
+    }
+}
 
 TEST_CASE("Hotkeys on KDE Wayland")
 {

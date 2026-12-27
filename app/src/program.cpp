@@ -118,6 +118,7 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
             m_hotkeys = Hotkeys::forDesktop(m_wording);
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
+            m_window->attach(*m_hotkeys);
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();

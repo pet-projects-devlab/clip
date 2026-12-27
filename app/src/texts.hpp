@@ -23,6 +23,18 @@ namespace text {
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
 inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text hotkeyTakenBy{
+    u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
+    u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
+inline constexpr Text hotkeyTaken{
+    u"Сочетание %1 («%2») уже занято другой программой. Назначьте в настройках системы своё сочетание для команды %3.",
+    u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
+inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
+                                   u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
+inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
+inline constexpr Text notSet{u"не задано", u"not set"};
+inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
+inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
 inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};

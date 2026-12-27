@@ -14,7 +14,10 @@ namespace clip::app {
 class Notices : public QWidget {
     Q_OBJECT
 public:
-    enum class Kind { SetAside, DamageFound, RecorderGone, Extension, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved };
+    enum class Kind {
+        SetAside, DamageFound, RecorderGone, Extension, HotkeyTaken, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved,
+        HotkeyHelp
+    };
 
     struct Action {
         QString label;

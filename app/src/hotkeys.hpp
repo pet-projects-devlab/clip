@@ -37,10 +37,22 @@ public:
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;
 
+    // The user has read that a combination is taken, and is not told again before Clip starts anew.
+    void dismissReport() { m_isReportDismissed = true; }
+    bool isReportDismissed() const { return m_isReportDismissed; }
+
 signals:
     void pressed(clip::app::Function function); // once, however long it is held
     void changed();
+
+private:
+    bool m_isReportDismissed = false;
 };
+
+// For the message about taken combinations and for the menu.
+QString takenText(const Hotkeys& hotkeys, const Wording& wording); // empty if none is taken
+QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording);
+QString helpText(Function function, const Wording& wording); // how to set one by hand
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);
 std::unique_ptr<Hotkeys> makeX11Hotkeys();

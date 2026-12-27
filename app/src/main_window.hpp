@@ -5,6 +5,7 @@
 #include "entry_list.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
+#include "hotkeys.hpp"
 #include "notices.hpp"
 #include "picture_saver.hpp"
 #include "preview.hpp"
@@ -25,6 +26,8 @@ class QStackedWidget;
 
 namespace clip::app {
 
+bool openPlasmaHotkeys();
+
 // What the window needs from outside. Tests and `clip-sample` replace parts of it.
 struct Outside {
     QString markFolder = runtimeFolder();
@@ -39,6 +42,7 @@ struct Outside {
     WriteSome write = writeSome;
     Examine examine = examineFile;
     int fileManagerMs = 10'000;
+    std::function<bool()> openHotkeySettings = openPlasmaHotkeys; // whether it could be started
     ProgramIcons::Read readPrograms = [] { return recorder::DesktopEntries::read(); };
 };
 
@@ -59,6 +63,8 @@ public:
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
+    // Names the key combinations in the menu, and says which are taken.
+    void attach(Hotkeys& hotkeys);
     void openHistory();
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
@@ -151,6 +157,8 @@ private:
     void showRecording();
     void fitStatus(); // the hints go when there is no room for them beside the state
     void openMenu();
+    void showHotkeys();
+    void openHotkeySettings();
     void showPage();
     void select(int row);
     bool m_isPassingKey = false; // to the list, which hands it back if it has no use for it
@@ -158,6 +166,7 @@ private:
 
     HistoryService& m_service;
     QPointer<Recording> m_recording;
+    QPointer<Hotkeys> m_hotkeys;
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
@@ -169,6 +178,7 @@ private:
     RowContents m_contents;
     FileActions m_actions;
     const ChooseFile m_chooseFile;
+    const std::function<bool()> m_openHotkeySettings;
     PictureSaver m_saver;
     QString m_saveFolder; // the last one the user chose
 
