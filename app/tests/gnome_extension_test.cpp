@@ -236,11 +236,11 @@ TEST_CASE("Notification names the reason and opens the window")
     CHECK(told.title == u"Clip не записывает скопированное");
     CHECK(told.text.endsWith("войдите снова. &lt;b&gt;x&lt;/b&gt; &amp; y")); // GNOME reads it as formatted text
     CHECK(told.actions.value(0) == u"default");
-    CHECK(told.hints.value("desktop-entry") == u"org.clip.Clip");
+    CHECK(told.hints.value("desktop-entry").toString() == u"org.clip.Clip");
     const QSignalSpy opened(test.notification.get(), &TroubleNotification::openWanted);
     test.notifications.choose("token-1");
     REQUIRE(eventually([&] { return !opened.isEmpty(); }));
-    CHECK(opened.first().value(0) == u"token-1");
+    CHECK(opened.first().value(0).toString() == u"token-1");
     test.watch(); // a new start in the same login
     QTest::qWait(700);
     CHECK(test.notifications.told.size() == 1);

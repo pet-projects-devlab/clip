@@ -1,8 +1,10 @@
 #pragma once
 
+#include "gnome_extension.hpp"
 #include "handover.hpp"
 #include "history_service.hpp"
 #include "process.hpp"
+#include "session_notes.hpp"
 
 #include <QLocalServer>
 #include <QTimer>
@@ -25,6 +27,8 @@ public:
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
+        GnomeExtension::Times extension;
+        QDBusConnection bus = QDBusConnection::sessionBus();
     };
 
     // Copies that are not or not completely in the history.
@@ -56,7 +60,8 @@ public:
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
 
-    enum class State { On, Paused, NotWorking, Unsupported };
+    // Starting: GNOME's extension is not there yet, or not during a locked screen.
+    enum class State { On, Paused, Starting, NotWorking, Unsupported };
     State state() const;
 
     // Why nothing can be saved at the moment.
@@ -69,6 +74,9 @@ public:
     // It has ended too often, and is not started any more.
     bool isRecorderGivenUp() const { return m_isGivenUp; }
     void startRecorderAgain();
+    // On GNOME: why the extension does not work.
+    std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
+    void turnOnExtension() { m_extension.turnOn(); }
 
 signals:
     void changed(); // anything of the above
@@ -129,6 +137,8 @@ private:
     HistoryService& m_service;
     const std::function<bool()> m_isWindowVisible;
     const Settings m_settings;
+    const SessionNotes m_notes;
+    GnomeExtension m_extension;
 
     QLocalServer m_server;
     std::unique_ptr<handover::Connection> m_connection;

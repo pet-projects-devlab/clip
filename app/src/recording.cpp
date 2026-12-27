@@ -28,49 +28,18 @@ qint64 sizeOf(const NewEntry& entry)
     return size;
 }
 
-// Notes that outlast this program, but not the session, whose number is all that they hold.
-enum class Note {
-    Paused,
-    KeptOut, // the clipboard may still hold what was copied during a pause, or in the last session
-    Started
-};
-
-QString fileOf(Note note)
-{
-    const QString folder = QFileInfo(socketPath()).path();
-    switch (note) {
-    case Note::Paused: return folder + QStringLiteral("/paused");
-    case Note::KeptOut: return folder + QStringLiteral("/kept-out");
-    case Note::Started: break;
-    }
-    return folder + QStringLiteral("/started");
-}
-
-void setNote(Note note, bool on)
-{
-    QFile file(fileOf(note));
-    if (!on)
-        file.remove();
-    else if (!file.open(QIODevice::WriteOnly) || file.write(qgetenv("XDG_SESSION_ID")) < 0)
-        qWarning("clip: nothing can be noted for the next start: %s", qPrintable(file.errorString()));
-}
-
-bool hasNote(Note note)
-{
-    QFile file(fileOf(note));
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    if (file.readAll() == qgetenv("XDG_SESSION_ID"))
-        return true;
-    file.remove();
-    return false;
-}
+// Names of notes.
+const QString pausedNote = QStringLiteral("paused");
+const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what was copied during a pause, or in the last session
+const QString startedNote = QStringLiteral("started");
 
 } // namespace
 
 Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings)
-    : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings))
+    : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings)),
+      m_notes(m_settings.bus), m_extension(m_settings.extension, m_settings.bus)
 {
+    connect(&m_extension, &GnomeExtension::changed, this, &Recording::changed);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&m_server, &QLocalServer::newConnection, this, &Recording::connected);
     connect(&m_service, &HistoryService::opened, this, &Recording::historyOpened);
@@ -101,10 +70,10 @@ void Recording::start()
 {
     const QString path = socketPath();
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    m_present.paused = hasNote(Note::Paused);
-    m_present.keptOut = m_present.paused || hasNote(Note::KeptOut);
-    m_present.isLogin = m_isLogin = m_settings.isSessionStart && !hasNote(Note::Started);
-    setNote(Note::Started, true);
+    m_present.paused = m_notes.has(pausedNote);
+    m_present.keptOut = m_present.paused || m_notes.has(keptOutNote);
+    m_present.isLogin = m_isLogin = m_settings.isSessionStart && !m_notes.has(startedNote);
+    m_notes.set(startedNote, true);
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
@@ -114,9 +83,11 @@ Recording::State Recording::state() const
 {
     if (m_isUnsupported)
         return State::Unsupported;
-    if (m_isGivenUp || m_trouble)
+    if (m_isGivenUp || m_trouble || m_extension.reason())
         return State::NotWorking;
-    return m_present.paused ? State::Paused : State::On;
+    if (m_present.paused)
+        return State::Paused;
+    return m_extension.isMissed() ? State::Starting : State::On;
 }
 
 void Recording::dismissReport()
@@ -137,8 +108,8 @@ void Recording::setPaused(bool on)
 {
     if (on == m_present.paused)
         return;
-    setNote(Note::KeptOut, true); // first, so that no moment is without one of them
-    setNote(Note::Paused, on);
+    m_notes.set(keptOutNote, true); // first, so that no moment is without one of them
+    m_notes.set(pausedNote, on);
     m_present = {};
     m_present.paused = on;
     m_present.keptOut = true; // whatever is on the clipboard during the pause
@@ -314,7 +285,7 @@ void Recording::take(const Goodbye& goodbye)
 
 void Recording::take(const handover::State& state)
 {
-    // "Not working" needs no more than the recorder's end or the next state.
+    m_extension.setCode(state.state == RecorderState::NotWorking ? state.reason : QString());
     if (std::exchange(m_isUnsupported, state.state == RecorderState::Unsupported) != m_isUnsupported)
         emit changed();
 }
@@ -325,7 +296,7 @@ void Recording::take(const Reading& reading)
     if (m_present.paused)
         return; // begun before the pause; the content stays kept out
     if (m_present.keptOut)
-        setNote(Note::KeptOut, false); // another content has come
+        m_notes.set(keptOutNote, false); // another content has come
     if (m_present.fingerprint != reading.fingerprint || !reading.isPresent)
         m_triesBefore = 0;
     if (m_triesBefore == 0)
@@ -341,7 +312,7 @@ void Recording::take(const ReadingDone& done)
         return;
     m_present.keptOut = done.result == ReadingResult::KeptOut;
     if (std::exchange(m_isLogin, false) && m_present.keptOut)
-        setNote(Note::KeptOut, true);
+        m_notes.set(keptOutNote, true);
     if (done.result == ReadingResult::Failed) {
         tryFailed();
     } else {

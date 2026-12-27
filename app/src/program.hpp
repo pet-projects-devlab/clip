@@ -1,6 +1,7 @@
 #pragma once
 
 #include "main_window.hpp"
+#include "notification.hpp"
 #include "recording.hpp"
 #include "tray.hpp"
 
@@ -49,6 +50,7 @@ private:
     std::unique_ptr<Recording> m_recording;
     const Wording m_wording;
     std::unique_ptr<Tray> m_tray; // while it runs
+    std::unique_ptr<TroubleNotification> m_notification;
     bool m_isRunning = false;
 };
 

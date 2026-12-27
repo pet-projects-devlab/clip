@@ -198,7 +198,8 @@ TEST_CASE("Every text has the colours of the theme")
                 const QColor colour = label->palette().color(QPalette::WindowText);
                 INFO(label->objectName().toStdString() << " '" << label->text().toStdString() << "' " << colour.name().toStdString());
                 const bool isState = label->objectName() == u"fileState";
-                CHECK((colour == colours.ink || colour == colours.mute || (isState && (colour == colours.acc || colour == colours.later))));
+                const bool isWarning = label->objectName() == u"extension" || label->objectName() == u"recordingState";
+                CHECK((colour == colours.ink || colour == colours.mute || (isState && colour == colours.acc) || ((isState || isWarning) && colour == colours.later)));
             }
             CHECK(labels >= minLabels);
             result << test.window->grab().toImage();

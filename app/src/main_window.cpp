@@ -303,7 +303,7 @@ void MainWindow::showRecording()
     const Recording::State state = m_recording->state();
     const bool isGivenUp = m_recording->isRecorderGivenUp();
     m_recordingState->setText(recordingText(*m_recording, m_wording));
-    const bool isGood = state == Recording::State::On || state == Recording::State::Paused;
+    const bool isGood = state != Recording::State::NotWorking && state != Recording::State::Unsupported;
     m_recordingState->setColour(isGood ? &Colours::ink : &Colours::later);
     fitStatus();
 
@@ -321,6 +321,14 @@ void MainWindow::showRecording()
                         {m_wording(text::tryAgain), {}, [this] { m_recording->startRecorderAgain(); }});
     else
         m_notices->hide(Notices::Kind::RecorderGone);
+    if (const auto extension = m_recording->extensionTrouble()) {
+        Notices::Action action;
+        if (extension->trouble == GnomeExtension::Trouble::Off)
+            action = {m_wording(text::turnOnExtension), {}, [this] { m_recording->turnOnExtension(); }};
+        m_notices->show(Notices::Kind::Extension, extensionText(*extension, m_wording), 0, action);
+    } else {
+        m_notices->hide(Notices::Kind::Extension);
+    }
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);

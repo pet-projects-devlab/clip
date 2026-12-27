@@ -199,9 +199,33 @@ inline constexpr Text reasonUnknown{u"неизвестная ошибка", u"un
 inline constexpr Text recordingOn{u"Запись включена", u"Recording is on"};
 inline constexpr Text recordingPaused{u"Запись приостановлена", u"Recording is paused"};
 inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
-inline constexpr Text notOnGnome{u"Запись на GNOME пока не поддерживается", u"Recording is not supported on GNOME yet"};
+inline constexpr Text recordingStarts{u"Запись запускается", u"Recording is starting"};
 inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
 inline constexpr Text reasonRecorder{u"программа записи не запускается", u"the recording program does not start"};
+inline constexpr Text reasonNoExtension{u"нет расширения", u"the extension is missing"};
+inline constexpr Text reasonNewLogin{u"нужен новый вход", u"a new login is needed"};
+inline constexpr Text reasonExtensionOff{u"расширение выключено", u"the extension is off"};
+inline constexpr Text reasonAllExtensionsOff{u"все расширения выключены", u"all extensions are off"};
+inline constexpr Text reasonGnomeVersion{u"GNOME %1 не поддерживается", u"GNOME %1 is not supported"};
+inline constexpr Text reasonExtensionError{u"ошибка расширения", u"error in the extension"};
+inline constexpr Text extensionMissing{u"Расширение Clip для GNOME не найдено. Установите Clip заново.",
+                                       u"Clip's extension for GNOME was not found. Install Clip again."};
+inline constexpr Text extensionNew{u"GNOME ещё не видит расширение Clip. Выйдите из системы и войдите снова.",
+                                   u"GNOME does not see Clip's extension yet. Log out and log in again."};
+inline constexpr Text extensionOff{
+    u"GNOME не разрешает обычным программам следить за буфером обмена, поэтому Clip использует своё расширение. Сейчас оно выключено.",
+    u"GNOME lets no ordinary program watch the clipboard, so Clip uses its own extension. It is off now."};
+inline constexpr Text turnOnExtension{u"Включить расширение", u"Turn on the extension"};
+inline constexpr Text allExtensionsOff{
+    u"В GNOME выключены все расширения. Включите их в программе «Расширения», затем включите там Clip.",
+    u"All extensions are switched off in GNOME. Turn them on in the program \"Extensions\", then turn on Clip there."};
+inline constexpr Text gnomeVersion{u"Clip пока не поддерживает GNOME %1. История сохранена, запись продолжится после обновления Clip.",
+                                   u"Clip does not support GNOME %1 yet. Your history is safe; recording goes on after an update of Clip."};
+inline constexpr Text extensionError{u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова. %1",
+                                     u"Clip's extension stopped because of an error. Log out and log in again. %1"};
+inline constexpr Text clipUpdated{u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.",
+                                  u"Clip was updated. Log out and log in again so that recording goes on."};
+inline constexpr Text notRecording{u"Clip не записывает скопированное", u"Clip is not recording"};
 inline constexpr Text pauseRecording{u"Приостановить запись", u"Pause recording"};
 inline constexpr Text resumeRecording{u"Возобновить запись", u"Resume recording"};
 inline constexpr Text menu{u"Меню", u"Menu"};

@@ -2,17 +2,56 @@
 
 namespace clip::app {
 
+namespace {
+
+using Trouble = GnomeExtension::Trouble;
+
+QString troubleText(const Recording& recording, const Wording& wording)
+{
+    if (recording.isRecorderGivenUp())
+        return wording(text::reasonRecorder);
+    if (recording.trouble())
+        return wording(reasonOf(*recording.trouble()));
+    const GnomeExtension::Reason reason = recording.extensionTrouble().value_or(GnomeExtension::Reason{});
+    switch (reason.trouble) {
+    case Trouble::Missing: return wording(text::reasonNoExtension);
+    case Trouble::New:
+    case Trouble::Updated: return wording(text::reasonNewLogin);
+    case Trouble::Off: return wording(text::reasonExtensionOff);
+    case Trouble::AllOff: return wording(text::reasonAllExtensionsOff);
+    case Trouble::Version: return wording(text::reasonGnomeVersion, reason.detail);
+    case Trouble::Error: break;
+    }
+    return wording(text::reasonExtensionError);
+}
+
+} // namespace
+
 QString recordingText(const Recording& recording, const Wording& wording)
 {
     switch (recording.state()) {
     case Recording::State::On: return wording(text::recordingOn);
     case Recording::State::Paused: return wording(text::recordingPaused);
     case Recording::State::NotWorking:
-        return wording(text::recordingFails, wording(recording.isRecorderGivenUp() ? text::reasonRecorder : reasonOf(*recording.trouble())));
+        return wording(text::recordingFails, troubleText(recording, wording));
+    case Recording::State::Starting: return wording(text::recordingStarts);
     case Recording::State::Unsupported: break;
     }
-    const bool isGnome = qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME");
-    return wording(isGnome ? text::notOnGnome : text::notOnThisDesktop);
+    return wording(text::notOnThisDesktop);
+}
+
+QString extensionText(const GnomeExtension::Reason& reason, const Wording& wording)
+{
+    switch (reason.trouble) {
+    case Trouble::Missing: return wording(text::extensionMissing);
+    case Trouble::New: return wording(text::extensionNew);
+    case Trouble::Off: return wording(text::extensionOff);
+    case Trouble::AllOff: return wording(text::allExtensionsOff);
+    case Trouble::Version: return wording(text::gnomeVersion, reason.detail);
+    case Trouble::Updated: return wording(text::clipUpdated);
+    case Trouble::Error: break;
+    }
+    return wording(text::extensionError, reason.detail).trimmed();
 }
 
 QString reportText(const Recording::Report& report, const Wording& wording)

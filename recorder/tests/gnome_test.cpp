@@ -489,15 +489,20 @@ TEST_CASE("One notification per login")
 {
     std::optional<GnomeShell> shell(std::in_place, QStringList{"CLIP_SHELL_OFF=1"});
     const auto environment = [&] { return QString("WAYLAND_DISPLAY=" + shell->runtime() + "/clip-shell"); };
-    RunningClip clip(RunningClip::Real, {"CLIP_TEST_TIMES=hold=200,notification=1000", environment(), "LANGUAGE=ru", "LANG=ru_RU.UTF-8"});
-    const auto told = [&] { return shell->ask("Notifications").value(0).toStringList(); };
+    RunningClip clip(RunningClip::Real, {"CLIP_TEST_TIMES=hold=200,notification=1000", environment()});
+    const auto told = [&] { // the Shell has notifications of its own
+        return shell->ask("Notifications").value(0).toStringList().filter("Clip");
+    };
     REQUIRE(eventually([&] { return !told().isEmpty(); }, 10'000));
-    CHECK(told().first().startsWith("Clip не записывает скопированное\nGNOME не разрешает"));
+    INFO(told().first().toStdString());
+    CHECK(told().first().startsWith("Clip is not recording\nGNOME lets no ordinary program"));
 
     // Killed; the recorder starts it again.
     const qint64 first = clip.clips().value(0);
     killProcess(first);
-    REQUIRE(eventually([&] { return clip.isRecording() && !clip.clips().contains(first); }, 15'000));
+    const bool isBack = eventually([&] { return clip.isRecording() && !clip.clips().contains(first); }, 15'000);
+    INFO("clip: " << clip.clips().size() << ", clip-recorder: " << clip.recorders().size() << ", said: " << clip.process.readAllStandardError().toStdString());
+    REQUIRE(isBack);
     QTest::qWait(3'000);
     CHECK(told().size() == 1);
 

@@ -58,6 +58,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
 
 ClipApp::~ClipApp()
 {
+    m_notification.reset();
     m_tray.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
     if (m_isRunning) {
@@ -84,6 +85,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_tray = std::make_unique<Tray>(*m_recording, m_wording);
             connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
+            m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
+            connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();

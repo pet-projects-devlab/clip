@@ -15,10 +15,12 @@ add_library(clip_app STATIC
     src/file_view.cpp
     src/filter_bar.cpp
     src/flow_layout.cpp
+    src/gnome_extension.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
     src/marked_text.cpp
+    src/notification.cpp
     src/picture_reader.cpp
     src/picture_saver.cpp
     src/picture_view.cpp
@@ -29,6 +31,7 @@ add_library(clip_app STATIC
     src/recording.cpp
     src/recording_text.cpp
     src/row_contents.cpp
+    src/session_notes.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp

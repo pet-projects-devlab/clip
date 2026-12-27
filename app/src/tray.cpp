@@ -25,7 +25,7 @@ TrayState stateOf(const Recording& recording, const Wording& wording)
     const QString words = recordingText(recording, wording);
     if (recording.state() == Recording::State::Paused)
         return {TrayLook::Paused, words};
-    if (recording.state() != Recording::State::On)
+    if (recording.state() == Recording::State::NotWorking || recording.state() == Recording::State::Unsupported)
         return {TrayLook::Trouble, words};
     const Recording::Report& report = recording.report();
     if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved; all > 0)
