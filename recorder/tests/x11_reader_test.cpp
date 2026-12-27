@@ -53,7 +53,7 @@ TEST_CASE("Text made from formatting")
     const Entry entry = reading.newest();
     CHECK(entry.formats.first() == Format{"text/html", html.toUtf8()});
     CHECK(entry.summary.title == u"Договор № 45");
-    CHECK(listed(*reading.store, {.words = "договор"}).size() == 1);
+    CHECK(reading.found("договор") == 1);
 
     // A picture beside the formatting stays a picture.
     const Offering picture({"--html", "<img src='x'>text", "--png", "4x3"});

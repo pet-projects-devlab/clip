@@ -1,0 +1,58 @@
+#pragma once
+
+#include "clip/history_store.hpp"
+
+#include <QDeadlineTimer>
+
+#include <functional>
+#include <optional>
+
+namespace clip::recorder {
+
+enum class Outcome {
+    Complete,
+    NoAnswer, // the program did not answer in time
+    TooLarge,
+    Gone // there is another content now, the program has closed, or it had nothing to give
+};
+
+struct Change {
+    int changes = 1; // since the last report
+    bool refill = false; // the desktop put back what a closed program had copied
+    std::optional<Program> program; // that copied it
+};
+
+struct Offer {
+    Outcome outcome = Outcome::Complete;
+    QList<QByteArray> names; // in the offered order
+};
+
+struct Content {
+    Outcome outcome = Outcome::Complete;
+    QByteArray data; // only if Complete
+};
+
+// The clipboard of a desktop. Everything about it is judged by these outcomes, never by times.
+class ClipboardSource {
+public:
+    virtual ~ClipboardSource() = default;
+
+    virtual Offer offer() = 0;
+    // May block. Within one call an implementation may be unable to keep the limits; the watchdog keeps them then.
+    virtual Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) = 0;
+
+    // May also be called while a call of the above is running.
+    void setListener(std::function<void(const Change&)> listener) { m_listener = std::move(listener); }
+
+protected:
+    void reportChange(const Change& change)
+    {
+        if (m_listener)
+            m_listener(change);
+    }
+
+private:
+    std::function<void(const Change&)> m_listener;
+};
+
+} // namespace clip::recorder

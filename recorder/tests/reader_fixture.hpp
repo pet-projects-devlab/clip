@@ -29,6 +29,12 @@ public:
     void problem(handover::ProblemKind kind) override { problems << kind; }
 
     QList<EntrySummary> listed() const { return test::listed(*store); }
+    qsizetype found(const QString& words) const
+    {
+        Query query;
+        query.words = words;
+        return test::listed(*store, query).size();
+    }
     // The newest one, as it is in the history.
     Entry newest() const
     {
