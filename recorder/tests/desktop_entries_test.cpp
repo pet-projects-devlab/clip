@@ -9,7 +9,9 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
-#include <ctime>
+#include <algorithm>
+#include <chrono>
+#include <thread>
 
 using namespace clip;
 using namespace clip::recorder;
@@ -124,6 +126,7 @@ TEST_CASE("Desktop entries that change")
     DesktopEntries entries = applications.read();
     CHECK(entries.all().size() == 2);
     CHECK_FALSE(entries.isOutdated());
+    std::this_thread::sleep_for(std::chrono::milliseconds(20)); // file systems note times in steps of some milliseconds
     applications.add("system/kde/c.desktop", "Name=C\n");
     CHECK(entries.isOutdated());
     entries = applications.read();
