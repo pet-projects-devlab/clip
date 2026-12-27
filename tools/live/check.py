@@ -498,12 +498,47 @@ def window():
         subprocess.run(['plasma-apply-colorscheme', scheme], capture_output=True)
         start('clip', seconds=3)
         picture(f'window-{name}')
+    trouble()
     keys().press('leftalt', 'f4')
     time.sleep(1)
     say('clip goes on after its window is closed', len(pids('clip')) == 1)
 
 
-STEPS = {'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
+def trouble():
+    """The history is locked by another program while something is copied."""
+    before = size()
+    with sqlite3.connect(DATA / 'history.db', isolation_level=None) as other:
+        other.execute('BEGIN IMMEDIATE')
+        offer = Offer('wayland' if os.environ.get('WAYLAND_DISPLAY') else 'xcb', '--text', f'while the history is locked {time.time():.0f}')
+        time.sleep(4)
+        picture('window-trouble')
+        say('nothing is saved while the history is locked', size() == before)
+        other.execute('ROLLBACK')
+    other.close()
+    say('it is saved afterwards', added(before, 1, 10))
+    offer.close()
+
+
+def unsupported():
+    """GNOME, for which there is no recorder yet."""
+    start('clip', seconds=4)
+    picture('window-unsupported')
+    offer = Offer('xcb', '--text', 'from an X11 program')
+    time.sleep(2)
+    say('an X11 program is not even asked', offer.close() == [])
+    file = WORK / 'editor.txt'
+    file.write_text('from the editor')
+    editor = start('gnome-text-editor', str(file), seconds=5)
+    keys().press('leftctrl', 'a')
+    keys().press('leftctrl', 'c')
+    time.sleep(2)
+    picture('editor')
+    say('nothing is recorded', size() == 0, titles(3))
+    say('no recorder runs, and clip does', pids('clip-recorder') == [] and len(pids('clip')) == 1)
+    end(editor, 'gnome-text-editor')
+
+
+STEPS = {'unsupported': unsupported, 'trouble': trouble, 'recording': recording, 'life-login': life_login, 'life-crash': life_crash, 'life-pause': life_pause, 'life-after': life_after,
          'window': window}
 step, names = sys.argv[1], sys.argv[2:]
 print(f'== {step} {" ".join(names)}', flush=True)

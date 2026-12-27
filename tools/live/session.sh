@@ -6,7 +6,9 @@
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
 #   programs [NAME...]    copies in real programs: kate dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life                  start at login, crashes, pause, logging out and in
-#   window [NAME...]      what the window does beside other programs, with pictures to look at
+#   window                light, dark, closing, and a history that is locked, with pictures to look at
+#   trouble               the last of these alone
+#   unsupported           GNOME: the window says so and nothing is recorded
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
@@ -99,7 +101,7 @@ if command -v rpm >/dev/null; then rpm -q kwin plasma-workspace kf6-kguiaddons q
 else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gnome-shell 2>/dev/null; fi
 END
     log_in_again ;;
-  recording | programs | window) check "$step" "$@" ;;
+  recording | programs | window | trouble | unsupported) check "$step" "$@" ;;
   life)
     check life-login
     check life-crash
