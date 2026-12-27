@@ -3,9 +3,14 @@
 
 #include <KSystemClipboard>
 
+#include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QMimeData>
+
+#include <xcb/xcb.h>
+
+#include <cstdlib>
 
 namespace clip::recorder {
 
@@ -17,17 +22,62 @@ constexpr qint64 silenceOnX11 = 4'500;
 
 } // namespace
 
+// Whether the change that Qt handles now left an owner. Qt does not tell, and the owner may be another one by now.
+class KguiSource::OwnerWatch : public QAbstractNativeEventFilter {
+public:
+    OwnerWatch()
+    {
+        xcb_connection_t* display = qApp->nativeInterface<QNativeInterface::QX11Application>()->connection();
+        const std::unique_ptr<xcb_query_extension_reply_t, decltype(&std::free)> xfixes(
+            xcb_query_extension_reply(display, xcb_query_extension(display, 6, "XFIXES"), nullptr), &std::free);
+        m_selectionEvent = xfixes && xfixes->present ? xfixes->first_event : 0;
+        qApp->installNativeEventFilter(this);
+    }
+    bool hasOwner() const { return m_hasOwner; }
+
+    bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
+    {
+        struct SelectionEvent { // of the XFixes protocol
+            uint8_t type, subtype;
+            uint16_t sequence;
+            uint32_t window, owner, selection, time, selectionTime;
+        };
+        const auto* event = static_cast<const SelectionEvent*>(message);
+        if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent)
+            m_hasOwner = event->owner != XCB_NONE;
+        return false;
+    }
+
+private:
+    uint8_t m_selectionEvent = 0;
+    bool m_hasOwner = true;
+};
+
 KguiSource::KguiSource(QObject* parent)
     : QObject(parent), m_clipboard(KSystemClipboard::instance()), m_isX11(QGuiApplication::platformName() == u"xcb")
 {
+    if (m_isX11)
+        m_ownerWatch = std::make_unique<OwnerWatch>();
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
-        if (mode == QClipboard::FindBuffer)
+        if (mode != QClipboard::Clipboard)
             return;
         ++m_changes;
+        if (isEmpty())
+            return; // a program has closed; that is no copy, and a refill may follow
         // Later, because a reading must not begin inside the handling of the display's events.
         if (m_undelivered++ == 0)
             QMetaObject::invokeMethod(this, &KguiSource::deliver, Qt::QueuedConnection);
     });
+}
+
+KguiSource::~KguiSource() = default;
+
+bool KguiSource::isEmpty() const
+{
+    if (m_ownerWatch)
+        return !m_ownerWatch->hasOwner();
+    const QMimeData* data = m_clipboard->mimeData(QClipboard::Clipboard);
+    return !data || data->formats().isEmpty();
 }
 
 void KguiSource::deliver()

@@ -1,4 +1,5 @@
 #include "reader.hpp"
+#include "format_names.hpp"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -144,35 +145,72 @@ FileDetails lookUpFile(const QByteArray& uri)
 Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits& limits, FileLookup lookUp)
     : m_source(source), m_listener(listener), m_limits(limits), m_lookUp(lookUp ? std::move(lookUp) : &lookUpFile)
 {
-    m_source.setListener([this](const Change& change) { takeChange(change); });
+    m_source.setListener([this](const Change& change) { takeChange(change, QDateTime::currentDateTimeUtc()); });
 }
 
-void Reader::begin(const Welcome&) {}
-void Reader::setPaused(bool) {}
-
-void Reader::takeChange(const Change& change)
+void Reader::begin(const Welcome& known)
 {
-    const QDateTime now = QDateTime::currentDateTimeUtc();
+    m_isPaused = known.paused;
+    if (m_isPaused)
+        return;
+    m_isReading = true;
+    read({}, QDateTime::currentDateTimeUtc(), true);
+    m_isReading = false;
+    if (m_waiting)
+        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+}
+
+void Reader::setPaused(bool on)
+{
+    m_isPaused = on;
+}
+
+void Reader::takeChange(const Change& change, const QDateTime& copiedAt)
+{
+    if (m_isPaused) {
+        m_hasFailed = false;
+        return;
+    }
+    // One that waits is over with this one.
+    const int missed = m_waiting ? std::exchange(m_waiting, {})->change.changes : 0;
+    Waiting next{change, copiedAt};
+    next.change.changes += missed;
     if (m_isReading) {
-        const int before = m_waiting ? m_waiting->changes : 0;
-        m_waiting = change;
-        m_waiting->changes += before;
-        m_waitingSince = now;
+        m_waiting = next;
         return;
     }
     m_isReading = true;
-    read(change, now, false);
+    read(next.change, copiedAt, false);
     m_isReading = false;
-    if (m_waiting) {
-        QMetaObject::invokeMethod(this, [this, change = *std::exchange(m_waiting, {}), since = m_waitingSince] {
-            read(change, since, false);
-        }, Qt::QueuedConnection);
-    }
+    if (m_waiting)
+        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
 }
 
-void Reader::read(const Change& change, QDateTime copiedAt, bool onlyIfNew)
+void Reader::takeWaiting()
+{
+    if (!m_waiting || m_isReading)
+        return;
+    const Waiting next = *std::exchange(m_waiting, {});
+    takeChange(next.change, next.copiedAt);
+}
+
+bool Reader::isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline)
+{
+    if (names.contains(ownMark) || names.contains(selectionMark))
+        return false;
+    if (!names.contains(passwordMark))
+        return true;
+    const Content mark = m_source.read(passwordMark, 1'000, deadline);
+    return mark.outcome == Outcome::Complete && mark.data.trimmed().replace('\0', "") != "secret";
+}
+
+void Reader::read(const Change& change, const QDateTime& copiedAt, bool onlyIfNew)
 {
     const Offer offer = m_source.offer();
+    const bool isRefill = change.refill || offer.names.contains(refillMark);
+    if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew))
+        return;
+    m_hasFailed = false;
     if (offer.outcome != Outcome::Complete) {
         m_listener.problem(ProblemKind::NoAnswer);
         return;
@@ -181,7 +219,13 @@ void Reader::read(const Change& change, QDateTime copiedAt, bool onlyIfNew)
     if (names.isEmpty())
         return;
     const QDeadlineTimer deadline(m_limits.readingMs);
-    m_listener.readingBegins(fingerprintOf(names), Stage::Content, deadline);
+    const QByteArray fingerprint = fingerprintOf(names);
+    m_listener.readingBegins(fingerprint, Stage::Mark, deadline);
+    if (!isReadable(names, deadline)) {
+        m_listener.readingEnds(ReadingResult::KeptOut, {}, onlyIfNew);
+        return;
+    }
+    m_listener.readingBegins(fingerprint, Stage::Content, deadline);
 
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
@@ -237,7 +281,7 @@ void Reader::read(const Change& change, QDateTime copiedAt, bool onlyIfNew)
             const QByteArray scheme = address.left(address.indexOf(':')).toLower();
             return scheme == "http" || scheme == "https" || scheme == "ftp" || scheme == "mailto";
         });
-        if (!hasPlainText || !isOnlyWeb || true)
+        if (!hasPlainText || !isOnlyWeb)
             entry.files = detailsOf(addresses);
     }
     bool hasPicture = false;
@@ -262,6 +306,7 @@ void Reader::read(const Change& change, QDateTime copiedAt, bool onlyIfNew)
     for (const qsizetype position : choice.otherFormatting)
         take(position);
     if (!hasAnswer && !isMade) {
+        m_hasFailed = !onlyIfNew && !names.contains(passwordMark);
         m_listener.problem(ProblemKind::NoAnswer);
         end(ReadingResult::Failed);
         return;
@@ -316,7 +361,7 @@ QList<FileDetails> Reader::detailsOf(const QByteArrayList& addresses) const
         shared->changed.notify_one();
     }).detach();
     std::unique_lock lock(shared->mutex);
-    shared->changed.wait_for(lock, std::chrono::milliseconds(3'000), [&] { return shared->isDone; });
+    shared->changed.wait_for(lock, std::chrono::milliseconds(m_limits.fileDetailsMs), [&] { return shared->isDone; });
     return shared->files;
 }
 

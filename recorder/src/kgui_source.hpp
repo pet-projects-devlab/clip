@@ -4,6 +4,8 @@
 
 #include <QObject>
 
+#include <memory>
+
 class KSystemClipboard;
 
 namespace clip::recorder {
@@ -13,16 +15,21 @@ class KguiSource : public QObject, public ClipboardSource {
     Q_OBJECT
 public:
     explicit KguiSource(QObject* parent = nullptr);
+    ~KguiSource() override;
 
     Offer offer() override;
     Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) override;
 
 private:
-    bool hasChanged(); // since the last offer
+    class OwnerWatch;
+
+    bool isEmpty() const; // at the change that is handled now
+    bool hasChanged();    // since the last offer
     void deliver();
 
     KSystemClipboard* const m_clipboard;
     const bool m_isX11;
+    std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
     int m_undelivered = 0;
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer

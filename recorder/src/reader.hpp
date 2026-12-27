@@ -41,17 +41,27 @@ public:
     void setPaused(bool on);
 
 private:
-    void takeChange(const Change& change);
-    void read(const Change& change, QDateTime copiedAt, bool onlyIfNew);
+    void takeChange(const Change& change, const QDateTime& copiedAt);
+    void takeWaiting();
+    void read(const Change& change, const QDateTime& copiedAt, bool onlyIfNew);
+    // What the mark lets do: read everything, or nothing.
+    bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
     QList<FileDetails> detailsOf(const QByteArrayList& addresses) const;
 
     ClipboardSource& m_source;
     ReadingListener& m_listener;
     const Limits m_limits;
     const FileLookup m_lookUp;
+    bool m_isPaused = false;
+    // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
+    // refill has to replace it. Unknown contents count as no.
+    bool m_hasFailed = false;
     bool m_isReading = false;
-    std::optional<Change> m_waiting; // came while another content was read
-    QDateTime m_waitingSince;
+    struct Waiting {
+        Change change;
+        QDateTime copiedAt;
+    };
+    std::optional<Waiting> m_waiting; // came while another content was read
 };
 
 } // namespace clip::recorder
