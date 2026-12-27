@@ -10,6 +10,7 @@
 #include "preview.hpp"
 #include "program_icons.hpp"
 #include "recording.hpp"
+#include "recording_text.hpp"
 #include "row_contents.hpp"
 
 #include <QTimer>
@@ -23,9 +24,6 @@ class QSplitter;
 class QStackedWidget;
 
 namespace clip::app {
-
-// What could not be recorded, in words; empty if there is nothing.
-QString reportText(const Recording::Report& report, const Wording& wording);
 
 // What the window needs from outside. Tests and `clip-sample` replace parts of it.
 struct Outside {

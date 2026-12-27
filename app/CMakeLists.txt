@@ -26,6 +26,7 @@ add_library(clip_app STATIC
     src/program.cpp
     src/program_icons.cpp
     src/recording.cpp
+    src/recording_text.cpp
     src/row_contents.cpp
     src/theme.cpp
     src/wording.cpp

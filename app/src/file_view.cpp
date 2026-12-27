@@ -70,8 +70,12 @@ QWidget* withProgram(ProgramSymbol* symbol, QWidget* line)
     auto* both = new QWidget;
     auto* columns = new QHBoxLayout(both);
     columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(Look(false, QApplication::font()).px(6));
-    columns->addWidget(symbol, 0, Qt::AlignTop);
+    const Look look(false, QApplication::font());
+    columns->setSpacing(look.px(6));
+    auto* first = new QVBoxLayout; // in the middle of the first line
+    first->setContentsMargins(0, look.px(2), 0, 0);
+    first->addWidget(symbol, 0, Qt::AlignTop);
+    columns->addLayout(first);
     columns->addWidget(line, 1);
     return both;
 }

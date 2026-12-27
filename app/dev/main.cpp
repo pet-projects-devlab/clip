@@ -119,8 +119,14 @@ void takePictures(const QString& folder)
         ready(sample);
         QPixmap picture = sample.window().grab();
         if (QWidget* menu = QApplication::activePopupWidget()) {
-            QPainter painter(&picture);
-            painter.drawPixmap(sample.window().mapFromGlobal(menu->pos()), menu->grab());
+            const QPoint corner = sample.window().mapFromGlobal(menu->pos());
+            QPixmap whole(picture.size().expandedTo(QSize(corner.x() + menu->width() + 10, 0)));
+            whole.fill(Qt::gray);
+            QPainter painter(&whole);
+            painter.drawPixmap(0, 0, picture);
+            painter.drawPixmap(corner, menu->grab());
+            painter.end();
+            picture = whole;
         }
         if (!picture.save(folder + '/' + name + ".png")) {
             std::fprintf(stderr, "clip-sample: cannot write to %s\n", qPrintable(folder));

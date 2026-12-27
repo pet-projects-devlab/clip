@@ -20,24 +20,6 @@
 
 namespace clip::app {
 
-QString reportText(const Recording::Report& report, const Wording& wording)
-{
-    QStringList reasons;
-    int all = 0;
-    for (const auto& [count, words] : {std::pair(report.tooLarge, &text::tooLarge), std::pair(report.noAnswer, &text::noAnswer),
-                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed)}) {
-        all += count;
-        if (count > 0)
-            reasons << wording(*words, wording.number(count));
-    }
-    QStringList sentences;
-    if (all > 0)
-        sentences << wording(text::notRecorded, wording.number(all), reasons.join(QStringLiteral("; ")));
-    if (report.withoutFormatting > 0)
-        sentences << wording(text::recordedWithoutFormatting, wording.number(report.withoutFormatting));
-    return sentences.join(u' ');
-}
-
 MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
@@ -320,18 +302,7 @@ void MainWindow::showRecording()
 {
     const Recording::State state = m_recording->state();
     const bool isGivenUp = m_recording->isRecorderGivenUp();
-    const auto words = [&] {
-        switch (state) {
-        case Recording::State::On: return m_wording(text::recordingOn);
-        case Recording::State::Paused: return m_wording(text::recordingPaused);
-        case Recording::State::NotWorking:
-            return m_wording(text::recordingFails, m_wording(isGivenUp ? text::reasonRecorder : reasonOf(*m_recording->trouble())));
-        case Recording::State::Unsupported: break;
-        }
-        const bool isGnome = qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME");
-        return m_wording(isGnome ? text::notOnGnome : text::notOnThisDesktop);
-    };
-    m_recordingState->setText(words());
+    m_recordingState->setText(recordingText(*m_recording, m_wording));
     const bool isGood = state == Recording::State::On || state == Recording::State::Paused;
     m_recordingState->setColour(isGood ? &Colours::ink : &Colours::later);
     fitStatus();
