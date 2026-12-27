@@ -11,10 +11,11 @@ if(CLIP_DEVELOPER_PROGRAMS)
         main.cpp
         offer_test.cpp
         reader_test.cpp
+        saving_test.cpp
         x11_reader_test.cpp
     )
     target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests)
-    target_link_libraries(clip_recorder_tests PRIVATE clip_recorder_lib clip_warnings Qt6::Gui Qt6::Test Catch2::Catch2
+    target_link_libraries(clip_recorder_tests PRIVATE clip_recorder_lib clip_app clip_warnings Qt6::Widgets Qt6::Test Catch2::Catch2
         SQLite::SQLite3)
     target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>")
     add_dependencies(clip_recorder_tests clip-offer clip-recorder)

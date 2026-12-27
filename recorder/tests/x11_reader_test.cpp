@@ -1,4 +1,5 @@
 #include "reader_fixture.hpp"
+#include "recording_fixture.hpp"
 
 #include <QDir>
 #include <QTemporaryDir>
@@ -12,7 +13,7 @@ using namespace clip::test;
 
 TEST_CASE("One picture format is taken")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     Offering offer({"--format", "image/bmp=BM", "--png", "40x30", "--format", "image/jpeg=x"});
     reading.wait(1);
     CHECK(offer.requests() == QByteArrayList{"image/png"});
@@ -28,7 +29,7 @@ TEST_CASE("One picture format is taken")
 
 TEST_CASE("Picture beside text is left out")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     Offering offer({"--png", "40x30", "--text", "1\t2\n3\t4\n", "--html", "<table><tr><td>1</table>"});
     reading.wait(1);
     CHECK_FALSE(offer.requests().contains("image/png"));
@@ -37,7 +38,7 @@ TEST_CASE("Picture beside text is left out")
 
 TEST_CASE("Picture beside blank text is taken")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering offer({"--text", " \n", "--png", "40x30"});
     reading.wait(1);
     CHECK(reading.newest().summary.type == EntryType::Image);
@@ -46,7 +47,7 @@ TEST_CASE("Picture beside blank text is taken")
 
 TEST_CASE("Text made from formatting")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const QString html = "<p>Договор <b>№ 45</b></p>";
     const Offering offer({"--html", html});
     reading.wait(1);
@@ -63,7 +64,7 @@ TEST_CASE("Text made from formatting")
 
 TEST_CASE("Blank text is not recorded")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering spaces({"--text", " \n\t\u00a0\n"});
     reading.wait(1);
     const Offering formatted({"--text", " ", "--html", "<p> &nbsp;</p>", "--rtf", "{\\rtf1  }"});
@@ -89,7 +90,7 @@ TEST_CASE("Copied files are recorded")
     REQUIRE(QDir(folder.path()).mkdir("sub"));
     const QString base = "file://" + folder.path() + '/';
 
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering offer({"--files", base + "a%20b.txt", base + "sub", base + "%FF.txt", "--text", folder.path() + "/a b.txt"});
     reading.wait(1);
     const Entry entry = reading.newest();
@@ -125,7 +126,7 @@ const QByteArray secretMark = "x-kde-passwordManagerHint";
 
 TEST_CASE("Web addresses are not files")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering offer({"--files", "https://example.org/a", "--text", "https://example.org/a"});
     reading.wait(1);
     CHECK(reading.newest().summary.type == EntryType::Link);
@@ -134,7 +135,7 @@ TEST_CASE("Web addresses are not files")
 
 TEST_CASE("Mouse selection is not recorded")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering copied({"--text", "copied"});
     reading.wait(1);
     Offering selected({"--text", "selected", "--primary"});
@@ -146,7 +147,7 @@ TEST_CASE("Mouse selection is not recorded")
 
 TEST_CASE("Marked password is never read")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     Offering offer({"--text", "hunter2", "--html", "<b>hunter2</b>", "--mark", "secret"});
     reading.wait(1);
     CHECK(offer.requests() == QByteArrayList{secretMark});
@@ -155,9 +156,26 @@ TEST_CASE("Marked password is never read")
     CHECK(reading.problems.isEmpty());
 }
 
+TEST_CASE("Marked password while earlier copies wait")
+{
+    ClipRecording reading;
+    Database other(reading.file.path(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    const Offering first({"--text", "first"});
+    REQUIRE(eventually([&] { return reading.results.size() == 1; }));
+    Offering offer({"--text", "hunter2", "--mark", "secret"});
+    REQUIRE(eventually([&] { return reading.results.size() == 2; }));
+    CHECK(offer.requests() == QByteArrayList{secretMark});
+    CHECK(reading.copies.size() == 1);
+    other.exec("ROLLBACK");
+    CHECK(reading.saved());
+    CHECK(reading.titles() == QStringList{"first"});
+    CHECK_FALSE(reading.file.allBytes().contains("hunter2"));
+}
+
 TEST_CASE("Unreadable mark counts as a password")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     Offering offer({"--text", "hunter2", "--silent", secretMark});
     reading.wait(1);
     CHECK(offer.requests() == QByteArrayList{secretMark});
@@ -166,7 +184,7 @@ TEST_CASE("Unreadable mark counts as a password")
 
 TEST_CASE("Other mark values are ordinary copies")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     const Offering offer({"--text", "ordinary", "--mark", "public"});
     reading.wait(1);
     CHECK(reading.newest().summary.title == u"ordinary");
@@ -174,7 +192,7 @@ TEST_CASE("Other mark values are ordinary copies")
 
 TEST_CASE("Refill by Klipper is ignored")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     {
         const Offering offer({"--text", "text"});
         reading.wait(1);
@@ -185,15 +203,15 @@ TEST_CASE("Refill by Klipper is ignored")
     Offering synchronised({"--text", "other", "--format", "application/x-kde-syncselection=1"});
     QTest::qWait(300);
     CHECK(synchronised.requests().isEmpty());
-    CHECK(reading.entries.size() == 1);
+    CHECK(reading.copies.size() == 1);
 }
 
 TEST_CASE("Refill after a failed reading is recorded")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     {
         const Offering offer({"--text", "text", "--silent", "text/plain;charset=utf-8"});
-        REQUIRE(eventually([&] { return !reading.stages.isEmpty(); }));
+        REQUIRE(eventually([&] { return reading.readings > 0; }));
     }
     const Offering refill(QStringList{"--text", "text"} + refillMark);
     reading.wait(2);
@@ -203,10 +221,10 @@ TEST_CASE("Refill after a failed reading is recorded")
 
 TEST_CASE("Refill after an unreadable mark is ignored")
 {
-    DisplayReading reading;
+    ClipRecording reading;
     {
         const Offering offer({"--text", "hunter2", "--silent", secretMark});
-        REQUIRE(eventually([&] { return !reading.stages.isEmpty(); }));
+        REQUIRE(eventually([&] { return reading.readings > 0; }));
     }
     Offering refill(QStringList{"--text", "hunter2"} + refillMark);
     QTest::qWait(300);

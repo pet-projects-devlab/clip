@@ -284,3 +284,60 @@ TEST_CASE("Rewrite gives way to other work")
     CHECK(valueOf(store->isRewriteDue()));
     CHECK(titles(listed(*store)) == QStringList{"stays"});
 }
+
+TEST_CASE("Steady copying does not put off the rewrite")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        REQUIRE(store.erase(valueOf(store.remove({valueOf(store.add(textCopy("goes")))}))));
+    });
+    const ino_t before = inodeOf(file.path());
+    HistoryService service(file.path());
+    service.setIdleTime(1'000, 200);
+    openService(service);
+    auto running = std::make_shared<std::binary_semaphore>(0);
+    auto goOn = std::make_shared<std::binary_semaphore>(0);
+    service.occupy([=, isFirst = true](HistoryStore* store) {
+        StoreAccess::onRewriteStep(*store, [=](RewriteStep step) mutable {
+            if (step == RewriteStep::Copied && std::exchange(isFirst, false)) {
+                running->release();
+                goOn->acquire();
+            }
+        });
+    });
+    QStringList expected;
+    int saved = 0;
+    const auto copy = [&] {
+        const QString text = "copy " + QString::number(expected.size());
+        expected.prepend(text);
+        service.add(textCopy(text), &service, [&](const Result<qint64>& id) { saved += id.ok(); });
+    };
+    for (int i = 0; i < 10 && !running->try_acquire(); ++i) {
+        copy();
+        QTest::qWait(400);
+        REQUIRE(i < 9); // else the rewrite has not begun
+    }
+    REQUIRE(saved == expected.size());
+    CHECK(inodeOf(file.path()) == before);
+
+    copy(); // during the rewrite
+    goOn->release();
+    CHECK(eventually([&] { return saved == expected.size(); }, 300));
+    for (int i = 0; i < 5 && inodeOf(file.path()) == before; ++i) {
+        QTest::qWait(400);
+        copy();
+    }
+    CHECK(inodeOf(file.path()) != before);
+    REQUIRE(eventually([&] { return saved == expected.size(); }));
+    bool isDue = true;
+    QStringList kept;
+    std::binary_semaphore done(0);
+    service.occupy([&](HistoryStore* store) {
+        isDue = valueOf(store->isRewriteDue());
+        kept = titles(listed(*store));
+        done.release();
+    });
+    done.acquire();
+    CHECK_FALSE(isDue);
+    CHECK(kept == expected);
+}
