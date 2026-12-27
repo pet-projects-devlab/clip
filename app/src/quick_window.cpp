@@ -103,6 +103,7 @@ void QuickWindow::build()
     m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     connect(m_view, &EntryView::rested, this, &QuickWindow::showRowContents);
+    connect(m_view, &QAbstractItemView::pressed, this, [this] { m_isTouched = true; });
     connect(m_view, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
         // Exactly the entry under the pointer, whatever list is on its way.
         choose(index.row(), QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier));
@@ -286,9 +287,18 @@ void QuickWindow::open()
 void QuickWindow::toggle()
 {
     if (isVisible())
-        close();
+        closeByItself();
     else
         open();
+}
+
+// Not by the user's Esc. A choice whose list has not come yet cannot be carried out any more, and the user has to know.
+void QuickWindow::closeByItself()
+{
+    const bool isChoiceLost = !m_waiting.isEmpty() && m_waiting.last().kind >= Action::ChooseSelected;
+    close();
+    if (isChoiceLost)
+        m_notification.show(m_wording(text::copyFailed, m_wording(text::reasonClosed)));
 }
 
 bool QuickWindow::event(QEvent* event)
@@ -298,7 +308,7 @@ bool QuickWindow::event(QEvent* event)
     else if (event->type() == QEvent::WindowDeactivate && m_wasActive)
         QMetaObject::invokeMethod(this, [this, opening = m_opening] {
             if (opening == m_opening && !isActiveWindow()) // it may be open anew meanwhile
-                close();
+                closeByItself();
         }, Qt::QueuedConnection); // not in the middle of the change
     return QWidget::event(event);
 }
@@ -559,6 +569,15 @@ void QuickWindow::closeIfDone()
         close();
 }
 
+// After a failure nothing is on its way, although the history may open by itself later.
+bool QuickWindow::isListOnItsWay() const
+{
+    const auto& opening = m_service.lastOpening();
+    if (!opening || m_isReopening)
+        return true;
+    return *opening && (m_isListAsked || m_searchDelay.isActive());
+}
+
 // Whether the search field gets nothing of the key.
 bool QuickWindow::handleKey(const QKeyEvent& event)
 {
@@ -574,6 +593,7 @@ bool QuickWindow::handleKey(const QKeyEvent& event)
     case Qt::Key_Alt:
     case Qt::Key_AltGr:
     case Qt::Key_Meta:
+        m_isTouched = true; // the row of the digit that follows must not move
         return false;
     case Qt::Key_Tab:
         emit historyWanted(m_search->text()); // first, because only the program with the keyboard may bring a window forward
@@ -584,20 +604,22 @@ bool QuickWindow::handleKey(const QKeyEvent& event)
     default:
         break;
     }
+    const std::optional<Action> action = actionOf(event);
+    const bool isChoice = action && action->kind >= Action::ChooseSelected;
+    if (isChoice && event.isAutoRepeat())
+        return true;
     m_isTouched = true;
     m_failure->hide();
     if (!m_waiting.isEmpty() && m_waiting.last().kind >= Action::ChooseSelected)
         m_waiting.removeLast(); // the user has thought better of it
-    const std::optional<Action> action = actionOf(event);
     if (!action)
         return false;
-    const bool isChoice = action->kind >= Action::ChooseSelected;
-    if (isChoice && event.isAutoRepeat())
-        return true;
     if (!m_isOutdated) {
         act(*action);
         return true;
     }
+    if (!isListOnItsWay())
+        return true;
     m_waiting << *action;
     if (isChoice && m_searchDelay.isActive())
         startSearch();

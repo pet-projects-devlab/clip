@@ -91,7 +91,8 @@ def fill():
 
 
 def start_clip():
-    check.quit_clip()
+    if not check.quit_clip():
+        return False
     previews.screen_reader()
     with open(WORK / 'clip.log', 'a') as log:
         subprocess.Popen(['clip', '--background'], stdout=log, stderr=log, start_new_session=True,
@@ -272,7 +273,7 @@ def paste():
 def closing():
     """3: every way to close without a choice gives the keyboard back."""
     program = Program('editor')
-    offer('--text', 'stays on the clipboard')
+    before = Offer('wayland', '--text', 'stays on the clipboard')  # goes from the clipboard with its program
     ways = {'Esc': lambda: keys().press('esc'), 'a click beside it': lambda: sources.pointer().click(0.03, 0.5), 'the hotkey': lambda: keys().press(*QUICK)}
     for way, close in ways.items():
         keys().press(*QUICK)
@@ -281,9 +282,11 @@ def closing():
         close()
         gone = wait(lambda: not small(), 2)
         say(f'closed by {way}', came and gone and wait(program.is_active, 3), f'opened {came}, closed {gone}, {active_window()[0]!r} is active')
+        say('    and nothing was copied', clipboard() == 'stays on the clipboard')
         if not gone:
             keys().press('esc')
             time.sleep(0.5)
+    before.close()
     program.close()
 
 
@@ -339,6 +342,16 @@ def opens(chord):
     return came
 
 
+def opens_nothing(chord):
+    """For the whole time no window of Clip appears, whether with the keyboard or without."""
+    before = len(shown())
+    keys().press(*chord)
+    appeared = wait(lambda: len(shown()) > before or is_open(), 1.5)
+    if appeared:
+        keys().press('esc')
+    return not appeared
+
+
 def write(file, *path, value):
     subprocess.run(['kwriteconfig6', '--notify', '--file', file, *[word for group in path[:-1] for word in ('--group', group)], '--key', path[-1], value])
 
@@ -362,7 +375,7 @@ def layouts():
     picture('quick-russian-search')
     keys().press('esc')
     layout('setLayout', 'u', '0')
-    if not shutil.which('fcitx5'):
+    if not say('Fcitx5 is installed', bool(shutil.which('fcitx5'))):
         return
     write('kwinrc', 'Wayland', 'InputMethod', value='/usr/share/applications/org.fcitx.Fcitx5.desktop')
     subprocess.run(['busctl', '--user', 'call', 'org.kde.KWin', '/KWin', 'org.kde.KWin', 'reconfigure'], capture_output=True)
@@ -409,9 +422,12 @@ def settings():
     combination('history', 0)
     for when in ('at once', 'after a new start'):
         time.sleep(1)
-        say(f'changed combination works, {when}', opens(changed))
-        say(f'old combination opens nothing, {when}', not opens(QUICK))
-        say(f'removed combination opens nothing, {when}', not opens(HISTORY))
+        keys().press(*changed)
+        say(f'changed combination opens the small window, {when}', wait(is_open, 3))
+        keys().press('esc')
+        wait(lambda: not small(), 2)
+        say(f'old combination opens nothing, {when}', opens_nothing(QUICK))
+        say(f'removed combination opens nothing, {when}', opens_nothing(HISTORY))
         if when == 'at once':
             say('Clip starts again', start_clip())
     combination('quick-paste', CTRL + ALT + ord('V'))
@@ -442,7 +458,7 @@ def taken():
     say('the other command has the combination', wait(mark.exists, 5))
     mark.unlink(missing_ok=True)
     start_clip()
-    say('Clip does not take it away', not opens(QUICK) and mark.exists())
+    say('Clip does not take it away', opens_nothing(QUICK) and mark.exists())
     say('the free one works', opens(HISTORY))
     keys().press(*HISTORY)
     wait(lambda: active_window()[0] == 'clip', 3)
@@ -464,13 +480,13 @@ def taken():
 def rapid():
     """Ten quick presses leave the window closed, and the program with the keyboard."""
     program = Program('editor')
-    for _ in range(10):
+    keys().press(*QUICK)
+    say('the hotkey opens the window', wait(is_open, 3))
+    for _ in range(9):  # with the first one ten
         keys().press(*QUICK)
     time.sleep(1)
-    if small():
-        print('    open after ten presses, one more')
-        keys().press(*QUICK)
-    say('after ten quick presses the program has the keyboard', wait(lambda: not small() and program.is_active(), 3))
+    say('after ten quick presses the program has the keyboard', wait(lambda: not small() and program.is_active(), 3), shown())
+    keys().press('esc')
     program.type('z')
     say('nothing but its own letters', (text := program.text()) == program.expected, repr(text))
     program.close()

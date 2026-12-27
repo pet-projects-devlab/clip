@@ -74,8 +74,9 @@ private:
     QWidget* buildBottom();
     void updateLook();
     void layOut();
-    void placeInArea();
 
+    void closeByItself();
+    bool isListOnItsWay() const;
     bool handleKey(const QKeyEvent& event);
     static std::optional<Action> actionOf(const QKeyEvent& event);
     void act(const Action& action);

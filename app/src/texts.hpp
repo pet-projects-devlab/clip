@@ -213,6 +213,7 @@ inline constexpr Text removeFailed{u"Не удалось удалить: %1", u"
 inline constexpr Text restoreFailed{u"Не удалось вернуть: %1", u"Could not restore: %1"};
 inline constexpr Text reasonGone{u"записи больше нет", u"the entry is gone"};
 inline constexpr Text reasonRefused{u"рабочий стол не принял запись", u"the desktop did not accept the entry"};
+inline constexpr Text reasonClosed{u"окно закрылось раньше, чем нашлась запись", u"the window closed before the entry was found"};
 inline constexpr Text reasonBusy{u"история занята другой программой", u"another program is using the history"};
 inline constexpr Text reasonNoAccess{u"нет доступа к файлу истории", u"no access to the history file"};
 inline constexpr Text reasonDiskFull{u"на диске нет места", u"the disk is full"};
