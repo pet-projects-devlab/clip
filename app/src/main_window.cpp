@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QScreen>
 #include <QSplitter>
@@ -186,6 +187,8 @@ QWidget* MainWindow::buildMiddle()
     connect(&m_contents, &RowContents::changed, this, [this](qint64 id) {
         if (const int row = m_list->rowOf(id); row >= 0)
             m_view->update(m_list->index(row)); // its height stays, so nothing is laid out again
+        if (m_shownFiles && m_shownFiles->id == id)
+            showFileStates();
     });
 
     m_splitter = new QSplitter;
@@ -194,6 +197,7 @@ QWidget* MainWindow::buildMiddle()
     m_preview = new PreviewPane(m_wording);
     m_splitter->addWidget(m_preview);
     m_preview->findChild<PreviewView*>()->installEventFilter(this); // it would keep Ctrl+C for itself
+    m_preview->findChild<FileList*>()->installEventFilter(this);
     connect(m_preview, &PreviewPane::copyWanted, this, &MainWindow::copy);
     connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
     connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
@@ -767,6 +771,7 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         dropPicture();
     if (!entry) {
         readingWorks(Reading::Preview); // nothing has to be read
+        m_shownFiles.reset();
         m_preview->clear();
         m_isPreviewOutdated = false;
         return;
@@ -784,10 +789,19 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
             return;
         }
         readingWorks(Reading::Preview);
-        m_contents.select(read.value().summary, read.value().files);
+        const EntrySummary& summary = read.value().summary;
         m_preview->show(read.value(), m_list->words(), m_list->today());
+        m_shownFiles = summary.type == EntryType::Files ? std::optional(summary) : std::nullopt;
+        m_contents.select(summary, read.value().files); // says at once what is known already
         m_isPreviewOutdated = false;
     }, sender);
+}
+
+void MainWindow::showFileStates()
+{
+    // None if the entry was copied again; then it is being read again.
+    if (const RowFiles* files = m_contents.files(*m_shownFiles))
+        m_preview->setFilesNow(files->now);
 }
 
 void MainWindow::previewFailed(const EntrySummary& entry, StoreError error)
@@ -796,6 +810,7 @@ void MainWindow::previewFailed(const EntrySummary& entry, StoreError error)
         readAgain();
         return;
     }
+    m_shownFiles.reset();
     m_preview->showUnread(entry, m_list->today());
     m_isPreviewOutdated = false;
     reportReadFailure(Reading::Preview, error, [this] { updatePreview(); });
@@ -809,6 +824,7 @@ void MainWindow::showPicture(const EntrySummary& entry, HistoryService::Sender s
     const bool isNew = large != m_large;
     if (isNew)
         dropPicture();
+    m_shownFiles.reset();
     m_preview->show({entry, {}, {}}, m_list->words(), m_list->today(), isNew);
     m_isPreviewOutdated = false;
     if (!isNew)
@@ -902,13 +918,19 @@ void MainWindow::copy(bool plain)
         }
         QApplication::clipboard()->setMimeData(data.release());
         m_notices->hide(Notices::Kind::ChangeFailed);
-        showSaid();
+        // As far as it is known already; copying does not wait for a disk.
+        const EntrySummary& summary = read.value().summary;
+        const RowFiles* files = type == EntryType::Files ? m_contents.files(summary) : nullptr;
+        const int missing = files ? files->count(FileState::NotFound) : 0;
+        showSaid(missing == 0               ? QString()
+                     : summary.fileCount == 1 ? m_wording(text::copiedNotFound)
+                                              : m_wording(text::copiedSomeNotFound, m_wording.number(missing)));
     });
 }
 
-void MainWindow::showSaid()
+void MainWindow::showSaid(const QString& words)
 {
-    m_notices->show(Notices::Kind::Copied, m_wording(text::copied), m_timings.copiedNoticeMs);
+    m_notices->show(Notices::Kind::Copied, words.isEmpty() ? m_wording(text::copied) : words, m_timings.copiedNoticeMs);
 }
 
 void MainWindow::selectNear(int row)
@@ -1103,7 +1125,7 @@ void MainWindow::select(int row)
 bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 {
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
-    const bool isInSearchText = origin == m_search;
+    const bool isInSearchText = origin == m_search, isInFiles = qobject_cast<FileList*>(origin);
     if (modifiers == Qt::NoModifier) {
         switch (event->key()) {
         case Qt::Key_Escape:
@@ -1117,6 +1139,8 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Delete:
             if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
                 return false; // it edits the text
+            if (isInFiles)
+                return true; // it would look as if the file were deleted
             if (!event->isAutoRepeat()) // a key held to empty the search text must not go on with the entries
                 deleteEntry();
             return true;
@@ -1124,8 +1148,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Down:
         case Qt::Key_PageUp:
         case Qt::Key_PageDown: {
-            if (origin == m_view || qobject_cast<PreviewView*>(origin))
+            if (origin == m_view || isInFiles || qobject_cast<PreviewView*>(origin))
                 return false;
+            if (m_isPassingKey)
+                return true; // the list is at its end
+            const QScopedValueRollback passing(m_isPassingKey, true);
             QKeyEvent copy(event->type(), event->key(), event->modifiers(), event->text(), event->isAutoRepeat());
             QApplication::sendEvent(m_view, &copy);
             return true;

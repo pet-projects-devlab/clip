@@ -130,6 +130,30 @@ void drawFileType(QPainter& painter, const QRectF& area, const FileType& type, c
     painter.restore();
 }
 
+void drawFiles(QPainter& painter, QPointF centre, double sheetWidth, const QList<DrawnFile>& files, const QFont& font)
+{
+    const auto draw = [&](const DrawnFile& file, QRectF place) {
+        if (file.type.isFolder) { // as wide as a sheet is, in proportion
+            const QSizeF size = QSizeF(38, 32) * (place.width() / 34);
+            place = QRectF(place.center() - QPointF(size.width(), size.height()) / 2, size);
+        }
+        painter.setOpacity(file.isGone ? 0.55 : 1);
+        drawFileType(painter, place, file.type, font);
+        painter.setOpacity(1);
+    };
+    if (files.size() == 1) {
+        const QSizeF size(sheetWidth, sheetWidth * 1.25);
+        draw(files[0], QRectF(centre - QPointF(size.width(), size.height()) / 2, size));
+        return;
+    }
+    const double width = sheetWidth * 28 / 34, height = width * 1.25, further = width / 2, lower = width / 4;
+    const QRectF both(centre - QPointF(width + further, height + lower) / 2, QSizeF(width + further, height + lower));
+    if (files.size() > 1)
+        draw(files[1], QRectF(both.left() + further, both.top(), width, height));
+    if (!files.isEmpty())
+        draw(files[0], QRectF(both.left(), both.top() + lower, width, height));
+}
+
 FilePlace placeOf(QByteArray uri)
 {
     // Split before decoding, because a name may hold an encoded slash.

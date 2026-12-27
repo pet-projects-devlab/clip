@@ -131,10 +131,13 @@ private:
     QColor m_shown;
 };
 
-// Surrounds the button that has the keyboard focus. The other controls show the focus themselves.
+// Surrounds the button that has the keyboard focus, or another widget with the property `wanted`. The other controls
+// show the focus themselves.
 class FocusRing : public QWidget, public Themed {
     Q_OBJECT
 public:
+    static constexpr char wanted[] = "clipFocusRing";
+
     explicit FocusRing(QWidget* window);
     void setLook(const Look& look) override;
 
@@ -146,7 +149,7 @@ private:
     void follow(QWidget* focused);
     void place();
 
-    QPointer<QWidget> m_button;
+    QPointer<QWidget> m_focused;
     Look m_look;
 };
 

@@ -1,47 +1,14 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
-
-#include "clip/text_match.hpp"
+#include "marked_text.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
-#include <QTextLayout>
 
 #include <cmath>
 
 namespace clip::app {
-
-namespace {
-
-// Draws one line, cut with an ellipsis where it does not fit.
-void drawTitle(QPainter& painter, const QRect& area, const QString& title, const QString& words, const QFont& font,
-               const Colours& colours, const QColor& ink)
-{
-    const QString shown = QFontMetrics(font).elidedText(title, Qt::ElideRight, area.width());
-    QTextLayout layout(shown, font, painter.device());
-    QTextOption option(Qt::AlignLeft | Qt::AlignAbsolute);
-    option.setWrapMode(QTextOption::NoWrap);
-    layout.setTextOption(option);
-    // Marked by the whole title, so that a word that is cut off keeps the mark on what is left of it.
-    const qsizetype visible = shown == title ? title.size() : shown.size() - 1;
-    QList<QTextLayout::FormatRange> marks;
-    QTextCharFormat mark;
-    mark.setBackground(colours.mark);
-    for (const Match& match : matches(title, words)) {
-        if (match.start < visible)
-            marks << QTextLayout::FormatRange{static_cast<int>(match.start), static_cast<int>(std::min(match.length, visible - match.start)), mark};
-    }
-    layout.setFormats(marks);
-    layout.beginLayout();
-    QTextLine line = layout.createLine();
-    line.setLineWidth(area.width());
-    layout.endLayout();
-    painter.setPen(ink);
-    layout.draw(&painter, QPointF(area.left(), area.top() + (area.height() - line.height()) / 2));
-}
-
-} // namespace
 
 EntryDelegate::EntryDelegate(const Look& look, QObject* parent) : QStyledItemDelegate(parent), m_look(look)
 {
@@ -103,25 +70,10 @@ void EntryDelegate::drawSymbol(QPainter& painter, const QRect& area, const Entry
         return;
     }
     const RowFiles* files = list.files(row);
-    const auto draw = [&](qsizetype number, QRectF place) {
-        const FileType type = rowFileType(entry, files, number);
-        if (type.isFolder) { // as wide as a sheet is, in proportion
-            const QSizeF size = QSizeF(m_look.px(38), m_look.px(32)) * (place.width() / m_look.px(34));
-            place = QRectF(place.center() - QPointF(size.width(), size.height()) / 2, size);
-        }
-        painter.setOpacity(files && files->now.value(number).state == FileState::NotFound ? 0.55 : 1);
-        drawFileType(painter, place, type, m_look.font(13));
-        painter.setOpacity(1);
-    };
-    if (entry.fileCount == 1) {
-        draw(0, centred(m_look.px(34), m_look.px(34) * 1.25));
-        return;
-    }
-    // The first in front at the left and lower, the second behind it.
-    const double width = m_look.px(28), height = width * 1.25, lower = m_look.px(7), further = m_look.px(14);
-    const QRectF both = centred(width + further, height + lower);
-    draw(1, QRectF(both.left() + further, both.top(), width, height));
-    draw(0, QRectF(both.left(), both.top() + lower, width, height));
+    QList<DrawnFile> drawn;
+    for (qsizetype i = 0; i < std::min(entry.fileCount, 2); ++i)
+        drawn << DrawnFile{rowFileType(entry, files, i), files && files->now.value(i).state == FileState::NotFound};
+    drawFiles(painter, QRectF(area).center(), m_look.px(34), drawn, m_look.font(13));
 }
 
 void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
@@ -175,7 +127,7 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const int top = row.top() + (row.height() - titleHeight - detailsHeight) / 2;
     const RowFiles* files = list.files(index.row());
     const bool isGone = files && !files->now.isEmpty() && files->count(FileState::NotFound) == files->now.size();
-    drawTitle(*painter, QRect(texts.left(), top, texts.width(), titleHeight), index.data(Qt::DisplayRole).toString(),
+    drawMarkedLine(*painter, QRect(texts.left(), top, texts.width(), titleHeight), index.data(Qt::DisplayRole).toString(),
               list.words(), titleFont, colours, isGone ? colours.mute : colours.ink);
     QRect line(texts.left(), top + titleHeight, texts.width(), detailsHeight);
     const auto write = [&](const QString& text, const QFont& font, const QColor& colour) {

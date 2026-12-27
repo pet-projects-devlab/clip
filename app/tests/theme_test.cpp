@@ -218,7 +218,7 @@ TEST_CASE("Every text has the colours of the theme")
             test.press(Qt::Key_Down);
             INFO(name);
             REQUIRE(eventually([&] { return test.child("fileState")->isVisible() && test.label("fileState") == state; }));
-            take(12);
+            take(11);
         }
         test.searchFor("nothing like it");
         REQUIRE(test.child("message")->isVisible());

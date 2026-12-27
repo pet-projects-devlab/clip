@@ -299,25 +299,25 @@ void FocusRing::setLook(const Look& look)
 
 void FocusRing::follow(QWidget* focused)
 {
-    if (m_button) {
-        for (QWidget* widget = m_button; widget && widget != window(); widget = widget->parentWidget())
+    if (m_focused) {
+        for (QWidget* widget = m_focused; widget && widget != window(); widget = widget->parentWidget())
             widget->removeEventFilter(this);
     }
-    m_button = qobject_cast<Button*>(focused);
-    if (m_button && m_button->window() != window())
-        m_button = nullptr;
+    m_focused = qobject_cast<Button*>(focused) || (focused && focused->property(wanted).toBool()) ? focused : nullptr;
+    if (m_focused && m_focused->window() != window())
+        m_focused = nullptr;
     // It also moves when something around it moves.
-    for (QWidget* widget = m_button; widget && widget != window(); widget = widget->parentWidget())
+    for (QWidget* widget = m_focused; widget && widget != window(); widget = widget->parentWidget())
         widget->installEventFilter(this);
     place();
 }
 
 void FocusRing::place()
 {
-    setVisible(m_button && m_button->isVisible());
-    if (!m_button)
+    setVisible(m_focused && m_focused->isVisible());
+    if (!m_focused)
         return;
-    setGeometry(QRect(m_button->mapTo(window(), QPoint()), m_button->size()).adjusted(-3, -3, 3, 3));
+    setGeometry(QRect(m_focused->mapTo(window(), QPoint()), m_focused->size()).adjusted(-3, -3, 3, 3));
     raise();
 }
 
@@ -338,13 +338,14 @@ bool FocusRing::eventFilter(QObject* watched, QEvent* event)
 
 void FocusRing::paintEvent(QPaintEvent*)
 {
-    if (!m_button)
+    if (!m_focused)
         return;
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(m_look.colours().acc, 2));
     // Round where the button is round.
-    const bool isChip = static_cast<Button*>(m_button.data())->isRound();
+    const auto* button = qobject_cast<Button*>(m_focused.data());
+    const bool isChip = button && button->isRound();
     const double radius = isChip ? height() / 2.0 - 1 : m_look.px(8) + 2;
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius, radius);
 }

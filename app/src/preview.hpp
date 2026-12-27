@@ -1,6 +1,6 @@
 #pragma once
 
-#include "controls.hpp"
+#include "file_view.hpp"
 #include "picture_view.hpp"
 #include "preview_document.hpp"
 #include "wording.hpp"
@@ -17,6 +17,9 @@ public:
     void show(const Entry& entry, const QString& words, QDate today, bool expectPicture = false);
     void setPicture(const QImage& picture);
     void dropPicture();
+    // What is known now of the files that are shown.
+    void setFilesNow(const QList<FileNow>& now);
+    int chosenFile() const { return m_files->chosen(); }
     void clear();
     // Only what the list knows about it, because the rest could not be read.
     void showUnread(const EntrySummary& entry, QDate today);
@@ -35,6 +38,7 @@ signals:
 private:
     QWidget* buildPictureDetails();
     void showPictureDetails(const EntrySummary& entry);
+    void hideOthers(EntryType type); // what belongs to other kinds of entries
     void showHeading(const EntrySummary& entry, const QStringList& details);
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -42,6 +46,7 @@ private:
     const Wording m_wording;
     Look m_look;
     std::unique_ptr<QTextDocument> m_document;
+    QWidget* m_heading;
     Label* m_title;
     Label* m_details;
     Button* m_pin;
@@ -50,6 +55,8 @@ private:
     PreviewView* m_text;
     PictureView* m_picture;
     QWidget* m_pictureDetails;
+    FileHeading* m_fileHeading;
+    FileView* m_files;
     Label* m_dimensions;
     Label* m_format;
     Label* m_data;

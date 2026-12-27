@@ -18,6 +18,7 @@
 
 using namespace clip;
 using namespace clip::app;
+using namespace clip::test;
 
 namespace {
 
@@ -102,7 +103,8 @@ TEST_CASE("States of a file")
     files[5].isFolder.reset();
     files[5].size.reset();
     files[5].modifiedMs.reset();
-    files << files[0]; // only one of the two is known
+    write("sized", "0123456789"); // only one of the two is known
+    files << atCopyTime("sized");
     files.last().modifiedMs.reset();
     files << FileDetails{"file://" + QFile::encodeName(folder.path()) + "/same/below", {}, {}, {}}; // below a file
 

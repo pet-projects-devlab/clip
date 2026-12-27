@@ -110,6 +110,7 @@ private:
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
     void showPicture(const EntrySummary& entry, HistoryService::Sender sender);
     void dropPicture();
+    void showFileStates();
     void previewFailed(const EntrySummary& entry, StoreError error);
     void savePicture();
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
@@ -120,7 +121,7 @@ private:
     void showOffer();
     void undo();
     void endOffer(); // the deleted entries are erased for good
-    void showSaid(); // that something has been copied
+    void showSaid(const QString& words = {}); // that something has been copied
     void selectNear(int row);
     void opened(const Result<Opening>& opening);
     void startNewHistory(); // the damaged file is kept
@@ -139,6 +140,7 @@ private:
     void openMenu();
     void showPage();
     void select(int row);
+    bool m_isPassingKey = false; // to the list, which hands it back if it has no use for it
     bool handleKey(QKeyEvent* event, QObject* origin);
 
     HistoryService& m_service;
@@ -162,6 +164,7 @@ private:
         bool operator==(const Large&) const = default;
     };
     Large m_large;
+    std::optional<EntrySummary> m_shownFiles; // the entry whose files are shown
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;

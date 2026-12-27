@@ -27,6 +27,14 @@ QList<QColor> bandColours();
 // A sheet of paper with the letters, or a folder.
 void drawFileType(QPainter& painter, const QRectF& area, const FileType& type, const QFont& font);
 
+// The symbol of one copied file, or of the first two of several, the first in front at the left and lower. One that was
+// not found is paler.
+struct DrawnFile {
+    FileType type;
+    bool isGone = false;
+};
+void drawFiles(QPainter& painter, QPointF centre, double sheetWidth, const QList<DrawnFile>& files, const QFont& font);
+
 // Name and folder of an address, for people to read.
 struct FilePlace {
     QString name;

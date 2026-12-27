@@ -1,3 +1,5 @@
+#include "file_fixture.hpp"
+#include "file_view.hpp"
 #include "window_fixture.hpp"
 
 #include <QClipboard>
@@ -151,6 +153,38 @@ TEST_CASE("Delete key inside the search text")
     REQUIRE(test.settled());
     hold();
     CHECK(test.titles() == QStringList{"entry 2", "entry 3"});
+}
+
+TEST_CASE("Arrows at the ends of a list")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("last")));
+        REQUIRE(store.add(fileCopy({{"file:///nowhere/a", false, 1, 1}, {"file:///nowhere/b", false, 1, 1}})));
+        REQUIRE(store.add(textCopy("first")));
+    });
+    test.open();
+    for (QWidget* focused : std::initializer_list<QWidget*>{test.view(), test.search()}) {
+        focused->setFocus();
+        for (const Qt::Key key : {Qt::Key_Up, Qt::Key_PageUp, Qt::Key_Up}) {
+            test.press(key);
+            CHECK(test.view()->currentIndex().row() == 0);
+        }
+        for (const Qt::Key key : {Qt::Key_Down, Qt::Key_Down, Qt::Key_Down, Qt::Key_PageDown, Qt::Key_Down})
+            test.press(key);
+        CHECK(test.view()->currentIndex().row() == 2);
+        test.press(Qt::Key_PageUp);
+    }
+    // The list of files keeps the arrows to itself.
+    test.press(Qt::Key_Down);
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && test.child("fileList")->isVisible(); }));
+    auto* files = test.child<FileList>("fileList");
+    files->setFocus();
+    for (const Qt::Key key : {Qt::Key_Up, Qt::Key_PageUp, Qt::Key_Down, Qt::Key_Down, Qt::Key_Down, Qt::Key_PageDown}) {
+        test.press(key);
+        CHECK(test.view()->currentIndex().row() == 1);
+    }
+    CHECK(files->currentIndex().row() == 1);
 }
 
 TEST_CASE("Focus is visible")

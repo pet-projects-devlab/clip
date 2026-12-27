@@ -12,38 +12,10 @@ namespace clip::app {
 
 namespace {
 
-constexpr int shownFiles = 200;
-constexpr int isAdded = QTextFormat::UserProperty; // text that does not come from the entry
 
 QString shortened(const QString& text, qsizetype limit)
 {
     return text.size() > limit ? text.left(limit) + u'…' : text;
-}
-
-struct Place {
-    QString name;
-    QString folder;
-};
-
-// Splits before decoding, because a name may hold an encoded slash.
-Place placeOf(QByteArray uri)
-{
-    if (uri.startsWith("file:///"))
-        uri.remove(0, 7);
-    while (uri.size() > 1 && uri.endsWith('/'))
-        uri.chop(1);
-    const auto readable = [](const QByteArray& part, qsizetype limit) {
-        QString text = QString::fromUtf8(QByteArray::fromPercentEncoding(part));
-        for (QChar& character : text) {
-            if (character.category() == QChar::Other_Control)
-                character = QChar::ReplacementCharacter;
-        }
-        return shortened(text, limit);
-    };
-    const qsizetype slash = uri.lastIndexOf('/');
-    if (slash < 0 || slash + 1 == uri.size())
-        return {readable(uri, 255), {}};
-    return {readable(uri.sliced(slash + 1), 255), readable(uri.first(std::max<qsizetype>(slash, 1)), 1'000)};
 }
 
 QString kindOf(const EntrySummary& entry, const Wording& wording)
@@ -71,47 +43,16 @@ std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
     return document;
 }
 
-std::unique_ptr<QTextDocument> fileDetails(const QList<FileDetails>& files, const Wording& wording, const Look& look)
-{
-    auto document = emptyDocument(look);
-    QTextCursor cursor(document.get());
-    QTextCharFormat plain;
-    QTextCharFormat second;
-    second.setForeground(look.colours().mute);
-    second.setProperty(QTextFormat::FontPixelSize, look.px(13));
-    QTextCharFormat added = second;
-    added.setProperty(isAdded, true);
-    QTextBlockFormat first;
-    QTextBlockFormat later;
-    later.setTopMargin(look.px(8));
-    const auto shown = std::min<qsizetype>(files.size(), shownFiles);
-    for (qsizetype i = 0; i < shown; ++i) {
-        const Place place = placeOf(files[i].uri);
-        if (i > 0)
-            cursor.insertBlock(later, plain);
-        cursor.insertText(place.name, plain);
-        cursor.insertBlock(first, second);
-        cursor.insertText(place.folder, second);
-        if (files[i].size && !files[i].isFolder.value_or(false))
-            cursor.insertText((place.folder.isEmpty() ? QString() : QStringLiteral(" · ")) + wording.size(*files[i].size), added);
-    }
-    if (files.size() > shown) {
-        cursor.insertBlock(later, plain);
-        plain.setProperty(isAdded, true);
-        cursor.insertText(wording(text::andMore, wording.number(files.size() - shown)), plain);
-    }
-    return document;
-}
-
 } // namespace
 
 PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
-    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
+    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()), m_heading(new QWidget),
       m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
       m_details(new Label(QStringLiteral("previewDetails"), 13, &Colours::mute)),
       m_pin(new Button(Button::Kind::IconOnly, QStringLiteral("pin"))),
       m_delete(new Button(Button::Kind::IconOnly, QStringLiteral("delete"))), m_frame(new FieldFrame), m_text(new PreviewView),
       m_picture(new PictureView(wording)), m_pictureDetails(buildPictureDetails()),
+      m_fileHeading(new FileHeading(wording)), m_files(new FileView(wording)),
       m_note(new Label(QStringLiteral("previewNote"), 13, &Colours::mute)),
       m_copy(new Button(Button::Kind::Main, QStringLiteral("copy"))), m_copyPlain(new Button(Button::Kind::Normal, QStringLiteral("copyPlain"))),
       m_save(new Button(Button::Kind::Normal, QStringLiteral("savePicture")))
@@ -128,7 +69,8 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
         policy.setHorizontalPolicy(QSizePolicy::Ignored);
         label->setSizePolicy(policy);
     }
-    auto* heading = new QVBoxLayout;
+    auto* heading = new QVBoxLayout(m_heading);
+    heading->setContentsMargins(0, 0, 0, 0);
     heading->setSpacing(m_look.px(4));
     heading->addWidget(m_title);
     heading->addWidget(m_details);
@@ -144,7 +86,8 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     connect(m_delete, &Button::clicked, this, &PreviewPane::deleteWanted);
     auto* top = new QHBoxLayout;
     top->setSpacing(m_look.px(4));
-    top->addLayout(heading, 1);
+    top->addWidget(m_heading, 1);
+    top->addWidget(m_fileHeading, 1);
     top->addWidget(m_pin, 0, Qt::AlignTop);
     top->addWidget(m_delete, 0, Qt::AlignTop);
     rows->addLayout(top);
@@ -159,8 +102,7 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     rows->addWidget(m_frame, 1);
     rows->addWidget(m_picture, 1);
     rows->addWidget(m_pictureDetails);
-    m_picture->hide();
-    m_pictureDetails->hide();
+    rows->addWidget(m_files, 1);
     rows->addWidget(m_note);
     rows->addStretch(0);
 
@@ -173,7 +115,6 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     connect(m_copyPlain, &Button::clicked, this, [this] { emit copyWanted(true); });
     m_save->setLabel(m_wording(text::saveAs));
     m_save->setSymbol(Icon::Save);
-    m_save->hide();
     connect(m_save, &Button::clicked, this, &PreviewPane::saveWanted);
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(m_look.px(10));
@@ -183,6 +124,7 @@ PreviewPane::PreviewPane(const Wording& wording, QWidget* parent)
     buttons->addStretch();
     rows->addLayout(buttons);
     m_note->hide();
+    hideOthers(EntryType::Text);
 }
 
 QWidget* PreviewPane::buildPictureDetails()
@@ -230,6 +172,12 @@ void PreviewPane::dropPicture()
     m_picture->clear();
 }
 
+void PreviewPane::setFilesNow(const QList<FileNow>& now)
+{
+    m_fileHeading->setNow(now);
+    m_files->setNow(now);
+}
+
 void PreviewPane::setLook(const Look& look)
 {
     Area::setLook(look);
@@ -249,23 +197,22 @@ void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
 void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bool expectPicture)
 {
     const EntrySummary& summary = entry.summary;
-    const bool isPicture = summary.type == EntryType::Image;
-    if (!isPicture)
-        m_picture->clear();
-    else if (expectPicture)
-        m_picture->expect();
-    m_picture->setVisible(isPicture);
-    m_pictureDetails->setVisible(isPicture);
-    m_save->setVisible(isPicture);
+    hideOthers(summary.type);
     QStringList details = originOf(summary, m_wording, today);
     QStringList notes;
-    if (isPicture) {
+    if (summary.type == EntryType::Image) {
+        if (expectPicture)
+            m_picture->expect();
+        for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
+            widget->show();
         details.removeLast(); // the program stands below the picture
         setDocument(nullptr);
         showPictureDetails(summary);
     } else if (summary.type == EntryType::Files) {
-        setDocument(fileDetails(entry.files, m_wording, m_look));
-        mark(words);
+        setDocument(nullptr);
+        const QList<FileDetails> files = entry.files.first(std::min<qsizetype>(entry.files.size(), RowSource::mostFiles));
+        m_fileHeading->show(summary, files, details, words);
+        m_files->show(summary, files, details, words);
     } else {
         Preview preview = previewOf(entry, m_look);
         if (preview.document)
@@ -287,6 +234,21 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bo
     m_copyPlain->setVisible(hasFormattingToLeaveOut(entry));
 }
 
+void PreviewPane::hideOthers(EntryType type)
+{
+    const bool isPicture = type == EntryType::Image, isFiles = type == EntryType::Files;
+    if (!isPicture) {
+        m_picture->clear();
+        for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
+            widget->hide();
+    }
+    if (!isFiles) {
+        m_fileHeading->hide();
+        m_files->hide();
+    }
+    m_heading->setVisible(!isFiles);
+}
+
 void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& details)
 {
     setPinned(entry.pinned);
@@ -297,9 +259,7 @@ void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& deta
 void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 {
     setDocument(nullptr);
-    m_picture->clear();
-    for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
-        widget->hide();
+    hideOthers(EntryType::Text);
     showHeading(entry, originOf(entry, m_wording, today));
     m_note->hide();
     m_copyPlain->hide();
@@ -308,9 +268,7 @@ void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 void PreviewPane::clear()
 {
     setDocument(nullptr);
-    m_picture->clear();
-    for (QWidget* widget : std::initializer_list<QWidget*>{m_picture, m_pictureDetails, m_save})
-        widget->hide();
+    hideOthers(EntryType::Text);
     m_title->clear();
     m_details->clear();
     m_note->hide();
@@ -341,8 +299,6 @@ void PreviewPane::mark(const QString& words)
         mark.cursor = QTextCursor(m_document.get());
         mark.cursor.setPosition(static_cast<int>(match.start));
         mark.cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
-        if (mark.cursor.charFormat().boolProperty(isAdded))
-            continue;
         mark.format.setBackground(m_look.colours().mark);
         marks << mark;
     }

@@ -161,7 +161,6 @@ inline constexpr Text tooComplex{u"Оформление слишком слож�
                                  u"The formatting is too complex, plain text is shown. Copying takes everything."};
 inline constexpr Text searchableInPart{u"Поиск видит только первый миллион знаков.", u"Search covers only the first million characters."};
 inline constexpr Text cannotShow{u"Это содержимое нельзя показать, но можно скопировать.", u"This content cannot be shown, but it can be copied."};
-inline constexpr Text andMore{u"И ещё %1", u"And %1 more"};
 
 inline constexpr Text setAside{u"История была повреждена. Она сохранена в файле %1, начата новая.",
                                u"The history was damaged. It is kept in %1, and a new one was started."};

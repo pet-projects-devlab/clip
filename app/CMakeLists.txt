@@ -10,10 +10,12 @@ add_library(clip_app STATIC
     src/history_service.cpp
     src/file_checker.cpp
     src/file_types.cpp
+    src/file_view.cpp
     src/filter_bar.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
+    src/marked_text.cpp
     src/picture_reader.cpp
     src/picture_saver.cpp
     src/picture_view.cpp

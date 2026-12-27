@@ -160,7 +160,7 @@ TEST_CASE("Unusual names of files")
         {QByteArray("שלום.txt").toPercentEncoding(), "שלום.txt"},
         {QByteArray(255, 'W'), QString(255, u'W')},
         {"a%2Fb", "a/b"},
-        {"<b>x</b>&amp;", "<b>x</b>&amp;"},
+        {"<b>x%3C%2Fb>&amp;", "<b>x</b>&amp;"},
     };
     prepare(test.file, [&](HistoryStore& store) {
         QList<FileDetails> all;
@@ -180,6 +180,7 @@ TEST_CASE("Unusual names of files")
     for (int row = 1; row <= names.size(); ++row) {
         test.view()->setCurrentIndex(test.list().index(row));
         REQUIRE(says(test, "Файл не найден"));
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
         CHECK(marked(test, "fileName") == names[names.size() - row].second);
         CHECK(marked(test, "fileFolder") == u"/home/u/Папка\uFFFDx");
         CHECK(test.window->size() == test.window->minimumSize());
