@@ -241,6 +241,8 @@ TEST_CASE("Present content is reported again")
         CHECK(requests() == 1);
         reading.clipboard.copy(text, {.changes = 2, .refill = true, .present = true});
         CHECK(requests() == 0);
+        reading.clipboard.copy(text, {.refill = true}); // what has failed is over
+        CHECK(requests() == 0);
         reading.clipboard.copy(text, present);
         CHECK(requests() == 0);
     }

@@ -118,6 +118,8 @@ test('Every end of a reading', () => together(async (extension, partner) => {
     await after('a complete reading');
     equal((await partner.read('a/good', 3)).result, 'done', 'with more descriptors than needed');
     await after('superfluous descriptors');
+    equal(await partner.ask('Read', new GLib.Variant('(sh)', ['a/good', 0])), ['failed'], 'without a descriptor');
+    await after('no descriptor');
     equal((await partner.read('a/failing')).result, 'failed', 'failing program');
     await after('a failing program');
     equal((await partner.read('a/never-offered')).result, 'gone', 'format that is not there');

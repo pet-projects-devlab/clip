@@ -179,6 +179,27 @@ TEST_CASE("Pause and own copies on GNOME")
     CHECK(clip.listed().isEmpty());
 }
 
+TEST_CASE("Copies in a pause that a slow program outlasts")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    Offering slow({"--html", "x", "--drip"});
+    REQUIRE(eventually([&] { return shell.requests().contains("text/html"); }));
+    clip.recording->setPaused(true);
+    const Offering first({"--text", "first in the pause"}); // reported, but not answered before the reading ends
+    QTest::qWait(200);
+    const Offering second({"--text", "second in the pause"}); // so the extension keeps this one
+    QTest::qWait(200);
+    CHECK(clip.results.isEmpty()); // the slow one is still being read
+    clip.recording->setPaused(false);
+    REQUIRE(eventually([&] { return !clip.results.isEmpty(); }, 15'000));
+    QTest::qWait(500);
+    CHECK(shell.requests() == QByteArrayList{"text/html"});
+    CHECK(clip.listed().isEmpty());
+    const Offering next({"--text", "after the pause"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"after the pause"}; }));
+}
+
 TEST_CASE("Copies on GNOME while Clip is gone")
 {
     const GnomeShell shell;
@@ -261,6 +282,7 @@ TEST_CASE("Programs active just before the copy")
         QTest::qWait(800);
         const auto before = changes.size();
         shell.ask("ActivateInTurn", {QStringList{programs[1], programs[2]}, 60});
+        REQUIRE(eventually([&] { return shell.ask("Active").value(0).toString() == programs[2]; }));
         QTest::qWait(ms);
         offer.copy();
         REQUIRE(eventually([&] { return changes.size() == before + 1; }));
@@ -268,7 +290,7 @@ TEST_CASE("Programs active just before the copy")
         changes.back().possible.sort();
         return changes.back().possible;
     };
-    CHECK(copyAfter(120) == programs);
+    CHECK(copyAfter(0) == programs);
     CHECK(copyAfter(800) == QStringList{programs[2]});
 }
 

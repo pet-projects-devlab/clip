@@ -58,6 +58,7 @@ public:
         QDBusConnection connection = QDBusConnection::connectToPeer("unix:path=" + m_socket, m_name);
         isConnected = connection.isConnected() && connection.registerObject("/org/clip/Extension", this, QDBusConnection::ExportScriptableSlots);
     }
+    bool isStillConnected() const { return QDBusConnection(m_name).isConnected(); }
     void leave() { QDBusConnection::disconnectFromPeer(m_name); }
     void call(const QString& method, const QVariantList& values)
     {

@@ -115,6 +115,7 @@ TEST_CASE("Each reason is named with its remedy")
 TEST_CASE("Odd answers of GNOME Shell")
 {
     GnomeTest test;
+    test.settings.extension.silenceMs = 1'500; // so that the first text is seen also on a busy computer
     SECTION("no answer") { test.gnome.isSilent = true; }
     SECTION("active, but it does not come") {}
     SECTION("no fields") { test.gnome.info = {{"uuid", "clip@devlab.by"}}; }

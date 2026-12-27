@@ -105,6 +105,7 @@ test('Programs in the Shell', () => withPartner(async (partner, offer) => {
     equal(await known.line(), 'shown', 'first window');
     let report;
     const copyFrom = async (id, format) => {
+        await until(async () => (await askHelper('Active'))[0] === id, `the window of ${id} has the focus`, 20_000);
         await until(async () => {
             await offer({[format]: '1'});
             report = partner.reports.at(-1);

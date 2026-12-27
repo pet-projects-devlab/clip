@@ -187,6 +187,8 @@ test('Strange format names', async () => {
     equal(await names(['x'.repeat(200), 'y'.repeat(201), 'a/b']), ['x'.repeat(200), 'a/b'], 'long');
     const many = Array.from({length: 5000}, (_value, i) => `a/${i}`);
     equal(await names(many), many.slice(0, 100), 'very many');
+    const marks = ['x-kde-passwordManagerHint', 'application/x-clip-entry', 'application/x-kde-syncselection', 'application/x-kde-onlyReplaceEmpty'];
+    equal(await names([...many, ...marks]), [...many.slice(0, 100), ...marks], 'marks after very many');
     // What cannot be sent over D-Bus is left out: it would end the connection.
     equal(await names(['a\u0000b', '\ud800', null, 7, 'имя/тип']), ['имя/тип'], 'not to be sent');
     equal(new GLib.Variant('as', await names(['имя/тип'])).deepUnpack(), ['имя/тип'], 'over D-Bus');

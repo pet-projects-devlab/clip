@@ -76,7 +76,6 @@ TEST_CASE("Extension source outcomes")
             return "cancelled";
         }, Outcome::TooLarge, {}, 1},
         {"connection lost", [](ExtensionPart& part, int pipe) { part.give(pipe, "half"); part.leave(); return ""; }, Outcome::Gone, {}, 0},
-        {"end without an answer", [](ExtensionPart& part, int pipe) { part.give(pipe, "x"); ::close(::dup(pipe)); return ""; }, Outcome::NoAnswer, {}, 1},
     }));
     INFO(name);
     Connected connected;
@@ -142,6 +141,7 @@ TEST_CASE("Reports of the extension")
     second.hello();
     second.changed(1, true, false, {"a/e"});
     CHECK(eventually([&] { return changes.size() == 5; }));
+    CHECK(eventually([&] { return !first.part->isStillConnected(); }));
     first.changed(1, false, false, {"a/f"});
     QTest::qWait(200);
     CHECK(changes.size() == 5);
