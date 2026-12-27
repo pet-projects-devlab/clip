@@ -279,3 +279,148 @@ TEST_CASE("Nothing about copies on the session bus")
     monitor.kill();
     monitor.waitForFinished();
 }
+
+// From here on: what GNOME offers again after a program has closed. It has read one format itself before.
+
+namespace {
+
+const QByteArray password = "Password 5d1c";
+const QByteArray passwordMark = "x-kde-passwordManagerHint";
+const QStringList secretOffer{"--text", password, "--mark", "secret"};
+
+void waitForCopyOfTheShell(Offering& offer)
+{
+    REQUIRE(eventually([&] { return offer.requests().contains(textName.toUtf8()); }));
+    QTest::qWait(200);
+}
+
+void closeAndWait(Offering& offer)
+{
+    offer.close();
+    QTest::qWait(1'000);
+}
+
+// Whatever was tried, the password is nowhere.
+void checkNoPassword(const GnomeShell& shell, const GnomeRecording& clip)
+{
+    for (const QByteArray& name : shell.requests())
+        CHECK(name == passwordMark);
+    CHECK(clip.listed().isEmpty());
+    checkInNoFile(shell.home(), password);
+    checkInNoFile(clip.file.folder(), password);
+}
+
+} // namespace
+
+TEST_CASE("Password after its program closed")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    Offering offer(secretOffer);
+    clip.wait(1);
+    waitForCopyOfTheShell(offer);
+    closeAndWait(offer);
+    checkNoPassword(shell, clip);
+    CHECK(shell.requests().size() == 1);
+}
+
+TEST_CASE("Text after its program closed")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    Offering offer({"--text", "ordinary"});
+    clip.wait(1);
+    const qint64 time = clip.newest().summary.lastCopiedMs;
+    waitForCopyOfTheShell(offer);
+    closeAndWait(offer);
+    CHECK(clip.titles() == QStringList{"ordinary"});
+    CHECK(clip.newest().summary.lastCopiedMs == time);
+    CHECK(shell.requests() == QByteArrayList{textName.toUtf8()});
+}
+
+TEST_CASE("Text closed before it could be read")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    const qint64 recorder = clip.recording->recorderPid();
+    killProcess(recorder, SIGSTOP); // it gets the reports later
+    Offering offer({"--text", "ordinary"});
+    waitForCopyOfTheShell(offer);
+    closeAndWait(offer);
+    killProcess(recorder, SIGCONT);
+    REQUIRE(eventually([&] { return !clip.listed().isEmpty(); }));
+    QTest::qWait(300);
+    CHECK(clip.titles() == QStringList{"ordinary"});
+    CHECK(clip.copies.size() == 1);
+}
+
+TEST_CASE("Program closes during a transfer")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    Offering offer({"--text", "unused", "--drip"});
+    REQUIRE(eventually([&] { return !shell.requests().isEmpty(); }));
+    QTest::qWait(1'700); // a few bytes have come
+    offer.close();
+    clip.wait(1);
+    CHECK(clip.results.last() == ReadingResult::Failed);
+    QTest::qWait(500);
+    CHECK(clip.listed().isEmpty());
+}
+
+TEST_CASE("Copy and closing while the recorder is away")
+{
+    const GnomeShell shell;
+    Offering offer({"--text", "ordinary"});
+    waitForCopyOfTheShell(offer);
+    closeAndWait(offer);
+    const GnomeRecording clip(shell);
+    QTest::qWait(500);
+    CHECK(shell.requests().isEmpty());
+    CHECK(clip.listed().isEmpty());
+}
+
+TEST_CASE("Recorder started between copy and closing")
+{
+    const GnomeShell shell;
+    Offering offer(secretOffer);
+    waitForCopyOfTheShell(offer);
+    GnomeRecording clip(shell);
+    clip.wait(1);
+    closeAndWait(offer);
+    checkNoPassword(shell, clip);
+}
+
+TEST_CASE("Closing after a pause")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    clip.recording->setPaused(true);
+    QTest::qWait(200);
+    Offering offer({"--text", "in the pause"});
+    waitForCopyOfTheShell(offer);
+    clip.recording->setPaused(false);
+    QTest::qWait(300);
+    closeAndWait(offer);
+    CHECK(shell.requests().isEmpty());
+    CHECK(clip.listed().isEmpty());
+}
+
+TEST_CASE("Password after the lock screen")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell);
+    Offering offer(secretOffer);
+    clip.wait(1);
+    waitForCopyOfTheShell(offer);
+    shell.switchExtension(false);
+    REQUIRE(eventually([&] { return clip.lastState.state == RecorderState::NotWorking; }));
+    closeAndWait(offer);
+    shell.switchExtension(true);
+    REQUIRE(eventually([&] { return clip.lastState.state == RecorderState::Recording; }));
+    QTest::qWait(1'000);
+    checkNoPassword(shell, clip);
+    CHECK(shell.requests().size() == 1);
+    const Offering next({"--text", "ordinary"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"ordinary"}; }));
+}

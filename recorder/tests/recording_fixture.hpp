@@ -48,8 +48,10 @@ public:
                 ++readings;
             if (const auto* copy = std::get_if<handover::Copy>(&message))
                 copies << copy->entry;
-            if (const auto* state = std::get_if<handover::State>(&message))
+            if (const auto* state = std::get_if<handover::State>(&message)) {
+                lastState = *state;
                 isReady = isReady || state->state != handover::RecorderState::NotWorking; // on GNOME it waits for the extension
+            }
         });
         recording->start();
     }
@@ -136,6 +138,7 @@ public:
 
     // What the recorder has said.
     bool isReady = false;
+    handover::State lastState;
     int readings = 0; // begun, or gone on with
     QList<handover::ReadingResult> results;
     QList<NewEntry> copies;
