@@ -61,6 +61,7 @@ public:
     void useWayland() const
     {
         qputenv("WAYLAND_DISPLAY", QFile::encodeName(m_folder.filePath("clip-kwin")));
+        useX11(); // as in a real session, where Wayland programs can reach both
         qputenv("QT_QPA_PLATFORM", "wayland");
     }
     void useX11() const
@@ -115,6 +116,36 @@ TEST_CASE("Password on Wayland")
     reading.killRecorder(); // the next one finds it on the clipboard
     CHECK(password.requests().size() == 1);
     CHECK(reading.listed().isEmpty());
+}
+
+TEST_CASE("Password of an X11 program on Wayland")
+{
+    const KWin kwin; // up to version 6.5 it does not pass the mark on
+    ClipRecording reading;
+    const auto resultsAre = [&](int count) { return eventually([&] { return reading.results.size() == count; }, 10'000); };
+    kwin.useX11();
+    Offering password({"--text", "hunter2", "--mark", "secret"});
+    REQUIRE(resultsAre(1));
+    CHECK(password.requests() == QByteArrayList{"x-kde-passwordManagerHint"});
+    CHECK(reading.results.last() == ReadingResult::KeptOut);
+    kwin.useWayland();
+    reading.killRecorder(); // the next one finds it on the clipboard
+    QTest::qWait(500);
+    CHECK_FALSE(password.requests().contains("text/plain;charset=utf-8"));
+    CHECK(reading.listed().isEmpty());
+
+    // The X11 program still has the clipboard of the X11 programs, but this copy is not its own.
+    const Offering next({"--text", "next"});
+    REQUIRE(eventually([&] { return reading.titles() == QStringList{"next"}; }));
+
+    kwin.useX11();
+    Offering unreadable({"--text", "hunter3", "--mark", "secret", "--silent", "x-kde-passwordManagerHint"});
+    QTest::qWait(2'500);
+    CHECK_FALSE(unreadable.requests().contains("text/plain;charset=utf-8"));
+    CHECK(reading.titles() == QStringList{"next"});
+    const Offering ordinary({"--text", "no secret", "--mark", "public"});
+    REQUIRE(eventually([&] { return reading.titles().value(0) == u"no secret"; }));
+    CHECK(reading.listed().size() == 2);
 }
 
 TEST_CASE("Content kept out stays out on Wayland")
