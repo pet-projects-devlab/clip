@@ -203,11 +203,10 @@ TEST_CASE("Picture is saved unchanged")
         REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
         chooser.answer = folder.path() + '/' + name;
         test.click("savePicture");
-        REQUIRE(eventually([&] { return QFileInfo::exists(chooser.answer) && test.child("saved")->isVisible(); }));
+        REQUIRE(eventually([&] { return test.child("saved")->isVisible() && test.label("saved") == "Картинка сохранена: " + name; }));
         CHECK(QFileInfo(chooser.suggested.last()).fileName() == name);
         CHECK(chooser.suffixes.last() == QFileInfo(name).suffix());
         CHECK(clip::test::bytesOf(chooser.answer) == data);
-        CHECK(test.label("saved") == "Картинка сохранена: " + name);
     }
     CHECK(QFileInfo(chooser.suggested[0]).path() == QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
     CHECK(QFileInfo(chooser.suggested[1]).path() == folder.path()); // where the last one went
