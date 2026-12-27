@@ -1,4 +1,5 @@
 #include "file_checker.hpp"
+#include "file_fixture.hpp"
 #include "printing.hpp"
 
 #include <QDateTime>
@@ -129,6 +130,39 @@ TEST_CASE("States of a file")
     CHECK(states == QList<FileState>{Unchanged, Changed, Changed, NotFound, NotChecked, InPlace, Changed, InPlace, Unchanged, NotFound});
     CHECK(now[1].size == 11);
     CHECK(now[2].modifiedMs == date.toMSecsSinceEpoch());
+
+    // In words, in the window.
+    WindowTest test;
+    prepare(test.file, [&](HistoryStore& store) {
+        for (const FileDetails& file : files)
+            REQUIRE(store.add(fileCopy({file})));
+        REQUIRE(store.add(fileCopy({{"smb://server/share/a.txt", false, 10, 1'000}})));
+        REQUIRE(store.add(textCopy("newer")));
+    });
+    test.open();
+    QFile::setPermissions(folder.path() + "/closed", {});
+    const auto open = qScopeGuard([&] { QFile::setPermissions(folder.path() + "/closed", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); });
+    const Wording wording(Language::Russian);
+    const QString same = "✓ Файл на месте, после копирования не менялся", notFound = "Файл не найден";
+    const QString longer = wording.fullMoment(QFileInfo(folder.path() + "/longer").lastModified());
+    const QStringList expected{same,
+                               "Файл изменён после копирования: 11 Б, " + longer + ". Вставится новая версия",
+                               "Файл изменён после копирования: 10 Б, 26 декабря 2026, 18:20. Вставится новая версия",
+                               notFound,
+                               "Не удалось проверить файл",
+                               "✓ Файл на месте",
+                               "На месте файла теперь другое. Вставится новая версия",
+                               "✓ Папка на месте",
+                               same,
+                               notFound,
+                               "Файл не на этом компьютере"};
+    REQUIRE(test.list().rowCount() == expected.size() + 1);
+    for (int row = 1; row < test.list().rowCount(); ++row) {
+        test.view()->setCurrentIndex(test.list().index(row));
+        const QString words = expected[test.list().rowCount() - 1 - row];
+        INFO(words.toStdString());
+        CHECK(eventually([&] { return test.window->isPreviewUpToDate() && test.label("fileState") == words; }));
+    }
 }
 
 TEST_CASE("File that does not answer")
@@ -167,6 +201,37 @@ TEST_CASE("File that does not answer")
     REQUIRE(other.wait(2));
     CHECK(other.all.last() == QList{FileState::Unchanged});
     CHECK(disk.asked("/a/x") == 1);
+}
+
+TEST_CASE("Window answers while a file does not")
+{
+    Disk disk;
+    disk.hold("/a/x");
+    WindowTest test;
+    test.outside.lookUp = disk.lookUp();
+    test.outside.drives = noDrives;
+    test.outside.slowMs = 500;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(fileCopy({known("/b/y")})));
+        REQUIRE(store.add(fileCopy({known("/a/x")})));
+    });
+    PauseMeter pauses;
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    CHECK(test.label("fileState") == u"Проверяется…");
+    pauses.restart();
+    test.view()->setFocus();
+    for (int time = 0; time < 5; ++time) {
+        test.press(time % 2 == 0 ? Qt::Key_Down : Qt::Key_Up);
+        QTest::qWait(80);
+    }
+    CHECK(eventually([&] { return test.label("fileState") == u"✓ Файл на месте, после копирования не менялся"; }, 1'000));
+    test.press(Qt::Key_Up);
+    CHECK(eventually([&] { return test.label("fileState") == u"Не удалось проверить файл"; }, 2'000));
+    CHECK(disk.asked("/a/x") == 1);
+    CHECK(pauses.longestMs() <= 100);
+    disk.release();
+    CHECK(eventually([&] { return test.label("fileState") == u"✓ Файл на месте, после копирования не менялся"; }));
 }
 
 TEST_CASE("One of several files does not answer")

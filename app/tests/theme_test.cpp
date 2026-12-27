@@ -151,15 +151,22 @@ TEST_CASE("Start on a dark desktop")
 TEST_CASE("Every text has the colours of the theme")
 {
     enum class Told { BeforeBuilding, BeforeShowing, WhileOpen };
+    const Files files; // the same for all, because their folder is shown
+    const FileDetails here = files.made("here.txt"), gone = files.made("gone.txt"), changed = files.made("changed.txt");
+    files.remove("gone.txt");
+    files.write("changed.txt", "longer than before");
     // The window with a list, with an offer to undo, and with nothing found.
-    const auto pictures = [](bool dark, Told told) {
+    const auto pictures = [&](bool dark, Told told) {
         const auto wanted = dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
         const auto other = dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark;
         const Colours& colours = coloursOf(dark);
         RecordingWindow test;
         test.scheme.set(told == Told::BeforeBuilding ? wanted : other);
-        prepare(test.file, [](HistoryStore& store) {
+        prepare(test.file, [&](HistoryStore& store) {
             REQUIRE(store.add(textCopy("first")));
+            REQUIRE(store.add(fileCopy({here})));
+            REQUIRE(store.add(fileCopy({gone})));
+            REQUIRE(store.add(fileCopy({here, gone, changed})));
             REQUIRE(store.add(pictureCopy(pngOf({300, 200}), {300, 200})));
             REQUIRE(store.add(pictureCopy("no picture", {300, 200})));
             REQUIRE(store.add(formattedCopy("second", "<b>second</b>", 2)));
@@ -189,7 +196,8 @@ TEST_CASE("Every text has the colours of the theme")
                 ++labels;
                 const QColor colour = label->palette().color(QPalette::WindowText);
                 INFO(label->objectName().toStdString() << " '" << label->text().toStdString() << "' " << colour.name().toStdString());
-                CHECK((colour == colours.ink || colour == colours.mute));
+                const bool isState = label->objectName() == u"fileState";
+                CHECK((colour == colours.ink || colour == colours.mute || (isState && (colour == colours.acc || colour == colours.later))));
             }
             CHECK(labels >= minLabels);
             result << test.window->grab().toImage();
@@ -204,6 +212,14 @@ TEST_CASE("Every text has the colours of the theme")
         test.press(Qt::Key_Down);
         REQUIRE(eventually([&] { return test.child<PictureView>("picture")->hasPicture(); }));
         take(17);
+        // Files in every state.
+        for (const auto& [name, state] : {std::pair("three", "Не найдено: 1; Изменено: 1"), std::pair("gone.txt", "Файл не найден"),
+                                          std::pair("here.txt", "✓ Файл на месте, после копирования не менялся")}) {
+            test.press(Qt::Key_Down);
+            INFO(name);
+            REQUIRE(eventually([&] { return test.child("fileState")->isVisible() && test.label("fileState") == state; }));
+            take(12);
+        }
         test.searchFor("nothing like it");
         REQUIRE(test.child("message")->isVisible());
         take(7);

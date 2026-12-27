@@ -239,11 +239,14 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     font.setPixelSize(textSize);
     QApplication::setFont(font);
     RecordingWindow test;
-    const bool isPicture = GENERATE(false, true);
+    enum { Text, Picture, File, SeveralFiles };
+    const int kind = GENERATE(+Text, +Picture, +File, +SeveralFiles);
     prepare(test.file, [&](HistoryStore& store) {
-        NewEntry picture = pictureCopy(isPicture ? "not a picture" : "", {30'000, 20'000});
+        NewEntry picture = pictureCopy("not a picture", {30'000, 20'000});
         picture.program = Program{"long", "Очень длинное название программы для обработки фотографий"};
-        REQUIRE(store.add(isPicture ? picture : formattedCopy("договор", "<b>договор</b>")));
+        const FileDetails file{"file:///home/u/" + QByteArray("Очень длинное имя папки и файла ").repeated(8).toPercentEncoding() + "/a.docx", false, 1'000, 1'000};
+        const NewEntry copies[] = {formattedCopy("договор", "<b>договор</b>"), picture, fileCopy({file}), fileCopy({file, file, file})};
+        REQUIRE(store.add(copies[kind]));
     });
     test.open();
     test.window->resize(test.window->minimumSize());
@@ -256,6 +259,8 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
         if (widget->isVisible() && ((label && !label->text().isEmpty()) || qobject_cast<QAbstractButton*>(widget)))
             controls << widget;
     }
+    // What scrolls cannot be cut off.
+    controls.removeIf([&](QWidget* widget) { return test.child("fileView")->isAncestorOf(widget); });
     CHECK(controls.size() > 12);
     for (const QWidget* control : controls) {
         INFO(control->objectName().toStdString() << " " << control->metaObject()->className());

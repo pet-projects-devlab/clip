@@ -11,6 +11,7 @@ public:
     explicit FileWatch(const QString& folder);
     ~FileWatch();
     QStringList touched() const;
+    QStringList opened() const; // those of them that were opened, to read or to list what is in them
 };
 
 } // namespace clip::test

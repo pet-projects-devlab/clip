@@ -9,6 +9,7 @@ add_executable(clip_app_tests
     entry_list_test.cpp
     file_checker_test.cpp
     file_types_test.cpp
+    file_view_test.cpp
     file_watch.cpp
     filter_test.cpp
     helpers.cpp

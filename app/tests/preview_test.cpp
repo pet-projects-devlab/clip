@@ -1,4 +1,5 @@
 #include "file_fixture.hpp"
+#include "file_view.hpp"
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "preview.hpp"
@@ -80,17 +81,19 @@ TEST_CASE("Picture and file details")
     });
     test.open();
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
-    CHECK(test.label("previewTitle") == u"Файлы");
-    const QStringList shown = shownText(test).split('\n');
-    CHECK(shown[0] == u"f1 x.txt");
-    CHECK(shown[1] == u"/home/u/Документы · 1 КБ");
-    CHECK(shown[2] == u"folder");
-    CHECK(shown[3] == u"smb://server/share");
-    CHECK(shown[4] == QString(QChar::ReplacementCharacter) + "<b>.txt");
-    CHECK(shown[5] == u"/");
-    CHECK(shown[398] == u"f200 x.txt");
-    CHECK(shown.last() == u"И ещё 50");
-    CHECK(shown.size() == 401);
+    CHECK_FALSE(view(test)->isVisible());
+    CHECK(test.child<MarkedText>("fileName")->text() == u"250 файлов");
+    const auto* files = test.child<FileList>("fileList");
+    const auto shown = [&](int row, int role = Qt::DisplayRole) { return files->model()->index(row, 0).data(role).toString(); };
+    CHECK(shown(0) == u"f1 x.txt");
+    CHECK(shown(0, FileList::DetailsRole) == u"/home/u/Документы · 1 КБ");
+    CHECK(shown(1) == u"folder");
+    CHECK(shown(1, FileList::DetailsRole) == u"smb://server/share");
+    CHECK(shown(2) == QString(QChar::ReplacementCharacter) + "<b>.txt");
+    CHECK(shown(2, FileList::DetailsRole) == u"/");
+    CHECK(shown(199) == u"f200 x.txt");
+    CHECK(files->model()->rowCount() == 200);
+    CHECK(test.label("moreFiles").startsWith(u"И ещё 50"));
 
     showEntry(test, "", "Картинка");
     CHECK_FALSE(view(test)->isVisible());
@@ -119,7 +122,9 @@ TEST_CASE("Preview follows the selection")
         const QString kind = test.label("previewTitle"), content = shownText(test);
         const auto* picture = test.child<PictureView>("picture");
         if (!content.isEmpty())
-            isTorn = isTorn || (kind == u"Ссылка") != content.startsWith("https") || (kind == u"Файл") != content.startsWith("file");
+            isTorn = isTorn || (kind == u"Ссылка") != content.startsWith("https") ;
+        if (test.child("fileName")->isVisible())
+            isTorn = isTorn || kind != u"Файл" || !test.child<MarkedText>("fileName")->text().startsWith("file");
         if (kind != u"Картинка") {
             isTorn = isTorn || picture->hasPicture();
         } else if (picture->hasPicture()) {
@@ -339,8 +344,17 @@ TEST_CASE("Matches in the preview")
     // The names of files too, but not what the preview adds to them.
     test.searchFor("отчет 1");
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
-    CHECK(marked() == QStringList{"Отчёт", "1"});
-    CHECK(view(test)->verticalScrollBar()->value() > 0);
+    const auto* files = test.child<FileList>("fileList");
+    CHECK(files->words() == u"отчет 1");
+    const QModelIndex found = files->model()->index(150, 0);
+    CHECK(files->viewport()->rect().contains(files->visualRect(found)));
+    const QImage image = files->viewport()->grab(files->visualRect(found)).toImage();
+    int markPixels = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x)
+            markPixels += image.pixelColor(x, y) == coloursOf(false).mark;
+    }
+    CHECK(markPixels > 50);
     test.press(Qt::Key_Escape);
     REQUIRE(test.settled());
     REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));

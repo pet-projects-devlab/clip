@@ -15,6 +15,7 @@ struct Watched {
     std::mutex mutex;
     std::string folder;
     std::vector<std::string> names;
+    std::vector<std::string> opened;
 };
 
 Watched& watched()
@@ -23,14 +24,14 @@ Watched& watched()
     return *instance;
 }
 
-void note(const char* name)
+void note(const char* name, bool isOpened = false)
 {
     if (!name)
         return;
     Watched& watch = watched();
     const std::scoped_lock lock(watch.mutex);
     if (!watch.folder.empty() && std::string_view(name).find(watch.folder) != std::string_view::npos)
-        watch.names.emplace_back(name);
+        (isOpened ? watch.opened : watch.names).emplace_back(name);
 }
 
 template <class Function>
@@ -46,7 +47,7 @@ extern "C" {
 #define CLIP_WATCH_OPEN(function)                                                                                       \
     int function(const char* name, int flags, ...)                                                                      \
     {                                                                                                                   \
-        note(name);                                                                                                     \
+        note(name, true);                                                                                               \
         va_list rest;                                                                                                   \
         va_start(rest, flags);                                                                                          \
         const unsigned mode = va_arg(rest, unsigned);                                                                   \
@@ -57,7 +58,7 @@ extern "C" {
 #define CLIP_WATCH_OPENAT(function)                                                                                     \
     int function(int folder, const char* name, int flags, ...)                                                          \
     {                                                                                                                   \
-        note(name);                                                                                                     \
+        note(name, true);                                                                                               \
         va_list rest;                                                                                                   \
         va_start(rest, flags);                                                                                          \
         const unsigned mode = va_arg(rest, unsigned);                                                                   \
@@ -80,6 +81,16 @@ extern "C" {
         return next(folder, name, info, flags);                                                                         \
     }
 
+#define CLIP_WATCH_FOPEN(function)                                                                                      \
+    FILE* function(const char* name, const char* mode)                                                                  \
+    {                                                                                                                   \
+        note(name, true);                                                                                               \
+        static const auto next = real<FILE*(const char*, const char*)>(#function);                                      \
+        return next(name, mode);                                                                                        \
+    }
+
+CLIP_WATCH_FOPEN(fopen)
+CLIP_WATCH_FOPEN(fopen64)
 CLIP_WATCH_OPEN(open)
 CLIP_WATCH_OPEN(open64)
 CLIP_WATCH_OPENAT(openat)
@@ -96,6 +107,12 @@ int statx(int folder, const char* name, int flags, unsigned mask, void* info)
     note(name);
     static const auto next = real<int(int, const char*, int, unsigned, void*)>("statx");
     return next(folder, name, flags, mask, info);
+}
+void* opendir(const char* name)
+{
+    note(name, true);
+    static const auto next = real<void*(const char*)>("opendir");
+    return next(name);
 }
 int access(const char* name, int mode)
 {
@@ -119,6 +136,7 @@ FileWatch::FileWatch(const QString& folder)
     const std::scoped_lock lock(watched().mutex);
     watched().folder = folder.toStdString();
     watched().names.clear();
+    watched().opened.clear();
 }
 
 FileWatch::~FileWatch()
@@ -127,10 +145,19 @@ FileWatch::~FileWatch()
     watched().folder.clear();
 }
 
-QStringList FileWatch::touched() const
+QStringList FileWatch::opened() const
 {
     const std::scoped_lock lock(watched().mutex);
     QStringList names;
+    for (const std::string& name : watched().opened)
+        names << QString::fromStdString(name);
+    return names;
+}
+
+QStringList FileWatch::touched() const
+{
+    QStringList names = opened();
+    const std::scoped_lock lock(watched().mutex);
     for (const std::string& name : watched().names)
         names << QString::fromStdString(name);
     return names;
