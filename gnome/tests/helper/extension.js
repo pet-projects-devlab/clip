@@ -12,6 +12,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Counts"><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
   <method name="FailNext"><arg type="s" direction="in"/></method>
   <method name="HideOverview"/>
+  <method name="HasStarted"><arg type="b" direction="out"/></method>
   <method name="Active"><arg type="s" direction="out"/></method>
   <method name="Activate"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Notifications"><arg type="as" direction="out"/></method>
@@ -86,6 +87,10 @@ export default class ClipTestHelper extends Extension {
     }
     Counts() {
         return [this._handlers, this._timers.size];
+    }
+    // Long after it answers the first call, on a busy computer. Until then no window gets the focus, and ending it crashes it.
+    HasStarted() {
+        return !Main.layoutManager._startingUp;
     }
     // By the class of a window, which is the id of its program.
     Active() {

@@ -51,7 +51,7 @@ for ((i = 0; i < 150; i++)); do
   kill -0 $shell 2>/dev/null || break
   [ -S "$XDG_RUNTIME_DIR/clip-shell" ] && gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/gnome/Shell \
     -m org.gnome.Shell.Extensions.GetExtensionInfo clip@devlab.by >/dev/null 2>&1 &&
-    { [ ! -d "$here/helper" ] || gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/clip/Test -m org.clip.Test1.Counts >/dev/null 2>&1; } &&
+    { [ ! -d "$here/helper" ] || gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/clip/Test -m org.clip.Test1.HasStarted 2>/dev/null | grep -q true; } &&
     { started=1; break; }
   sleep 0.2
 done

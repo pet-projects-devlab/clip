@@ -87,7 +87,8 @@ test('Supported GNOME versions', () => withPartner(async (partner, offer) => {
 
 test('Refill in the Shell', () => withPartner(async (partner, offer) => {
     const program = await offer({'text/plain;charset=utf-8': 'invented', 'x-kde-passwordManagerHint': 'secret'});
-    await sleep(300); // the Shell has its own copy
+    await until(() => program.requests.includes('text/plain;charset=utf-8'), 'the Shell makes its own copy');
+    await sleep(300);
     const before = partner.reports.length;
     await program.close();
     const report = await partner.next(before);
@@ -122,7 +123,8 @@ test('Programs in the Shell', () => withPartner(async (partner, offer) => {
     equal(report.programName, 'org.example.Unknown', 'name of a program without a desktop entry');
     unknown.end();
     known.end();
-    await sleep(1000);
+    await until(async () => (await askHelper('Active'))[0] === '', 'no window has the focus', 20_000);
+    await sleep(600);
     await offer({'a/three': '3'});
     report = partner.reports.at(-1);
     equal([report.programId, report.programName, report.recentIds], ['', '', []], 'no window');

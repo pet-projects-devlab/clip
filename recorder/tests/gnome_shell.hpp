@@ -87,8 +87,8 @@ public:
     }
     void activate(const QString& id) const
     {
-        REQUIRE(eventually([&] { return ask("Activate", {id}).value(0).toBool(); }));
-        REQUIRE(eventually([&] { return ask("Active").value(0).toString() == id; }));
+        REQUIRE(eventually([&] { return ask("Activate", {id}).value(0).toBool(); }, 20'000));
+        REQUIRE(eventually([&] { return ask("Active").value(0).toString() == id; }, 20'000));
     }
     // As GNOME does it for the lock screen.
     void switchExtension(bool on) const

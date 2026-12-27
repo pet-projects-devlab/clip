@@ -155,9 +155,10 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   names_of -L gnome | comm -12 - $names | comm -23 - $names-alone > $names-gnome
   comm -23 $names $names-recorder | comm -23 - $names-gnome | comm -23 - $names-alone > $names-0
   for ((i = 1; i <= groups; i++)); do awk "NR % $groups == $i - 1" $names-recorder > $names-$i; done
-  # Each test in GNOME Shell mostly waits for the start of its own.
+  # Each test in GNOME Shell starts its own, which needs much processor time, so they follow the recorder's groups.
   for i in 1 2 3; do awk "NR % 3 == $i - 1" $names-gnome > $names-$((groups + i)); done
   for ((i = 0; i <= groups + 3; i++)); do
+    [ $i != $((groups + 1)) ] || for pid in "${pids[@]:1}"; do wait "$pid"; done
     [ -s $names-$i ] || continue
     test_group "$dir" $names-$i $i > $names-$i.log 2>&1 &
     pids[i]=$!
