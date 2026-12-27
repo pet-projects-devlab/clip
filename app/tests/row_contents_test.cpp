@@ -244,8 +244,8 @@ TEST_CASE("State is checked again")
 
 TEST_CASE("Network files wait for the selection")
 {
-    WindowTest test;
     LookUps lookUps;
+    WindowTest test;
     test.outside.lookUp = lookUps.lookUp();
     test.outside.drives = [] { return QList<Drive>{{"/", false}, {"/far", true}}; };
     prepare(test.file, [](HistoryStore& store) {
@@ -269,8 +269,8 @@ TEST_CASE("Network files wait for the selection")
 
 TEST_CASE("Rows scrolled past are not decoded")
 {
-    WindowTest test;
     Decodings decodings;
+    WindowTest test;
     test.outside.decode = decodings.decode();
     prepare(test.file, [](HistoryStore& store) {
         for (int i = 0; i < 1'000; ++i)
@@ -294,8 +294,8 @@ TEST_CASE("Rows scrolled past are not decoded")
 
 TEST_CASE("Deleted entry gets no late picture")
 {
-    WindowTest test;
     Decodings decodings;
+    WindowTest test;
     decodings.waitingWidth = 200;
     test.outside.decode = decodings.decode();
     prepare(test.file, [](HistoryStore& store) {
@@ -378,8 +378,8 @@ TEST_CASE("Recorded picture gets its thumbnail")
 
 TEST_CASE("Closed window looks up no files")
 {
-    WindowTest test;
     LookUps lookUps;
+    WindowTest test;
     test.outside.lookUp = lookUps.lookUp();
     test.timings.previewDelayMs = 0;
     prepare(test.file, [&](HistoryStore& store) {
@@ -400,8 +400,8 @@ TEST_CASE("Closed window looks up no files")
 
 TEST_CASE("Interrupted check of a row is made again")
 {
-    WindowTest test;
     std::atomic<bool> isHeld = true;
+    WindowTest test;
     test.outside.lookUp = [&](const QByteArray&) {
         while (isHeld)
             QThread::msleep(1);

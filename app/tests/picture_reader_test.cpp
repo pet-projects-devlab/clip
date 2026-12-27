@@ -189,8 +189,8 @@ TEST_CASE("Pictures that cannot be shown")
     CHECK(test.read(pngClaiming(7'000, 7'000)).isNull());
 
     // In the window each has the icon and the note, and is copied as it is.
-    WindowTest window;
     std::atomic<int> decodings = 0;
+    WindowTest window;
     window.outside.decode = [&](QImageReader& reader) { ++decodings; return decodePicture(reader); };
     prepare(window.file, [&](HistoryStore& store) {
         for (const auto& [name, data] : pictures) {

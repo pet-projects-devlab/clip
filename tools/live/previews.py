@@ -131,6 +131,9 @@ class Sample:
     def is_active(self):
         return active_window()[0] == 'clip-sample'
 
+    def is_main_active(self):
+        return active_window() == ('clip-sample', 'Clip')
+
     def find(self, text, *states):
         # With Qt's theme for GTK there are two programs of this name, one for each of the toolkits.
         return next((item for program in programs() if name_of(program) == 'clip-sample' for item in parts(program)
@@ -302,6 +305,26 @@ def save():
         say('it is replaced after the answer', answered and wait(lambda: new()[0].read_bytes() == original, 10) and len(new()) == 1)
     for file in new():
         file.unlink()
+    save_elsewhere(is_open)
+    say('and nothing is written instead', new() == [], new())
+
+
+def save_elsewhere(is_open):
+    """An address of a server, typed as the name. None answers there."""
+    with Sample() as sample:
+        opened = sample.is_ready and sample.press('Картинки') and sample.press('Сохранить как') and wait(is_open, 10)
+        if opened:
+            keys().press('leftctrl', 'a')
+            for letter in 'ftp://localhost/elsewhere.png':
+                keys().press(*{':': ('leftshift', 'semicolon'), '/': ('slash',), '.': ('dot',)}.get(letter, (letter,)))
+            time.sleep(1)
+            picture('save-elsewhere')
+            keys().press('enter')
+        told = opened and wait(lambda: sample.shows('Не удалось сохранить картинку'), 10)
+        picture('save-elsewhere-told')
+        say('a place on another computer is refused with a notice, if the dialog lets one choose it',
+            opened and (told or not sample.is_main_active()),
+            'refused by Clip' if told else 'not accepted by the dialog')
 
 
 def answer(names):

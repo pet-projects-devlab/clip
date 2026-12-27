@@ -140,9 +140,9 @@ TEST_CASE("Transparent picture is readable in both themes")
 
 TEST_CASE("Deleted picture is dropped")
 {
-    WindowTest test;
     std::binary_semaphore goOn(0);
     std::atomic<bool> isHeld = false, isDecoding = false;
+    WindowTest test;
     test.outside.decode = [&](QImageReader& reader) {
         if (isHeld && reader.size().width() == 300) {
             isDecoding = true;
@@ -187,8 +187,8 @@ TEST_CASE("Deleted picture is dropped")
 TEST_CASE("Picture is saved unchanged")
 {
     const QTemporaryDir folder;
-    WindowTest test;
     Chooser chooser;
+    WindowTest test;
     test.outside.chooseFile = chooser.choose();
     const QByteArray png = pngOf({30, 20});
     prepare(test.file, [&](HistoryStore& store) {
@@ -220,10 +220,10 @@ TEST_CASE("Failed saving is reported")
     const Files files;
     files.write("closed/old.png", "old");
     files.write("full/old.png", "old");
-    WindowTest test;
     Chooser chooser;
-    test.outside.chooseFile = chooser.choose();
     std::atomic<int> writeError = 0;
+    WindowTest test;
+    test.outside.chooseFile = chooser.choose();
     test.outside.write = [&](int file, const void* data, std::size_t size) -> ssize_t {
         if (const int error = writeError; error > 0) {
             writeError = -error;
@@ -311,8 +311,8 @@ TEST_CASE("Thumbnails leave nothing behind")
 
 TEST_CASE("Large picture is decoded once")
 {
-    WindowTest test;
     std::atomic<int> decodings = 0;
+    WindowTest test;
     test.outside.decode = [&](QImageReader& reader) {
         decodings += reader.scaledSize().width() == 300 || reader.size() == QSize(300, 200);
         return decodePicture(reader);

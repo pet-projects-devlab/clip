@@ -33,9 +33,9 @@ TEST_CASE("Several files with their states")
         all << files.made(QString("folder/f%1.txt").arg(i));
     files.remove("folder/f2.txt");
     files.write("folder/f3.txt", "longer than before");
-    WindowTest test;
     std::mutex mutex;
     QSet<QByteArray> asked;
+    WindowTest test;
     test.outside.lookUp = [&](const QByteArray& path) {
         const std::scoped_lock lock(mutex);
         asked << path;

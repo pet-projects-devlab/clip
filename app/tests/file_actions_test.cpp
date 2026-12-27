@@ -269,8 +269,8 @@ TEST_CASE("Answer on its way to a closed window opens nothing")
 {
     const Desktop desktop;
     const Files files;
-    WindowTest test;
     std::atomic<bool> isExamined = false;
+    WindowTest test;
     test.outside.examine = [&](const QByteArray& path) {
         const Examined examined = examineFile(path);
         isExamined = true;
