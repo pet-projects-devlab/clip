@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QFont>
 #include <QPalette>
 
 #include <span>
@@ -35,5 +36,22 @@ struct ColourPair {
 std::span<const ColourPair> colourPairs();
 
 QPalette paletteOf(const Colours& colours);
+
+// Colours and measures of the window. The mockups have a text size of 15 pixels; everything grows with the font.
+class Look {
+public:
+    Look(bool dark, const QFont& desktopFont);
+
+    const Colours& colours() const { return *m_colours; }
+    bool isDark() const { return m_dark; }
+    int px(double size) const { return qRound(size * m_scale); }
+    QFont font(double size, QFont::Weight weight = QFont::Normal) const;
+
+private:
+    bool m_dark;
+    const Colours* m_colours;
+    QFont m_font;
+    double m_scale;
+};
 
 } // namespace clip::app

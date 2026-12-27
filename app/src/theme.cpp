@@ -1,5 +1,7 @@
 #include "theme.hpp"
 
+#include <QFontInfo>
+
 namespace clip::app {
 
 const Colours& coloursOf(bool dark)
@@ -55,6 +57,20 @@ QPalette paletteOf(const Colours& colours)
     for (const QPalette::ColorRole role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
         palette.setColor(QPalette::Disabled, role, colours.mute);
     return palette;
+}
+
+Look::Look(bool dark, const QFont& desktopFont)
+    : m_dark(dark), m_colours(&coloursOf(dark)), m_font(desktopFont),
+      m_scale(std::max(QFontInfo(desktopFont).pixelSize(), 8) / 15.0)
+{
+}
+
+QFont Look::font(double size, QFont::Weight weight) const
+{
+    QFont font = m_font;
+    font.setPixelSize(px(size));
+    font.setWeight(weight);
+    return font;
 }
 
 } // namespace clip::app

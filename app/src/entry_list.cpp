@@ -1,0 +1,248 @@
+#include "entry_list.hpp"
+
+#include <algorithm>
+
+namespace clip::app {
+
+namespace {
+
+constexpr QStringView separator = u" · ";
+
+QString pictureFormat(const EntrySummary& entry)
+{
+    // "image/svg+xml; charset=…" reads "SVG".
+    return QString::fromLatin1(entry.imageFormat).section(u';', 0, 0).section(u'/', 1).section(u'+', 0, 0).trimmed().toUpper();
+}
+
+QDateTime copiedAt(const EntrySummary& entry)
+{
+    return QDateTime::fromMSecsSinceEpoch(entry.lastCopiedMs);
+}
+
+} // namespace
+
+QString programName(const EntrySummary& entry, const Wording& wording)
+{
+    if (!entry.program)
+        return wording(text::unknownSource);
+    return entry.program->name.isEmpty() ? entry.program->id : entry.program->name;
+}
+
+QString rowTitle(const EntrySummary& entry, const Wording& wording)
+{
+    if (entry.type == EntryType::Image) {
+        return entry.imageSize ? wording(text::pictureOfSize, QString::number(entry.imageSize->width()),
+                                         QString::number(entry.imageSize->height()))
+                               : wording(text::kindPicture);
+    }
+    if (entry.type == EntryType::Files && entry.fileCount > 1)
+        return wording.count(text::files, entry.fileCount) + QStringLiteral(": ") + entry.title;
+    if (entry.title.isEmpty())
+        return wording(entry.formatted ? text::kindFormatted : text::kindText);
+    return entry.title;
+}
+
+QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today)
+{
+    const QDateTime moment = copiedAt(entry);
+    QStringList details{entry.pinned ? wording.moment(moment, today) : wording.time(moment), programName(entry, wording)};
+    if (entry.type == EntryType::Image) {
+        const QString format = pictureFormat(entry);
+        details << (format.isEmpty() ? QString() : format + QStringLiteral(", ")) + wording.size(entry.size);
+    } else if (entry.type == EntryType::Files) {
+        if (entry.filesSize)
+            details << wording.size(*entry.filesSize);
+    } else if (entry.formatted && !entry.title.isEmpty()) {
+        details << wording(text::formattedMark);
+    }
+    return details.join(separator);
+}
+
+Icon rowIcon(const EntrySummary& entry)
+{
+    switch (entry.type) {
+    case EntryType::Link: return Icon::Link;
+    case EntryType::Image: return Icon::Image;
+    case EntryType::Files: return Icon::File;
+    case EntryType::Text: break;
+    }
+    return Icon::Text;
+}
+
+EntryList::EntryList(Wording wording, Clock clock, QObject* parent)
+    : QAbstractListModel(parent), m_wording(std::move(wording)), m_clock(std::move(clock))
+{
+    m_midnight.setSingleShot(true);
+    m_midnight.setTimerType(Qt::PreciseTimer);
+    connect(&m_midnight, &QTimer::timeout, this, &EntryList::checkDay);
+    m_today = m_clock().date();
+    checkDay();
+}
+
+void EntryList::checkDay()
+{
+    const QDateTime now = m_clock();
+    // Not in one step until midnight: timers stand still while the computer sleeps.
+    const qint64 untilMidnight = now.msecsTo(now.date().addDays(1).startOfDay());
+    m_midnight.start(static_cast<int>(std::clamp<qint64>(untilMidnight + 1, 1, 60'000)));
+    if (now.date() == m_today)
+        return;
+    emit layoutAboutToBeChanged();
+    m_today = now.date();
+    emit layoutChanged(); // the headings also change the height of the rows
+    emit dayChanged();
+}
+
+int EntryList::rowCount(const QModelIndex& parent) const
+{
+    return parent.isValid() ? 0 : static_cast<int>(m_pinned.size() + m_others.size());
+}
+
+const EntryList::Row& EntryList::row(int number) const
+{
+    const auto index = static_cast<std::size_t>(number);
+    return index < m_pinned.size() ? m_pinned[index] : m_others[index - m_pinned.size()];
+}
+
+const EntrySummary& EntryList::at(int number) const
+{
+    return row(number).entry;
+}
+
+QString EntryList::headingOf(int number) const
+{
+    const Row& row = this->row(number);
+    return row.entry.pinned ? m_wording(text::pinned) : m_wording.heading(row.day, m_today);
+}
+
+QVariant EntryList::data(const QModelIndex& index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid))
+        return {};
+    const Row& row = this->row(index.row());
+    switch (role) {
+    case Qt::DisplayRole:
+        return rowTitle(row.entry, m_wording);
+    case DetailsRole:
+        return rowDetails(row.entry, m_wording, m_today);
+    case HeadingRole: {
+        const auto others = static_cast<int>(m_pinned.size());
+        const bool first = index.row() == 0 || index.row() == others
+            || (index.row() > others && this->row(index.row() - 1).day != row.day);
+        return first ? headingOf(index.row()) : QString();
+    }
+    case Qt::AccessibleTextRole:
+        return QStringList{headingOf(index.row()), rowTitle(row.entry, m_wording), rowDetails(row.entry, m_wording, m_today)}
+            .join(QStringLiteral(", "));
+    default:
+        return {};
+    }
+}
+
+int EntryList::rowOf(qint64 id) const
+{
+    for (int number = 0; number < rowCount(); ++number) {
+        if (at(number).id == id)
+            return number;
+    }
+    return -1;
+}
+
+int EntryList::firstToSelect() const
+{
+    if (rowCount() == 0)
+        return -1;
+    return m_others.empty() ? 0 : static_cast<int>(m_pinned.size());
+}
+
+int EntryList::rowAt(const EntrySummary& entry) const
+{
+    if (const int same = rowOf(entry.id); same >= 0)
+        return same;
+    const Rows& group = entry.pinned ? m_pinned : m_others;
+    const auto older = std::ranges::find_if(group, [&](const Row& row) { return row.entry.position < entry.position; });
+    const auto offset = static_cast<int>((entry.pinned ? 0 : m_pinned.size()) + static_cast<std::size_t>(older - group.begin()));
+    return std::min(offset, rowCount() - 1);
+}
+
+EntryList::Row EntryList::rowFor(const EntrySummary& entry) const
+{
+    return {entry, copiedAt(entry).date()};
+}
+
+void EntryList::reset(const ListPage& firstPage)
+{
+    beginResetModel();
+    m_pinned.clear();
+    m_others.clear();
+    for (const EntrySummary& entry : firstPage.pinned)
+        m_pinned.push_back(rowFor(entry));
+    for (const EntrySummary& entry : firstPage.others)
+        m_others.push_back(rowFor(entry));
+    m_next = firstPage.next;
+    endResetModel();
+}
+
+void EntryList::append(const ListPage& page)
+{
+    const auto add = [&](Rows& group, const QList<EntrySummary>& entries, std::size_t end) {
+        if (entries.isEmpty())
+            return;
+        beginInsertRows({}, static_cast<int>(end), static_cast<int>(end) + static_cast<int>(entries.size()) - 1);
+        for (const EntrySummary& entry : entries)
+            group.push_back(rowFor(entry));
+        endInsertRows();
+    };
+    add(m_pinned, page.pinned, m_pinned.size());
+    add(m_others, page.others, m_pinned.size() + m_others.size());
+    m_next = page.next;
+}
+
+bool EntryList::insert(const EntrySummary& entry)
+{
+    if (m_next) {
+        const bool allLoaded = entry.pinned ? m_next->pinnedDone : m_next->othersDone;
+        const std::optional<qint64>& loadedTo = entry.pinned ? m_next->pinnedBefore : m_next->othersBefore;
+        if (!allLoaded && (!loadedTo || entry.position < *loadedTo))
+            return false; // it comes with its page
+    }
+    Rows& group = entry.pinned ? m_pinned : m_others;
+    const auto place = std::ranges::find_if(group, [&](const Row& row) { return row.entry.position < entry.position; });
+    const auto number = static_cast<int>((entry.pinned ? 0 : m_pinned.size()) + static_cast<std::size_t>(place - group.begin()));
+    beginInsertRows({}, number, number);
+    group.insert(place, rowFor(entry));
+    endInsertRows();
+    return true;
+}
+
+std::optional<EntrySummary> EntryList::take(qint64 id)
+{
+    const int number = rowOf(id);
+    if (number < 0)
+        return std::nullopt;
+    const EntrySummary entry = at(number);
+    beginRemoveRows({}, number, number);
+    const auto index = static_cast<std::size_t>(number);
+    if (index < m_pinned.size())
+        m_pinned.erase(m_pinned.begin() + number);
+    else
+        m_others.erase(m_others.begin() + static_cast<std::ptrdiff_t>(index - m_pinned.size()));
+    endRemoveRows();
+    return entry;
+}
+
+bool EntryList::putBack(const EntrySummary& entry)
+{
+    return insert(entry);
+}
+
+bool EntryList::setPinned(qint64 id, bool pinned, bool pinnedOnly)
+{
+    std::optional<EntrySummary> entry = take(id);
+    if (!entry)
+        return false;
+    entry->pinned = pinned;
+    return (pinned || !pinnedOnly) && insert(*entry);
+}
+
+} // namespace clip::app

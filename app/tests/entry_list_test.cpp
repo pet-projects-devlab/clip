@@ -2,8 +2,9 @@
 #include "entry_list.hpp"
 #include "service_fixture.hpp"
 
-#include <QListView>
-#include <QPainter>
+#include <QElapsedTimer>
+#include <QScrollBar>
+#include <QTimeZone>
 
 using namespace clip;
 using namespace clip::app;
@@ -179,7 +180,7 @@ TEST_CASE("Long history loads while scrolling")
 
     EntryView view;
     view.setModel(&list);
-    EntryDelegate delegate(coloursOf(false), 1.0);
+    EntryDelegate delegate(Look(false, view.font()));
     view.setItemDelegate(&delegate);
     view.resize(540, 500);
     int asked = 0;
@@ -258,7 +259,7 @@ TEST_CASE("Unusual titles are drawn")
     list.setWords("договор");
     EntryView view;
     view.setModel(&list);
-    EntryDelegate delegate(coloursOf(false), 1.0);
+    EntryDelegate delegate(Look(false, view.font()));
     view.setItemDelegate(&delegate);
     view.resize(400, 300);
     view.setFrameShape(QFrame::NoFrame);
