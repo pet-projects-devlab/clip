@@ -336,7 +336,8 @@ def others():
     # Without a window KWin does not tell it from the active program.
     below = [id for ids in [PROGRAMS.get(active_window()[0].lower(), ('', []))[1]] for id in ids]
     named('Spectacle that copies without a window', [None, 'org.kde.spectacle', *below],
-          lambda: subprocess.run(['spectacle', '-b', '-n', '-c', '-f'], capture_output=True, timeout=20), 10)
+          # Without its notification Spectacle 6.3 is gone before anybody can read the picture.
+          lambda: subprocess.Popen(['spectacle', '-b', '-c', '-f'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), 10)
 
     file = WORK / 'older.txt'
     editor = 'kate' if shutil.which('kate') else 'kwrite'
