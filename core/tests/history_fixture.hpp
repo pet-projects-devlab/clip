@@ -109,4 +109,40 @@ void inKilledProcess(Action action)
     REQUIRE(WTERMSIG(status) == SIGKILL);
 }
 
+template <class T>
+T valueOf(Result<T> result)
+{
+    if (!result)
+        FAIL("unexpected " << Catch::StringMaker<StoreError>::convert(result.error()));
+    return std::move(result.value());
+}
+
+template <class T>
+StoreError errorOf(const Result<T>& result)
+{
+    if (result)
+        FAIL("an error was expected");
+    return result.error();
+}
+
+inline NewEntry textCopy(const QString& text, qint64 copiedAtMs = 1)
+{
+    NewEntry copy;
+    copy.formats = {{"text/plain", text.toUtf8()}};
+    copy.copiedAtMs = copiedAtMs;
+    return copy;
+}
+
+inline NewEntry formattedCopy(const QString& text, const QByteArray& html, qint64 copiedAtMs = 1)
+{
+    NewEntry copy = textCopy(text, copiedAtMs);
+    copy.formats << Format{"text/html", html};
+    return copy;
+}
+
+inline QList<EntrySummary> listed(HistoryStore& store, const Query& query = {})
+{
+    return valueOf(store.page(query, 1'000));
+}
+
 } // namespace clip::test
