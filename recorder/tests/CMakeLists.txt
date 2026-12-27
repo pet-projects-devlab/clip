@@ -6,18 +6,21 @@ include(Catch)
 if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
         handover_test.cpp
+        life_test.cpp
         limits_test.cpp
         link_test.cpp
         main.cpp
         offer_test.cpp
         reader_test.cpp
+        running_clip.cpp
         saving_test.cpp
         x11_reader_test.cpp
     )
     target_include_directories(clip_recorder_tests PRIVATE ../../core/src ../../core/tests)
     target_link_libraries(clip_recorder_tests PRIVATE clip_recorder_lib clip_app clip_warnings Qt6::Widgets Qt6::Test Catch2::Catch2
-        SQLite::SQLite3)
-    target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>")
-    add_dependencies(clip_recorder_tests clip-offer clip-recorder)
+        SQLite::SQLite3 PkgConfig::XCB)
+    target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>"
+        CLIP_PROGRAM="$<TARGET_FILE:clip>")
+    add_dependencies(clip_recorder_tests clip clip-offer clip-recorder)
     catch_discover_tests(clip_recorder_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS recorder)
 endif()

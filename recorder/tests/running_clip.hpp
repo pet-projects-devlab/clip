@@ -1,0 +1,121 @@
+#pragma once
+
+#include "offer.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+#include <csignal>
+
+namespace clip::test {
+
+// The programs that run from this file, also those nobody here has started.
+inline QList<qint64> processesOf(const QString& program)
+{
+    QList<qint64> result;
+    for (const QString& name : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs)) {
+        bool isProcess = false;
+        const qint64 pid = name.toLongLong(&isProcess);
+        // An ended process whose parent has not noticed yet has no program any more.
+        if (isProcess && QFile::symLinkTarget(QStringLiteral("/proc/%1/exe").arg(pid)) == program)
+            result << pid;
+    }
+    return result;
+}
+
+inline void killProcess(qint64 pid, int signal = SIGKILL)
+{
+    REQUIRE(pid > 0);
+    REQUIRE(::kill(static_cast<pid_t>(pid), signal) == 0);
+}
+
+// How many windows of this program the display shows.
+int windowsOf(qint64 pid);
+
+// The real programs clip and clip-recorder, in folders of their own: a copy of them, so that they cannot be mixed up
+// with those of tests that run at the same time.
+class RunningClip {
+public:
+    explicit RunningClip(const QStringList& arguments = {QStringLiteral("--background")})
+    {
+        for (const char* folder : {"bin", "data", "runtime"})
+            REQUIRE(QDir(m_folder.path()).mkdir(QString::fromLatin1(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        REQUIRE(QFile::copy(QStringLiteral(CLIP_PROGRAM), clipProgram()));
+        REQUIRE(QFile::copy(QStringLiteral(CLIP_RECORDER), recorderProgram()));
+        environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("XDG_RUNTIME_DIR", m_folder.filePath("runtime"));
+        environment.insert("XDG_DATA_HOME", m_folder.filePath("data"));
+        environment.remove("QT_QPA_PLATFORM");
+        start(arguments);
+    }
+    ~RunningClip()
+    {
+        // Both at once, else the one that is left starts the other again.
+        for (int i = 0; i < 20 && !(clips() + recorders()).isEmpty(); ++i) {
+            for (const qint64 pid : clips() + recorders())
+                ::kill(static_cast<pid_t>(pid), SIGKILL);
+            QTest::qWait(50);
+        }
+        process.waitForFinished();
+    }
+
+    void start(const QStringList& arguments)
+    {
+        process.setProcessEnvironment(environment);
+        process.start(clipProgram(), arguments);
+        const bool isUp = eventually([&] { return isRecording(); }, 10'000);
+        INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << process.readAllStandardError().toStdString());
+        REQUIRE(isUp);
+    }
+
+    QString clipProgram() const { return QFileInfo(m_folder.path()).canonicalFilePath() + "/bin/clip"; }
+    QString recorderProgram() const { return QFileInfo(m_folder.path()).canonicalFilePath() + "/bin/clip-recorder"; }
+    QList<qint64> clips() const { return processesOf(clipProgram()); }
+    QList<qint64> recorders() const { return processesOf(recorderProgram()); }
+
+    // Whether one of each runs and they are connected.
+    bool isRecording() const
+    {
+        int connections = 0;
+        // Qt gives the socket its final name only after it is open, and the system lists the first one.
+        const QByteArray folder = ' ' + QFile::encodeName(m_folder.filePath("runtime/clip/"));
+        for (const QByteArray& line : bytesOf("/proc/net/unix").split('\n'))
+            connections += line.contains(folder) && line.simplified().split(' ').value(5) == "03";
+        return connections == 1 && clips().size() == 1 && recorders().size() == 1;
+    }
+
+    QString history() const { return m_folder.filePath("data/clip/history.db"); }
+    // The titles in the history, the newest first.
+    QStringList titles() const
+    {
+        if (!QFile::exists(history()))
+            return {};
+        Database db(history(), SQLITE_OPEN_READWRITE);
+        QStringList result;
+        Statement rows = db.prepare("SELECT title FROM entry WHERE deletion IS NULL ORDER BY position DESC");
+        while (rows.step())
+            result << rows.text(0);
+        return result;
+    }
+    [[nodiscard]] bool has(const QStringList& titles, int ms = 5'000)
+    {
+        return eventually([&] { return this->titles() == titles; }, ms);
+    }
+
+    // Whether one more copy arrives.
+    [[nodiscard]] bool records(const QString& text)
+    {
+        const Offering offer({"--text", text});
+        return eventually([&] { return titles().value(0) == text; });
+    }
+
+    QProcessEnvironment environment;
+    QProcess process; // the clip of the start
+
+private:
+    QTemporaryDir m_folder;
+};
+
+} // namespace clip::test
