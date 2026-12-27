@@ -45,6 +45,9 @@ public:
     // Any other method of the extension. `answered` comes later, in this thread.
     void call(const QString& method, const QVariantList& values, std::function<void(Answer, const QVariantList&)> answered);
 
+    // Calls `done` when everything copied until now has been reported. Not during a reading: it would end.
+    void afterWaitingReports(std::function<void()> done);
+
     // What the extension calls.
     Q_SCRIPTABLE uint Hello(uint number, const QString& version);
     Q_SCRIPTABLE void Changed(uint changes, bool present, bool refill, const QStringList& formats, const QString& programId,

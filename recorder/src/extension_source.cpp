@@ -131,8 +131,12 @@ void ExtensionSource::setState(RecorderState state, const QString& reason)
 uint ExtensionSource::Hello(uint number, const QString&)
 {
     // The Shell may have been started again before the end of its old connection is noticed.
-    if (m_connection && m_connection->name() != connection().name())
+    if (m_connection && m_connection->name() != connection().name()) {
+        const QString old = m_connection->name();
         setState(RecorderState::NotWorking, QStringLiteral("waiting-for-extension"));
+        m_open.removeIf([&](const QDBusConnection& open) { return open.name() == old; });
+        QDBusConnection::disconnectFromPeer(old);
+    }
     m_connection = connection();
     if (number == interfaceNumber)
         setState(RecorderState::Recording, {});
@@ -262,6 +266,17 @@ void ExtensionSource::call(const QString& method, const QVariantList& values, st
             answered(Answer::Done, reply.arguments());
         else
             answered(watcher->error().type() == QDBusError::UnknownMethod ? Answer::NotUntilNextLogin : Answer::Failed, {});
+    });
+}
+
+void ExtensionSource::afterWaitingReports(std::function<void()> done)
+{
+    // The extension answers in the order of its messages. The first answer comes after a report that is on its way, the
+    // second after the one that has waited for the answer to that. `done` waits for the delivery.
+    call(QStringLiteral("Cancel"), {}, [this, done = std::move(done)](Answer, const QVariantList&) {
+        call(QStringLiteral("Cancel"), {}, [this, done](Answer, const QVariantList&) {
+            QMetaObject::invokeMethod(this, done, Qt::QueuedConnection);
+        });
     });
 }
 

@@ -211,12 +211,14 @@ export class Link {
             }
             const [fd] = fds.splice(handle, 1);
             closeAll(fds.splice(0));
+            if (fd === undefined)
+                throw new Error('the request has none');
             fds.push(fd);
             GLibUnix.set_fd_nonblocking(fd, true); // else a full pipe would stop the whole Shell
             stream = GioUnix.OutputStream.new(fd, true);
             fds.pop();
         } catch (error) {
-            closeAll(fds.filter(fd => fd !== undefined));
+            closeAll(fds);
             this._log(`no pipe from clip-recorder: ${error.message}`);
             answer('failed');
             return;

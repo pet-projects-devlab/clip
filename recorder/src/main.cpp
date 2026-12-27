@@ -38,6 +38,7 @@ int main(int argc, char** argv)
     link.moveToThread(&linkThread);
     QObject::connect(&linkThread, &QThread::finished, inThread, &QObject::deleteLater); // in that thread, where its timers run
     std::unique_ptr<recorder::ClipboardSource> source;
+    recorder::ExtensionSource* extension = nullptr; // the source, if it is one
     std::unique_ptr<recorder::Reader> reader;
     std::atomic<recorder::Reader*> forLink = nullptr;
     std::atomic<bool> isPaused = false;
@@ -51,11 +52,12 @@ int main(int argc, char** argv)
             source = std::make_unique<recorder::KguiSource>();
             link.setState({handover::RecorderState::Recording, {}});
         } else if (recorder::ExtensionSource::isSupported()) {
-            auto extension = std::make_unique<recorder::ExtensionSource>();
+            auto made = std::make_unique<recorder::ExtensionSource>();
+            extension = made.get();
             link.setState(extension->state());
-            QObject::connect(extension.get(), &recorder::ExtensionSource::stateChanged, &app,
+            QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
                              [&link](const handover::State& state) { link.setState(state); });
-            source = std::move(extension);
+            source = std::move(made);
         } else {
             link.setState({handover::RecorderState::Unsupported, {}});
             QMetaObject::invokeMethod(&link, [&link] { link.finish(1'000); }, Qt::QueuedConnection);
@@ -79,8 +81,14 @@ int main(int argc, char** argv)
         if (on)
             return;
         QCoreApplication::processEvents();
-        if (reader && !isPaused)
-            reader->setPaused(false);
+        const auto goOn = [&] {
+            if (reader && !isPaused)
+                reader->setPaused(false);
+        };
+        if (extension)
+            extension->afterWaitingReports(goOn);
+        else
+            goOn();
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
     const handover::TerminationRequest termination;

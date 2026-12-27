@@ -275,6 +275,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     }
     const bool isRefill = change.refill || offer.names.contains(refillMark);
     if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew)) {
+        m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
         return;

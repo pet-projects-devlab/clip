@@ -4,14 +4,16 @@ import GLib from 'gi://GLib';
 
 const MAX_FORMATS = 100;
 const MAX_FORMAT_LENGTH = 200;
+// Formats that say how to treat the content. They reach the recorder however many others there are.
+const MARKS = ['x-kde-passwordManagerHint', 'application/x-clip-entry', 'application/x-kde-onlyReplaceEmpty', 'application/x-kde-syncselection'];
 const RECENT = 500_000; // microseconds
 
 // Only what can be sent over D-Bus.
 function namesFrom(formats) {
     const names = new Set();
     for (const name of formats) {
-        if (names.size === MAX_FORMATS)
-            break;
+        if (names.size >= MAX_FORMATS && !MARKS.includes(name))
+            continue;
         if (typeof name === 'string' && name.length > 0 && name.length <= MAX_FORMAT_LENGTH && name.isWellFormed() && !name.includes('\0'))
             names.add(name);
     }
