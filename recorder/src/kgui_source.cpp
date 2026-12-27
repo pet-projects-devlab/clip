@@ -65,11 +65,15 @@ KguiSource::KguiSource(QObject* parent)
         // before. The first round trip asks for the clipboard, the second one brings its content.
         for (int i = 0; i < 2; ++i)
             wl_display_roundtrip(wayland->display());
+        m_x11Mark = std::make_unique<X11Mark>();
+        m_x11Change = m_changes; // who copied the present content cannot be known
     }
     connect(m_clipboard, &KSystemClipboard::changed, this, [this](QClipboard::Mode mode) {
         if (mode != QClipboard::Clipboard)
             return;
         ++m_changes;
+        if (m_x11Mark && m_x11Mark->hasNewCopy())
+            m_x11Change = m_changes;
         if (isEmpty())
             return; // a program has closed; that is no copy, and a refill may follow
         // Later, because a reading must not begin inside the handling of the display's events.
@@ -116,6 +120,7 @@ bool KguiSource::hasChanged()
 Offer KguiSource::offer()
 {
     m_offered = m_changes;
+    m_isMarkedOnX11 = false;
     const QMimeData* data = m_clipboard->mimeData(QClipboard::Clipboard);
     if (!data)
         return {};
@@ -127,6 +132,14 @@ Offer KguiSource::offer()
     Offer offer;
     for (const QString& name : formats)
         offer.names << name.toUtf8();
+    if (m_x11Mark && m_x11Change == m_changes && !offer.names.contains(passwordMark)) {
+        const X11Mark::State mark = m_x11Mark->state();
+        if (mark == X11Mark::State::NoAnswer)
+            return {Outcome::NoAnswer, {}}; // it may be a password
+        m_isMarkedOnX11 = mark == X11Mark::State::Offered;
+        if (m_isMarkedOnX11)
+            offer.names << passwordMark;
+    }
     return offer;
 }
 
@@ -136,6 +149,8 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
         return {Outcome::NoAnswer, {}};
     if (hasChanged())
         return {Outcome::Gone, {}};
+    if (m_isMarkedOnX11 && name == passwordMark)
+        return m_x11Mark->read(maxBytes, deadline);
     const QMimeData* mimeData = m_clipboard->mimeData(QClipboard::Clipboard);
     if (!mimeData)
         return {Outcome::Gone, {}};
@@ -154,6 +169,8 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
         if (names.isEmpty() || names.contains(QLatin1StringView(passwordMark)))
             return {Outcome::Gone, {}};
     }
+    if (m_x11Mark && !m_isMarkedOnX11 && m_x11Mark->hasNewCopy() && m_x11Mark->state() != X11Mark::State::None)
+        return {Outcome::Gone, {}}; // the same through KWin, which asks whoever has the clipboard of the X11 programs
     if (data.size() > maxBytes)
         return {Outcome::TooLarge, {}};
     return {Outcome::Complete, std::move(data)};

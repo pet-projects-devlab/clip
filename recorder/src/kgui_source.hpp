@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clipboard_source.hpp"
+#include "x11_mark.hpp"
 
 #include <QObject>
 
@@ -33,9 +34,12 @@ private:
     KSystemClipboard* const m_clipboard;
     const bool m_isX11;
     std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
+    std::unique_ptr<X11Mark> m_x11Mark; // on Wayland
+    bool m_isMarkedOnX11 = false; // the last offer
     int m_undelivered = 0;
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer
+    std::optional<quint64> m_x11Change; // m_changes at the last copy of an X11 program
 };
 
 } // namespace clip::recorder

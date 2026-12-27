@@ -1,7 +1,7 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network)
 find_package(KF6GuiAddons 6.13 REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xfixes)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
@@ -17,6 +17,7 @@ add_library(clip_recorder_lib STATIC
     src/link.cpp
     src/reader.cpp
     src/waiting_copies.cpp
+    src/x11_mark.cpp
 )
 target_include_directories(clip_recorder_lib PUBLIC src)
 target_link_libraries(clip_recorder_lib PUBLIC clip_handover Qt6::Gui PRIVATE KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
