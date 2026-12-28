@@ -5,6 +5,7 @@
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "printing.hpp"
+#include "program.hpp"
 #include "program_icons.hpp"
 #include "recording_window_fixture.hpp"
 #include "theme.hpp"
@@ -389,6 +390,18 @@ TEST_CASE("Appearance changes while the user is at work")
         EntryDelegate expected(Look(false, QApplication::font(), appearance.textSize));
         expected.setStyle({.density = appearance.density, .hasDetails = appearance.hasRowDetails});
         CHECK(static_cast<const EntryDelegate*>(test.view()->itemDelegate())->rowHeight() == expected.rowHeight());
+
+        const Language language = test.wording->language() == Language::Russian ? Language::English : Language::Russian;
+        test.wording->setLanguage(language);
+        QTest::qWait(30);
+        const Looked then(test);
+        CHECK(then.first == before.first);
+        CHECK(then.selected == before.selected);
+        CHECK(then.scrolled == now.scrolled);
+        CHECK(test.search()->text() == u"item");
+        CHECK(test.search()->hasFocus());
+        CHECK(test.window->findChild<FilterBar*>()->filters() == filters);
+        CHECK(test.label("undoOffer") == Wording(language)(text::entryDeleted));
     }
     CHECK(sinceDeletion.elapsed() < 5'500);
     CHECK(eventually([&] { return !test.child("undoOffer")->isVisible(); }, 8'000));
@@ -536,6 +549,8 @@ struct Shown {
 
 QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChangedLater)
 {
+    const bool isRussian = wanted.language != LanguageChoice::English;
+    const Language wantedLanguage = isRussian ? Language::Russian : Language::English, otherLanguage = isRussian ? Language::English : Language::Russian;
     // As different from the wanted one as can be.
     const Appearance other{.theme = wanted.theme == Theme::Dark ? Theme::Light : Theme::Dark,
                            .textSize = wanted.textSize == TextSize::Large ? TextSize::Small : TextSize::Large,
@@ -546,6 +561,7 @@ QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChang
     test.timings.undoMs = 60'000;
     test.clock = [] { return noon; };
     test.scheme.choose(isChangedLater ? other : wanted);
+    test.language = isChangedLater ? otherLanguage : wantedLanguage;
     prepare(test.file, [&](HistoryStore& store) {
         const FileDetails here = files.details("here.txt"), changed{files.uriOf(files.path("changed.txt")), false, 3, 1'000},
                           gone{files.uriOf(files.path("gone.txt")), false, 10, 1'000};
@@ -568,7 +584,9 @@ QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChang
     const auto take = [&](const QString& scene, const std::function<QWidget*()>& what = {}) {
         if (isChangedLater) {
             test.scheme.choose(other);
+            test.wording->setLanguage(otherLanguage);
             QTest::qWait(40);
+            test.wording->setLanguage(wantedLanguage);
             test.scheme.choose(wanted);
         }
         test.window->resize(1'250, 900);
@@ -597,8 +615,11 @@ QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChang
     test.press(Qt::Key_Down);
     REQUIRE(eventually([&] { return test.child<PictureView>("picture")->hasPicture(); }));
     take("a picture");
-    for (const char* state : {"Не найдено: 1; Изменено: 1", "Файл не найден", "✓ Файл на месте, после копирования не менялся"}) {
+    const char* const states[][2] = {{"Не найдено: 1; Изменено: 1", "Not found: 1; Changed: 1"}, {"Файл не найден", "File not found"},
+                                     {"✓ Файл на месте, после копирования не менялся", "✓ In place, not changed since copying"}};
+    for (const auto& [russian, english] : states) {
         test.press(Qt::Key_Down);
+        const QString state = QString::fromUtf8(isRussian ? russian : english);
         REQUIRE(eventually([&] { return test.child("fileState")->isVisible() && test.label("fileState") == state; }));
         take(state);
     }
@@ -616,7 +637,7 @@ TEST_CASE("Changed window equals a new one")
     files.write("here.txt", "0123456789");
     files.write("changed.txt", "longer than before");
     QApplication::setCursorFlashTime(0);
-    for (const Appearance& wanted : {Appearance{.theme = Theme::Dark, .textSize = TextSize::Large, .density = Density::Compact, .hasRowDetails = false},
+    for (const Appearance& wanted : {Appearance{.theme = Theme::Dark, .language = LanguageChoice::English, .textSize = TextSize::Large, .density = Density::Compact, .hasRowDetails = false},
                                      Appearance{.theme = Theme::Light, .textSize = TextSize::Small, .density = Density::Compact},
                                      Appearance{.theme = Theme::Light}}) {
         const QList<Shown> right = scenesOf(files, wanted, false), these = scenesOf(files, wanted, true);
@@ -648,4 +669,124 @@ TEST_CASE("Smallest window fits on the screen")
     CHECK(test.window->minimumHeight() < room.height()); // there is a title bar
     test.scheme.choose({.textSize = TextSize::Large});
     CHECK(test.window->minimumSize() == QSize(960, 600));
+}
+
+namespace {
+
+bool isRussian(const QString& text)
+{
+    return std::ranges::any_of(text, [](QChar letter) { return letter.script() == QChar::Script_Cyrillic; });
+}
+
+// What the windows say now. The names of the languages themselves are always the same.
+QStringList saidIn(const QWidget& window)
+{
+    QStringList result = wordsIn(window);
+    for (const QWidget* widget : window.findChildren<QWidget*>()) {
+        if (const auto* field = qobject_cast<const QLineEdit*>(widget); field && !widget->isHidden())
+            result << field->placeholderText();
+        if (const auto* view = qobject_cast<const EntryView*>(widget)) {
+            for (int row = 0; row < view->model()->rowCount(); ++row) {
+                for (const int role : {static_cast<int>(Qt::AccessibleTextRole), static_cast<int>(EntryList::HeadingRole)})
+                    result << view->model()->index(row, 0).data(role).toString();
+            }
+        }
+    }
+    result << window.windowTitle();
+    return result;
+}
+
+QStringList inWrongLanguage(const QStringList& said, Language language)
+{
+    QStringList result;
+    for (const QString& words : said) {
+        const bool isWrong = language == Language::English ? isRussian(words)
+                                                           : !isRussian(words) && QStringList{"Copy", "Delete", "Undo", "Menu", "Search history", "Today"}.contains(words);
+        if (isWrong)
+            result << words;
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Lasting messages follow the language")
+{
+    RecordingWindow test;
+    test.settings.extension.holdMs = 10;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const char* text : {"first", "second", "third"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    test.timings.undoMs = 60'000;
+    test.open();
+    test.connectRecorder();
+    test.recorder->send(handover::State{handover::RecorderState::NotWorking, "extension-version"});
+    REQUIRE(eventually([&] { return test.child("extension")->isVisible(); }));
+    test.window->showSettingsSetAside("/home/me/clip.conf.kept");
+    test.window->showUpdate(true);
+    test.press(Qt::Key_Delete);
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.label("undoOffer").contains("2"); }));
+    auto* undo = test.child<QPushButton>("undoOfferButton");
+    undo->setFocus(Qt::TabFocusReason);
+    const QStringList messages{"extension", "settingsSetAside", "updated", "undoOffer"};
+    QStringList russian;
+    for (const QString& name : messages)
+        russian << test.label(name.toLatin1().constData());
+    for (const Language language : {Language::English, Language::Russian, Language::English}) {
+        test.wording->setLanguage(language);
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        INFO((language == Language::English ? "English" : "Russian"));
+        CHECK(inWrongLanguage(saidIn(*test.window), language) == QStringList());
+        for (qsizetype i = 0; i < messages.size(); ++i) {
+            const QString now = test.label(messages[i].toLatin1().constData());
+            CHECK(test.child(messages[i].toLatin1().constData())->isVisible());
+            CHECK((now == russian[i]) == (language == Language::Russian));
+        }
+        CHECK(undo->accessibleName() + undo->text() == (language == Language::English ? "Undo" : "Отменить"));
+        CHECK(undo->hasFocus());
+    }
+    undo->click();
+    REQUIRE(eventually([&] { return test.list().rowCount() == 3; }));
+
+    // While the window is hidden.
+    test.window->close();
+    test.wording->setLanguage(Language::Russian);
+    test.window->showFresh();
+    REQUIRE(test.settled());
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    CHECK(inWrongLanguage(saidIn(*test.window), Language::Russian) == QStringList());
+    CHECK(test.label("count") == u"3 записи");
+}
+
+TEST_CASE("Language is changed while Clip runs")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        for (const char* text : {"first", "second", "third"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    const QTemporaryDir folder;
+    Recording::Settings recording;
+    recording.recorder = "/nonexistent";
+    ClipApp clip(file.path(), Language::Russian, recording, folder.filePath("clip.conf"));
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    REQUIRE(eventually([&] { return clip.window().isPreviewUpToDate(); }));
+    Settings& settings = clip.retention().settings();
+    const auto choose = [&](LanguageChoice language) {
+        Appearance appearance = settings.appearance();
+        appearance.language = language;
+        settings.setAppearance(appearance);
+        REQUIRE(eventually([&] { return clip.window().isPreviewUpToDate(); }));
+    };
+    for (const LanguageChoice choice : {LanguageChoice::English, LanguageChoice::Russian, LanguageChoice::English, LanguageChoice::System}) {
+        choose(choice);
+        const Language language = choice == LanguageChoice::English ? Language::English : Language::Russian;
+        INFO((language == Language::English ? "English" : "Russian"));
+        CHECK(inWrongLanguage(saidIn(clip.window()), language) == QStringList());
+        // Qt's own words, if the system has them.
+        const QString cancel = QCoreApplication::translate("QPlatformTheme", "Cancel");
+        CHECK((language == Language::Russian || cancel == u"Cancel"));
+    }
 }
