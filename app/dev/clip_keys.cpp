@@ -1,6 +1,7 @@
 // Presses keys as a keyboard does, for the tests: through KWin's own protocol for that, or with --x11 through XTEST.
 //   clip-keys [--x11] <token>...
 // ctrl+alt+v presses and releases, down:ctrl and up:ctrl do half of it, wait:200 waits so many milliseconds.
+// repeat:enter sends, on X11, only the release of the pair by which a held key repeats: a slow program can see it alone for a moment.
 // A name stands for the place of the key on an English keyboard, whatever the layout is.
 #include "fake-input-client.h"
 
@@ -52,6 +53,7 @@ class Keyboard {
 public:
     virtual ~Keyboard() = default;
     virtual void set(unsigned key, bool isDown) = 0; // returns when the other side has it
+    virtual void sendRelease(unsigned) { refuse("only X11 repeats keys"); } // while the key stays down
 };
 
 class WaylandKeyboard : public Keyboard {
@@ -111,6 +113,21 @@ public:
         if (error || xcb_connection_has_error(m_x))
             refuse("X11 has not taken the key", 1);
     }
+    void sendRelease(unsigned key) override
+    {
+        const std::unique_ptr<xcb_get_input_focus_reply_t, decltype(&std::free)> focus(
+            xcb_get_input_focus_reply(m_x, xcb_get_input_focus(m_x), nullptr), &std::free);
+        if (!focus)
+            refuse("X11 does not say who has the keyboard", 1);
+        xcb_key_release_event_t event{};
+        event.response_type = XCB_KEY_RELEASE;
+        event.detail = static_cast<uint8_t>(key + 8);
+        event.root = xcb_setup_roots_iterator(xcb_get_setup(m_x)).data->root;
+        event.event = focus->focus;
+        event.same_screen = 1;
+        xcb_send_event(m_x, 0, focus->focus, XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&event));
+        xcb_flush(m_x);
+    }
 
 private:
     xcb_connection_t* const m_x;
@@ -145,6 +162,8 @@ int main(int argc, char** argv)
     for (const std::string& token : tokens) {
         if (token.starts_with("wait:")) {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(token.c_str() + 5)));
+        } else if (token.starts_with("repeat:")) {
+            keyboard->sendRelease(codeOf(token.substr(7)));
         } else if (token.starts_with("down:") || token.starts_with("up:")) {
             const bool isDown = token.starts_with("down:");
             for (const unsigned key : codesOf(token.substr(isDown ? 5 : 3)))

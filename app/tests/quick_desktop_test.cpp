@@ -139,7 +139,8 @@ TEST_CASE("Key held after the choice")
     Field field(desktop);
     clip.command();
     REQUIRE(field.becomesActive(false));
-    OtherProgram keys(CLIP_KEYS, (isWayland ? QStringList() : QStringList{"--x11"}) + QStringList{"down:enter", "wait:2000", "up:enter"});
+    OtherProgram keys(CLIP_KEYS, isWayland ? QStringList{"down:enter", "wait:2000", "up:enter"}
+                                           : QStringList{"--x11", "down:enter", "wait:800", "repeat:enter", "wait:1200", "up:enter"});
     QTest::qWait(1'200);
     CHECK_FALSE(field.isActive());
     CHECK(clip.windows().size() == 1);
