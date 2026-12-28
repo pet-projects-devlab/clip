@@ -64,8 +64,35 @@ public:
         }
         return result;
     }
+    // As a taskbar asks for it.
+    void activate(qint64 pid, const QByteArray& title)
+    {
+        const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(m_connection)).data->root;
+        for (const quint32 window : numbers(root, "_NET_CLIENT_LIST")) {
+            if (numbers(window, "_NET_WM_PID").value(0) != pid || (!title.isEmpty() && bytes(window, "_NET_WM_NAME") != title))
+                continue;
+            xcb_client_message_event_t event{};
+            event.response_type = XCB_CLIENT_MESSAGE;
+            event.format = 32;
+            event.window = window;
+            event.type = atom("_NET_ACTIVE_WINDOW");
+            event.data.data32[0] = 2;
+            xcb_send_event(m_connection, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+                           reinterpret_cast<const char*>(&event));
+            xcb_flush(m_connection);
+            return;
+        }
+        FAIL("no window to activate");
+    }
 
 private:
+    QByteArray bytes(xcb_window_t window, const char* property)
+    {
+        const auto reply = answer(xcb_get_property_reply(m_connection, xcb_get_property(m_connection, 0, window, atom(property), XCB_ATOM_ANY, 0, 1'000), nullptr));
+        if (!reply)
+            return {};
+        return {static_cast<const char*>(xcb_get_property_value(reply.get())), xcb_get_property_value_length(reply.get())};
+    }
     template <class T>
     static std::unique_ptr<T, decltype(&std::free)> answer(T* reply) { return {reply, &std::free}; }
     xcb_atom_t atom(const char* name)
@@ -132,6 +159,16 @@ struct Desktop {
                            one["active"].toBool(), one["taskbar"].toBool(), one["above"].toBool()};
         }
         return result;
+    }
+    // Of a program that may also be one of X11 in KWin. Without a title it is any of its windows.
+    void activate(qint64 pid, const QByteArray& title = {})
+    {
+        if (!isWayland) {
+            X11Windows().activate(pid, title);
+            return;
+        }
+        kwin->run("for (const w of workspace.windowList()) if (w.pid == " + QByteArray::number(pid) + (title.isEmpty() ? "" : " && w.caption == '" + title + "'")
+                  + ") workspace.activeWindow = w;", QStringLiteral("pid-%1").arg(++scripts));
     }
     void press(QStringList keys) const
     {
