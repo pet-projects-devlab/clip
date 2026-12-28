@@ -1,8 +1,10 @@
 #include "process.hpp"
 
 #include <QByteArray>
+#include <QDir>
 #include <QFile>
 #include <QList>
+#include <QStandardPaths>
 
 #include <algorithm>
 
@@ -44,6 +46,30 @@ void switchOffCrashDumps()
     cores.rlim_max = std::min<rlim_t>(cores.rlim_max, 1);
     cores.rlim_cur = cores.rlim_max;
     ::setrlimit(RLIMIT_CORE, &cores);
+}
+
+namespace {
+
+QString sessionFolder()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QStringLiteral("/clip");
+}
+
+} // namespace
+
+QString freePrivateAddress(const QString& socketName)
+{
+    const QString socket = sessionFolder() + u'/' + socketName;
+    QDir().mkpath(sessionFolder());
+    QFile::setPermissions(sessionFolder(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QFile::remove(socket);
+    // In addresses of D-Bus only these may stand for themselves.
+    return QStringLiteral("unix:path=") + QString::fromLatin1(QFile::encodeName(socket).toPercentEncoding("/\\*", "~"));
+}
+
+void removePrivateSocket(const QString& socketName)
+{
+    QFile::remove(sessionFolder() + u'/' + socketName);
 }
 
 bool RestartLimit::allows()

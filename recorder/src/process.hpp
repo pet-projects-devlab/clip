@@ -3,6 +3,7 @@
 #include <QDeadlineTimer>
 #include <QObject>
 #include <QSocketNotifier>
+#include <QString>
 
 #include <deque>
 
@@ -18,6 +19,11 @@ void noteRequest(const QByteArray& name);
 // What waits in memory must not reach the disk. 1 instead of 0, because with 0 the content would still go to a crash
 // handler that reads from a pipe.
 void switchOffCrashDumps();
+
+// For the private sockets of D-Bus, in Clip's folder among the files of the session. Makes the folder private and removes a
+// socket that a killed program has left; gives the address for the new one.
+QString freePrivateAddress(const QString& socketName);
+void removePrivateSocket(const QString& socketName);
 
 // clip and clip-recorder start each other again, but not without end.
 class RestartLimit {

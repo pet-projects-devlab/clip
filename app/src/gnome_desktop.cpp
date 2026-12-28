@@ -1,0 +1,116 @@
+#include "gnome_desktop.hpp"
+
+#include "process.hpp"
+
+#include <QDBusConnectionInterface>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+
+namespace clip::app {
+
+namespace {
+
+const QString socketName = QStringLiteral("window.sock");
+
+} // namespace
+
+GnomeDesktop::GnomeDesktop(const QDBusConnection& bus, QObject* parent) : QObject(parent), m_bus(bus) {}
+
+GnomeDesktop::~GnomeDesktop()
+{
+    stop();
+}
+
+bool GnomeDesktop::listen()
+{
+    const QDBusConnectionInterface* const names = m_bus.interface();
+    if (m_server || !names || names->serviceOwner(QStringLiteral("org.clip.Clip")).value() != m_bus.baseService())
+        return false;
+    m_server = std::make_unique<QDBusServer>(handover::freePrivateAddress(socketName));
+    if (!m_server->isConnected()) {
+        m_server.reset();
+        return false;
+    }
+    connect(m_server.get(), &QDBusServer::newConnection, this, &GnomeDesktop::take);
+    return true;
+}
+
+void GnomeDesktop::stop()
+{
+    if (!m_server)
+        return;
+    m_server.reset(); // nobody new
+    handover::removePrivateSocket(socketName);
+    for (const QDBusConnection& open : std::as_const(m_open))
+        QDBusConnection::disconnectFromPeer(open.name());
+    m_open.clear();
+    drop();
+}
+
+void GnomeDesktop::take(const QDBusConnection& connection)
+{
+    QDBusConnection open = connection;
+    open.registerObject(QStringLiteral("/org/clip/Window"), this, QDBusConnection::ExportScriptableInvokables);
+    open.connect({}, QStringLiteral("/org/freedesktop/DBus/Local"), QStringLiteral("org.freedesktop.DBus.Local"),
+                 QStringLiteral("Disconnected"), this, SLOT(connectionEnded()));
+    m_open << open;
+}
+
+void GnomeDesktop::connectionEnded()
+{
+    m_open.removeIf([](const QDBusConnection& open) {
+        if (open.isConnected())
+            return false;
+        QDBusConnection::disconnectFromPeer(open.name());
+        return true;
+    });
+    if (m_connection && !m_connection->isConnected())
+        drop();
+}
+
+void GnomeDesktop::drop()
+{
+    if (!m_connection)
+        return;
+    m_connection.reset();
+    emit disconnected();
+}
+
+uint GnomeDesktop::Hello(uint number, const QString&)
+{
+    // The Shell may have been started again before the end of its old connection is noticed.
+    if (m_connection && m_connection->name() != connection().name()) {
+        const QString old = m_connection->name();
+        m_open.removeIf([&](const QDBusConnection& open) { return open.name() == old; });
+        QDBusConnection::disconnectFromPeer(old);
+    }
+    drop();
+    if (number == interfaceNumber) {
+        m_connection = connection();
+        // Queued, so that the answer goes first: the extension grants nothing before.
+        QMetaObject::invokeMethod(this, [this] {
+            if (m_connection)
+                emit connected();
+        }, Qt::QueuedConnection);
+    }
+    return interfaceNumber;
+}
+
+void GnomeDesktop::call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered)
+{
+    QDBusMessage message = QDBusMessage::createMethodCall({}, QStringLiteral("/org/clip/Desktop"), QStringLiteral("org.clip.Desktop1"), method);
+    message.setArguments(values);
+    if (!m_connection) {
+        QMetaObject::invokeMethod(this, [message, answered = std::move(answered)] {
+            answered(message.createErrorReply(QDBusError::Disconnected, QStringLiteral("no extension")));
+        }, Qt::QueuedConnection);
+        return;
+    }
+    auto* const watcher = new QDBusPendingCallWatcher(m_connection->asyncCall(message, timeoutMs), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, answered = std::move(answered)] {
+        watcher->deleteLater();
+        answered(watcher->reply());
+    });
+}
+
+} // namespace clip::app

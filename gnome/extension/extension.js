@@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {Desktop} from './desktop.js';
 import {Link} from './link.js';
 import {Watcher} from './watcher.js';
 
@@ -30,6 +31,7 @@ export default class ClipExtension extends Extension {
             version: this.metadata['version-name'] ?? '',
             log,
         });
+        this._desktop = new Desktop({version: this.metadata['version-name'] ?? '', log});
         this._ownerHandler = this._selection.connect('owner-changed', (_selection, type, source) => {
             if (type === CLIPBOARD)
                 this._watcher.ownerChanged(source);
@@ -37,6 +39,7 @@ export default class ClipExtension extends Extension {
         this._appHandler = this._tracker.connect('notify::focus-app', () => this._watcher.appChanged());
         this._watcher.start();
         this._link.start();
+        this._desktop.start();
     }
 
     disable() {
@@ -45,9 +48,10 @@ export default class ClipExtension extends Extension {
         if (this._appHandler)
             this._tracker.disconnect(this._appHandler);
         this._ownerHandler = this._appHandler = 0;
+        this._desktop?.stop();
         this._link?.stop();
         this._watcher?.stop();
-        this._link = this._watcher = this._selection = this._tracker = null;
+        this._desktop = this._link = this._watcher = this._selection = this._tracker = null;
     }
 
     // The name of a program without a desktop entry would be the title of its window, which nobody may learn.

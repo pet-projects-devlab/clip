@@ -72,9 +72,12 @@ TEST_CASE("Extension connects to Clip")
     later = QDBusConnection::connectToPeer("unix:path=" + windowSocket(shell), name);
     hello.setArguments({GnomeDesktop::interfaceNumber + 1, "test"});
     CHECK(later.call(hello, QDBus::BlockWithGui, 2'000).type() == QDBusMessage::ReplyMessage);
-    CHECK_FALSE(desktop.isConnected());
+    CHECK(eventually([&] { return ended == 3 && begun == 4; })); // the fourth is the extension, back again
     QDBusConnection::disconnectFromPeer(name);
+    QTest::qWait(200);
+    CHECK((ended == 3 && begun == 4));
     desktop.stop();
+    CHECK(ended == 4);
     answer = {};
     desktop.call("Nothing", {}, 2'000, [&](const QDBusMessage& reply) { answer = reply; });
     CHECK(eventually([&] { return answer.type() == QDBusMessage::ErrorMessage; }));
