@@ -55,7 +55,14 @@ QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wordi
     return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : keys.toString(QKeySequence::NativeText));
 }
 
-QString readyText(const Hotkeys&, const Wording&) { return {}; }
+QString readyText(const Hotkeys& hotkeys, const Wording& wording)
+{
+    const auto keysOf = [&](Function function) { return hotkeys.state(function).works.toString(QKeySequence::NativeText); };
+    const QString quick = keysOf(Function::Quick), history = keysOf(Function::History);
+    if (quick.isEmpty())
+        return history.isEmpty() ? QString() : wording(text::historyReady, history);
+    return history.isEmpty() ? wording(text::quickReady, quick) : wording(text::hotkeysReady, quick, history);
+}
 
 QString helpText(Function function, const Wording& wording)
 {

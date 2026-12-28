@@ -36,7 +36,10 @@ int runAsQuittingClip(int argc, char** argv)
 {
     const QApplication app(argc, argv);
     QSocketNotifier input(0, QSocketNotifier::Read);
-    return clip::app::runClip(clip::app::ClipApp::Show::Nothing, [&](clip::app::ClipApp& program) {
+    using Show = clip::app::ClipApp::Show;
+    const QStringList arguments = QApplication::arguments();
+    const Show show = arguments.contains("--quick") ? Show::Quick : arguments.size() == 1 ? Show::Window : Show::Nothing;
+    return clip::app::runClip(show, [&](clip::app::ClipApp& program) {
         QObject::connect(&input, &QSocketNotifier::activated, &program, [&] {
             char letter = 0;
             const bool isThere = ::read(0, &letter, 1) == 1; // not at the end of the input, as in one that was started again

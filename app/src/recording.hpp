@@ -148,6 +148,7 @@ private:
     void endWhenDone();
 
     void tryFailed();
+    void judgeExtension();
 
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
@@ -187,7 +188,10 @@ private:
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
     bool m_isUnsupported = false;
+    std::optional<bool> m_isDesktopConnected; // none: not on GNOME
+    bool m_isExtensionThere = false;          // and reports to the recorder
     bool m_isExtensionOlder = false;
+    QTimer m_older; // until it is
     bool m_isOutdated = false; // it has another version
     bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last

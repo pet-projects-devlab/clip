@@ -200,6 +200,8 @@ private:
     std::function<bool()> m_bring;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
+    bool m_isTurningOn = false; // the extension, until its first answer about the hotkeys
+    bool m_isOlderDismissed = false;
     bool m_isRefusalTold = false;
     enum class Pasting {
         No,

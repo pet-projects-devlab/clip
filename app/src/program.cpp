@@ -135,9 +135,15 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);
-    m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
+    if (!m_gnome)
+        m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
     new Activation(this);
     m_window->attach(*m_recording);
+    if (m_gnome) {
+        connect(m_gnome.get(), &GnomeDesktop::connected, m_recording.get(), [this] { m_recording->setDesktopConnected(true); });
+        connect(m_gnome.get(), &GnomeDesktop::disconnected, m_recording.get(), [this] { m_recording->setDesktopConnected(false); });
+        m_recording->setDesktopConnected(false);
+    }
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this] { openSettings(); });
@@ -219,7 +225,7 @@ ClipApp::Start ClipApp::start(Show show)
             else if (show == Show::Quick)
                 m_quick->open();
             else if (show == Show::PastePlain)
-                m_plain->start(); // nothing is known of the present copy, and that is said
+                pastePlain(); // nothing is known of the present copy, and that is said
             else if (show == Show::Settings)
                 openSettings();
             return Start::Running;
@@ -277,7 +283,13 @@ void ClipApp::toggleQuick(const QString& token)
     m_quick->toggle();
 }
 
-void ClipApp::pastePlain() { m_plain->start(); }
+void ClipApp::pastePlain()
+{
+    if (m_plain)
+        m_plain->start();
+    else
+        m_refusal.show(m_wording(text::plainOnGnome));
+}
 
 void ClipApp::endPaste() { m_paste->end(); }
 

@@ -55,7 +55,7 @@ public:
     void openSettings(const QString& token = {});
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
-    void pastePlain(); // what is on the clipboard
+    void pastePlain(); // what is on the clipboard; on GNOME it only tells that this cannot be done
     void endPaste(); // before Clip ends
 
 signals:
@@ -78,7 +78,8 @@ private:
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
-    std::unique_ptr<PlainPaste> m_plain;
+    std::unique_ptr<PlainPaste> m_plain; // not on GNOME
+    CopyNotification m_refusal; // there
     const Wording m_wording;
     const QString m_settingsPath;
     std::unique_ptr<Settings> m_settings; // these two while it runs

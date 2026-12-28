@@ -121,7 +121,9 @@ private:
 // The real Clip in the session of this Shell, with some entries.
 struct GnomeClip : RunningClip {
     explicit GnomeClip(const GnomeShell& shell, const QStringList& texts = {}, Program program = Real, const QStringList& more = {})
-        : RunningClip(program, QStringList{"XDG_RUNTIME_DIR=" + shell.runtime()} + more)
+        : RunningClip(program, QStringList{"XDG_RUNTIME_DIR=" + shell.runtime(), // and the programs that the Shell knows
+                                           "XDG_DATA_DIRS=" + qEnvironmentVariable("XDG_DATA_HOME") + ":/usr/local/share:/usr/share"}
+                          + more)
     {
         for (const QString& text : texts)
             REQUIRE(records(text));
@@ -139,7 +141,11 @@ struct GnomeClip : RunningClip {
     QString label(const QByteArray& name) { return QString::fromUtf8(answerTo('?' + name)); }
     [[nodiscard]] bool says(const QByteArray& name, const QString& text, int ms = 5'000)
     {
-        return eventually([&] { return label(name) == text; }, ms);
+        QString said;
+        if (eventually([&] { return (said = label(name)) == text; }, ms))
+            return true;
+        UNSCOPED_INFO(name.toStdString() << " says: " << said.toStdString());
+        return false;
     }
     void click(const QByteArray& button) { answerTo('!' + button); }
 
@@ -1226,7 +1232,7 @@ TEST_CASE("Paste from the main window on GNOME")
         INFO(i);
         user.history();
         REQUIRE(user.sees(mainTitle));
-        CHECK(clip.says("enterHint", "вставить в «Editor»"));
+        CHECK(clip.says("enterHint", "вставить в «Invented Editor»"));
         REQUIRE(target.becomesActive(false));
         target.forget();
         user.press({Enter});
@@ -1252,7 +1258,7 @@ TEST_CASE("Program closed under the main window on GNOME")
         GnomeTarget target(shell, {"--desktop-file", editor});
         user.history();
         REQUIRE(user.sees(mainTitle));
-        REQUIRE(clip.says("enterHint", "вставить в «Editor»"));
+        REQUIRE(clip.says("enterHint", "вставить в «Invented Editor»"));
         other.forget();
         target.forget();
         target.write(what + '\n');
@@ -1260,7 +1266,7 @@ TEST_CASE("Program closed under the main window on GNOME")
         shell.ask("Activate", {mainTitle}); // GNOME gives the keyboard to it or to the program below
         REQUIRE(user.sees(mainTitle));
         user.press({Enter});
-        CHECK(clip.says("copied", copiedPressCtrlV));
+        CHECK(clip.says("copied", "Скопировано")); // there is no program that keys could be named for
         CHECK(eventually([&] { return user.clipboard() == "alpha"; }));
         QTest::qWait(300);
         CHECK(user.activeTitle() == mainTitle);

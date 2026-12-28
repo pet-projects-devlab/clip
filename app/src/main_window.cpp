@@ -312,6 +312,10 @@ void MainWindow::attach(Recording& recording)
         else if (kind == Notices::Kind::CopiedTooOften)
             recording.dismissLoop();
     });
+    connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
+        if (kind == Notices::Kind::ExtensionOlder)
+            m_isOlderDismissed = true;
+    });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
     showRecording();
@@ -376,6 +380,15 @@ void MainWindow::showPasting()
 
 void MainWindow::showHotkeys()
 {
+    const auto isAnswered = [this](Function function) {
+        const HotkeyState state = m_hotkeys->state(function);
+        return state.isTaken || !state.works.isEmpty();
+    };
+    if (m_isTurningOn && (isAnswered(Function::Quick) || isAnswered(Function::History))) {
+        m_isTurningOn = false;
+        if (const QString ready = readyText(*m_hotkeys, m_wording); !ready.isEmpty())
+            m_notices->show(Notices::Kind::HotkeysReady, ready);
+    }
     const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
     if (taken.isEmpty()) {
         m_notices->hide(Notices::Kind::HotkeyTaken);
@@ -443,11 +456,18 @@ void MainWindow::showRecording()
     if (const auto extension = m_recording->extensionTrouble()) {
         Notices::Action action;
         if (extension->trouble == GnomeExtension::Trouble::Off)
-            action = {m_wording(text::turnOnExtension), {}, [this] { m_recording->turnOnExtension(); }};
+            action = {m_wording(text::turnOnExtension), {}, [this] {
+                m_isTurningOn = true;
+                m_recording->turnOnExtension();
+            }};
         m_notices->show(Notices::Kind::Extension, extensionText(*extension, m_wording), 0, action);
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
+    if (m_recording->isExtensionOlder() && !m_isOlderDismissed)
+        m_notices->show(Notices::Kind::ExtensionOlder, m_wording(text::extensionOlder));
+    else
+        m_notices->hide(Notices::Kind::ExtensionOlder);
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
@@ -1552,6 +1572,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         m_pasting = Pasting::No;
     }
     m_notices->hide(Notices::Kind::PasteRefused); // once is enough
+    m_notices->hide(Notices::Kind::HotkeysReady);
     endOffer();
     m_actions.cancel();
     m_preview->setWaiting(false);

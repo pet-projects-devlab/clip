@@ -23,6 +23,14 @@ namespace text {
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
 inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text hotkeysReady{u"Готово: %1 — быстрая вставка, %2 — вся история", u"Ready: %1 is quick paste, %2 the whole history"};
+inline constexpr Text quickReady{u"Готово: %1 — быстрая вставка", u"Ready: %1 is quick paste"};
+inline constexpr Text historyReady{u"Готово: %1 — вся история", u"Ready: %1 is the whole history"};
+inline constexpr Text plainOnGnome{u"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Shift+Enter.",
+                                   u"GNOME does not allow pasting without formatting by one key. Open Clip and press Shift+Enter."};
+inline constexpr Text extensionOlder{
+    u"Clip обновлён. Горячие клавиши и вставка заработают после следующего входа в систему. Запись продолжается.",
+    u"Clip was updated. Hotkeys and pasting will work after the next login. Recording goes on."};
 inline constexpr Text hotkeyTakenBy{
     u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
     u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
