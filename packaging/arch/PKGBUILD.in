@@ -1,0 +1,38 @@
+# Maintainer: @MAINTAINER@
+# For Manjaro and Arch. tools/package.sh fills this in; it makes the archive from the checkout, so there is no checksum.
+pkgname=clip
+pkgver=@VERSION@
+pkgrel=@REVISION@
+pkgdesc='Clipboard history for KDE and GNOME'
+arch=(x86_64)
+license=('@LICENCE@')
+# Kept by hand, because no tool finds them. No versions: they would hold back updates of the whole system.
+depends=(gcc-libs glibc hicolor-icon-theme kglobalaccel kguiaddons kwindowsystem layer-shell-qt libxcb qt6-base qt6-svg
+         sqlite wayland xcb-util-keysyms)
+makedepends=(catch2 cmake extra-cmake-modules ninja)
+optdepends=('xdg-utils: open files from the history')
+# It has a program of the same name.
+conflicts=(geomview)
+backup=(etc/xdg/autostart/org.clip.Clip.desktop)
+options=(!debug)
+source=("clip-$pkgver.tar.gz")
+sha256sums=(SKIP)
+
+build() {
+    cmake -S "clip-$pkgver" -B build -G Ninja \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_BUILD_TYPE=None \
+        -DBUILD_TESTING=ON \
+        -DCLIP_CORE_TESTS_ONLY=ON \
+        -DCLIP_GNOME_EXTENSION=OFF
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build -L core --no-tests=error --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "clip-$pkgver/packaging/LICENSE" "$pkgdir/usr/share/licenses/clip/LICENSE"
+}

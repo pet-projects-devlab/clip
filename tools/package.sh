@@ -4,7 +4,7 @@
 #   tools/package.sh all                        every system that belongs into the folder
 #   tools/package.sh --folder                   put the folder together that is handed over, from what was built from this commit
 #   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt can change?
-#   tools/package.sh --still-fits --played      the same with a package on Fedora that does not fit, to see that it is noticed
+#   tools/package.sh --still-fits --played      the same with a package that does not fit Fedora: it must be noticed, so this ends with 1
 #   tools/package.sh --exec <system>[:<release>] <command...>   any command in the bare image, as root and with network
 # Options before that: --as <version>     another version, for tests
 #                      --revision <n>     a package built again without a change of Clip: 2, 3 ...
@@ -168,8 +168,73 @@ fill() {                     # fill <file> <NAME=value...>: the text with every 
   printf '%s\n' "$text"
 }
 
-make_folder() { say "wrong call: not made yet"; return 64; }
-still_fits() { say "wrong call: not made yet"; return 64; }
+make_folder() {              # everything that is handed over, from packages of this state that have passed their checks
+  local target=$dist/$folder system release image recipe container part moves words made file language
+  local missing= systems= expected=(README-en.txt README-ru.txt SHA256SUMS install.sh)
+  while read -r system release image recipe container part moves words; do
+    release=${release#-} made= file=
+    read -r made file 2>/dev/null < "$dist/.records/$folder/$system${release:+-$release}"
+    if [ "$made" = "$state" ] && [ -f "$target/$file" ]; then
+      expected+=("$file")
+      [ "$part" != folder ] || systems+="${systems:+$'\n'}  - ${words//@/$release}"
+    elif [ "$part" = folder ]; then
+      missing+=" $system${release:+:$release}"
+    fi
+  done < <(table)
+  [ -z "$missing" ] || { say "no checked package from this state of the project for:$missing"; return 1; }
+
+  for language in ru en; do
+    fill "$stage/packaging/folder/README-$language.txt.in" "VERSION=$version" "SYSTEMS=$systems" > "$target/README-$language.txt" || return 70
+  done
+  fill "$stage/packaging/folder/install.sh" "VERSION=$version" > "$target/install.sh" && chmod 755 "$target/install.sh" || return 70
+  (cd "$target" && sha256sum clip* > SHA256SUMS && sha256sum -c --strict --quiet SHA256SUMS) || return 70
+  if [ "$(printf '%s\n' "${expected[@]}" | sort)" = "$(ls -A "$target" | sort)" ] &&
+    [ "$(wc -l < "$target/SHA256SUMS")" = $((${#expected[@]} - 4)) ] &&
+    [ "$(grep '^  - ' "$target/README-ru.txt")" = "$systems" ] && [ "$(grep '^  - ' "$target/README-en.txt")" = "$systems" ]; then
+    echo "PASS: Folder is complete"
+  else
+    echo "FAIL: Folder is complete"; ls -A "$target"; return 1
+  fi
+  say "$target"; ls -l "$target"
+}
+
+still_fits() {               # the package of the newest folder on the systems whose Qt can change
+  local system release image recipe container part moves words from file work rc bad= entries entry noticed=
+  # Only a folder that was put together; one for tests if there is no other.
+  from=$(ls "$dist"/clip-*/SHA256SUMS 2>/dev/null | sed 's,/SHA256SUMS$,,' | sort -V)
+  from=$(grep -v -- '-test$' <<< "$from" | grep . || cat <<< "$from")
+  from=$(tail -n 1 <<< "$from")
+  [ -n "$from" ] || { say "there is no folder yet: tools/package.sh --folder"; return 64; }
+  say "packages of ${from##*/}"
+  mapfile -t entries < <(table | awk '$7 == "moves" { print $1 ":" $2 }')
+  [ "$action" != played ] || entries=(fedora:45)
+  for entry in "${entries[@]}"; do
+    release=${entry#*:}; find_system "${entry%%:*}" "${release#-}" || return 64
+    case $system in
+      fedora) file=$(ls "$from"/clip-*.fc"$release".x86_64.rpm 2>/dev/null) ;;
+      tumbleweed) file=$(ls "$from"/clip-*.tw.x86_64.rpm 2>/dev/null) ;;
+      arch) file=$(ls "$from"/clip-*-arch.pkg.tar.zst 2>/dev/null || ls "$from"/clip-*-x86_64.pkg.tar.zst 2>/dev/null) ;;
+      *) file=$(ls "$from"/clip-*-x86_64.pkg.tar.zst 2>/dev/null) ;;
+    esac
+    [ -n "$file" ] || { say "$words: no package in ${from##*/}"; bad+=" $system"; continue; }
+    work=$BASE/work/$key-package-$system${release:+-$release}
+    receive "$work" "$stage" || return
+    rm -rf "$work/fits"; mkdir -p "$work"/fits/new && cp "$file" "$work/fits/new/" || return 70
+    [ "$action" != played ] || { mkdir "$work/fits/played" && cp "$from"/clip_*+debian13_amd64.deb "$work/fits/played/"; } || return 70
+    check_step fits "$work/fits"; rc=$?
+    case $rc in
+      0) echo "${words}: fits" ;;
+      1) echo "${words}: does not fit any more"; bad+=" $system" noticed=1 ;;
+      *) return $rc ;;
+    esac
+  done
+  [ -n "$bad" ] || return 0
+  echo "What to do: build a new package for$bad and tell the users of these systems:"
+  echo "  git checkout v${from##*/clip-}; tools/package.sh --refresh --revision <n+1>$bad"
+  echo "More in the header of tools/package.sh."
+  [ "$action" != played ] || { [ -n "$noticed" ] && echo "PASS: Package no longer fits"; }
+  return 1
+}
 
 # ----- in the container that builds, as an ordinary user and without network
 
