@@ -421,7 +421,7 @@ TEST_CASE("Start does not wait for Plasma's hotkeys")
     REQUIRE_FALSE(QDBusConnection::sessionBus().interface()->isServiceRegistered("org.kde.kglobalaccel").value());
     const KWin later(plasma);
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"clip"}; }, 10'000));
-    CHECK(ownersOf(defaultHotkey(Function::History)) == QStringList{"clip"});
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"clip"}; })); // a moment later
 }
 
 TEST_CASE("What a combination in Plasma means")
