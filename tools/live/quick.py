@@ -246,6 +246,8 @@ def choose(rounds='10'):
             if returned:
                 back.append(took)
             held = clipboard()
+            time.sleep(0.5)  # Enter pastes, too
+            program.expected += f'{word} нижняя строка'
             program.type('z')
             good = came and typed and returned and held == f'{word} нижняя строка'
             arrived += good
@@ -257,6 +259,8 @@ def choose(rounds='10'):
             wait(lambda: is_typed('wort12'), 3)
             keys().hold('enter', 2)
             wait(program.is_active, 2)
+            time.sleep(0.5)
+            program.expected += 'wort12 верхняя строка'
         text = program.text()
         say(f'{name}: nothing but its own letters' + (', Enter was held once' if name == names[0] else ''), text == program.expected,
             f'{text!r}, expected {program.expected!r}')
@@ -301,17 +305,17 @@ def wheel(steps):
 
 
 def paste():
-    """2: the user presses Ctrl+V."""
+    """2: Enter pastes."""
     program = Program('editor')
     keys().press(*QUICK)
     keys().type('wort20')
     wait(lambda: is_typed('wort20'), 3)
     keys().press('enter')
     wait(program.is_active, 3)
-    picture('quick-notification')
-    keys().press('leftctrl', 'v')
+    time.sleep(0.5)
+    picture('quick-pasted')
     text = program.text()
-    say('Ctrl+V pastes the entry', text == 'start wort20 верхняя строка', repr(text))
+    say('Enter pastes the entry', text == 'start wort20 верхняя строка', repr(text))
     program.close()
 
 

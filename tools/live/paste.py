@@ -67,10 +67,14 @@ def unknown_readers():
     return collections.Counter(re.findall(r'clip: paste into (\S*): the asking program could not be found', text))
 
 
-def copy(*options):
+def copy(*options, seconds=5):
+    """The program that has copied stays until Clip has the copy: a large one takes seconds."""
+    before = check.order()
     offer = Offer('wayland' if ON_WAYLAND else 'xcb', *options)
-    time.sleep(0.25)
+    came = wait(lambda: check.order() != before, seconds)
     offer.close()
+    if not came:
+        raise RuntimeError(f'the copy {options[0]} was not recorded')
 
 
 def offer_text():
@@ -78,11 +82,10 @@ def offer_text():
     global number
     number += 1
     text = f'Вставка {number} ёЁ paste'
-    before = check.size()
     copy('--text', text)
     copy('--text', f'davor {number:x}')  # not found by a search for the number
-    if not wait(lambda: check.size() >= before + 2, 5):
-        raise RuntimeError('the copies were not recorded')
+    if check.titles(2)[1:] != [text]:
+        raise RuntimeError(f'the entries are {check.titles(2)}')
     return text
 
 
@@ -101,7 +104,9 @@ class Target:
         FOLDER.mkdir(parents=True, exist_ok=True)
         before = active_window()
         self.open()
-        wait(lambda: active_window() not in (before, ('', '')), 25)
+        if not wait(lambda: active_window() not in (before, ('', '')), 25):
+            self.__exit__()
+            raise RuntimeError(f'the window of {self.name} did not open')
         time.sleep(self.seconds)
         self.settle()
         self.window = active_window()
@@ -136,6 +141,9 @@ class Editor(Target):
     def open(self):
         self.file.write_text('')
         self.spawn(*(['kate', '-b', '-n'] if shutil.which('kate') else ['kwrite']), str(self.file), QT_QPA_PLATFORM=self.platform)
+
+    def is_active(self):  # the witness is the same program
+        return super().is_active() and self.file.name in active_window()[1]
 
     def text(self):
         keys().press('leftctrl', 's')
@@ -210,6 +218,12 @@ class Writer(Target):
         keys().press('leftctrl', 's')
         time.sleep(1)
         return self.saved()
+
+    def parts(self):
+        try:
+            return zipfile.ZipFile(self.file).namelist()
+        except (OSError, zipfile.BadZipFile):  # it is just being saved
+            return []
 
     def saved(self):
         try:
@@ -331,16 +345,22 @@ def paste(target, choose=choose_in_small):
     return ('arrived' if arrived else f'only copied: {outcome}'), took
 
 
-def rounds(target, count, label='', limit=None, **options):
+pastes = collections.Counter()  # of the steps under the limits: one in 50 may be only copied, if Clip says so
+
+
+def rounds(target, count, label='', limit=0, **options):
+    """`limit`: so many may be only copied; None if the step judges them all together."""
     results, times = collections.Counter(), []
     for _ in range(count):
         result, took = paste(target, **options)
         results[result] += 1
         if result == 'arrived':
             times.append(took)
-    allowed = max(1, count // 50) if limit is None else limit
+    copied = sum(times for result, times in results.items() if result.startswith('only copied: ') and result != 'only copied: nothing said')
+    faults = count - results['arrived'] - copied
+    pastes.update(all=count, copied=copied, faults=faults)
     speed = f'; Enter to request: middle {statistics.median(times):.2f} s, longest {max(times):.2f} s' if times else ''
-    say(f'{label or target.name}: {count} pastes', count - results['arrived'] <= allowed, f'{dict(results)}{speed}')
+    say(f'{label or target.name}: {count} pastes', faults == 0 and copied <= (count if limit is None else limit), f'{dict(results)}{speed}')
 
 
 def readers():
@@ -353,15 +373,19 @@ def programs(names='kate=50,firefox=25,writer=25,konsole=25,kate-x11=25'):
     """1: texts into real programs, half with each layout."""
     if not by_fcitx:
         set_layouts()
+    pastes.clear()
     with witness():
         for word in names.split(','):
             name, _, count = word.partition('=')
             with TARGETS[name]() as target:
                 for i, language in enumerate(('us', 'ru')):
                     layout(language)
-                    rounds(target, (int(count) + 1 - i) // 2, f'{name}, {language}')
+                    rounds(target, (int(count) + 1 - i) // 2, f'{name}, {language}', limit=None)
                 picture(f'paste-{name}')
                 layout('us')
+    # One program with 25 pastes may have the one fault that all of them together may have.
+    say('all programs together: at most one paste in 50 only copied, and said', pastes['faults'] == 0 and pastes['copied'] <= pastes['all'] // 50,
+        dict(pastes))
     readers()
 
 
@@ -393,7 +417,7 @@ def punto():
     with Editor() as target:
         for language, wanted in (('us', 'привет'), ('ru', 'ghbdtn')):
             layout(language)
-            rounds(target, 5, f'beside Punto, {language}')
+            rounds(target, 5, f'beside Punto, {language}', limit=1)
             for _ in range(2):
                 layout(language)
                 result, _ = paste(target)
@@ -425,15 +449,20 @@ def frozen():
         say('frozen editor: said first, text there once', told()[before:] == [(told()[-1][0], 'not taken')] and target.got(text), told()[before:])
 
 
-def one(target, name, wanted, *options):
-    """The newest entry, made with these options."""
-    before, size = len(told()), check.size()
-    copy(*options)
-    wait(lambda: check.size() > size, 15)
-    copy('--text', f'davor {time.time():.0f}')
-    time.sleep(0.5)
-    wait(target.is_active, 3)
-    choose_in_small()
+PICTURE, FILES = 3, 4  # kinds of entries in the history
+
+
+def one(target, name, wanted, kind, *options):
+    """An entry of this kind, made with these options."""
+    before = len(told())
+    copy(*options, seconds=20)
+    entry = check.newest()
+    if entry.get('type') != kind:
+        raise RuntimeError(f'{name}: the newest entry is {entry}')
+    copy('--text', f'davor {time.time():.3f}')
+    if not wait(target.is_active, 3) or not choose_in_small():
+        say(f'{name}: {wanted}', False, f'not chosen, active {active_window()}')
+        return
     wait(lambda: len(told()) > before, 8)
     time.sleep(1)
     picture(f'paste-{name}')
@@ -444,12 +473,12 @@ def one(target, name, wanted, *options):
 def kinds():
     """3 and 4: a large picture, a picture into a terminal, files into Dolphin."""
     with Writer() as target:
-        one(target, 'picture of 60 MB into Writer', 'arrived', '--png', '1201x801', '--size', '60')
+        one(target, 'picture of 60 MB into Writer', 'arrived', PICTURE, '--png', '1201x801', '--size', '60')
         time.sleep(3)
         keys().press('leftctrl', 's')
-        say('the picture is in the document', wait(lambda: any('Pictures/' in name for name in zipfile.ZipFile(target.file).namelist()), 30))
+        say('the picture is in the document', wait(lambda: any('Pictures/' in name for name in target.parts()), 30))
     with Terminal() as target:
-        one(target, 'picture into Konsole', 'not taken', '--png', '33x44')
+        one(target, 'picture into Konsole', 'not taken', PICTURE, '--png', '33x44')
     source, to = FOLDER / 'from', FOLDER / 'to'
     shutil.rmtree(to, ignore_errors=True)
     for folder in (source, to):
@@ -465,7 +494,7 @@ def kinds():
             self.spawn('dolphin', '--new-window', str(to))
 
     with Dolphin() as target:
-        one(target, 'two files into Dolphin', 'arrived', '--files', *[f'file://{source}/{name}' for name in names])
+        one(target, 'two files into Dolphin', 'arrived', FILES, '--files', *[f'file://{source}/{name}' for name in names])
         say('files copied, originals still there', wait(lambda: all((to / name).exists() for name in names), 5)
             and all((source / name).exists() for name in names))
 
@@ -537,9 +566,10 @@ def killed():
     start_clip('log=1,paste-gap=500')
     with Editor() as target:
         text = offer_text()
-        choose_in_small()
-        wait(lambda: not quick.small(), 2)
+        before = len(told())
+        say('chosen', choose_in_small() and wait(lambda: not quick.small(), 2))
         time.sleep(0.3)  # Ctrl is down
+        say('Clip is still at it', clip.poll() is None and len(told()) == before)
         os.kill(clip.pid, signal.SIGKILL)
         time.sleep(0.5 if ON_WAYLAND else 5)  # on X11 the next Clip releases it
         keys().type('sb')
@@ -575,10 +605,13 @@ def password():
     """9: the dialog of polkit is no target."""
     offer_text()
     before = len(told())
-    dialog = subprocess.Popen(['pkexec', 'true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # From the desktop's own session: the dialog comes only there, not for a program of SSH.
+    dialog = subprocess.Popen(['systemd-run', '--user', '--quiet', '--wait', '--collect', 'pkexec', 'true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(3)
     picture('paste-password-before')
-    opened = choose_in_small()
+    asks = dialog.poll() is None
+    say('the dialog for the password is there', asks, active_window())
+    opened = asks and choose_in_small()
     time.sleep(1.5)
     picture('paste-password')
     say('password dialog: only copied', opened and dialog.poll() is None and len(told()) == before, f'opened {opened}, {told()[before:]}')
