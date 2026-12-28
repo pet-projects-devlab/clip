@@ -26,6 +26,7 @@ add_executable(clip_app_tests
     played_gnome.hpp
     preview_document_test.cpp
     preview_test.cpp
+    program_files_test.cpp
     program_icons_test.cpp
     program_test.cpp
     quick_window_test.cpp
