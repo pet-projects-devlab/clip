@@ -6,6 +6,7 @@
 
 #include <QDialog>
 #include <QMenu>
+#include <QRegularExpression>
 
 namespace clip::test {
 
@@ -101,5 +102,31 @@ public:
 private:
     QTemporaryDir m_folder;
 };
+
+// That nothing in this window is cut off, or lies outside of what it is in.
+inline void checkLook(QWidget* window)
+{
+    for (QWidget* widget : window->findChildren<QWidget*>()) {
+        const auto* label = qobject_cast<QLabel*>(widget);
+        const auto* button = qobject_cast<app::Button*>(widget);
+        if (!widget->isVisible() || (!label && !button))
+            continue;
+        INFO(widget->objectName().toStdString() << " " << (label ? label->text() : button->text()).toStdString());
+        if (label && label->wordWrap()) {
+            CHECK(label->height() >= label->heightForWidth(label->width()));
+            for (const QString& word : label->text().split(QRegularExpression("[ /]"))) // a path breaks behind a slash
+                CHECK(label->fontMetrics().horizontalAdvance(word) <= label->width());
+        } else {
+            CHECK(widget->width() >= widget->sizeHint().width());
+            CHECK(widget->height() >= widget->sizeHint().height());
+        }
+        if (button)
+            CHECK(button->isWholeLabelShown());
+        const QWidget* parent = widget->parentWidget();
+        const QRect place = widget->geometry();
+        CAPTURE(place.x(), place.y(), place.width(), place.height(), parent->width(), parent->height(), window->width(), window->height());
+        CHECK(parent->rect().contains(place));
+    }
+}
 
 } // namespace clip::test

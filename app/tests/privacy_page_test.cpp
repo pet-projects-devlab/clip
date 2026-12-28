@@ -3,7 +3,9 @@
 
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QLayout>
 #include <QListWidget>
+#include <QScrollArea>
 #include <QScopeGuard>
 
 using namespace clip;
@@ -98,6 +100,34 @@ public:
 
 private:
     const QTemporaryDir m_programs;
+};
+
+const QString nameless = QStringLiteral("Clip не видит, из какой программы скопировано. Исключённые программы сейчас записываются, кроме помеченных паролей. "
+                                         "Выйдите из системы и войдите снова.");
+const QString otherQtWords = QStringLiteral("Исключения программ сейчас не действуют: установите новый пакет Clip.");
+
+// With a recorder, which this test plays, and a short time until names count as missing.
+class NamingTest : public PrivacyTest {
+public:
+    NamingTest() { settings.namesMissingMs = 300; }
+    void openAll()
+    {
+        open();
+        connectRecorder();
+        openSettings(SettingsPage::Privacy);
+    }
+    void say(bool isNaming) { recorder->send(handover::Naming{isNaming}); }
+    // What page and main window say, after enough time.
+    QStringList told()
+    {
+        QTest::qWait(500);
+        QStringList result{said("nameless")};
+        for (const char* name : {"programsNameless", "otherQt"}) {
+            if (const auto* notice = window->findChild<QLabel*>(QString::fromLatin1(name)); notice && notice->isVisible())
+                result << notice->text();
+        }
+        return result;
+    }
 };
 
 // A session on this desktop, while this object is there.
@@ -420,6 +450,171 @@ TEST_CASE("Programs without a history")
     test.add("writer");
     CHECK(eventually([&] { return test.rows() == QStringList{"Writer | добавлено вами"}; }));
     CHECK_FALSE(test.dialog());
+}
+
+TEST_CASE("Programs cannot be named")
+{
+    CHECK(Recording::Settings().namesMissingMs == 10'000);
+    const QTemporaryDir folder;
+    const QString kept = folder.filePath("clip.conf");
+    {
+        NamingTest test;
+        test.openAll();
+        CHECK(test.told() == QStringList{""});
+        test.say(false);
+        CHECK(test.told() == QStringList{nameless, nameless});
+        test.click("programsNamelessDismiss");
+        CHECK(test.told() == QStringList{nameless});
+        REQUIRE(QFile::copy(test.settingsPath(), kept));
+    }
+    NamingTest test; // Clip is started again
+    REQUIRE(QFile::copy(kept, test.settingsPath()));
+    test.openAll();
+    test.say(false);
+    CHECK(test.told() == QStringList{nameless});
+    test.page->build();
+    CHECK(test.said("nameless") == nameless);
+    test.say(true);
+    CHECK(test.told() == QStringList{""});
+    test.say(false);
+    CHECK(test.told() == QStringList{nameless, nameless});
+    test.recorder.reset(); // no recorder: nothing is known
+    CHECK(test.told() == QStringList{""});
+}
+
+TEST_CASE("Clip does not fit the installed Qt")
+{
+    NamingTest test;
+    test.openAll();
+    test.recorder->send(handover::State{handover::RecorderState::Recording, "other-qt"});
+    test.say(false);
+    const QStringList told = test.told();
+    REQUIRE(told.size() == 2); // one message in the main window
+    CHECK(told.first() == otherQtWords);
+    CHECK(told.last().endsWith(otherQtWords));
+    for (const Exclusion& manager : knownManagers())
+        test.values->include(manager);
+    CHECK_FALSE(test.told().value(1).contains(otherQtWords)); // nothing is excluded
+}
+
+TEST_CASE("No message without a reason")
+{
+    NamingTest test;
+    test.openAll();
+    SECTION("for a short time")
+    {
+        for (int i = 0; i < 4; ++i) {
+            test.say(false);
+            QTest::qWait(150);
+            test.say(true);
+        }
+        CHECK(test.told() == QStringList{""});
+    }
+    SECTION("nothing is excluded")
+    {
+        for (const Exclusion& manager : knownManagers())
+            test.values->include(manager);
+        test.say(false);
+        CHECK(test.told() == QStringList{nameless}); // the page only
+        test.values->exclude(knownManagers().first());
+        CHECK(test.told() == QStringList{nameless, nameless});
+    }
+    SECTION("during a pause")
+    {
+        test.recording->setPaused(true);
+        test.say(false);
+        CHECK(test.told() == QStringList{nameless});
+        test.recording->setPaused(false);
+        CHECK(test.told() == QStringList{nameless, nameless});
+    }
+}
+
+TEST_CASE("List after a damaged settings file")
+{
+    const HistoryFile file;
+    const QTemporaryDir folder;
+    const QString path = folder.filePath("clip.conf");
+    {
+        QFile conf(path);
+        REQUIRE(conf.open(QIODevice::WriteOnly));
+        conf.write("this is no settings file\nat all\n");
+    }
+    Recording::Settings settings;
+    settings.recorder = "/nonexistent";
+    ClipApp clip(file.path(), Language::Russian, settings, path);
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    REQUIRE(eventually([&] { return clip.window().isUpToDate(); }));
+    CHECK(clip.retention().settings().exclusions() == knownManagers());
+    const QStringList kept = QDir(folder.path()).entryList({"clip.conf.damaged-*"});
+    REQUIRE(kept.size() == 1);
+    const auto* notice = clip.window().findChild<QLabel*>("settingsSetAside");
+    CHECK(notice->isVisible());
+    CHECK(notice->text().contains(kept.first()));
+    CHECK(notice->text().endsWith("Ваш список исключённых программ потерян, добавьте программы ещё раз."));
+    clip.window().findChild<QPushButton*>("settingsSetAsideButton")->click();
+    REQUIRE(eventually([&] { return clip.settingsWindow() && clip.settingsWindow()->isVisible(); }));
+    CHECK(clip.settingsWindow()->findChild<QPushButton*>("addProgram"));
+}
+
+TEST_CASE("Privacy page in both languages and themes")
+{
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(GENERATE(15, 30));
+    QApplication::setFont(font);
+    const OnDesktop desktop("KDE"); // with all limits
+    NamingTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    const bool isDark = GENERATE(false, true);
+    test.scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    test.install("org.keepassxc.KeePassXC", "KeePassXC");
+    test.install("enpass", "Enpass");
+    test.install("org.example.one", "Terminal");
+    test.install("org.example.two", "Terminal");
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.setPinned(valueOf(store.add(from(notes, "a"))), true));
+        REQUIRE(store.add(from(notes, "b")));
+        REQUIRE(store.add(from(mail, "c")));
+    });
+    test.openAll();
+    test.page->resize(test.page->minimumSize());
+    test.values->exclude({.name = "Notes", .ids = {notes.id}});
+    REQUIRE(eventually([&] { return test.button("delete:", notes.id) != nullptr; }));
+    test.press("remove:", "enpass");
+    test.part<QPushButton>("moreLimits")->click();
+    test.recording->pauseFor(std::chrono::hours(1));
+    test.say(false);
+    CHECK_FALSE(test.told().first().isEmpty());
+
+    const auto save = [&](QWidget* widget, const char* name) { // for people to look at
+        if (const QString folder = qEnvironmentVariable("CLIP_TEST_PICTURES"); !folder.isEmpty() && font.pixelSize() == 15)
+            CHECK(widget->grab().save(folder + '/' + name + (isDark ? "-dark" : "-light") + (test.language == Language::English ? "-english.png" : ".png")));
+    };
+    checkLook(test.page.get());
+    const auto* page = test.page->findChild<QScrollArea*>("page");
+    save(page->widget(), "privacy-page");
+    save(test.window.get(), "programs-nameless");
+    CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
+    CHECK(page->viewport()->grab().toImage().pixelColor(5, 5) == coloursOf(isDark).win);
+    test.part<QPushButton>("addProgram")->click();
+    test.programDialog();
+    REQUIRE(eventually([&] { return test.offered().contains("Terminal"); }));
+    QTest::qWait(50);
+    checkLook(test.dialog());
+    save(test.dialog(), "program-dialog");
+    CHECK(test.list()->grab().toImage().pixelColor(5, test.list()->height() - 5) == coloursOf(isDark).field);
+    test.find("nobody");
+    QTest::qWait(50);
+    checkLook(test.dialog());
+    test.answer("cancel");
+    test.press("delete:", notes.id);
+    test.question();
+    CHECK(eventually([&] { return test.dialog()->height() >= test.dialog()->layout()->totalHeightForWidth(test.dialog()->width()); }));
+    QTest::qWait(50);
+    checkLook(test.dialog());
+    save(test.dialog(), "entries-question");
+    test.answer("cancel");
 }
 
 TEST_CASE("Privacy page with the keyboard alone")

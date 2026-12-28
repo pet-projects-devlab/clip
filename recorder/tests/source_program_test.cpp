@@ -139,6 +139,9 @@ TEST_CASE("Built for another version of Qt")
     const Installed one("org.example.one");
     ClipRecording reading;
     qunsetenv("CLIP_TEST_TIMES");
+    CHECK(eventually([&] { return reading.namings == QList<bool>{false}; }));
+    CHECK(reading.lastState == State{RecorderState::Recording, "other-qt"});
+    CHECK(reading.recording->doesNotFitQt());
     const qint64 recorder = reading.recording->recorderPid();
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
@@ -149,6 +152,26 @@ TEST_CASE("Built for another version of Qt")
     REQUIRE(eventually([&] { return !reading.results.isEmpty() && reading.results.last() == ReadingResult::KeptOut; }));
     CHECK(reading.titles().value(0) == u"text");
     CHECK(reading.recording->recorderPid() == recorder); // another one would have read the copies as well
+}
+
+TEST_CASE("Recorder says whether it can name programs")
+{
+    SECTION("under KWin")
+    {
+        KWin kwin;
+        ClipRecording reading;
+        CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));
+        kwin.replace();
+        CHECK(eventually([&] { return reading.namings.contains(false) && reading.namings.last(); }, 20'000));
+        reading.namings.clear();
+        reading.killRecorder();
+        CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));
+    }
+    SECTION("in an X11 session")
+    {
+        ClipRecording reading;
+        CHECK(eventually([&] { return reading.namings == QList<bool>{true}; }));
+    }
 }
 
 TEST_CASE("Desktop does not answer")

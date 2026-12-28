@@ -46,6 +46,8 @@ public:
                 problems << problem->kind;
             if (std::holds_alternative<handover::Reading>(message))
                 ++readings;
+            if (const auto* naming = std::get_if<handover::Naming>(&message))
+                namings << naming->isWorking;
             if (const auto* copy = std::get_if<handover::Copy>(&message))
                 copies << copy->entry;
             if (const auto* state = std::get_if<handover::State>(&message)) {
@@ -145,6 +147,7 @@ public:
     QList<handover::ReadingResult> results;
     QList<NewEntry> copies;
     QList<handover::ProblemKind> problems;
+    QList<bool> namings; // whether it can name programs
 
 private:
     QTemporaryDir m_runtime;

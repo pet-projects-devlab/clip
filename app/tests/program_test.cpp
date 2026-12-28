@@ -314,6 +314,7 @@ TEST_CASE("Damaged settings file is kept")
     CHECK(notice->text().startsWith("Файл настроек был повреждён. Он сохранён как "));
 
     CHECK((clip.retention().settings().keepRules() == KeepRules()));
+    clip.retention().settings().include(knownManagers().first()); // the file is written again
     clip.retention().setKeepRules({.days = 30, .entries = 5});
     CHECK((Settings(path).keepRules() == KeepRules{.days = 30, .entries = 5}));
 }

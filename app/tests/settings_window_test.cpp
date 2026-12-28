@@ -2,7 +2,6 @@
 #include "settings_fixture.hpp"
 
 #include <QLayout>
-#include <QRegularExpression>
 #include <QScrollArea>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -519,30 +518,7 @@ TEST_CASE("Settings in both languages and themes")
     REQUIRE(eventually([&] { return !test.said("clearingFailed").isEmpty(); }));
     QTest::qWait(100);
 
-    const auto check = [=](QWidget* window) {
-        for (QWidget* widget : window->findChildren<QWidget*>()) {
-            const auto* label = qobject_cast<QLabel*>(widget);
-            const auto* button = qobject_cast<Button*>(widget);
-            if (!widget->isVisible() || (!label && !button))
-                continue;
-            INFO(widget->objectName().toStdString() << " " << (label ? label->text() : button->text()).toStdString());
-            if (label && label->wordWrap()) {
-                CHECK(label->height() >= label->heightForWidth(label->width()));
-                for (const QString& word : label->text().split(QRegularExpression("[ /]"))) // a path breaks behind a slash
-                    CHECK(label->fontMetrics().horizontalAdvance(word) <= label->width());
-            } else {
-                CHECK(widget->width() >= widget->sizeHint().width());
-                CHECK(widget->height() >= widget->sizeHint().height());
-            }
-            if (button)
-                CHECK(button->isWholeLabelShown());
-            const QWidget* parent = widget->parentWidget();
-            const QRect place = widget->geometry();
-            CAPTURE(textSize, place.x(), place.y(), place.width(), place.height(), parent->width(), parent->height(), window->width(), window->height());
-            CHECK(parent->rect().contains(place));
-        }
-    };
-    check(test.page.get());
+    checkLook(test.page.get());
     const auto* page = test.page->findChild<QScrollArea*>("page");
     CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
     const QColor back = page->viewport()->grab().toImage().pixelColor(5, 5);
@@ -553,7 +529,7 @@ TEST_CASE("Settings in both languages and themes")
         // It grows with the sentence, and the display answers later.
         CHECK(eventually([&] { return test.dialog()->height() >= test.dialog()->layout()->totalHeightForWidth(test.dialog()->width()); }));
         QTest::qWait(50);
-        check(test.dialog());
+        checkLook(test.dialog());
         test.answer("cancel");
     }
 }
