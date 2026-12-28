@@ -775,6 +775,13 @@ TEST_CASE("Hint names the program")
         PasteTarget second(desktop, {"--desktop-file", "org.example.second"});
         CHECK(eventually([&] { return name() == u"org.example.second"; }));
     }
+    SECTION("hidden, as programs do that go on in the tray")
+    {
+        first.write("hide\n");
+        CHECK(eventually([&] { return name().isEmpty(); }));
+        first.write("show\n");
+        CHECK(eventually([&] { return name() == u"org.example.first"; }));
+    }
     SECTION("minimised")
     {
         int changes = 0;
@@ -807,4 +814,36 @@ TEST_CASE("Windows from before the programs are known")
     CHECK(changes == 1);
     REQUIRE(windows.lastUsed());
     CHECK(windows.lastUsed()->program == u"org.example.first");
+}
+
+TEST_CASE("Another window becomes active while Clip is held up")
+{
+    // As when a program takes a large picture slowly: what the desktop has said meanwhile waits, and so does the hotkey.
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget first(desktop, {"--desktop-file", "org.example.first"});
+    PasteTarget second(desktop, {"--desktop-file", "org.example.second"});
+    const pid_t clip = static_cast<pid_t>(test.clip.clips().value(0));
+    REQUIRE(clip > 1);
+    for (int i = 0; i < 5; ++i) {
+        first.activate();
+        REQUIRE(first.becomesActive());
+        QTest::qWait(100); // Clip has heard of it
+        REQUIRE(::kill(clip, SIGSTOP) == 0);
+        QDBusMessage call = QDBusMessage::createMethodCall("org.clip.Clip", "/org/clip/Clip", "org.freedesktop.Application", "ActivateAction");
+        call << QStringLiteral("quick") << QVariantList() << QVariantMap();
+        QDBusConnection::sessionBus().asyncCall(call);
+        second.activate();
+        const bool isSwitched = second.becomesActive();
+        REQUIRE(::kill(clip, SIGCONT) == 0);
+        REQUIRE(isSwitched);
+        REQUIRE(second.becomesActive(false));
+        desktop.press({"enter"});
+        CHECK(eventually([&] { return second.count("alpha") == i + 1; }));
+        CHECK(second.becomesActive());
+        CHECK(first.pasted().isEmpty());
+        CHECK(first.keys().isEmpty());
+    }
 }

@@ -1,5 +1,6 @@
 #include "../../recorder/tests/eventually.hpp"
 #include "history_fixture.hpp" // readable values
+#include "offered_entry.hpp"
 #include "paste.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -8,6 +9,9 @@
 #include <QTest>
 #include <QThread>
 #include <QTimer>
+
+#include <atomic>
+#include <thread>
 
 using namespace clip;
 using namespace clip::app;
@@ -440,4 +444,53 @@ TEST_CASE("Request of a program that is known, unknown or still looked for")
         answer(ReaderIs::Target);
         CHECK(test.withdrawals == 1);
     }
+}
+
+TEST_CASE("Another entry of Clip is offered meanwhile")
+{
+    const auto offer = [](qint64 id) {
+        auto entry = std::make_unique<OfferedEntry>(id);
+        entry->setText(QString::number(id));
+        OfferedEntry::offer(std::move(entry));
+        REQUIRE(eventually([&] { return OfferedEntry::current() && OfferedEntry::current()->id() == id; }));
+    };
+    PasteTest test;
+    test.desktop.state.isUserKeyDown = true;
+    offer(1);
+    test.choose();
+    QTest::qWait(50);
+    offer(2); // read long before, for example, and only now ready
+    test.desktop.state.isUserKeyDown = false;
+    CHECK(test.ends(Outcome::ClipboardLost));
+    CHECK(test.desktop.keys.isEmpty());
+}
+
+TEST_CASE("Request in another thread")
+{
+    // Newer versions of KGuiAddons hand the clipboard over in a thread of their own, and the pipe is open only there.
+    const ReaderIs reader = GENERATE(ReaderIs::Target, ReaderIs::Other);
+    const bool isAnsweredLater = GENERATE(false, true);
+    PasteTest test;
+    std::atomic<std::thread::id> askedIn{};
+    test.paste.findReaderWith([](qint64) {}, [&](const std::function<void(ReaderIs)>& answer) {
+        askedIn = std::this_thread::get_id();
+        if (isAnsweredLater)
+            QMetaObject::invokeMethod(qApp, [answer, reader] { answer(reader); }, Qt::QueuedConnection);
+        else
+            answer(reader);
+    });
+    std::optional<std::thread::id> toldIn;
+    QObject::connect(&test.paste, &Paste::finished, qApp, [&](Outcome) { toldIn = std::this_thread::get_id(); }, Qt::DirectConnection);
+    std::thread::id other;
+    test.desktop.afterKey = [&](const QString& key) {
+        if (key != u"-V")
+            return;
+        std::thread thread([&] { test.paste.requested(10); });
+        other = thread.get_id();
+        thread.join();
+    };
+    test.choose();
+    CHECK(test.ends(reader == ReaderIs::Target ? Outcome::Arrived : Outcome::NotTaken));
+    CHECK(askedIn.load() == other);
+    CHECK(toldIn == std::this_thread::get_id());
 }

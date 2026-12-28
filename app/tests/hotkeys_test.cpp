@@ -464,6 +464,28 @@ TEST_CASE("Combinations of an earlier build")
     checkNoMessage(clip, defaultHotkey(Function::Quick));
 }
 
+TEST_CASE("Combination given away under an earlier build")
+{
+    // Clip's own note that the combination works is one about the earlier name.
+    Desktop desktop(true, plasma);
+    QuickClip clip(desktop, {"alpha"});
+    REQUIRE(opens(clip, desktop, "ctrl+alt+v"));
+    clip.end();
+    REQUIRE(KGlobalAccel::cleanComponent("org.clip.Clip"));
+    {
+        OtherProgram earlier(thisProgram(), {"--plasma-hotkey", "clip", "Meta+F5"});
+        earlier.waitForOutput();
+    }
+    OtherProgram owner(thisProgram(), {"--plasma-hotkey", "other", "Ctrl+Alt+V"});
+    owner.waitForOutput();
+    REQUIRE(owner.output() == "has Ctrl+Alt+V\n");
+    clip.start();
+    QTest::qWait(500);
+    CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+    CHECK(ownersOf(defaultHotkey(Function::Quick)) == QStringList{"other"});
+    CHECK(opens(clip, desktop, "ctrl+alt+h"));
+}
+
 TEST_CASE("Start does not wait for Plasma's hotkeys")
 {
     // On X11, because without KWin there is no service, and Clip has to run before it.

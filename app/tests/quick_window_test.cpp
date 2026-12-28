@@ -1129,3 +1129,55 @@ TEST_CASE("Look of the small window")
         CHECK(test.quick->height() - shadow.top() - shadow.bottom() == 636);
     }
 }
+
+TEST_CASE("Another window becomes active just before the paste")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    played.desktop.result = Sent::Result::NotSent; // the desktop finds the target without the keyboard
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    test.hit(Qt::Key_Return);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+    const bool isOther = GENERATE(true, false);
+    INFO((isOther ? "another one" : "the program below itself"));
+    if (isOther)
+        played.desktop.below = PlayedPasteDesktop::target("another"); // the window has not heard of it yet
+    played.desktop.areKeysUp = true;
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK_FALSE(test.quick->isVisible());
+    CHECK(played.desktop.activated == (isOther ? 0 : 1)); // the user's window keeps the keyboard
+}
+
+TEST_CASE("Nothing is called copied before it is")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    QWidget other;
+    {
+        Occupied busy(*test.service);
+        test.hit(Qt::Key_Return);
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+        CHECK(eventually([&] { return !test.quick->isVisible(); }));
+        QTest::qWait(500); // the paste has given up
+        CHECK(notifications.told.isEmpty());
+        busy.release();
+    }
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.value(0).title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(QApplication::clipboard()->text() == u"text 5");
+}

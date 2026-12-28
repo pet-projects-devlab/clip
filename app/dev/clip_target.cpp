@@ -1,6 +1,6 @@
 // A program that takes pastes, for the tests. It prints one line for each event of its window: "active", "inactive",
 // "down <scan code>", "up <scan code>", "pasted <format> <size> <SHA-256>" for each format it has read, "closed".
-// The input takes "close", "minimise" and "show".
+// The input takes "close", "hide" (as programs do that go on in the tray), "minimise" and "show".
 #include <KSystemClipboard>
 
 #include <QClipboard>
@@ -221,6 +221,8 @@ int main(int argc, char** argv)
                 return;
             if (word == "close")
                 windows.front()->close();
+            else if (word == "hide")
+                windows.front()->hide();
             else if (word == "minimise")
                 windows.front()->showMinimized();
             else if (word == "show")

@@ -287,6 +287,13 @@ TEST_CASE("Which copy is on the clipboard")
         {"emptied", [](MadeReading& r) { r.clipboard.empty(); }, 0},
         {"refill after emptying", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(refill); }, 1},
         {"refill told by the source", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(text, {.refill = true}); }, 1},
+        {"refill with another text",
+         [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy({{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "an earlier one"}}); }, 0},
+        {"refill with a longer text",
+         [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy({{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "text and more"}}); }, 0},
+        // The desktop's history does not keep such a copy and puts an earlier one back.
+        {"refill after a copy without plain text",
+         [&](MadeReading& r) { r.clipboard.copy({{"text/html", "<b>text</b>"}}), r.clipboard.empty(), r.clipboard.copy(refill); }, 0},
         {"refill without emptying", [&](MadeReading& r) { r.clipboard.copy(refill); }, 0},
         {"refill after more than one change", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(refill, {.changes = 2}); }, 0},
         {"refill later", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(password), r.clipboard.copy(refill); }, 0},
