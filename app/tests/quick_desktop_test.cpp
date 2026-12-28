@@ -36,6 +36,31 @@ TEST_CASE("Opens over the active program")
     CHECK(clip.has({"gamma", "alpha", "beta"})); // not recorded again
 }
 
+TEST_CASE("Opens the same way each time")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    QuickClip clip(desktop, {"alpha"});
+    Field field(desktop);
+    std::optional<Seen> first;
+    for (int i = 0; i < 4; ++i) {
+        INFO(i);
+        clip.command();
+        REQUIRE(field.becomesActive(false));
+        const QList<Seen> windows = clip.windows();
+        REQUIRE(windows.size() == 1);
+        CHECK_FALSE(windows.first().isInTaskbar);
+        CHECK(windows.first().isAbove);
+        if (!first)
+            first = windows.first();
+        CHECK(windows.first().frame == first->frame);
+        desktop.press({"esc"});
+        REQUIRE(clip.isOpen(false));
+        REQUIRE(field.becomesActive());
+    }
+}
+
 TEST_CASE("Second screen and small screen")
 {
     SECTION("the active window is on the second screen of KDE Wayland")

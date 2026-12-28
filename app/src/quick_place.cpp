@@ -68,7 +68,11 @@ void QuickPlace::look()
 void QuickPlace::show()
 {
     if (m_kind == Kind::Layer) {
-        m_window.winId(); // makes the QWindow
+        // Closing has destroyed what belongs to the desktop. LayerShellQt 6.3 does not notice, and what is made anew would
+        // be an ordinary window with an entry in the taskbar. So it has to begin anew, too.
+        if (QWindow* closed = m_window.windowHandle(); closed && !closed->handle())
+            delete LayerShellQt::Window::get(closed);
+        m_window.winId(); // makes the QWindow, and what belongs to the desktop
         auto* layer = LayerShellQt::Window::get(m_window.windowHandle());
         layer->setLayer(LayerShellQt::Window::LayerTop);
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
