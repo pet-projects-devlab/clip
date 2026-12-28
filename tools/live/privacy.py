@@ -732,7 +732,7 @@ def prepare():
     subprocess.run(['systemctl', '--user', 'set-environment', 'LANGUAGE=ru'])
     if shutil.which('dnf'):
         sources.prepare()
-        subprocess.run(['sudo', 'dnf', 'install', '-y', '-q', 'keepassxc', 'keepass', 'secrets', 'flatpak'], capture_output=True)
+        subprocess.run(['sudo', 'dnf', 'install', '-y', '-q', 'keepassxc', 'keepass', 'secrets', 'flatpak', 'xprop', 'xwininfo'], capture_output=True)
         flatpaks = [*FLATPAKS, *([] if shutil.which('secrets') else ['org.gnome.World.Secrets'])]
         command = ('flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; for id in '
                    + ' '.join(flatpaks) + '; do flatpak install --user -y --noninteractive flathub "$id"; done')
@@ -752,7 +752,34 @@ def downloads():
         print(f'    {name}: {manager.command}, {manager.package() if manager.command else "not there"}')
 
 
-STEPS = {'prepare': prepare, 'downloads': downloads, 'managers': managers, 'minimised': minimised, 'refill': refill, 'ordinary': ordinary,
+def recognised(*names):
+    """For managers that let nobody copy without an account: another program copies while their window is active."""
+    new_history()
+    make_base()
+    set_list()
+    start_clip()
+    there = all_managers()
+    for name in names or there:
+        manager = there[name]
+        if not manager.command:
+            print(f'not checked {manager.name}: it is not installed')
+            continue
+        with manager:
+            time.sleep(8)
+            offset, before = len(log()), size()
+            offer = subprocess.Popen(['clip-offer', '-platform', 'xcb', '--text', f'invented{random.randrange(10**6)}'], stdout=subprocess.PIPE, text=True)
+            offer.stdout.readline()
+            time.sleep(1.2)
+            picture(f'recognised-{name}')
+            offer.kill()
+            asked = offer.stdout.read().split()
+            # GNOME Shell itself asks once for the text of each copy.
+            allowed = ['text/plain;charset=utf-8'] if check.ON_GNOME else []
+            say(f'{manager.name}: a copy while its window is active is kept out', bool(kept_out(offset)) and size() == before and asked in ([], allowed),
+                f'{sorted(set(kept_out(offset)))}, asked for {asked}; its window: {windows(offset)[-1:]}')
+
+
+STEPS = {'prepare': prepare, 'downloads': downloads, 'recognised': recognised, 'managers': managers, 'minimised': minimised, 'refill': refill, 'ordinary': ordinary,
          'life': life, 'locked': locked, 'pause': pause, 'nameless': nameless, 'settings': settings, 'shots': shots}
 if __name__ == '__main__':
     step, arguments = sys.argv[1], sys.argv[2:]
