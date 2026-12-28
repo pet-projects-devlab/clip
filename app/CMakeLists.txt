@@ -31,6 +31,7 @@ add_library(clip_app STATIC
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/late_readers.cpp
     src/hotkeys.cpp
     src/hotkeys_plasma.cpp
     src/hotkeys_x11.cpp
@@ -65,6 +66,7 @@ add_library(clip_app STATIC
     src/session_notes.cpp
     src/settings.cpp
     src/settings_window.cpp
+    src/target_pipes.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp
