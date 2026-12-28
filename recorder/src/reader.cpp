@@ -204,6 +204,11 @@ void Reader::answerQuestions()
     m_isAnswering = false;
     if (m_isReading || m_waiting)
         return;
+    compareRefill();
+    if (m_waiting) {
+        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+        return;
+    }
     for (std::size_t i = 0; i < asked; ++i) {
         const auto answer = std::move(m_questions.front());
         m_questions.pop_front();
@@ -212,10 +217,25 @@ void Reader::answerQuestions()
     answerLater();
 }
 
+// A refill is kept out unread. But the function that pastes the present copy has to know whether it is the copy from before.
+void Reader::compareRefill()
+{
+    if (m_refilled == 0)
+        return;
+    m_isReading = true; // a change that comes now waits
+    m_source.readingBegins();
+    const bool isSame = isSameText(m_refillNames);
+    m_source.readingEnds();
+    m_isReading = false;
+    if (const quint64 refilled = std::exchange(m_refilled, 0); isSame)
+        m_current = refilled; // 0 after a change
+}
+
 void Reader::takeChange(const Change& change)
 {
     ++m_changes;
-    const quint64 before = std::exchange(m_current, 0);
+    const quint64 refilled = std::exchange(m_refilled, 0);
+    const quint64 before = std::max(std::exchange(m_current, 0), refilled); // one of them is 0
     if (change.emptied) {
         if (before != 0) // else it may be told twice
             m_beforeEmptied = before;
@@ -347,8 +367,10 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
-        if (beforeEmptied != 0 && change.changes == 1 && isSameText(offer.names) && m_changes == m_changesBefore)
-            m_current = beforeEmptied; // the desktop has put it back
+        if (change.changes == 1 && m_changes == m_changesBefore) {
+            m_refilled = beforeEmptied;
+            m_refillNames = offer.names;
+        }
         return;
     }
     m_hasFailed = false;

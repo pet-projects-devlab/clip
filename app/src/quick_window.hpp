@@ -130,6 +130,7 @@ private:
     bool m_isBusy = false;
     bool m_isSlow = false;
     bool m_isOpening = false; // the desktop is being asked for the program below
+    quint64 m_question = 0;   // the last one
     bool m_wasActive = false; // since it was opened
     quint64 m_choice = 0;     // the number of the last one
     quint64 m_opening = 0;    // the same for the times it was opened

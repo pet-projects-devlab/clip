@@ -283,8 +283,8 @@ void QuickWindow::open()
     }
     // Before this window takes the place of the program below.
     m_isOpening = true;
-    m_desktop->askActive([that = QPointer(this)](const std::optional<Target>& target) {
-        if (that && std::exchange(that->m_isOpening, false))
+    m_desktop->askActive([that = QPointer(this), question = ++m_question](const std::optional<Target>& target) {
+        if (that && question == that->m_question && std::exchange(that->m_isOpening, false))
             that->openOver(target);
     });
 }
@@ -327,6 +327,8 @@ void QuickWindow::dismiss()
 
 void QuickWindow::toggle()
 {
+    if (std::exchange(m_isOpening, false)) // called again before the desktop has answered
+        return;
     if (!isVisible()) {
         open();
         return;

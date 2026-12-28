@@ -64,6 +64,7 @@ private:
     // Whether the desktop has put it back at the login. True at most once.
     bool isFromLastSession(const Change& change, bool isPresent);
     bool isLoop(const Change& change);
+    void compareRefill();
     // What the mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
     bool isSameText(const QList<QByteArray>& names);
@@ -96,6 +97,8 @@ private:
     std::optional<Waiting> m_waiting; // came while another content was read
 
     quint64 m_current = 0; // the copy that is on the clipboard
+    quint64 m_refilled = 0; // the one that the desktop has probably put back; compared only when somebody asks
+    QList<QByteArray> m_refillNames;
     QByteArray m_plainText; // of the copy read last, as a hash
     qsizetype m_plainSize = -1; // -1: it has none
     quint64 m_beforeEmptied = 0; // the one before the last change, if that has emptied the clipboard
