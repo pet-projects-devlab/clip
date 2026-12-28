@@ -120,3 +120,56 @@ TEST_CASE("Writing the settings fails and works again")
     CHECK(failed.size() == 2);
     CHECK((Settings(file.path()).keepRules() == KeepRules{.days = 30, .entries = 1'000}));
 }
+
+TEST_CASE("Unknown appearance value")
+{
+    const SettingsFile file;
+    file.write("[appearance]\ntheme=purple\nquickEntries=7\ntextSize=\ndensity=compact\n");
+    const auto keepsUnknown = [&] {
+        const QByteArray bytes = bytesOf(file.path());
+        return bytes.contains("theme=purple") && bytes.contains("quickEntries=7") && bytes.contains("textSize=\n");
+    };
+    Settings settings(file.path());
+    QSignalSpy failed(&settings, &Settings::saveFailed), changed(&settings, &Settings::changed);
+    Appearance expected{.density = Density::Compact};
+    CHECK((settings.appearance() == expected));
+    CHECK_FALSE(settings.damagedFile());
+
+    expected.language = LanguageChoice::English;
+    settings.setAppearance(expected);
+    CHECK((settings.appearance() == expected));
+    CHECK(changed.size() == 1);
+    settings.setAppearance(expected);
+    CHECK(changed.size() == 1);
+    CHECK(bytesOf(file.path()).contains("language=en"));
+    CHECK(keepsUnknown());
+    CHECK((Settings(file.path()).appearance() == expected));
+
+    settings.setKeepRules(someRules);
+    CHECK(keepsUnknown());
+
+    // What could not be written comes with the next writing, and nothing else.
+    setMode(file.path(), 0400);
+    setMode(file.folder(), 0500);
+    expected.hasPreview = false;
+    settings.setAppearance(expected);
+    CHECK(settings.isSaveFailing());
+    CHECK((settings.appearance() == expected));
+    setMode(file.folder(), 0700);
+    setMode(file.path(), 0600);
+    settings.setKeepRules({});
+    CHECK(failed.size() == 2);
+    CHECK((Settings(file.path()).appearance() == expected));
+    CHECK(keepsUnknown());
+
+    // Every value by its word, also when it is the default again.
+    const Appearance all{.theme = Theme::Dark, .language = LanguageChoice::Russian, .textSize = TextSize::Large,
+                         .density = Density::Spacious, .quickEntries = 100, .hasRowDetails = false, .hasPreview = true};
+    settings.setAppearance(all);
+    CHECK((Settings(file.path()).appearance() == all));
+    const QByteArray bytes = bytesOf(file.path());
+    for (const char* line : {"theme=dark", "language=ru", "textSize=large", "density=spacious", "quickEntries=100", "rowDetails=false", "preview=true"})
+        CHECK(bytes.contains(line));
+    settings.setAppearance({});
+    CHECK((Settings(file.path()).appearance() == Appearance{}));
+}

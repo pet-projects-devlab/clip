@@ -4,6 +4,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Test)
 include(Catch)
 
 add_executable(clip_app_tests
+    appearance_test.cpp
     change_test.cpp
     clipboard_test.cpp
     entry_copy_test.cpp
