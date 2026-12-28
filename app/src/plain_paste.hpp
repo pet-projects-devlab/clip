@@ -4,6 +4,9 @@
 #include "notification.hpp"
 #include "paste.hpp"
 
+#include <QMimeData>
+#include <QPointer>
+
 namespace clip::app {
 
 // Pastes what is on the clipboard now without its formatting, from any program and without a window. Only if it is
@@ -18,6 +21,7 @@ public:
 
 private:
     bool isOver(quint64 run) const { return run != m_paste.run(); } // the user has chosen something else since
+    void begin(const std::optional<Target>& target);
     void look();
     void found(std::optional<qint64> id);
     void copied(bool isThere);
@@ -39,6 +43,7 @@ private:
     QString m_words;            // what to say when it is only copied
     QDeadlineTimer m_end;
     std::optional<Entry> m_entry; // that was on the clipboard when it was looked at last
+    QPointer<const QMimeData> m_offered; // its text
     QPointer<const QMimeData> m_outdated; // offered by Clip before the history was replaced, so its number means nothing
 };
 

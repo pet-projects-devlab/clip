@@ -45,6 +45,7 @@ public:
     // Always begins anew, unless it is open already.
     void open();
     void toggle(); // what its hotkey does
+    void dismiss(); // also while the desktop is still asked what lies below
     void setScreenSize(QSize size) { m_screenSize = size; } // for tests: of the screen on which it will open
     // From a choice until it is closed or has failed.
     bool isBusy() const { return m_isBusy; }
@@ -79,6 +80,7 @@ private:
     void updateLook();
     void layOut();
 
+    void openOver(const std::optional<Target>& target);
     void closeByItself();
     bool isListOnItsWay() const;
     bool handleKey(const QKeyEvent& event);
@@ -89,6 +91,7 @@ private:
     void closeIfDone();
     void closeForPaste();
     void pasteFinished(Outcome outcome);
+    void pasteTakenOver();
 
     void opened(const Result<Opening>& opening);
     void inputChanged();
@@ -125,6 +128,7 @@ private:
     bool m_areNewsAsked = false;
     bool m_isBusy = false;
     bool m_isSlow = false;
+    bool m_isOpening = false; // the desktop is being asked for the program below
     bool m_wasActive = false; // since it was opened
     quint64 m_choice = 0;     // the number of the last one
     quint64 m_opening = 0;    // the same for the times it was opened
@@ -135,6 +139,7 @@ private:
     std::optional<Target> m_target; // the program below, since the window was opened
     quint64 m_pasting = 0;          // the choice that is being pasted, 0: none
     quint64 m_pasteRun = 0;         // its number in Paste
+    bool m_isPasteCopied = false;   // its entry is on the clipboard
     bool m_isPasteGoingOn = false;  // although the window closes
     QString m_closingWords;         // for the user, when it closes after copying
     CopyNotification m_notification;

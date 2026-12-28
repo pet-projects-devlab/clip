@@ -21,6 +21,7 @@ public:
 
     Access access() const override;
     std::optional<Target> active() const override;
+    void askActive(std::function<void(std::optional<Target>)> answer) override;
     std::optional<Target> lastUsed() const override;
     void activate(const Target& target) override;
     void askReleased(std::function<void(bool)> answer) override;

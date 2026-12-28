@@ -66,6 +66,7 @@ private:
     bool isLoop(const Change& change);
     // What the mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
+    bool isSameText(const QList<QByteArray>& names);
     void answerQuestions();
     void answerLater(); // if somebody waits
     QList<FileDetails> detailsOf(const QByteArrayList& addresses) const;
@@ -95,6 +96,8 @@ private:
     std::optional<Waiting> m_waiting; // came while another content was read
 
     quint64 m_current = 0; // the copy that is on the clipboard
+    QByteArray m_plainText; // of the copy read last, as a hash
+    qsizetype m_plainSize = -1; // -1: it has none
     quint64 m_beforeEmptied = 0; // the one before the last change, if that has emptied the clipboard
     quint64 m_changes = 0;
     quint64 m_changesBefore = 0; // the present or last reading

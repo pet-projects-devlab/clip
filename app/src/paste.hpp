@@ -5,6 +5,10 @@
 
 #include "clip/history_store.hpp"
 
+#include <QPointer>
+
+#include <atomic>
+
 namespace clip::app {
 
 enum class Outcome {
@@ -42,7 +46,7 @@ public:
     ~Paste() override;
 
     // How to find out who asks: before the keys the first is called with the target's process, for each request the second.
-    // Its answer may come later. Without them every request is one of the target.
+    // Its answer may come later. The second may be called in another thread, see requested(). Without them every request is one of the target.
     using FindReader = std::function<void(std::function<void(ReaderIs)>)>;
     void findReaderWith(std::function<void(qint64)> prepare, FindReader find);
 
@@ -53,9 +57,12 @@ public:
     void copied(); // the entry is on the clipboard now
     // The window has lost the keyboard by itself: nothing is closed or made active any more.
     void windowClosed();
-    // Somebody asks for the entry, and gets so much as soon as this returns.
+    // Somebody asks for the entry, and gets so much as soon as this returns. In whichever thread that is: newer versions
+    // of KGuiAddons have one of their own for it. So whoever connects this does it directly.
     void requested(qint64 bytes);
     void end(); // releases every key, says nothing
+    // The same by somebody who has not begun it. Its owner is told if it has not got as far as the keys.
+    void takeOver();
     const PasteRequest& request() const { return m_request; } // the last one
     // Whether keys are on their way or were a moment ago. What is called by a key combination then may have been called
     // by them.
@@ -64,6 +71,7 @@ public:
 
 signals:
     void closeWindow(); // now, before the keys
+    void takenOver(); // nothing more comes of it, the entry is only copied
     void finished(clip::app::Outcome outcome);
     void takenLate(); // after NotTaken
     void readerUnknown(); // the entry is taken for arrived without knowing who has asked
@@ -72,10 +80,13 @@ private:
     enum class Step { Idle, Waiting, Sending, Proof, Late };
 
     struct Asked {
+        quint64 number;
         qint64 at;
         std::optional<ReaderIs> reader; // none: still looked for
     };
 
+    bool isExpecting();
+    void readerFound(quint64 number, ReaderIs reader);
     void judge(bool isLimitReached = false);
     void askReleased();
     void proceed();
@@ -97,7 +108,9 @@ private:
     qint64 m_pressedAt = 0;
     std::optional<qint64> m_keysUpAt; // the last ones, by monotonicNow()
     qint64 m_heldMs = 0; // from then until every key was up
+    QPointer<const QObject> m_entry; // that is to be pasted
     QList<Asked> m_asked; // since the keys were begun
+    std::atomic<quint64> m_lastAsked = 0;
     std::function<void(qint64)> m_prepareReader;
     FindReader m_findReader;
     QTimer m_limit;

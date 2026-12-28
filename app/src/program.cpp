@@ -245,7 +245,7 @@ void ClipApp::quit()
     if (m_tray)
         m_tray->hide();
     m_window->close();
-    m_quick->close();
+    m_quick->dismiss();
     m_recording->finish(5'000);
 }
 

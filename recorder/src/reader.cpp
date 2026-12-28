@@ -42,6 +42,8 @@ QByteArray fingerprintOf(const QList<QByteArray>& names)
     return hash.result();
 }
 
+QByteArray hashOf(const QByteArray& text) { return QCryptographicHash::hash(text, QCryptographicHash::Sha256); }
+
 // The positions of the formats to take, -1 if there is none.
 struct Choice {
     qsizetype plainText = -1;
@@ -308,6 +310,17 @@ bool Reader::isFromLastSession(const Change& change, bool isPresent)
     return login && (isPresent || (!login->hasExpired() && change.changes == 1));
 }
 
+// Whether the desktop has put back the copy that was read last. Its own history does not keep every copy, and then an
+// earlier one comes.
+bool Reader::isSameText(const QList<QByteArray>& names)
+{
+    const qsizetype position = choiceFrom(names).plainText;
+    if (m_plainSize < 0 || position < 0)
+        return false;
+    const Content text = m_source.read(names[position], m_plainSize, QDeadlineTimer(1'000));
+    return text.outcome == Outcome::Complete && text.data.size() == m_plainSize && hashOf(text.data) == m_plainText;
+}
+
 void Reader::end(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     m_known.keptOut = result == ReadingResult::KeptOut;
@@ -334,7 +347,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
-        if (change.changes == 1 && m_changes == m_changesBefore)
+        if (beforeEmptied != 0 && change.changes == 1 && isSameText(offer.names) && m_changes == m_changesBefore)
             m_current = beforeEmptied; // the desktop has put it back
         return;
     }
@@ -363,6 +376,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         return;
     }
     m_listener.readingBegins(fingerprint, Stage::Content, deadline, onlyIfNew);
+    m_plainSize = -1;
 
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
@@ -419,8 +433,11 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         hasPlainText = false;
         isBlankOffered = true;
     }
-    if (hasPlainText)
+    if (hasPlainText) {
+        m_plainText = hashOf(taken[choice.plainText]);
+        m_plainSize = taken[choice.plainText].size();
         m_listener.readSoFar(soFar());
+    }
     if (take(choice.files)) {
         const QByteArrayList addresses =
             addressesIn(taken[choice.files], kindOf(names[choice.files]) == "x-special/gnome-copied-files");

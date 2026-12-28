@@ -1,5 +1,5 @@
 #include "paste_x11.hpp"
-#include "offered_entry.hpp"
+#include "handover.hpp"
 #include "reader_lookup.hpp"
 
 #include <KX11Extras>
@@ -20,6 +20,7 @@
 
 #include <linux/input-event-codes.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,7 @@ namespace clip::app {
 
 namespace {
 
+constexpr int focusTries = 10, focusTryMs = 10;
 constexpr quint8 offset = 8; // from the numbers of evdev to those of X11
 constexpr std::array<quint8, 3> locks{KEY_CAPSLOCK + offset, KEY_NUMLOCK + offset, KEY_SCROLLLOCK + offset};
 
@@ -50,7 +52,7 @@ quint32 atom(xcb_connection_t* x, QByteArrayView name)
 }
 
 // Empty also if the window has gone: a reply without an error pointer swallows the error.
-QByteArray property(xcb_connection_t* x, quint32 window, quint32 name)
+QByteArray propertyOf(xcb_connection_t* x, quint32 window, quint32 name)
 {
     const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, window, name, XCB_ATOM_ANY, 0, 1'024), nullptr));
     if (!reply)
@@ -60,7 +62,7 @@ QByteArray property(xcb_connection_t* x, quint32 window, quint32 name)
 
 QList<quint32> numbers(xcb_connection_t* x, quint32 window, quint32 name)
 {
-    const QByteArray data = property(x, window, name);
+    const QByteArray data = propertyOf(x, window, name);
     QList<quint32> result(data.size() / 4);
     if (!result.isEmpty())
         std::memcpy(result.data(), data.constData(), static_cast<std::size_t>(result.size()) * 4);
@@ -95,12 +97,13 @@ PasteX11::PasteX11(PasteKWin::Entries entries)
       m_root(xcb_setup_roots_iterator(xcb_get_setup(m_x)).data->root), m_activeWindow(atom(m_x, "_NET_ACTIVE_WINDOW")),
       m_clipboard(atom(m_x, "CLIPBOARD"))
 {
-    connect(KX11Extras::self(), &KX11Extras::activeWindowChanged, this, [this] {
-        noteLastUsed();
+    // A window that has been closed or minimised. A closed one may only be hidden, and its number may be used again.
+    connect(KX11Extras::self(), &KX11Extras::windowRemoved, this, [this](WId window) {
+        if (window == m_lastUsed)
+            m_lastUsed = XCB_NONE;
+        m_unjudged.removeAll(static_cast<quint32>(window));
         emit changed();
     });
-    // A window that has been closed or minimised.
-    connect(KX11Extras::self(), &KX11Extras::windowRemoved, this, &PasteDesktop::changed);
     connect(KX11Extras::self(), &KX11Extras::windowChanged, this, [this](WId window, NET::Properties properties) {
         if (window == m_lastUsed && properties.testFlag(NET::WMState))
             emit changed();
@@ -128,10 +131,10 @@ std::optional<Target> PasteX11::targetOf(quint32 window) const
 {
     if (window == XCB_NONE || !m_entries())
         return std::nullopt;
-    QByteArray program = property(m_x, window, atom(m_x, "_KDE_NET_WM_DESKTOP_FILE"));
+    QByteArray program = propertyOf(m_x, window, atom(m_x, "_KDE_NET_WM_DESKTOP_FILE"));
     if (program.isEmpty())
-        program = property(m_x, window, atom(m_x, "_GTK_APPLICATION_ID"));
-    const QString windowClass = QString::fromUtf8(property(m_x, window, XCB_ATOM_WM_CLASS).split('\0').value(1));
+        program = propertyOf(m_x, window, atom(m_x, "_GTK_APPLICATION_ID"));
+    const QString windowClass = QString::fromUtf8(propertyOf(m_x, window, XCB_ATOM_WM_CLASS).split('\0').value(1));
     const bool isSkipped = numbers(m_x, window, atom(m_x, "_NET_WM_STATE")).contains(atom(m_x, "_NET_WM_STATE_SKIP_TASKBAR"));
     qint64 pid = processOf(m_x, window);
     if (pid == 0)
@@ -146,6 +149,24 @@ std::optional<Target> PasteX11::targetOf(quint32 window) const
 }
 
 std::optional<Target> PasteX11::active() const { return targetOf(numbers(m_x, m_root, m_activeWindow).value(0)); }
+
+// The keyboard goes to another window a moment before the window manager names that window as the active one.
+void PasteX11::askActive(std::function<void(std::optional<Target>)> answer) { askActive(focusTries, answer); }
+
+void PasteX11::askActive(int triesLeft, const std::function<void(std::optional<Target>)>& answer)
+{
+    const auto focus = owned(xcb_get_input_focus_reply(m_x, xcb_get_input_focus(m_x), nullptr));
+    const quint32 window = numbers(m_x, m_root, m_activeWindow).value(0);
+    // The window manager names the active window a little later than the focus moves, and in between it can name none.
+    const auto hasFocus = [&](quint32 client) { return focus && areOfOneClient(m_x, focus->focus, client); };
+    const QList<quint32> clients = numbers(m_x, m_root, atom(m_x, "_NET_CLIENT_LIST"));
+    if (window == XCB_NONE ? std::ranges::none_of(clients, hasFocus) : hasFocus(window))
+        answer(targetOf(window));
+    else if (triesLeft == 0)
+        answer(std::nullopt); // in doubt nothing is pasted
+    else
+        QTimer::singleShot(focusTryMs, this, [this, triesLeft, answer] { askActive(triesLeft - 1, answer); });
+}
 
 void PasteX11::noteLastUsed()
 {
@@ -171,7 +192,8 @@ void PasteX11::programsKnown()
 
 std::optional<Target> PasteX11::lastUsed() const
 {
-    if (numbers(m_x, m_lastUsed, atom(m_x, "_NET_WM_STATE")).contains(atom(m_x, "_NET_WM_STATE_HIDDEN")))
+    if (m_lastUsed == XCB_NONE || !numbers(m_x, m_root, atom(m_x, "_NET_CLIENT_LIST")).contains(m_lastUsed)
+        || numbers(m_x, m_lastUsed, atom(m_x, "_NET_WM_STATE")).contains(atom(m_x, "_NET_WM_STATE_HIDDEN")))
         return std::nullopt;
     return targetOf(m_lastUsed);
 }
@@ -198,7 +220,7 @@ void PasteX11::check(const Target& target, const QSet<PasteKey>& own, std::funct
     Check result;
     result.isTargetActive = window != XCB_NONE && !m_isLocked && focus && areOfOneClient(m_x, focus->focus, window)
         && numbers(m_x, m_root, m_activeWindow).value(0) == window;
-    result.ownsClipboard = OfferedEntry::current() != nullptr;
+    result.ownsClipboard = ownsClipboard();
     if (keys) {
         std::array<quint8, 32> down{};
         std::memcpy(down.data(), keys->keys, down.size());
@@ -260,6 +282,15 @@ bool PasteX11::nativeEventFilter(const QByteArray& type, void* message, qintptr*
     if ((event->response_type & ~0x80) == XCB_SELECTION_REQUEST) {
         const auto* request = reinterpret_cast<const xcb_selection_request_event_t*>(event);
         m_requestor = request->selection == m_clipboard ? request->requestor : quint32(XCB_NONE);
+    } else if ((event->response_type & ~0x80) == XCB_PROPERTY_NOTIFY) {
+        // KX11Extras says nothing when a new window gets the number of the one that was active before. It wants these events.
+        const auto* property = reinterpret_cast<const xcb_property_notify_event_t*>(event);
+        if (property->window == m_root && property->atom == m_activeWindow) {
+            QTimer::singleShot(0, this, [this] {
+                noteLastUsed();
+                emit changed();
+            });
+        }
     }
     return false;
 }

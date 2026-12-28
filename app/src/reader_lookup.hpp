@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -43,29 +44,30 @@ public:
     void prepare(qint64 target);
     void setTarget(qint64 target); // only this
     // While a request is being answered, so that its pipe is open here. The answer comes at once or, if that would take
-    // longer than 2 ms, later in this thread.
+    // longer than 2 ms, later in the thread of this object. May be called in any thread.
     void find(Answer answer);
 
 private:
+    struct Search {
+        bool isWaitedFor = true; // by find()
+        std::optional<Reader> result; // while it is
+        Answer answer;
+    };
     struct Job {
         std::optional<qint64> newTarget; // else a pipe is looked for
         quint64 pipe = 0;
-        quint64 number = 0;
-        Answer answer;
+        std::shared_ptr<Search> search;
     };
 
     void work(const std::stop_token& stop);
 
     const int m_delayMs;
-    QSet<quint64> m_pipesBefore;
-    quint64 m_lastNumber = 0;
 
     std::mutex m_mutex; // for all that follows
+    QSet<quint64> m_pipesBefore;
     std::condition_variable_any m_hasWork;
     std::condition_variable m_hasResult;
     std::deque<Job> m_jobs;
-    quint64 m_waitedFor = 0; // the search that find() still waits for
-    std::optional<Reader> m_result; // of that one
     std::jthread m_thread; // the last member, so that it ends first
 };
 

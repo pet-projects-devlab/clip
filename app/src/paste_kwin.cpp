@@ -1,5 +1,4 @@
 #include "paste_kwin.hpp"
-#include "offered_entry.hpp"
 
 #include <QCoreApplication>
 #include <QDBusArgument>
@@ -10,6 +9,7 @@
 #include <linux/input-event-codes.h>
 
 #include <array>
+#include <memory>
 #include <utility>
 
 namespace clip::app {
@@ -26,6 +26,8 @@ quint32 codeOf(PasteKey key)
 }
 
 namespace {
+
+constexpr int activeMs = 500; // until KWin has to tell the active window
 
 QKeyCombination combinationOf(PasteKeys keys)
 {
@@ -75,6 +77,20 @@ std::optional<Target> PasteKWin::active() const
 {
     const auto window = m_windows.active();
     return window ? targetOf(*window) : std::nullopt;
+}
+
+void PasteKWin::askActive(std::function<void(std::optional<Target>)> answer)
+{
+    if (access() != Access::Ready) {
+        answer(std::nullopt);
+        return;
+    }
+    const auto once = [this, answer = std::move(answer), isAnswered = std::make_shared<bool>(false)](bool isInTime) {
+        if (!std::exchange(*isAnswered, true))
+            answer(isInTime ? active() : std::nullopt);
+    };
+    QTimer::singleShot(activeMs, this, [once] { once(false); });
+    m_windows.askModifiers([once](const QSet<PlasmaWindows::Modifier>&) { once(true); });
 }
 
 void PasteKWin::noteLastUsed()
@@ -139,6 +155,7 @@ void askGlobalShortcut(PasteKeys keys, QObject* context, std::function<void(bool
             if (shortcuts.currentType() == QDBusArgument::ArrayType) {
                 shortcuts.beginArray();
                 isTaken = !shortcuts.atEnd();
+                shortcuts.endArray(); // else Qt never frees the outer reader
             }
         }
         answer(isTaken); // without the service there are no global shortcuts
@@ -155,7 +172,7 @@ void PasteKWin::check(const Target& target, const QSet<PasteKey>& own, std::func
         if (own.contains(PasteKey::Shift))
             down.remove(PlasmaWindows::Modifier::Shift);
         const auto window = m_windows.active();
-        answer({window && window->id == target.window, OfferedEntry::current() != nullptr, !down.isEmpty()});
+        answer({window && window->id == target.window, ownsClipboard(), !down.isEmpty()});
     });
 }
 

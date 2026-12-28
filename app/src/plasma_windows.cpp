@@ -12,6 +12,8 @@
 #include <array>
 #include <vector>
 
+#include <sys/stat.h>
+
 namespace clip::app {
 
 namespace {
@@ -21,6 +23,13 @@ wl_display* display()
     const auto* wayland = QGuiApplication::platformName() == u"wayland"
         ? qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
     return wayland ? wayland->display() : nullptr;
+}
+
+// Tells one connection from the next, which may lie at the same address in memory.
+quint64 socketOf(wl_display* display)
+{
+    struct stat info {};
+    return display && ::fstat(wl_display_get_fd(display), &info) == 0 ? info.st_ino : 0;
 }
 
 } // namespace
@@ -35,8 +44,15 @@ struct PlasmaWindows::Connection {
         bool isComplete = false;
     };
 
+    struct Question {
+        Connection* connection;
+        std::function<void()> then;
+        wl_callback* callback;
+    };
+
     PlasmaWindows* owner;
     wl_display* const wayland;
+    const quint64 socket;
     wl_registry* const registry;
     org_kde_plasma_window_management* management = nullptr;
     org_kde_kwin_fake_input* input = nullptr;
@@ -45,8 +61,9 @@ struct PlasmaWindows::Connection {
     std::array<quint32, 8> keyStates{};
     bool isComplete = false; // everything that is offered has been told
     std::vector<std::unique_ptr<Known>> windows; // in the order in which they came
+    std::vector<std::unique_ptr<Question>> questions; // that have no answer yet
 
-    Connection(PlasmaWindows* owner, wl_display* wayland) : owner(owner), wayland(wayland), registry(wl_display_get_registry(wayland))
+    Connection(PlasmaWindows* owner, wl_display* wayland) : owner(owner), wayland(wayland), socket(socketOf(wayland)), registry(wl_display_get_registry(wayland))
     {
         static constexpr wl_registry_listener listener{
             .global = [](void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t offered) {
@@ -73,7 +90,8 @@ struct PlasmaWindows::Connection {
                 wl_registry_bind(registry, name, &org_kde_plasma_window_management_interface, version));
             org_kde_plasma_window_management_add_listener(management, &managementListener, this);
         } else if (qstrcmp(interface, org_kde_kwin_fake_input_interface.name) == 0 && offered >= 4) {
-            input = static_cast<org_kde_kwin_fake_input*>(wl_registry_bind(registry, name, &org_kde_kwin_fake_input_interface, 4));
+            input = static_cast<org_kde_kwin_fake_input*>(
+                wl_registry_bind(registry, name, &org_kde_kwin_fake_input_interface, std::min<uint32_t>(offered, 5)));
             org_kde_kwin_fake_input_authenticate(input, "Clip", "paste the chosen entry");
         } else if (qstrcmp(interface, org_kde_kwin_keystate_interface.name) == 0 && offered >= 5) {
             keys = static_cast<org_kde_kwin_keystate*>(wl_registry_bind(registry, name, &org_kde_kwin_keystate_interface, 5));
@@ -86,13 +104,18 @@ struct PlasmaWindows::Connection {
     void close()
     {
         owner = nullptr;
+        for (const auto& question : questions)
+            wl_callback_destroy(question->callback);
+        questions.clear();
         for (const auto& known : windows)
             org_kde_plasma_window_destroy(known->handle);
         windows.clear();
         if (management)
             org_kde_plasma_window_management_destroy(management);
-        if (input)
+        if (input && org_kde_kwin_fake_input_get_version(input) >= ORG_KDE_KWIN_FAKE_INPUT_DESTROY_SINCE_VERSION)
             org_kde_kwin_fake_input_destroy(input);
+        else if (input) // KWin would end the connection at a request that it does not know
+            wl_proxy_destroy(reinterpret_cast<wl_proxy*>(input));
         if (keys)
             org_kde_kwin_keystate_destroy(keys);
         wl_registry_destroy(registry);
@@ -101,23 +124,23 @@ struct PlasmaWindows::Connection {
 
     void afterAnswer(std::function<void()> then)
     {
-        struct Question {
-            Connection* connection;
-            std::function<void()> then;
-        };
         static constexpr wl_callback_listener listener{[](void* data, wl_callback* callback, uint32_t) {
-            const std::unique_ptr<Question> question(static_cast<Question*>(data));
+            Connection* const self = static_cast<Question*>(data)->connection;
+            const auto then = std::move(static_cast<Question*>(data)->then);
+            std::erase_if(self->questions, [data](const auto& one) { return one.get() == data; });
             wl_callback_destroy(callback);
-            if (question->connection->owner)
-                question->then();
+            if (self->owner)
+                then();
         }};
-        wl_callback_add_listener(wl_display_sync(wayland), &listener, new Question{this, std::move(then)});
+        questions.push_back(std::make_unique<Question>(Question{this, std::move(then), wl_display_sync(wayland)}));
+        wl_callback_add_listener(questions.back()->callback, &listener, questions.back().get());
         wl_display_flush(wayland);
     }
 
     void add(org_kde_plasma_window* handle, const QByteArray& id)
     {
-        windows.push_back(std::make_unique<Known>(Known{this, handle, {.id = id}}));
+        windows.push_back(std::make_unique<Known>(Known{this, handle, {}}));
+        windows.back()->window.id = id;
         org_kde_plasma_window_add_listener(handle, &windowListener, windows.back().get());
         wl_display_flush(wayland);
     }
@@ -220,11 +243,14 @@ PlasmaWindows::~PlasmaWindows()
 // For a moment after KWin has gone Qt has another connection already.
 PlasmaWindows::Connection* PlasmaWindows::current() const
 {
-    return m_connection && m_connection->wayland == display() ? m_connection : nullptr;
+    wl_display* const wayland = display();
+    return m_connection && m_connection->wayland == wayland && m_connection->socket == socketOf(wayland) ? m_connection : nullptr;
 }
 
 void PlasmaWindows::connectAnew()
 {
+    if (current())
+        return; // only another screen, and a key may be down
     // Reachable for ever, see Connection.
     static std::vector<std::unique_ptr<Connection>> all;
     if (m_connection)

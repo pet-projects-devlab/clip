@@ -18,6 +18,7 @@ public:
 
     Access access() const override;
     std::optional<Target> active() const override;
+    void askActive(std::function<void(std::optional<Target>)> answer) override;
     std::optional<Target> lastUsed() const override;
     void activate(const Target& target) override;
     void askReleased(std::function<void(bool)> answer) override;
@@ -40,6 +41,7 @@ private slots:
 private:
     bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override;
     std::optional<Target> targetOf(quint32 window) const;
+    void askActive(int triesLeft, const std::function<void(std::optional<Target>)>& answer);
     void noteLastUsed();
     void setKey(PasteKey key, bool isDown);
 

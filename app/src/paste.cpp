@@ -1,4 +1,7 @@
 #include "paste.hpp"
+#include "offered_entry.hpp"
+
+#include <QThread>
 
 #include <algorithm>
 #include <cstdio>
@@ -94,6 +97,7 @@ quint64 Paste::begin(const PasteRequest& request, std::function<bool()> areKeysR
 void Paste::copied()
 {
     m_isCopied = true;
+    m_entry = OfferedEntry::current();
     proceed();
 }
 
@@ -134,6 +138,10 @@ void Paste::proceed()
         finish(Outcome::NotSent);
         return;
     }
+    if (OfferedEntry::current() != m_entry.data()) { // Clip itself may have copied something else
+        finish(Outcome::ClipboardLost);
+        return;
+    }
     m_step = Step::Sending;
     if (m_prepareReader)
         m_prepareReader(m_request.target.pid);
@@ -164,28 +172,49 @@ void Paste::sent(const Sent& sent)
     m_limit.start(static_cast<int>(std::max<qint64>(0, m_timings.limitMs - passedMs)));
 }
 
+// Whether a request can still mean something.
+bool Paste::isExpecting()
+{
+    if (m_step == Step::Late && monotonicNow() > m_pressedAt + m_timings.lateMs * 1'000LL)
+        m_step = Step::Idle; // nobody is looked for any more
+    return m_step == Step::Sending || m_step == Step::Proof || m_step == Step::Late;
+}
+
 void Paste::requested(qint64 bytes)
 {
-    if (m_step != Step::Sending && m_step != Step::Proof && m_step != Step::Late)
+    const bool isOwnThread = QThread::currentThread() == thread();
+    if (isOwnThread && !isExpecting())
         return;
-    if (m_step == Step::Late && monotonicNow() > m_pressedAt + m_timings.lateMs * 1'000LL) {
-        m_step = Step::Idle; // nobody is looked for any more
-        return;
-    }
-    const qsizetype place = m_asked.size();
-    m_asked << Asked{monotonicNow(), std::nullopt};
-    const auto answered = [this, run = m_run, place](ReaderIs reader) {
-        if (run != m_run)
-            return;
-        m_asked[place].reader = reader;
-        judge();
+    const quint64 number = ++m_lastAsked;
+    const auto note = [this, number, at = monotonicNow()] {
+        if (isExpecting())
+            m_asked << Asked{number, at, std::nullopt};
+    };
+    if (isOwnThread)
+        note();
+    else
+        QMetaObject::invokeMethod(this, note, Qt::QueuedConnection);
+    // At once here, else as an event behind the one above.
+    const auto found = [this, number](ReaderIs reader) {
+        QMetaObject::invokeMethod(this, [this, number, reader] { readerFound(number, reader); });
     };
     if (m_findReader)
-        m_findReader(answered); // first, because the pipe is open only now
+        m_findReader(found); // first, because the pipe is open only now
     else
-        answered(ReaderIs::Target);
-    if (m_step == Step::Sending && bytes > pipeSize)
+        found(ReaderIs::Target);
+    if (isOwnThread && m_step == Step::Sending && bytes > pipeSize) // else this thread is not held up
         m_desktop.releaseEarly();
+}
+
+void Paste::readerFound(quint64 number, ReaderIs reader)
+{
+    for (Asked& one : m_asked) {
+        if (one.number == number) {
+            one.reader = reader;
+            judge();
+            return;
+        }
+    }
 }
 
 // Whether a request counts by now. At the limit one whose program is still looked for is as good as one that cannot be found.
@@ -247,6 +276,13 @@ void Paste::finish(Outcome outcome)
 bool Paste::mayHavePressed() const
 {
     return m_step == Step::Sending || m_step == Step::Proof || (m_keysUpAt && monotonicNow() < *m_keysUpAt + ownKeysTime);
+}
+
+void Paste::takeOver()
+{
+    if (m_step == Step::Waiting)
+        emit takenOver();
+    end();
 }
 
 void Paste::end()

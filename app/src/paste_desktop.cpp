@@ -1,4 +1,5 @@
 #include "paste_desktop.hpp"
+#include "offered_entry.hpp"
 
 #include <QThread>
 
@@ -50,6 +51,7 @@ void KeyPasteDesktop::send(const Target& target, PasteKeys keys, QDeadlineTimer 
 {
     cancel();
     m_target = target;
+    m_entry = OfferedEntry::current();
     m_end = end;
     m_done = std::move(done);
     m_toPress = partsOf(keys);
@@ -59,6 +61,11 @@ void KeyPasteDesktop::send(const Target& target, PasteKeys keys, QDeadlineTimer 
     m_limit.start();
     m_again.start();
     ask();
+}
+
+bool KeyPasteDesktop::ownsClipboard() const
+{
+    return m_entry && OfferedEntry::current() == m_entry.data();
 }
 
 void KeyPasteDesktop::ask()

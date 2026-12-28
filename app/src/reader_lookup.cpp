@@ -64,14 +64,15 @@ bool isOpenFor(int mode, const QByteArray& process, qint64 file)
     return (flags & O_ACCMODE) == mode;
 }
 
+// Those that lead to another process. A library may have one with both ends here, to wake up its own thread.
 QSet<quint64> ownWritingPipes()
 {
-    QSet<quint64> result;
+    QSet<quint64> result, read;
     for (const qint64 file : numbersIn("/proc/self/fd")) {
-        if (const quint64 pipe = pipeOf("/proc/self", file); pipe != 0 && isOpenFor(O_WRONLY, "/proc/self", file))
-            result << pipe;
+        if (const quint64 pipe = pipeOf("/proc/self", file); pipe != 0)
+            (isOpenFor(O_WRONLY, "/proc/self", file) ? result : read) << pipe;
     }
-    return result;
+    return result - read;
 }
 
 bool reads(qint64 pid, quint64 pipe)
@@ -174,7 +175,11 @@ ReaderLookup::~ReaderLookup()
 
 void ReaderLookup::prepare(qint64 target)
 {
-    m_pipesBefore = ownWritingPipes();
+    QSet<quint64> pipes = ownWritingPipes();
+    {
+        const std::lock_guard lock(m_mutex);
+        m_pipesBefore = std::move(pipes);
+    }
     setTarget(target);
 }
 
@@ -182,32 +187,31 @@ void ReaderLookup::setTarget(qint64 target)
 {
     {
         const std::lock_guard lock(m_mutex);
-        m_jobs.push_back({.newTarget = target, .answer = {}});
+        m_jobs.push_back({.newTarget = target, .pipe = 0, .search = {}});
     }
     m_hasWork.notify_one();
 }
 
 void ReaderLookup::find(Answer answer)
 {
-    const QSet<quint64> pipes = ownWritingPipes() - m_pipesBefore;
-    if (pipes.size() != 1) {
-        answer({});
-        return;
-    }
-    const quint64 number = ++m_lastNumber;
+    QSet<quint64> pipes = ownWritingPipes();
     std::optional<Reader> result;
     {
         std::unique_lock lock(m_mutex);
-        m_result.reset();
-        m_waitedFor = number;
-        m_jobs.push_back({.newTarget = {}, .pipe = *pipes.begin(), .number = number, .answer = answer});
-        m_hasWork.notify_one();
-        m_hasResult.wait_for(lock, 2ms, [this] { return m_result.has_value(); });
-        m_waitedFor = 0; // from now on the answer comes as an event
-        result = std::exchange(m_result, {});
+        pipes -= m_pipesBefore;
+        if (pipes.size() == 1) {
+            const auto search = std::make_shared<Search>();
+            search->answer = answer;
+            m_jobs.push_back({.newTarget = {}, .pipe = *pipes.begin(), .search = search});
+            m_hasWork.notify_one();
+            m_hasResult.wait_for(lock, 2ms, [&] { return search->result.has_value(); });
+            search->isWaitedFor = false; // from now on the answer comes as an event
+            if (!search->result)
+                return;
+            result = search->result;
+        }
     }
-    if (result)
-        answer(*result);
+    answer(result.value_or(Reader{}));
 }
 
 void ReaderLookup::work(const std::stop_token& stop)
@@ -235,11 +239,11 @@ void ReaderLookup::work(const std::stop_token& stop)
         lock.lock();
         if (job.newTarget)
             continue;
-        if (m_waitedFor == job.number) {
-            m_result = reader;
-            m_hasResult.notify_one();
+        if (job.search->isWaitedFor) {
+            job.search->result = reader;
+            m_hasResult.notify_all();
         } else {
-            QMetaObject::invokeMethod(this, [answer = job.answer, reader] { answer(reader); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [answer = job.search->answer, reader] { answer(reader); }, Qt::QueuedConnection);
         }
     }
 }

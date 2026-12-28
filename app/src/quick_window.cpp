@@ -265,6 +265,7 @@ void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
     m_paste = &paste;
     connect(m_paste, &Paste::closeWindow, this, &QuickWindow::closeForPaste);
     connect(m_paste, &Paste::finished, this, &QuickWindow::pasteFinished);
+    connect(m_paste, &Paste::takenOver, this, &QuickWindow::pasteTakenOver);
     connect(m_paste, &Paste::takenLate, this, [this] {
         if (std::exchange(m_isLastNotTaken, false) && m_paste->run() == m_pasteRun)
             m_notification.withdraw();
@@ -273,34 +274,54 @@ void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
 
 void QuickWindow::open()
 {
-    if (!isVisible()) {
-        ++m_opening;
-        m_target = m_desktop ? m_desktop->active() : std::nullopt; // before this window takes its place
-        m_enter->setText(m_wording(m_target && m_target->canPaste ? text::keyPaste : text::keyCopy));
-        m_icons.refresh();
-        m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
-        m_waiting.clear();
-        m_pressed.clear();
-        m_failure->hide();
-        {
-            const QSignalBlocker blocker(m_search);
-            m_search->clear();
-        }
-        m_number->clear();
-        showMessage();
-        m_place.look();
-        layOut();
-        m_isOutdated = true;
-        if (const auto& opening = m_service.lastOpening(); opening && !*opening) {
-            m_isReopening = true;
-            m_service.open(this, {}); // the answer comes by the signal
-        } else if (opening) {
-            askForList();
-        } // else it is just being opened, and the signal follows
-        updateKeys();
-        m_search->setFocus();
-        m_place.show();
+    if (isVisible() || m_isOpening)
+        return;
+    if (!m_desktop) {
+        openOver(std::nullopt);
+        return;
     }
+    // Before this window takes the place of the program below.
+    m_isOpening = true;
+    m_desktop->askActive([that = QPointer(this)](const std::optional<Target>& target) {
+        if (that && std::exchange(that->m_isOpening, false))
+            that->openOver(target);
+    });
+}
+
+void QuickWindow::openOver(const std::optional<Target>& target)
+{
+    ++m_opening;
+    m_target = target;
+    m_enter->setText(m_wording(m_target && m_target->canPaste ? text::keyPaste : text::keyCopy));
+    m_icons.refresh();
+    m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
+    m_waiting.clear();
+    m_pressed.clear();
+    m_failure->hide();
+    {
+        const QSignalBlocker blocker(m_search);
+        m_search->clear();
+    }
+    m_number->clear();
+    showMessage();
+    m_place.look();
+    layOut();
+    m_isOutdated = true;
+    if (const auto& opening = m_service.lastOpening(); opening && !*opening) {
+        m_isReopening = true;
+        m_service.open(this, {}); // the answer comes by the signal
+    } else if (opening) {
+        askForList();
+    } // else it is just being opened, and the signal follows
+    updateKeys();
+    m_search->setFocus();
+    m_place.show();
+}
+
+void QuickWindow::dismiss()
+{
+    m_isOpening = false; // nothing is visible yet that could be closed
+    close();
 }
 
 void QuickWindow::toggle()
@@ -345,6 +366,7 @@ bool QuickWindow::event(QEvent* event)
 // A choice that is still on its way goes on.
 void QuickWindow::closeEvent(QCloseEvent* event)
 {
+    m_isOpening = false;
     if (isVisible()) {
         if (m_isBusy && m_pasting != 0 && !m_isPasteGoingOn) { // by Esc, for example
             m_paste->end();
@@ -605,9 +627,22 @@ void QuickWindow::closeForPaste()
 {
     if (m_pasting == 0 || m_pasting != m_choice || m_paste->run() != m_pasteRun || !isVisible())
         return;
+    // The user may have gone to another window just now. It keeps the keyboard, and then the target cannot get the keys.
+    const std::optional<Target> now = m_desktop->active();
+    if ((m_wasActive && !isActiveWindow()) || (now && now->window != m_target->window))
+        m_paste->windowClosed();
     m_isPasteGoingOn = true;
     close();
     m_isPasteGoingOn = false;
+}
+
+void QuickWindow::pasteTakenOver()
+{
+    if (m_pasting == 0 || m_paste->run() != m_pasteRun)
+        return;
+    m_pasting = 0; // the entry is only copied
+    if (isVisible())
+        closeIfDone();
 }
 
 void QuickWindow::pasteFinished(Outcome outcome)
@@ -621,6 +656,8 @@ void QuickWindow::pasteFinished(Outcome outcome)
     if (isStillOpen) {
         m_closingWords = words;
         closeIfDone();
+    } else if (!m_isPasteCopied) {
+        m_closingWords = words; // said when it is
     } else if (!words.isEmpty()) {
         m_notification.show(words);
         m_isLastNotTaken = outcome == Outcome::NotTaken;
@@ -717,8 +754,9 @@ void QuickWindow::choose(int row, bool plain)
     m_isLastNotTaken = false;
     m_closingWords = copiedWords(m_target, m_wording);
     m_pasting = 0;
+    m_isPasteCopied = false;
     if (m_paste)
-        m_paste->end(); // the one before must not paste this entry
+        m_paste->takeOver(); // the one before must not paste this entry
     if (m_paste && m_target && m_target->canPaste) {
         m_pasting = m_choice;
         m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
@@ -733,8 +771,9 @@ void QuickWindow::copied(quint64 choice, const CopyOutcome& outcome)
     if (m_pasting != 0 && m_pasting == choice) {
         if (isCopied) {
             if (const OfferedEntry* entry = OfferedEntry::current())
-                connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested);
+                connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested, Qt::DirectConnection);
             m_isCopied = m_isBusy;
+            m_isPasteCopied = true;
             m_paste->copied();
             return;
         }

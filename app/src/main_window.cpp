@@ -334,6 +334,10 @@ void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
     connect(&desktop, &PasteDesktop::changed, this, &MainWindow::showPasting);
     connect(&paste, &Paste::closeWindow, this, &MainWindow::closeForPaste);
     connect(&paste, &Paste::finished, this, &MainWindow::pasteFinished);
+    connect(&paste, &Paste::takenOver, this, [this] {
+        if (m_pasting == Pasting::Choosing && m_paste->run() == m_pasteRun)
+            dropPaste();
+    });
     connect(&paste, &Paste::takenLate, this, [this] {
         if (std::exchange(m_isLastNotTaken, false) && m_paste->run() == m_pasteRun)
             m_notification.withdraw();
@@ -1062,7 +1066,7 @@ void MainWindow::copy(const Choice& choice)
     m_isLastNotTaken = false;
     m_pasting = Pasting::No;
     if (m_paste)
-        m_paste->end(); // the one before must not paste this entry
+        m_paste->takeOver(); // the one before must not paste this entry
     // Another window may have taken the keyboard while the list was on its way.
     if (const auto into = choice.pastes && isActiveWindow() ? target() : std::nullopt) {
         m_pasting = Pasting::Choosing;
@@ -1090,7 +1094,7 @@ void MainWindow::copied(quint64 number, const CopyOutcome& outcome)
     if (isPasting) {
         m_isCopied = true;
         if (const OfferedEntry* entry = OfferedEntry::current())
-            connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested);
+            connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested, Qt::DirectConnection);
         if (m_pasting == Pasting::Choosing)
             m_paste->copied();
         else
@@ -1438,6 +1442,7 @@ void MainWindow::fitStatus()
         m_hints->layout()->invalidate();
         return m_hints->sizeHint().width() <= room;
     };
+    m_enter->parentWidget()->updateGeometry(); // else its size from before the last text counts
     for (QWidget* part : std::as_const(m_hintParts))
         part->show();
     for (QWidget* part : std::as_const(m_hintParts)) {

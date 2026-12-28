@@ -257,7 +257,7 @@ quint64 Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& e
 void Link::answerCurrent(quint64 question, quint64 copy)
 {
     const auto lock = lockUnlessGivenUp();
-    QMetaObject::invokeMethod(this, [this, answer = Current{question, copy}] { send(answer); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, answer = handover::Current{question, copy}] { send(answer); }, Qt::QueuedConnection);
 }
 
 void Link::problem(ProblemKind kind)

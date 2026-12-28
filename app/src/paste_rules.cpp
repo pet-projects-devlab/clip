@@ -16,7 +16,8 @@ constexpr std::array refusedBeginnings{u"kscreenlocker", u"ksmserver", u"ksplash
 constexpr std::array copyOnly{u"xterm", u"uxterm", u"debian-xterm", u"debian-uxterm", u"urxvt", u"rxvt", u"rxvt-unicode", u"st", u"st-256color"};
 // In these Ctrl+Shift+V does nothing while a layout like the Russian one is active.
 constexpr std::array insertTerminals{u"org.gnome.ptyxis", u"ptyxis", u"org.gnome.console", u"kgx"};
-constexpr std::array terminals{u"kitty", u"alacritty", u"foot", u"wezterm", u"org.wezfurlong.wezterm", u"konsole", u"gnome-terminal-server"};
+constexpr std::array terminals{u"kitty", u"alacritty", u"foot", u"wezterm", u"org.wezfurlong.wezterm", u"konsole", u"org.kde.konsole",
+                                u"gnome-terminal-server"};
 
 QString comparable(const QString& name)
 {

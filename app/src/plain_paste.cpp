@@ -29,18 +29,24 @@ void PlainPaste::start()
 {
     if (m_paste.mayHavePressed())
         return; // its own keys may have called this
-    const std::optional<Target> target = m_desktop.active();
-    m_paste.end();
-    m_isCopied = m_isLastNotTaken = false;
+    m_paste.takeOver();
+    m_isPasting = m_isCopied = m_isLastNotTaken = false;
     m_entry.reset();
     m_end = QDeadlineTimer(limitMs);
+    m_run = m_paste.run();
+    m_desktop.askActive([that = QPointer(this), run = m_run](const std::optional<Target>& target) {
+        if (that && !that->isOver(run))
+            that->begin(target);
+    });
+}
+
+void PlainPaste::begin(const std::optional<Target>& target)
+{
     m_words = copiedWords(target, m_wording);
     m_isPasting = target && target->canPaste;
     if (m_isPasting) {
         m_run = m_paste.begin({*target, EntryType::Text, target->keys}, [] { return true; });
         m_paste.windowClosed(); // there is none
-    } else {
-        m_run = m_paste.run();
     }
     look();
 }
@@ -98,10 +104,11 @@ void PlainPaste::found(std::optional<qint64> id)
         refuse(m_wording(text::noPlainText));
         return;
     }
+    m_offered = data.get();
     OfferedEntry::offer(std::move(data));
     confirmCopy(this, m_clipboard, [this, run = m_run](bool isThere) {
         if (!isOver(run))
-            copied(isThere);
+            copied(isThere && m_offered && OfferedEntry::current() == m_offered.data()); // not another one of Clip
     });
 }
 
@@ -117,7 +124,7 @@ void PlainPaste::copied(bool isThere)
         return;
     }
     if (const OfferedEntry* entry = OfferedEntry::current())
-        connect(entry, &OfferedEntry::asked, &m_paste, &Paste::requested);
+        connect(entry, &OfferedEntry::asked, &m_paste, &Paste::requested, Qt::DirectConnection);
     m_paste.copied();
 }
 

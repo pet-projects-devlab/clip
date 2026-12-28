@@ -84,7 +84,13 @@ private:
         m_isRegistered = true;
         m_askAgain.stop();
         KGlobalAccel* plasma = KGlobalAccel::self();
-        KGlobalAccel::cleanComponent(earlierComponent); // else its combinations would count as those of another program
+        // Else its combinations would count as those of another program. What Clip has noted is about them.
+        if (KGlobalAccel::cleanComponent(earlierComponent)) {
+            for (const Part& part : m_parts) {
+                if (!part.key.isEmpty())
+                    m_settings.remove(part.key);
+            }
+        }
         connect(plasma, &KGlobalAccel::globalShortcutActiveChanged, this, [this](QAction* action, bool isActive) {
             for (const Part& part : m_parts) {
                 if (action == &part.action && isActive)

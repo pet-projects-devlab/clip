@@ -6,6 +6,7 @@
 #include <QDeadlineTimer>
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -72,6 +73,9 @@ public:
     };
     virtual Access access() const = 0;
     virtual std::optional<Target> active() const = 0;   // now, if it is an ordinary window
+    // The same after everything that the desktop had to say before; what is known may be older than the call of a hotkey.
+    // None if the desktop does not answer.
+    virtual void askActive(std::function<void(std::optional<Target>)> answer) { answer(active()); }
     virtual std::optional<Target> lastUsed() const = 0; // the last ordinary window before Clip's own
     virtual void activate(const Target& target) = 0;
     // Whether no key is down. The answer comes after everything that the desktop had to say before.
@@ -118,6 +122,8 @@ public:
     void cancel() override; // a subclass calls it in its destructor, while it can still release
 
 protected:
+    // Whether the entry that was on the clipboard when the sending began is still there.
+    bool ownsClipboard() const;
     // The desktop itself is asked, not what is known of it. `own` are the keys that Clip holds down.
     virtual void check(const Target& target, const QSet<PasteKey>& own, std::function<void(Check)> answer) = 0;
     virtual void press(PasteKey key) = 0; // returns when it is on its way
@@ -140,6 +146,7 @@ private:
     bool m_isAsking = false;
     bool m_hasSettled = false; // once at least
     Target m_target;
+    QPointer<const QObject> m_entry; // on the clipboard
     QDeadlineTimer m_end;
     std::function<void(Sent)> m_done;
     QList<PasteKey> m_toPress;

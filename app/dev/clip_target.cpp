@@ -197,8 +197,10 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
         arguments << QString::fromLocal8Bit(argv[i]);
     options = optionsFrom(arguments);
-    if (!options.windowClass.isEmpty())
+    if (!options.windowClass.isEmpty()) {
         QCoreApplication::setApplicationName(options.windowClass);
+        options.desktopFile = options.windowClass.toLower(); // else Qt names this program, and KWin tells only that
+    }
     int noArguments = 1;
     const QGuiApplication app(noArguments, argv);
     QGuiApplication::setDesktopFileName(options.desktopFile);
