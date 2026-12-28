@@ -48,6 +48,9 @@ add_library(clip_app STATIC
     src/notices.cpp
     src/marked_text.cpp
     src/notification.cpp
+    src/paste.cpp
+    src/paste_desktop.cpp
+    src/paste_rules.cpp
     src/picture_reader.cpp
     src/plasma_windows.cpp
     src/picture_saver.cpp
