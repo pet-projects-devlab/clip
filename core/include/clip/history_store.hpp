@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -130,6 +131,15 @@ struct Query {
     std::optional<qint64> toMs;   // excluded
 };
 
+// What the history keeps; what is empty does not limit. Pinned entries always stay.
+struct KeepRules {
+    std::optional<int> days = {};        // since the latest copy
+    std::optional<int> pictureDays = {}; // the same for pictures
+    std::optional<qint64> entries = {};  // unpinned ones
+    std::optional<qint64> bytes = {};    // of the history files
+    bool operator==(const KeepRules&) const = default;
+};
+
 class Database;
 
 // `clip/history.db` in the user's data folder.
@@ -144,11 +154,20 @@ public:
         std::optional<QString> damagedFile; // where a damaged history was put aside
     };
 
-    // Creates the file if there is none. Entries that are still deleted are erased. A damaged history is put
+    // Creates the file if there is none. A few entries that are still
+    // deleted are erased; many stay hidden and wait for eraseSome(). A damaged history is put
     // aside, and an empty one takes its place.
     static Result<Opened> open(const QString& path);
     // Does the same after an operation has reported Damaged. Destroy the store first.
     static Result<Opened> replaceDamaged(const QString& path);
+
+
+    // Puts an empty history in the place of this one, also of a damaged one. No store may be open on it here. If it fails,
+    // the history is as before. The old file, and damaged ones that were kept, only get other names: overwrite() them.
+    static Result<Opened> startEmpty(const QString& path);
+    static QStringList replacedFiles(const QString& path);
+    // Overwrites a replaced file and removes it; from any thread. Asked to stop, it ends with Interrupted, and the file stays.
+    static Result<void> overwrite(const QString& file, std::stop_token stop = {});
 
     ~HistoryStore();
 
@@ -164,6 +183,38 @@ public:
     // Ends the undo time: the entries are overwritten in every file of the history. Busy means that another
     // process still reads them; the next save, erase or opening then finishes the work.
     Result<void> erase(qint64 deletion);
+
+    // Entries go for good in two steps: they are hidden at once and erased later.
+    enum class Reason { Limit = -1, Clearing = -2 }; // stored in the file
+    struct EntryAt {
+        qint64 id = 0;
+        qint64 position = 0;
+    };
+    struct Range { // times of the latest copy
+        std::optional<qint64> fromMs = {}; // included
+        std::optional<qint64> toMs = {};   // excluded
+        bool picturesOnly = false;
+    };
+    struct Waiting { // hidden, but still in the file
+        qint64 entries = 0;
+        qint64 cleared = 0; // of them because of a clearing
+        bool isMuch = false; // eraseTexts() is quicker
+        bool isCleanUpLeft = false; // erased data may still stand in the log or in free pages
+    };
+    // The unpinned entries that the rules or the range name, the oldest first. The size to come is estimated, so that
+    // rather too few entries go.
+    Result<QList<EntryAt>> outdated(const KeepRules& rules, qint64 nowMs);
+    Result<QList<EntryAt>> inRange(const Range& range);
+    // Leaves out what has been pinned or copied again meanwhile. Returns how many entries went.
+    Result<int> hide(const QList<EntryAt>& entries, Reason reason);
+    Result<Waiting> waiting();
+    // About what the pinned entries take in the file.
+    Result<qint64> pinnedBytes();
+    // Erases up to so many of them, those of clearings first, then the newest; fewer if they are large. If none waits,
+    // it only cleans up. Asked to stop, from any thread, it ends quickly: with Interrupted if nothing was erased.
+    Result<Waiting> eraseSome(int entries, std::stop_token stop = {});
+    // Takes the texts of all of them out at once by indexing the rest anew. The entries then go quickly.
+    Result<void> eraseTexts(std::stop_token stop = {});
 
     // SQLite can leave stale copies of erased data in unused space of the file. A rewrite replaces the file with
     // a clean one; it does nothing if none is due. It takes seconds for a large history, so call it when the

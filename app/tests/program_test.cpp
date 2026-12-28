@@ -4,6 +4,11 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QMenu>
+
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace clip;
 using namespace clip::app;
@@ -206,4 +211,109 @@ TEST_CASE("Start without a session bus")
     OtherProgram program(CLIP_PROGRAM, {}, {"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"});
     CHECK(program.wait() == 1);
     CHECK(program.errors().contains("clip: "));
+}
+
+TEST_CASE("Settings open in each way")
+{
+    const HistoryFile file;
+    const auto windows = [] {
+        int count = 0;
+        for (const QWidget* window : QApplication::topLevelWidgets())
+            count += window->objectName() == u"settings" && window->isVisible();
+        return count;
+    };
+    SECTION("while Clip runs")
+    {
+        ClipApp clip(file.path(), Language::Russian);
+        REQUIRE(clip.start() == ClipApp::Start::Running);
+        MainWindow& window = clip.window();
+        const auto opens = [&] {
+            return eventually([&] { return windows() == 1 && clip.settingsWindow()->isActiveWindow(); });
+        };
+        for (int way = 0; way < 3; ++way) {
+            INFO("way " << way);
+            REQUIRE(eventually([&] { return window.isUpToDate() && window.isActiveWindow(); }));
+            const auto open = [&] {
+                if (way == 0) {
+                    window.findChild<QPushButton*>("menu")->click();
+                    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                    REQUIRE(menu);
+                    menu->findChild<QAction*>("settings")->trigger();
+                    menu->close();
+                } else if (way == 1) {
+                    QTest::keyClick(window.findChild<QLineEdit*>("search"), Qt::Key_Comma, Qt::ControlModifier);
+                } else {
+                    OtherProgram second(CLIP_PROGRAM, {"--background", "--settings"}); // the settings win
+                    CHECK(second.wait() == 0);
+                    CHECK(second.errors() == "");
+                }
+            };
+            open();
+            CHECK(opens());
+            window.activateWindow();
+            REQUIRE(QTest::qWaitForWindowActive(&window));
+            open(); // the same one comes forward
+            CHECK(opens());
+            QTest::keyClick(clip.settingsWindow(), Qt::Key_Escape);
+            CHECK(eventually([&] { return windows() == 0 && !clip.settingsWindow(); }));
+            CHECK(QDBusConnection::sessionBus().interface()->isServiceRegistered("org.clip.Clip"));
+            window.activateWindow();
+        }
+    }
+    SECTION("while it does not run")
+    {
+        ClipApp clip(file.path(), Language::Russian);
+        REQUIRE(clip.start(ClipApp::Show::Settings) == ClipApp::Start::Running);
+        CHECK(eventually([&] { return windows() == 1 && clip.settingsWindow()->isActiveWindow(); }));
+        CHECK_FALSE(clip.window().isVisible());
+        clip.settingsWindow()->close();
+        CHECK(eventually([&] { return windows() == 0; }));
+        clip.openSettings();
+        CHECK(eventually([&] { return windows() == 1; })); // Clip still runs
+    }
+}
+
+TEST_CASE("Action of a newer Clip is refused")
+{
+    const HistoryFile file;
+    ClipApp clip(file.path(), Language::Russian);
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    QDBusMessage call = QDBusMessage::createMethodCall("org.clip.Clip", "/org/clip/Clip", "org.freedesktop.Application", "ActivateAction");
+    call << "later" << QVariantList() << QVariantMap();
+    const QDBusPendingCall answer = QDBusConnection::sessionBus().asyncCall(call);
+    REQUIRE(eventually([&] { return answer.isFinished(); }));
+    CHECK(answer.isError());
+    CHECK(answer.error().type() == QDBusError::InvalidArgs);
+}
+
+TEST_CASE("Damaged settings file is kept")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("old", 1'000))); });
+    const QTemporaryDir folder;
+    const QString path = folder.path() + "/clip.conf";
+    const QByteArray damaged = GENERATE(QByteArray(300, '\0'), QByteArray("this is no settings file\nat all\n"));
+    {
+        QFile conf(path);
+        REQUIRE(conf.open(QIODevice::WriteOnly));
+        REQUIRE(conf.write(damaged) == damaged.size());
+    }
+    ClipApp clip(file.path(), Language::Russian, {}, path);
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    REQUIRE(eventually([&] { return clip.window().isUpToDate(); }));
+
+    // A second one leaves the file of the running one alone.
+    ClipApp second(file.path(), Language::Russian, {}, path);
+    QStringList kept = QDir(folder.path()).entryList({"clip.conf.damaged-*"});
+    REQUIRE(kept.size() == 1);
+    CHECK(bytesOf(folder.path() + '/' + kept.first()) == damaged);
+    const auto* notice = clip.window().findChild<QLabel*>("settingsSetAside");
+    REQUIRE(notice);
+    CHECK(notice->isVisible());
+    CHECK(notice->text().contains(kept.first()));
+    CHECK(notice->text().startsWith("Файл настроек был повреждён. Он сохранён как "));
+
+    CHECK((clip.retention().settings().keepRules() == KeepRules()));
+    clip.retention().setKeepRules({.days = 30, .entries = 5});
+    CHECK((Settings(path).keepRules() == KeepRules{.days = 30, .entries = 5}));
 }

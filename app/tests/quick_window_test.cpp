@@ -586,6 +586,73 @@ TEST_CASE("Copy during the choice")
     }
 }
 
+TEST_CASE("Small window follows a deletion")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 1; i <= 40; ++i)
+            REQUIRE(store.add(textCopy(QString("text %1").arg(i), i)));
+    });
+    test.begin();
+    test.show();
+    // Hides the entry with this number, as a limit does it.
+    const auto hide = [&](int number) {
+        HistoryStore::Range range;
+        range.fromMs = number;
+        range.toMs = number + 1;
+        test.service->clear(range, test.window.get(), {});
+        CHECK(eventually([&] { return !test.quickTitles().contains(QString("text %1").arg(number)) && test.quick->isUpToDate(); }, 2'000));
+    };
+    SECTION("before the user has begun to choose")
+    {
+        hide(40);
+        CHECK(test.selectedRow() == 0);
+        CHECK(test.quickTitles().value(0) == u"text 39");
+        CHECK(test.quickTitles().size() == 32);
+    }
+    SECTION("the chosen place stays")
+    {
+        test.part<QScrollBar>("quickScroll")->setValue(5);
+        for (int i = 0; i < 8; ++i)
+            test.hit(Qt::Key_Down);
+        const QString selected = test.quickTitles().value(test.selectedRow());
+        const int inView = test.selectedRow() - test.rows()->rowsInView().value(0);
+        hide(39); // above everything in view
+        CHECK(test.quickTitles().value(test.selectedRow()) == selected);
+        CHECK(test.selectedRow() - test.rows()->rowsInView().value(0) == inView);
+    }
+    SECTION("the selected entry itself")
+    {
+        test.hit(Qt::Key_Down);
+        test.hit(Qt::Key_Down);
+        hide(38);
+        CHECK(test.quickTitles().value(test.selectedRow()) == u"text 37");
+        test.hit(Qt::Key_Return);
+        CHECK(test.takeChosen() == QStringList{"text 37"});
+    }
+}
+
+TEST_CASE("Choice does not reach the history after everything was deleted")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 3); });
+    test.begin();
+    QApplication::clipboard()->setText("before");
+    {
+        Occupied busy(*test.service);
+        test.service->startEmpty(test.window.get(), {});
+        test.service->add(textCopy("new"), nullptr, {}); // has the number of an old entry
+        test.quick->open();
+        REQUIRE(QTest::qWaitForWindowActive(test.quick.get()));
+        test.hit(Qt::Key_Return); // waits for the list
+        busy.release();
+    }
+    CHECK(eventually([&] { return test.quickTitles() == QStringList{"new"} && test.quick->isUpToDate(); }));
+    QTest::qWait(200);
+    CHECK(test.chosen.isEmpty());
+    CHECK(QApplication::clipboard()->text() == u"before");
+}
+
 TEST_CASE("History replaced while the window is open")
 {
     QuickTest test;

@@ -31,6 +31,7 @@ const QString busInterface = QStringLiteral("org.freedesktop.Application");
 const QString tokenName = QStringLiteral("activation-token");
 const QString quickAction = QStringLiteral("quick");
 const QString plainAction = QStringLiteral("paste-plain");
+const QString settingsAction = QStringLiteral("settings");
 
 void takeToken(const QString& token)
 {
@@ -47,28 +48,38 @@ public:
 
 public slots:
     void Activate(const QVariantMap& platformData) { m_program->activate(platformData.value(tokenName).toString()); }
-    void ActivateAction(const QString& name, const QVariantList&, const QVariantMap& platformData)
+    void ActivateAction(const QString& name, const QVariantList&, const QVariantMap& platformData, const QDBusMessage& call)
     {
         if (name == quickAction)
             m_program->toggleQuick(platformData.value(tokenName).toString());
         else if (name == plainAction)
             m_program->pastePlain();
+        else if (name == settingsAction)
+            m_program->openSettings(platformData.value(tokenName).toString());
+        else
+            answerUnknown(name, call); // so that the start of a newer Clip learns that it is not done
     }
 
 private:
+    static void answerUnknown(const QString& name, const QDBusMessage& call)
+    {
+        call.setDelayedReply(true);
+        QDBusConnection::sessionBus().send(call.createErrorReply(QDBusError::InvalidArgs, name));
+    }
+
     ClipApp* const m_program;
 };
 
 } // namespace
 
-ClipApp::ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings)
+ClipApp::ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings, const QString& settingsPath)
     : m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
       m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
       m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, settings)),
-      m_wording(language)
+      m_wording(language), m_settingsPath(settingsPath)
 {
     m_scheme.followDesktop();
     const auto entries = [this] { return m_window->icons().entries(); };
@@ -110,6 +121,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
+    connect(m_window.get(), &MainWindow::settingsWanted, this, [this] { openSettings(); });
     connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
     connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), [this](const QString& words) {
         qunsetenv("XDG_ACTIVATION_TOKEN"); // that of the command, which the small window may have left; Clip has the keyboard now
@@ -132,6 +144,8 @@ bool ClipApp::isWindowVisible() const
 ClipApp::~ClipApp()
 {
     m_hotkeys.reset();
+    delete m_settingsWindow.data();
+    m_retention.reset();
     m_notification.reset();
     m_tray.reset();
     m_plain.reset();
@@ -157,9 +171,19 @@ ClipApp::Start ClipApp::start(Show show)
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
             m_pasteDesktop->releaseLeftKeys();
+            // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
+            m_settings = std::make_unique<Settings>(m_settingsPath);
+            m_retention = std::make_unique<Retention>(*m_service, m_recording.get(), *m_settings);
+            m_window->attach(*m_retention);
+            if (m_settings->damagedFile())
+                m_window->showSettingsSetAside(*m_settings->damagedFile());
             m_recording->start();
             m_tray = std::make_unique<Tray>(*m_recording, m_wording);
             connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);
+            connect(m_tray.get(), &Tray::settingsWanted, this, [this] {
+                openSettings();
+                bringForward(*m_settingsWindow);
+            });
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
@@ -173,13 +197,18 @@ ClipApp::Start ClipApp::start(Show show)
                 m_quick->open();
             else if (show == Show::PastePlain)
                 m_plain->start(); // nothing is known of the present copy, and that is said
+            else if (show == Show::Settings)
+                openSettings();
             return Start::Running;
         }
         if (show == Show::Nothing) {
             bus.unregisterObject(busPath);
             return Start::HandedOver;
         }
-        const QString action = show == Show::Quick ? quickAction : show == Show::PastePlain ? plainAction : QString();
+        const QString action = show == Show::Quick ? quickAction
+            : show == Show::PastePlain             ? plainAction
+            : show == Show::Settings               ? settingsAction
+                                                   : QString();
         QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface,
                                                            action.isEmpty() ? QStringLiteral("Activate") : QStringLiteral("ActivateAction"));
         if (!action.isEmpty())
@@ -201,6 +230,21 @@ void ClipApp::activate(const QString& token)
 {
     takeToken(token);
     m_window->showFresh();
+}
+
+void ClipApp::openSettings(const QString& token)
+{
+    if (!m_retention)
+        return;
+    takeToken(token);
+    if (!m_settingsWindow) {
+        m_settingsWindow = new SettingsWindow(*m_retention, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
+        m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
+    m_settingsWindow->show();
+    m_settingsWindow->raise();
+    m_settingsWindow->activateWindow();
 }
 
 void ClipApp::toggleQuick(const QString& token)
@@ -234,9 +278,14 @@ void ClipApp::hotkeyPressed(Function function)
 void ClipApp::openFromTray()
 {
     m_window->showFresh();
+    bringForward(*m_window);
+}
+
+void ClipApp::bringForward(QWidget& window)
+{
     // Plasma's own code for the tray gives the right to come forward only to this library.
     if (KWindowSystem::isPlatformWayland() && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
-        KWindowSystem::activateWindow(m_window->windowHandle());
+        KWindowSystem::activateWindow(window.windowHandle());
 }
 
 void ClipApp::quit()
@@ -244,6 +293,8 @@ void ClipApp::quit()
     m_paste->end(); // no key stays down
     if (m_tray)
         m_tray->hide();
+    if (m_settingsWindow)
+        m_settingsWindow->close();
     m_window->close();
     m_quick->dismiss();
     m_recording->finish(5'000);

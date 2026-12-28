@@ -205,7 +205,7 @@ TEST_CASE("Opening does not wait for the erasing")
     writer.finish();
 
     CHECK(valueOf(store->restore(deletion)) == 0); // undo has ended all the same
-    CHECK(store->erase(valueOf(store->remove({}))));
+    eraseAll(*store);
     CHECK_FALSE(file.allBytes().contains(QStringLiteral("исчезнет").toUtf8()));
     CHECK(listed(*store).size() == 1);
 }

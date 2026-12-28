@@ -15,6 +15,7 @@
 #include "program_icons.hpp"
 #include "recording.hpp"
 #include "recording_text.hpp"
+#include "retention.hpp"
 #include "row_contents.hpp"
 
 #include <QTimer>
@@ -68,11 +69,14 @@ public:
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
+    void attach(Retention& retention);
+    SchemeSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     // Enter pastes from now on, if there is a program to paste into. Both must live longer.
     void attach(PasteDesktop& desktop, Paste& paste);
     void openHistory();
+    void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
     // The same, but in any case with this search and without filters.
@@ -91,6 +95,7 @@ public:
 signals:
     void closed();
     void quitWanted();
+    void settingsWanted();
 
 protected:
     bool event(QEvent* event) override;
@@ -114,6 +119,8 @@ private:
     // Reads the list again and selects the wanted entry, else the one selected now, or what has taken its place.
     // A recorded copy has been saved: the list takes it in without moving what the user looks at.
     void copySaved();
+    void entriesHidden(); // by a limit or a clearing
+    void showLargeSize();
     void askForNews();
     void takeNews(const News& news);
     void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more
@@ -123,7 +130,7 @@ private:
         qint64 id = 0; // the first visible entry that will stay where it is
         int bottom = 0;
     };
-    Place place(const QList<EntrySummary>& leaving = {}) const;
+    Place place(const std::function<bool(const EntrySummary&)>& isLeaving = {}) const;
     void hold(const Place& place);
     void readAgain(const std::optional<EntrySummary>& wanted = {});
     void askForList(const std::optional<EntrySummary>& keep, HistoryService::Sender sender = HistoryService::Sender::User);
@@ -186,6 +193,7 @@ private:
 
     HistoryService& m_service;
     QPointer<Recording> m_recording;
+    QPointer<Retention> m_retention;
     QPointer<Hotkeys> m_hotkeys;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;

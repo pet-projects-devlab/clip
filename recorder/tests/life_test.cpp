@@ -223,3 +223,37 @@ TEST_CASE("Content put back at the login")
         CHECK(clip.records("first copy"));
     }
 }
+
+TEST_CASE("Erasing goes on after a restart")
+{
+    RunningClip clip;
+    CHECK(clip.records("stays"));
+    clip.end();
+    {
+        const auto store = valueOf(HistoryStore::open(clip.history())).store;
+        for (int i = 0; i < 180; ++i)
+            REQUIRE(store->add(textCopy(QStringLiteral("secret %1 ").arg(i) + QString(50'000, u'x'))));
+        REQUIRE(valueOf(store->hide(valueOf(store->inRange({.toMs = 2})), HistoryStore::Reason::Clearing)) == 180);
+    }
+    const auto left = [&] {
+        Database db(clip.history(), SQLITE_OPEN_READWRITE);
+        return db.number("SELECT count(*) FROM entry WHERE deletion IS NOT NULL");
+    };
+    clip.start();
+    killProcess(clip.clips().value(0)); // the recorder starts it again
+    CHECK(left() > 0);
+    REQUIRE(eventually([&] { return clip.isRecording(); }, 10'000));
+    CHECK(clip.titles() == QStringList{"stays"});
+    CHECK(eventually([&] { return left() == 0; }, 30'000));
+    const auto isGone = [&] {
+        const QDir folder = QFileInfo(clip.history()).dir();
+        for (const QString& name : folder.entryList(QDir::Files | QDir::Hidden)) {
+            QFile file(folder.filePath(name));
+            if (!file.open(QIODevice::ReadOnly) || file.readAll().contains("secret")) // one may just have gone: look again
+                return false;
+        }
+        return true;
+    };
+    CHECK(eventually(isGone, 10'000));
+    CHECK(clip.titles() == QStringList{"stays"});
+}

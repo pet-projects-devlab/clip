@@ -212,6 +212,22 @@ TEST_CASE("Present copy is not in the history")
         CHECK(test.refuses());
         other.exec("ROLLBACK");
     }
+    SECTION("the copy is cleared before it is saved")
+    {
+        Occupied store(*test.service);
+        const Offering before({"--text", "before"});
+        REQUIRE(eventually([&] { return test.copies.size() == 1; }));
+        const Offering offer(formatted);
+        REQUIRE(eventually([&] { return test.copies.size() == 2; }));
+        test.plain->start();
+        QTest::qWait(200);
+        CHECK(test.told().isEmpty());
+        test.recording->forget({}, QDateTime::currentMSecsSinceEpoch());
+        QTest::qWait(0);
+        CHECK(test.told() == QStringList{notInHistory}); // at once
+        store.release();
+        CHECK(test.desktop.sent.isEmpty());
+    }
     SECTION("the entry has been deleted")
     {
         const Offering offer(formatted);

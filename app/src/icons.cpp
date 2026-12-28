@@ -73,6 +73,7 @@ const char* fileName(Icon name)
     case Icon::Open: return "open";
     case Icon::ShowInFolder: return "show-in-folder";
     case Icon::App: return "app";
+    case Icon::Database: return "database";
     }
     Q_UNREACHABLE();
 }

@@ -99,9 +99,11 @@ QSize Button::sizeHint() const
     case Kind::Chip: return {contentWidth() + 2 * m_look.px(12), std::max(m_look.px(30), textHeight)};
     case Kind::IconOnly: return {m_look.px(30), m_look.px(30)};
     case Kind::Main:
-    case Kind::Normal: break;
+    case Kind::Normal:
+    case Kind::Warning:
+    case Kind::Item: break;
     }
-    return {contentWidth() + 2 * m_look.px(14), std::max(m_look.px(36), textHeight)};
+    return {std::max(contentWidth() + 2 * m_look.px(14), m_look.px(m_width)), std::max(m_look.px(m_kind == Kind::Item ? 40 : 36), textHeight)};
 }
 
 void Button::paintEvent(QPaintEvent*)
@@ -110,7 +112,7 @@ void Button::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    const bool isMain = m_kind == Kind::Main;
+    const bool isMain = m_kind == Kind::Main, isWarning = m_kind == Kind::Warning && isEnabled(), isItem = m_kind == Kind::Item;
     const bool isActive = isEnabled() && !m_isWaiting && (underMouse() || isDown());
     QColor back = isMain ? colours.acc : m_kind == Kind::Normal ? colours.field : colours.win;
     QColor border = isMain ? colours.acc : colours.line;
@@ -118,16 +120,22 @@ void Button::paintEvent(QPaintEvent*)
         back = colours.accbg;
     if (isChecked())
         border = colours.acc;
-    if (m_kind != Kind::IconOnly || isActive || isChecked()) {
+    if (isWarning) {
+        back = colours.laterbg;
+        border = colours.later;
+    }
+    if (isItem)
+        border = back;
+    if ((m_kind != Kind::IconOnly && !isItem) || isActive || isChecked()) {
         painter.setPen(QPen(border, 1));
         painter.setBrush(back);
         const double radius = m_kind == Kind::Chip ? height() / 2.0 - 0.5 : m_look.px(8);
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     }
 
-    const QColor ink = isMain ? colours.onacc : isEnabled() && !m_isWaiting ? colours.ink : colours.mute;
+    const QColor ink = isMain ? colours.onacc : isWarning ? colours.later : isEnabled() && !m_isWaiting ? colours.ink : colours.mute;
     const int gap = m_look.px(8);
-    int left = (width() - contentWidth()) / 2;
+    int left = m_width > 0 ? m_look.px(14) : (width() - contentWidth()) / 2;
     const auto drawIcon = [&](Icon symbol, int size) {
         app::icon(symbol, ink).paint(&painter, left, (height() - size) / 2, size, size);
         left += size + gap;
@@ -150,6 +158,8 @@ void Button::paintEvent(QPaintEvent*)
         KeyCap::draw(painter, QRect(QPoint(left, (height() - size.height()) / 2), size), m_key, m_look);
         left += size.width() + gap;
     }
+    if (m_trailing && m_width > 0)
+        left = width() - m_look.px(14) - m_look.px(14);
     if (m_trailing)
         drawIcon(*m_trailing, m_look.px(14));
 }

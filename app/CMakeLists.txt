@@ -43,6 +43,7 @@ add_library(clip_app STATIC
     src/filter_bar.cpp
     src/flow_layout.cpp
     src/gnome_extension.cpp
+    src/history_page.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
@@ -69,8 +70,11 @@ add_library(clip_app STATIC
     src/reader_lookup.cpp
     src/recording.cpp
     src/recording_text.cpp
+    src/retention.cpp
     src/row_contents.cpp
     src/session_notes.cpp
+    src/settings.cpp
+    src/settings_window.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp

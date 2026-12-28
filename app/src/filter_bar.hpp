@@ -6,6 +6,7 @@
 
 #include <QDate>
 
+#include <functional>
 #include <optional>
 
 class QBoxLayout;
@@ -28,6 +29,10 @@ struct Filters {
 
 // Days are the user's local days, also those of 23 or 25 hours.
 Query queryFor(const QString& words, const Filters& filters, QDate today);
+
+// Lets the user choose the first and the last day; the callback gets them in their order.
+void askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
+                 std::function<void(QDate, QDate)> chosen);
 
 class FilterBar : public QWidget, public Themed {
     Q_OBJECT

@@ -280,8 +280,9 @@ build_and_test() {           # build_and_test <variant> [<test name...>]: these 
   # The recorder's tests mostly wait, so they run side by side, each group with a display, a bus and folders of its
   # own. The window's tests follow each other. What measures speed runs alone in a second container, and so do the tests that
   # copy more than 60 MB on X11: Qt gives such a copy 5 s altogether and Clip 10 s, too little on processors that others use.
+  # The list also holds tests with a limit of time inside: "Copy during a rewrite is saved" wants one rewrite done within 59 ms.
   local groups=4 rc=0 i pids=()
-  grep -E 'performance|^(Copy at the limit|Oversized formatting is left out|Large picture on GNOME|Marks and limits hold on GNOME|Window does not wait for icons|Time for 63 MB|Desktop answers during slow and large copies|Small window opens fast|Small window full of pictures)$' $names > $names-alone
+  grep -E 'performance|^(Copy at the limit|Oversized formatting is left out|Large picture on GNOME|Marks and limits hold on GNOME|Window does not wait for icons|Time for 63 MB|Desktop answers during slow and large copies|Small window opens fast|Small window full of pictures|Copy during a rewrite is saved)$' $names > $names-alone
   names_of -L recorder | comm -12 - $names | comm -23 - $names-alone > $names-recorder
   names_of -L gnome | comm -12 - $names | comm -23 - $names-alone > $names-gnome
   comm -23 $names $names-recorder | comm -23 - $names-gnome | comm -23 - $names-alone > $names-0
