@@ -660,6 +660,13 @@ void HistoryService::programs(QObject* context, Callback<QList<Program>> callbac
     });
 }
 
+void HistoryService::programCounts(QObject* context, Callback<QList<HistoryStore::ProgramCount>> callback)
+{
+    ask<QList<HistoryStore::ProgramCount>>(Lane::Other, context, std::move(callback), [this]() -> Result<QList<HistoryStore::ProgramCount>> {
+        return m_store ? m_store->programCounts() : StoreError::Failed;
+    }, Sender::Recorder);
+}
+
 void HistoryService::setIdleTime(int ms, int againMs)
 {
     m_idle.setInterval(ms);

@@ -94,7 +94,8 @@ def programs():
 
 def active_window():
     """(program, title) of the window that has the focus."""
-    for program in programs():
+    # GNOME draws the frames of X11 windows in a program of its own, whose windows count as active too, also for a while after.
+    for program in sorted(programs(), key=lambda program: name_of(program) == 'mutter-x11-frames'):
         with contextlib.suppress(Exception):
             for i in range(program.get_child_count()):
                 window = program.get_child_at_index(i)

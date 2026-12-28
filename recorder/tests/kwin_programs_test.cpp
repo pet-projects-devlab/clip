@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <mutex>
+
 using namespace clip;
 using namespace clip::recorder;
 using namespace clip::test;
@@ -22,21 +24,35 @@ constexpr auto now = [] { return std::chrono::steady_clock::now(); };
 // KWinPrograms with a KWin that the test plays.
 class Programs {
 public:
-    explicit Programs(qint64 compositor = QCoreApplication::applicationPid())
+    explicit Programs(qint64 compositor = QCoreApplication::applicationPid(), int firstReportMs = 1'000)
     {
         qputenv("XDG_RUNTIME_DIR", QFile::encodeName(m_runtime.path()));
         KWinPrograms::Times times;
         times.loadAgainMs = 20;
         times.reportMs = 200;
-        programs = std::make_unique<KWinPrograms>(compositor, times);
+        times.firstReportMs = firstReportMs;
+        programs = std::make_unique<KWinPrograms>(compositor, times, [this](bool isWorking) {
+            const std::scoped_lock lock(m_mutex);
+            m_told << isWorking;
+        });
     }
     [[nodiscard]] bool isReady() const { return eventually([&] { return programs->isWorking(); }); }
     // Of a copy that is made now.
-    FoundProgram find() const { return programs->ask(now())(); }
+    FoundProgram find() const { return programs->ask(now())(FirstReport::NotAwaited); }
+    // The same, but as when programs are excluded.
+    FoundProgram findPatiently() const { return programs->ask(now())(FirstReport::Awaited); }
+    // What the listener was told.
+    QList<bool> told() const
+    {
+        const std::scoped_lock lock(m_mutex);
+        return m_told;
+    }
     QString script() const { return m_runtime.filePath("clip/source.js"); }
 
 private:
     QTemporaryDir m_runtime;
+    mutable std::mutex m_mutex;
+    QList<bool> m_told;
 
 public:
     std::unique_ptr<KWinPrograms> programs;
@@ -84,7 +100,7 @@ TEST_CASE("Reports from others are refused")
 
     QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "stranger");
     QDBusMessage call = QDBusMessage::createMethodCall(kwin.receiver(), "/org/clip/ActiveWindow", "org.clip.ActiveWindow", "Report");
-    call << "window" << "evil" << "" << "false" << "false";
+    call << "window" << "evil" << "" << "false" << "false" << "0" << "false";
     CHECK(other.call(call).errorName() == u"org.freedesktop.DBus.Error.AccessDenied");
     QDBusConnection::disconnectFromBus("stranger");
     CHECK(test.find().program == kate);
@@ -211,7 +227,11 @@ TEST_CASE("Script that is loaded with difficulties")
         CHECK(kwin.permissions() == (QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser));
         CHECK_FALSE(QFile::exists(test.script()));
         CHECK(kwin.script().contains("workspace.windowActivated.connect(report)"));
-        CHECK_FALSE(kwin.script().contains("caption"));
+        // The title is only compared; it is in no call to Clip.
+        const QByteArray script = kwin.script();
+        const qsizetype call = script.indexOf("callDBus("), end = script.indexOf(");", call);
+        REQUIRE((call >= 0 && end > call && script.count("callDBus(") == 1));
+        CHECK_FALSE(script.sliced(call, end - call).contains("caption"));
     }
 }
 
@@ -252,4 +272,54 @@ TEST_CASE("Possible programs without an answer in time")
     CHECK(clock.elapsed() < 200);
     CHECK_FALSE(found.program);
     CHECK(found.possible == QStringList{"org.kde.kate"});
+}
+
+TEST_CASE("First report of KWin is waited for")
+{
+    QElapsedTimer clock;
+    SECTION("it comes in time")
+    {
+        PlayedKWin kwin;
+        kwin.activate("org.kde.kate");
+        clock.start();
+        const Programs test(QCoreApplication::applicationPid(), 5'000);
+        test.programs->occupy([] { QThread::msleep(300); }); // so late the script is loaded
+        const FoundProgram found = test.findPatiently();
+        CHECK(clock.elapsed() >= 300);
+        CHECK(clock.elapsed() < 3'000);
+        CHECK(found.possible == QStringList{"org.kde.kate"});
+        CHECK_FALSE(found.program); // it may have become active only after the copy
+        CHECK(eventually([&] { return test.told() == QList{true}; }));
+    }
+    SECTION("it does not come")
+    {
+        const PlayedKWin kwin({.runs = PlayedKWin::Runs::Never});
+        clock.start();
+        const Programs test(QCoreApplication::applicationPid(), 500);
+        CHECK_FALSE(test.find().program); // nothing is excluded: no waiting
+        CHECK(clock.elapsed() < 400);
+        const FoundProgram found = test.findPatiently();
+        CHECK(clock.elapsed() >= 500);
+        CHECK(clock.elapsed() < 2'000);
+        CHECK_FALSE(found.program);
+        CHECK(found.possible.isEmpty());
+
+        clock.start(); // later copies are not held up
+        CHECK(test.findPatiently().possible.isEmpty());
+        CHECK(clock.elapsed() < 200);
+        CHECK(test.told().isEmpty());
+    }
+    SECTION("KWin goes after it, and comes again")
+    {
+        auto kwin = std::make_unique<PlayedKWin>();
+        const Programs test(QCoreApplication::applicationPid(), 60'000);
+        REQUIRE(test.isReady());
+        kwin.reset();
+        REQUIRE(eventually([&] { return test.told() == QList{true, false}; }));
+        clock.start();
+        CHECK_FALSE(test.findPatiently().program);
+        CHECK(clock.elapsed() < 1'000);
+        kwin = std::make_unique<PlayedKWin>();
+        CHECK(eventually([&] { return test.told() == QList{true, false, true}; }));
+    }
 }

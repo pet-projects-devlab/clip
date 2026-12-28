@@ -84,6 +84,13 @@ Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(pa
         connect(this, &QPushButton::toggled, this, &Button::updateGeometry);
 }
 
+void Button::setKey(const QString& key)
+{
+    m_key = key;
+    updateGeometry();
+    update();
+}
+
 void Button::setLabel(const QString& label)
 {
     m_label = label;
@@ -231,6 +238,35 @@ void Button::mousePressEvent(QMouseEvent* event)
 {
     if (!m_isWaiting)
         QPushButton::mousePressEvent(event);
+}
+
+Switch::Switch(const QString& name, QWidget* parent) : QCheckBox(parent), m_look(startingLook())
+{
+    setObjectName(name);
+    setFocusPolicy(Qt::TabFocus); // as the buttons
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setProperty(FocusRing::wanted, true);
+}
+
+void Switch::setLook(const Look& look)
+{
+    m_look = look;
+    updateGeometry();
+    update();
+}
+
+void Switch::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    if (!isEnabled())
+        painter.setOpacity(0.5);
+    painter.setBrush(isChecked() ? m_look.colours().acc : m_look.colours().mute);
+    painter.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
+    const int edge = m_look.px(3), knob = height() - 2 * edge;
+    painter.setBrush(m_look.colours().win);
+    painter.drawEllipse(isChecked() ? width() - edge - knob : edge, edge, knob, knob);
 }
 
 KeyCap::KeyCap(const QString& key, QWidget* parent) : QWidget(parent), m_key(key), m_look(startingLook())
@@ -419,10 +455,10 @@ void FocusRing::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(m_look.colours().acc, 2));
-    // Round where the button is round.
+    // Round where the control is round.
     const auto* button = qobject_cast<Button*>(m_focused.data());
-    const bool isChip = button && button->isRound();
-    const double radius = isChip ? height() / 2.0 - 1 : m_look.px(8) + 2;
+    const bool isRound = (button && button->isRound()) || qobject_cast<Switch*>(m_focused.data());
+    const double radius = isRound ? height() / 2.0 - 1 : m_look.px(8) + 2;
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius, radius);
 }
 

@@ -28,6 +28,7 @@ public:
     void setPinned(bool pinned);
     // Copies the text that is marked in the preview. False if there is none.
     bool copySelection();
+    void setKeys(const QString& copy, const QString& copyPlain); // that do now what the buttons do; empty: none
 
     void setLook(const Look& look) override;
 

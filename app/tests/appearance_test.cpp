@@ -89,7 +89,7 @@ QStringList wordsIn(const QWidget& root)
     return result;
 }
 
-struct Choice {
+struct PartChoice {
     TextSize size;
     bool isDark;
     Language language;
@@ -103,7 +103,7 @@ public:
     // Gives the part its contents, as the main window does again after each change.
     using Fill = std::function<void(QWidget*, const Wording&)>;
 
-    PartWindow(const Choice& choice, const Make& make, Fill fill)
+    PartWindow(const PartChoice& choice, const Make& make, Fill fill)
         : m_wording(choice.language), m_part(make(m_wording)), m_fill(std::move(fill))
     {
         auto* rows = new QVBoxLayout(this);
@@ -113,7 +113,7 @@ public:
         show();
         REQUIRE(QTest::qWaitForWindowExposed(this));
     }
-    void change(const Choice& choice)
+    void change(const PartChoice& choice)
     {
         m_wording.setLanguage(choice.language);
         take(choice.look());
@@ -143,8 +143,8 @@ private:
     Fill m_fill;
 };
 
-const Choice first{TextSize::Normal, false, Language::Russian};
-const Choice further[] = {{TextSize::Large, false, Language::Russian}, {TextSize::Large, true, Language::Russian}, {TextSize::Large, true, Language::English},
+const PartChoice first{TextSize::Normal, false, Language::Russian};
+const PartChoice further[] = {{TextSize::Large, false, Language::Russian}, {TextSize::Large, true, Language::Russian}, {TextSize::Large, true, Language::English},
                           {TextSize::Small, false, Language::English}, {TextSize::Normal, false, Language::Russian}};
 
 } // namespace
@@ -208,7 +208,7 @@ TEST_CASE("Changed parts equal new ones")
         PartWindow changed(first, [&](const Wording& wording) { return changing = make(wording); }, fill);
         if (once)
             once(changing);
-        for (const Choice& choice : further) {
+        for (const PartChoice& choice : further) {
             INFO(name << ": text size " << static_cast<int>(choice.size) << (choice.isDark ? ", dark" : ", light") << (choice.language == Language::Russian ? ", Russian" : ", English"));
             changed.change(choice);
             QWidget* part = nullptr;
@@ -245,7 +245,7 @@ TEST_CASE("Open dates dialog follows a change")
     dialog->findChild<QCalendarWidget*>("lastDay")->setSelectedDate(lastDay);
     dialog->findChild<QPushButton*>("choose")->setFocus();
 
-    for (const Choice& choice : further) {
+    for (const PartChoice& choice : further) {
         INFO("text size " << static_cast<int>(choice.size) << (choice.isDark ? ", dark" : ", light") << (choice.language == Language::Russian ? ", Russian" : ", English"));
         window.change(choice);
         REQUIRE(dialog);

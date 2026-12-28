@@ -1,15 +1,19 @@
 #include "process.hpp"
+#include "handover.hpp"
 
 #include <QByteArray>
 #include <QFile>
+#include <QFileInfo>
 #include <QList>
 
 #include <algorithm>
 
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 
 #include <fcntl.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -37,6 +41,22 @@ void noteRequest([[maybe_unused]] const QByteArray& name)
 #endif
 }
 
+void noteKeptOut(const QByteArray& login, bool on)
+{
+    QFile note(QFileInfo(socketPath()).path() + u'/' + QLatin1StringView(keptOutNote));
+    if (on ? !note.open(QIODevice::WriteOnly) || note.write(login) < 0 : note.exists() && !note.remove())
+        std::fputs("clip-recorder: a note could not be changed\n", stderr);
+}
+
+void forbidRefills()
+{
+    QFile note(QFileInfo(socketPath()).path() + u'/' + QLatin1StringView(refillNote));
+    if (!note.exists() || note.remove())
+        return;
+    if (!note.open(QIODevice::WriteOnly) || note.write("no") < 0) // which is no login
+        std::fputs("clip-recorder: a note could not be removed\n", stderr);
+}
+
 void switchOffCrashDumps()
 {
     rlimit cores{};
@@ -45,6 +65,10 @@ void switchOffCrashDumps()
     cores.rlim_cur = cores.rlim_max;
     ::setrlimit(RLIMIT_CORE, &cores);
 }
+
+void setProcessName(const char* name) { ::prctl(PR_SET_NAME, name); }
+
+QString programFolder() { return QFile::symLinkTarget(QStringLiteral("/proc/self/exe")).section(u'/', 0, -2); }
 
 bool RestartLimit::allows()
 {

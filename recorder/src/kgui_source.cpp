@@ -1,6 +1,7 @@
 #include "kgui_source.hpp"
 #include "format_names.hpp"
 #include "process.hpp"
+#include "wayland_access.hpp"
 
 #include <KSystemClipboard>
 
@@ -29,13 +30,9 @@ namespace {
 constexpr qint64 silenceOnWayland = 900;
 constexpr qint64 silenceOnX11 = 4'500;
 constexpr int presentMs = 300;
+constexpr int catchUpMs = 500; // the X server answers at once, unless it stands still
 
-// Nothing if Clip was built for a Qt in which this interface was another one.
-wl_display* waylandConnection()
-{
-    const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    return wayland && handover::timeFor("connection", 1) != 0 ? wayland->display() : nullptr;
-}
+using handover::waylandConnection;
 
 // Tells one connection from the next. After a crash of KWin Qt connects again, perhaps at the same address in memory.
 quint64 socketOf(wl_display* display)
@@ -82,14 +79,42 @@ class KguiSource::OwnerWatch : public QAbstractNativeEventFilter {
 public:
     OwnerWatch()
     {
-        xcb_connection_t* display = qApp->nativeInterface<QNativeInterface::QX11Application>()->connection();
         const std::unique_ptr<xcb_query_extension_reply_t, decltype(&std::free)> xfixes(
-            xcb_query_extension_reply(display, xcb_query_extension(display, 6, "XFIXES"), nullptr), &std::free);
+            xcb_query_extension_reply(m_display, xcb_query_extension(m_display, 6, "XFIXES"), nullptr), &std::free);
         m_selectionEvent = xfixes && xfixes->present ? xfixes->first_event : 0;
         qApp->installNativeEventFilter(this);
+
+        m_window = xcb_generate_id(m_display);
+        const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(m_display)).data->root;
+        xcb_create_window(m_display, XCB_COPY_FROM_PARENT, m_window, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
+                          XCB_COPY_FROM_PARENT, 0, nullptr);
     }
+
+    // Returns when Qt has handled everything that the X server had to say until now: this program sends an event to
+    // itself and waits for it. An answer to a question would overtake what Qt has not taken over yet. False if it does
+    // not come.
+    bool catchUp()
+    {
+        xcb_client_message_event_t event{};
+        event.response_type = XCB_CLIENT_MESSAGE;
+        event.format = 32;
+        event.window = m_window;
+        event.type = XCB_ATOM_INTEGER;
+        event.data.data32[0] = ++m_sent;
+        xcb_send_event(m_display, 0, m_window, XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char*>(&event));
+        xcb_flush(m_display);
+        QEventLoop loop;
+        m_wait = &loop;
+        QTimer::singleShot(catchUpMs, &loop, &QEventLoop::quit);
+        if (m_received != m_sent)
+            loop.exec();
+        m_wait = nullptr;
+        return m_received == m_sent;
+    }
+
     bool hasOwner() const { return !m_owner || *m_owner != XCB_NONE; } // not known yet: Qt told of a change
     uint32_t owner() const { return m_owner.value_or(XCB_NONE); }
+    uint32_t changedAt() const { return m_changedAt; }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
     {
@@ -99,14 +124,31 @@ public:
             uint32_t window, owner, selection, time, selectionTime;
         };
         const auto* event = static_cast<const SelectionEvent*>(message);
-        if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent)
+        if ((event->type & 0x7f) == XCB_CLIENT_MESSAGE) {
+            const auto* own = static_cast<const xcb_client_message_event_t*>(message);
+            if (own->window != m_window)
+                return false;
+            m_received = own->data.data32[0];
+            if (m_wait && m_received == m_sent)
+                m_wait->quit();
+            return true;
+        }
+        if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent) {
             m_owner = event->owner;
+            m_changedAt = event->time;
+        }
         return false;
     }
 
 private:
+    xcb_connection_t* const m_display = qApp->nativeInterface<QNativeInterface::QX11Application>()->connection();
+    xcb_window_t m_window = XCB_NONE; // to send something to
+    uint32_t m_sent = 0;
+    uint32_t m_received = 0;
+    QEventLoop* m_wait = nullptr;
     uint8_t m_selectionEvent = 0;
     std::optional<uint32_t> m_owner;
+    uint32_t m_changedAt = 0;
 };
 
 // Since when a change may have been made that is received now. Changes wait as long as the reader is busy. So a reading's
@@ -182,6 +224,7 @@ KguiSource::KguiSource(QObject* parent)
     if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
         m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
+        m_x11Programs->watch();
     } else {
         wl_display* const display = waylandConnection();
         if (display)
@@ -190,7 +233,9 @@ KguiSource::KguiSource(QObject* parent)
         m_x11Change = m_changes; // who copied the present content cannot be known
         if (display) {
             m_readingTimes = std::make_unique<ReadingTimes>(display);
-            m_programs = std::make_unique<KWinPrograms>(compositorOf(display));
+            KWinPrograms::Times times;
+            times.firstReportMs = handover::timeFor("firstreport", times.firstReportMs);
+            m_programs = std::make_unique<KWinPrograms>(compositorOf(display), times, [this](bool) { reportNaming(); });
         } else {
             std::fprintf(stderr, "clip-recorder: copies get no program name: built for another version of Qt\n");
         }
@@ -204,10 +249,15 @@ KguiSource::KguiSource(QObject* parent)
         ++m_changes;
         if (m_x11Mark && m_x11Mark->hasNewCopy())
             m_x11Change = m_changes;
-        if (isEmpty())
-            return; // a program has closed; that is no copy, and a refill may follow
-        if (m_x11Programs)
-            m_x11Windows = m_x11Programs->look(m_ownerWatch->owner());
+        if (isEmpty()) {
+            reportChange({.emptied = true}); // a program has closed; that is no copy, and a refill may follow
+            return;
+        }
+        if (m_x11Programs) {
+            if (m_undelivered == 0)
+                m_x11ChangedAt = m_ownerWatch->changedAt();
+            m_x11Windows = m_x11Programs->look(m_ownerWatch->owner(), m_x11ChangedAt);
+        }
         // Later, because a reading must not begin inside the handling of the display's events.
         if (m_undelivered++ == 0) {
             m_from = from;
@@ -217,6 +267,11 @@ KguiSource::KguiSource(QObject* parent)
 }
 
 KguiSource::~KguiSource() = default;
+
+bool KguiSource::fitsQt()
+{
+    return !QGuiApplication::platformName().startsWith(u"wayland") || waylandConnection();
+}
 
 bool KguiSource::isSupported()
 {
@@ -245,7 +300,7 @@ void KguiSource::deliver()
     if (m_programs)
         change.findProgram = m_programs->ask(m_from);
     else if (m_x11Programs) // later, because it may have to read desktop entries, and the program may close meanwhile
-        change.findProgram = [this, windows = m_x11Windows] { return m_x11Programs->find(windows); };
+        change.findProgram = [this, windows = m_x11Windows](FirstReport) { return m_x11Programs->find(windows); };
     reportChange(change);
 }
 
@@ -271,11 +326,29 @@ void KguiSource::readingEnds()
     }
 }
 
+void KguiSource::catchUp()
+{
+    if (m_ownerWatch) {
+        if (!m_ownerWatch->catchUp())
+            reportChange({.emptied = true}); // nothing is certain
+        return;
+    }
+    wl_display* const display = waylandConnection();
+    bool isAnswered = display != nullptr;
+    for (int i = 0; i < 2 && isAnswered; ++i) // the content comes after the news that there is one, as at the start
+        isAnswered = wl_display_roundtrip(display) >= 0;
+    // Newer versions of KGuiAddons tell a change a moment later than they have it.
+    const bool isLast = m_undelivered > 0 || m_clipboard->mimeData(QClipboard::Clipboard) == m_offeredData.data();
+    if (!isAnswered || !isLast)
+        reportChange({.emptied = true});
+}
+
 Offer KguiSource::offer()
 {
     m_offered = m_changes;
     m_isMarkedOnX11 = false;
     const QMimeData* data = m_clipboard->mimeData(QClipboard::Clipboard);
+    m_offeredData = data;
     if (!data)
         return {};
     QElapsedTimer clock;
@@ -286,6 +359,7 @@ Offer KguiSource::offer()
     Offer offer;
     for (const QString& name : formats)
         offer.names << name.toUtf8();
+    m_x11Copies = m_x11Mark ? m_x11Mark->copies() : 0;
     if (m_x11Mark && m_x11Change == m_changes && !offer.names.contains(passwordMark)) {
         const X11Mark::State mark = m_x11Mark->state();
         if (mark == X11Mark::State::NoAnswer)
@@ -306,7 +380,8 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
     if (m_isMarkedOnX11 && name == passwordMark)
         return m_x11Mark->read(maxBytes, deadline);
     const QMimeData* mimeData = m_clipboard->mimeData(QClipboard::Clipboard);
-    if (!mimeData)
+    // Newer versions of KGuiAddons tell a change a moment later than they have it.
+    if (!mimeData || (!m_isX11 && mimeData != m_offeredData.data()))
         return {Outcome::Gone, {}};
     QElapsedTimer clock;
     clock.start();
@@ -315,19 +390,30 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
         const bool isSilent = clock.elapsed() >= (m_isX11 ? silenceOnX11 : silenceOnWayland);
         return {isSilent ? Outcome::NoAnswer : hasChanged() ? Outcome::Gone : Outcome::Empty, {}};
     }
+    bool mayBeNext = false;
     if (m_isX11 && hasChanged()) {
         // X11 asks whoever has the clipboard at that moment, so this may already be the next program's content. An
-        // ordinary one is only recorded twice, which the history joins, but a password must not be used.
+        // ordinary one is only recorded twice, which the history joins, but a password must not be used. Whether that
+        // program is excluded is for the reader to say.
         const QMimeData* next = m_clipboard->mimeData(QClipboard::Clipboard);
         const QStringList names = next ? next->formats() : QStringList();
         if (names.isEmpty() || names.contains(QLatin1StringView(passwordMark)))
             return {Outcome::Gone, {}};
+        mayBeNext = true;
+    }
+    if (m_x11Mark && m_x11Change == m_offered && m_x11Mark->copies() != m_x11Copies) {
+        // The same through KWin, which tells of that copy a little later.
+        if (wl_display* const display = waylandConnection())
+            wl_display_roundtrip(display);
+        if (!hasChanged())
+            return {Outcome::Gone, {}};
+        mayBeNext = true;
     }
     if (m_x11Mark && !m_isMarkedOnX11 && m_x11Mark->hasNewCopy() && m_x11Mark->state() != X11Mark::State::None)
         return {Outcome::Gone, {}}; // the same through KWin, which asks whoever has the clipboard of the X11 programs
     if (data.size() > maxBytes)
         return {Outcome::TooLarge, {}};
-    return {Outcome::Complete, std::move(data)};
+    return {Outcome::Complete, std::move(data), mayBeNext};
 }
 
 } // namespace clip::recorder

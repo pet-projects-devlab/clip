@@ -150,6 +150,8 @@ void ExtensionSource::Changed(uint changes, bool present, bool refill, const QSt
 {
     if (m_state.state != RecorderState::Recording || connection().name() != m_connection->name())
         return;
+    if (timeFor("windows", 0) != 0) // for checks in real sessions
+        std::fprintf(stderr, "clip-recorder: window: %s, before it: %s\n", qUtf8Printable(programId), qUtf8Printable(recentIds.join(u' ')));
     m_names.clear();
     for (const QString& name : formats)
         m_names << name.toUtf8();

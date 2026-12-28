@@ -1,0 +1,82 @@
+# For Fedora and openSUSE. tools/package.sh fills this in and sets "dist" on openSUSE.
+# Nothing here limits the version of Qt or KDE upwards: Clip says itself when it no longer fits.
+%global debug_package %{nil}
+%global _build_id_links none
+
+Name:           clip
+Version:        @VERSION@
+Release:        @REVISION@%{?dist}
+Summary:        Clipboard history for KDE and GNOME
+License:        @LICENCE@ AND LGPL-2.1-or-later
+Packager:       @MAINTAINER@
+Source0:        clip-%{version}.tar.gz
+
+BuildRequires:  cmake
+BuildRequires:  gcc-c++
+%if 0%{?suse_version}
+BuildRequires:  ninja
+%else
+BuildRequires:  ninja-build
+%endif
+BuildRequires:  cmake(Qt6Widgets) >= 6.8
+BuildRequires:  cmake(Qt6DBus) >= 6.8
+BuildRequires:  cmake(Qt6Network) >= 6.8
+BuildRequires:  cmake(Qt6Svg) >= 6.8
+BuildRequires:  cmake(KF6GuiAddons)
+BuildRequires:  cmake(KF6WindowSystem)
+BuildRequires:  cmake(KF6GlobalAccel)
+BuildRequires:  cmake(LayerShellQt)
+BuildRequires:  cmake(Catch2) >= 3
+BuildRequires:  pkgconfig(sqlite3)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(xcb-keysyms)
+BuildRequires:  pkgconfig(xcb-res)
+BuildRequires:  pkgconfig(xcb-xfixes)
+BuildRequires:  pkgconfig(xcb-xtest)
+
+# Qt loads its part for Wayland by itself when it is there, so no tool finds it.
+%if 0%{?suse_version}
+Requires:       qt6-wayland
+%else
+Requires:       qt6-qtbase-gui
+%endif
+Requires:       hicolor-icon-theme
+Recommends:     xdg-utils
+# It has a program of the same name.
+Conflicts:      geomview
+
+%description
+Clip keeps what you have copied, texts, pictures and files, finds it again by
+words and pastes it. It starts together with the desktop session.
+
+%prep
+%autosetup -n clip-%{version}
+
+%build
+export CXXFLAGS="${CXXFLAGS:-%{optflags}}" CFLAGS="${CFLAGS:-%{optflags}}"
+cmake -S . -B build -G Ninja \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=None \
+    -DBUILD_TESTING=ON \
+    -DCLIP_CORE_TESTS_ONLY=ON \
+    -DCLIP_GNOME_EXTENSION=OFF
+cmake --build build
+
+%install
+# openSUSE strips programs only when it makes a package with the debug information.
+DESTDIR=%{buildroot} cmake --install build --strip
+
+%check
+ctest --test-dir build -L core --no-tests=error --output-on-failure
+
+%files
+%license packaging/LICENSE packaging/NOTICE LICENSES/LGPL-2.1-or-later.txt
+%{_bindir}/clip
+%{_bindir}/clip-recorder
+%{_datadir}/applications/org.clip.Clip.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.clip.Clip.svg
+%{_sysconfdir}/xdg/autostart/org.clip.Clip.desktop
+
+%changelog
+* @DATE@ @MAINTAINER@ - @VERSION@-@REVISION@
+- Clip @VERSION@.

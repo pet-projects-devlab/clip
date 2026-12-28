@@ -22,7 +22,7 @@ public:
     }
     void copy()
     {
-        copyEntry(*service, id, false, &context, [this](const CopyOutcome& outcome) { outcomes << outcome; }, desktop);
+        copyEntry(*service, id, Form::Whole, &context, [this](const CopyOutcome& outcome) { outcomes << outcome; }, desktop);
     }
     [[nodiscard]] bool isTold(CopyOutcome::Result result)
     {
@@ -84,7 +84,7 @@ TEST_CASE("Copy is told when the desktop has answered")
     SECTION("who wanted it has gone")
     {
         auto context = std::make_unique<QObject>();
-        copyEntry(*test.service, test.id, false, context.get(), [&](const CopyOutcome& outcome) { test.outcomes << outcome; }, test.desktop);
+        copyEntry(*test.service, test.id, Form::Whole, context.get(), [&](const CopyOutcome& outcome) { test.outcomes << outcome; }, test.desktop);
         REQUIRE(eventually([&] { return static_cast<bool>(answer); }));
         context.reset();
         answer();

@@ -28,7 +28,7 @@ TrayState stateOf(const Recording& recording, const Wording& wording)
     if (recording.state() == Recording::State::NotWorking || recording.state() == Recording::State::Unsupported)
         return {TrayLook::Trouble, words};
     const Recording::Report& report = recording.report();
-    if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved; all > 0)
+    if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved + report.tooEarly; all > 0)
         return {TrayLook::Trouble, wording(text::trayNotRecorded, wording.number(all))};
     if (report.loop)
         return {TrayLook::Trouble, wording(text::copiedTooOften)};
@@ -46,14 +46,18 @@ QIcon trayIcon(TrayLook look)
     return icon;
 }
 
-Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObject(parent), m_recording(recording), m_wording(wording)
+Tray::Tray(Recording& recording, const Wording& wording, bool isWanted, QObject* parent)
+    : QObject(parent), m_recording(recording), m_wording(wording), m_isWanted(isWanted)
 {
     m_state = m_menu.addAction(QString());
     m_state->setObjectName(QStringLiteral("state"));
     m_state->setEnabled(false);
-    QAction* open = m_menu.addAction(QString());
-    open->setObjectName(QStringLiteral("open"));
-    connect(open, &QAction::triggered, this, &Tray::openWanted);
+    m_package = new QAction(&m_menu);
+    m_package->setObjectName(QStringLiteral("package"));
+    m_package->setEnabled(false);
+    m_open = m_menu.addAction(QString());
+    m_open->setObjectName(QStringLiteral("open"));
+    connect(m_open, &QAction::triggered, this, &Tray::openWanted);
     m_pause = m_menu.addAction(QString());
     m_pause->setObjectName(QStringLiteral("pause"));
     connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
@@ -67,7 +71,8 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
     connect(quit, &QAction::triggered, this, &Tray::quitWanted, Qt::QueuedConnection);
     connect(&m_recording, &Recording::changed, this, &Tray::showState);
     m_wording.keep(this, [=, this] {
-        open->setText(m_wording(text::openClip));
+        m_package->setText(m_wording(text::newPackageNeeded));
+        m_open->setText(m_wording(text::openClip));
         settings->setText(m_wording(text::settingsMore));
         quit->setText(m_wording(text::quit));
         showState();
@@ -82,7 +87,7 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
 
 void Tray::lookForHost()
 {
-    if (m_icon || m_isOver)
+    if (m_icon || m_isOver || !m_isWanted)
         return;
     QDBusMessage question = QDBusMessage::createMethodCall(watcherName, watcherPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                            QStringLiteral("Get"));
@@ -92,7 +97,7 @@ void Tray::lookForHost()
     connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
         const QDBusPendingReply<QVariant> reply = *answer;
         answer->deleteLater();
-        if (!m_icon && !m_isOver && !reply.isError() && reply.value().toBool())
+        if (!m_icon && !m_isOver && m_isWanted && !reply.isError() && reply.value().toBool())
             create();
     });
 }
@@ -109,6 +114,16 @@ void Tray::create()
     m_icon->show();
 }
 
+void Tray::setWanted(bool isWanted)
+{
+    if (m_isWanted == isWanted)
+        return;
+    m_isWanted = isWanted;
+    m_icon.reset();
+    m_look.reset(); // the next one has no picture yet
+    lookForHost();
+}
+
 void Tray::hide()
 {
     m_isOver = true;
@@ -120,11 +135,18 @@ void Tray::showState()
 {
     const TrayState state = stateOf(m_recording, m_wording);
     m_state->setText(QString(state.words).replace(u'&', QStringLiteral("&&")));
+    if (!m_recording.doesNotFitQt())
+        m_menu.removeAction(m_package);
+    else if (!m_menu.actions().contains(m_package))
+        m_menu.insertAction(m_open, m_package);
     m_pause->setText(m_wording(m_recording.isPaused() ? text::resumeRecording : text::pauseRecording));
     m_pause->setEnabled(m_recording.state() != Recording::State::Unsupported);
     if (!m_icon)
         return;
-    if (const QString toolTip = QStringLiteral("Clip · ") + state.words; m_icon->toolTip() != toolTip)
+    QString toolTip = QStringLiteral("Clip · ") + state.words;
+    if (m_recording.doesNotFitQt())
+        toolTip += u'\n' + m_wording(text::newPackageNeeded);
+    if (m_icon->toolTip() != toolTip)
         m_icon->setToolTip(toolTip);
     if (m_look != state.look) {
         m_look = state.look;

@@ -19,10 +19,10 @@ namespace clip::test {
 // clip-offer with these options. It offers its content until it is replaced or this object is gone.
 class Offering {
 public:
-    explicit Offering(const QStringList& options)
+    explicit Offering(const QStringList& options, const QString& program = QStringLiteral(CLIP_OFFER))
     {
         m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        m_process.start(QStringLiteral(CLIP_OFFER), options);
+        m_process.start(program, options);
         // One that waits for a key has nothing to offer yet.
         const QByteArray sign = options.contains(QStringLiteral("--on-key")) ? "shown" : "offered";
         REQUIRE(eventually([&] { return lines().contains(sign); }, 10'000));
@@ -48,6 +48,14 @@ public:
         m_process.write("id " + id + "\n");
         QTest::qWait(1'000);
     }
+
+    // Its window gets another title.
+    void retitle(const QByteArray& title)
+    {
+        m_process.write("title " + title + "\n");
+        QTest::qWait(500);
+    }
+    qint64 pid() const { return m_process.processId(); }
 
     int offers() { return static_cast<int>(lines().count("offered")); }
     // The formats that somebody has asked for, in this order.

@@ -1,6 +1,7 @@
 // Presses keys as a keyboard does, for the tests: through KWin's own protocol for that, or with --x11 through XTEST.
 //   clip-keys [--x11] <token>...
 // ctrl+alt+v presses and releases, down:ctrl and up:ctrl do half of it, wait:200 waits so many milliseconds.
+// click:300,200 presses the left button of the mouse there.
 // repeat:enter sends, on X11, only the release of the pair by which a held key repeats: a slow program can see it alone for a moment.
 // A name stands for the place of the key on an English keyboard, whatever the layout is.
 #include "fake-input-client.h"
@@ -32,7 +33,7 @@ const std::map<std::string, unsigned> keys{
     {"0", KEY_0}, {"space", KEY_SPACE}, {"enter", KEY_ENTER}, {"esc", KEY_ESC}, {"tab", KEY_TAB}, {"backspace", KEY_BACKSPACE},
     {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"home", KEY_HOME}, {"end", KEY_END},
     {"pageup", KEY_PAGEUP}, {"pagedown", KEY_PAGEDOWN}, {"ctrl", KEY_LEFTCTRL}, {"shift", KEY_LEFTSHIFT}, {"alt", KEY_LEFTALT},
-    {"meta", KEY_LEFTMETA}, {"f4", KEY_F4}, {"dot", KEY_DOT}, {"capslock", KEY_CAPSLOCK}, {"numlock", KEY_NUMLOCK},
+    {"meta", KEY_LEFTMETA}, {"insert", KEY_INSERT}, {"f4", KEY_F4}, {"dot", KEY_DOT}, {"capslock", KEY_CAPSLOCK}, {"numlock", KEY_NUMLOCK},
 };
 
 [[noreturn]] void refuse(const std::string& why, int code = 64)
@@ -53,6 +54,7 @@ class Keyboard {
 public:
     virtual ~Keyboard() = default;
     virtual void set(unsigned key, bool isDown) = 0; // returns when the other side has it
+    virtual void click(int x, int y) = 0;
     virtual void sendRelease(unsigned) { refuse("only X11 repeats keys"); } // while the key stays down
 };
 
@@ -89,6 +91,14 @@ public:
         if (wl_display_roundtrip(m_display) < 0)
             refuse("the connection broke", 1);
     }
+    void click(int x, int y) override
+    {
+        org_kde_kwin_fake_input_pointer_motion_absolute(m_input, wl_fixed_from_int(x), wl_fixed_from_int(y));
+        for (const auto state : {WL_POINTER_BUTTON_STATE_PRESSED, WL_POINTER_BUTTON_STATE_RELEASED})
+            org_kde_kwin_fake_input_button(m_input, BTN_LEFT, state);
+        if (wl_display_roundtrip(m_display) < 0)
+            refuse("the connection broke", 1);
+    }
 
 private:
     wl_display* const m_display;
@@ -112,6 +122,16 @@ public:
         const std::unique_ptr<xcb_generic_error_t, decltype(&std::free)> error(xcb_request_check(m_x, request), &std::free);
         if (error || xcb_connection_has_error(m_x))
             refuse("X11 has not taken the key", 1);
+    }
+    void click(int x, int y) override
+    {
+        const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(m_x)).data->root;
+        xcb_test_fake_input(m_x, XCB_MOTION_NOTIFY, 0, XCB_CURRENT_TIME, root, static_cast<int16_t>(x), static_cast<int16_t>(y), 0);
+        xcb_test_fake_input(m_x, XCB_BUTTON_PRESS, 1, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        const xcb_void_cookie_t last = xcb_test_fake_input_checked(m_x, XCB_BUTTON_RELEASE, 1, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        const std::unique_ptr<xcb_generic_error_t, decltype(&std::free)> error(xcb_request_check(m_x, last), &std::free);
+        if (error || xcb_connection_has_error(m_x))
+            refuse("X11 has not taken the click", 1);
     }
     void sendRelease(unsigned key) override
     {
@@ -162,6 +182,11 @@ int main(int argc, char** argv)
     for (const std::string& token : tokens) {
         if (token.starts_with("wait:")) {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(token.c_str() + 5)));
+        } else if (token.starts_with("click:")) {
+            int x = 0, y = 0;
+            if (std::sscanf(token.c_str(), "click:%d,%d", &x, &y) != 2)
+                refuse("no place in " + token);
+            keyboard->click(x, y);
         } else if (token.starts_with("repeat:")) {
             keyboard->sendRelease(codeOf(token.substr(7)));
         } else if (token.starts_with("down:") || token.starts_with("up:")) {

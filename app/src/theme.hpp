@@ -34,7 +34,7 @@ struct ColourPair {
     const char* name;
     QColor Colours::* front;
     QColor Colours::* back;
-    bool isRing; // the focus ring needs less contrast than text
+    bool isRing; // the focus ring, as the knob of a switch, needs less contrast than text
 };
 std::span<const ColourPair> colourPairs();
 

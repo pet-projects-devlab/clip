@@ -14,12 +14,22 @@ public:
 
 QString nameOf(Function function, const Wording& wording)
 {
-    return wording(function == Function::Quick ? text::quickPaste : text::wholeHistory);
+    switch (function) {
+    case Function::Quick: return wording(text::quickPaste);
+    case Function::History: return wording(text::wholeHistory);
+    case Function::Plain: return wording(text::pastePlain);
+    }
+    return {};
 }
 
 QString commandOf(Function function)
 {
-    return function == Function::Quick ? QStringLiteral("clip --quick") : QStringLiteral("clip");
+    switch (function) {
+    case Function::Quick: return QStringLiteral("clip --quick");
+    case Function::History: return QStringLiteral("clip");
+    case Function::Plain: return QStringLiteral("clip --paste-plain");
+    }
+    return {};
 }
 
 } // namespace
@@ -47,11 +57,13 @@ QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wordi
 
 QString helpText(Function function, const Wording& wording)
 {
-    return wording(text::hotkeyByHand, commandOf(function));
+    return wording(function == Function::Plain ? text::plainByHand : text::hotkeyByHand, commandOf(function));
 }
 
 QKeySequence defaultHotkey(Function function)
 {
+    if (function == Function::Plain)
+        return {};
     return QKeySequence(Qt::CTRL | Qt::ALT | (function == Function::Quick ? Qt::Key_V : Qt::Key_H));
 }
 

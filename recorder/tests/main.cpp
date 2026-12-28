@@ -12,11 +12,10 @@ namespace {
 
 int runAsQuittingClip(int argc, char** argv)
 {
-    const QApplication app(argc, argv);
-    QSocketNotifier input(0, QSocketNotifier::Read);
-    return clip::app::runClip(clip::app::ClipApp::Show::Nothing, [&](clip::app::ClipApp& program) {
-        QObject::connect(&input, &QSocketNotifier::activated, &program, [&] {
-            input.setEnabled(false);
+    return clip::app::runClip(argc, argv, [](clip::app::ClipApp& program) {
+        auto* input = new QSocketNotifier(0, QSocketNotifier::Read, &program);
+        QObject::connect(input, &QSocketNotifier::activated, &program, [&program, input] {
+            input->setEnabled(false);
             char letter = 0;
             if (::read(0, &letter, 1) == 1) // not at the end of the input, as in one that was started again
                 program.quit();

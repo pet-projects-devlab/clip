@@ -4,6 +4,7 @@
 #include "made_up_copies.hpp"
 #include "pictures.hpp"
 #include "played_gnome.hpp"
+#include "played_paste.hpp"
 
 #include <QClipboard>
 #include <QMouseEvent>
@@ -746,9 +747,92 @@ TEST_CASE("Entry is chosen by each way")
     CHECK(found.value("text/html") == "<b>entry 6</b>");
 }
 
+TEST_CASE("Small window says what Enter does")
+{
+    struct Case { std::optional<Target> below; PasteDesktop::Access access; bool pastes; };
+    Target ownCommand = PlayedPasteDesktop::target("xterm");
+    ownCommand.canPaste = false;
+    PlayedPaste played;
+    QuickTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    const bool isRussian = test.language == Language::Russian;
+    test.scheme.set(isRussian ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    const QString copies = isRussian ? "копировать" : "copy", pastes = isRussian ? "вставить" : "paste";
+    test.show();
+    CHECK(test.said("quickEnter") == copies); // nobody can paste
+    test.quick->close();
+    test.quick->pasteWith(played.desktop, played.paste);
+    using Access = PasteDesktop::Access;
+    for (const Case& c : {Case{PlayedPasteDesktop::target(), Access::Ready, true}, Case{std::nullopt, Access::Ready, false},
+                          Case{ownCommand, Access::Ready, false}, Case{PlayedPasteDesktop::target(), Access::Refused, false},
+                          Case{PlayedPasteDesktop::target(), Access::None, false}, Case{PlayedPasteDesktop::target(), Access::Ready, true}}) {
+        played.desktop.below = c.below;
+        played.desktop.where = c.access;
+        test.show();
+        CHECK(test.said("quickEnter") == (c.pastes ? pastes : copies));
+        keepPicture(test, QString(c.pastes ? "enter-pastes-" : "enter-copies-") + (isRussian ? "light" : "dark"));
+        test.quick->close();
+    }
+}
+
+TEST_CASE("Late request withdraws the notification")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    test.hit(Qt::Key_Return);
+    REQUIRE(eventually([&] { return notifications.told.size() == 1; })); // the program below does not ask
+    CHECK(notifications.told.first().title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(played.desktop.sent == QStringList{"Редактор"});
+    CHECK(notifications.withdrawn.isEmpty());
+    SECTION("the program asks after all")
+    {
+        CHECK(pasted().value("text/plain") == "text 5");
+        CHECK(eventually([&] { return notifications.withdrawn == QList<uint>{1}; }));
+    }
+    SECTION("something else has been told since")
+    {
+        played.desktop.below.reset();
+        test.show();
+        test.hit(Qt::Key_Return);
+        REQUIRE(eventually([&] { return notifications.told.size() == 2; }));
+        CHECK(pasted().value("text/plain") == "text 5");
+        QTest::qWait(100);
+        CHECK(notifications.withdrawn.isEmpty());
+    }
+}
+
+TEST_CASE("Withdrawn before the answer")
+{
+    PlayedNotifications notifications;
+    CopyNotification notification;
+    notification.withdraw(); // there is none
+    notification.show("one");
+    notification.withdraw(); // its number is not known yet
+    notification.show("two");
+    REQUIRE(eventually([&] { return notifications.told.size() == 2 && !notifications.withdrawn.isEmpty(); }));
+    QTest::qWait(100);
+    CHECK(notifications.withdrawn == QList<uint>{1});
+    notification.withdraw();
+    notification.withdraw();
+    CHECK(eventually([&] { return notifications.withdrawn == QList<uint>{1, 2}; }));
+    notification.show("three");
+    REQUIRE(eventually([&] { return notifications.told.size() == 3; }));
+    CHECK(notifications.told.last().replaced == 0);
+    CHECK(notifications.withdrawn.size() == 2);
+}
+
 TEST_CASE("Copied and told")
 {
     PlayedNotifications notifications;
+    PlayedPaste played; // without a program below
     QuickTest test;
     const NewEntry copy = formattedCopy("Договор", "<b>Договор</b>\xff\xfe end");
     prepare(test.file, [&](HistoryStore& store) {
@@ -756,6 +840,7 @@ TEST_CASE("Copied and told")
         REQUIRE(store.add(copy));
     });
     test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
     test.connectRecorder();
     test.show();
     const QStringList before = test.quickTitles();
@@ -776,6 +861,7 @@ TEST_CASE("Copied and told")
     CHECK(told.hints.value("urgency").toInt() == 0);
     CHECK(told.hints.value("desktop-entry").toString() == u"org.clip.Clip");
     CHECK(told.replaced == 0);
+    CHECK(played.desktop.sent.isEmpty());
 
     // The next one takes its place.
     test.show();
@@ -1109,4 +1195,395 @@ TEST_CASE("Look of the small window")
         CHECK(test.quick->width() - shadow.left() - shadow.right() == 580);
         CHECK(test.quick->height() - shadow.top() - shadow.bottom() == 636);
     }
+}
+
+TEST_CASE("Another window becomes active just before the paste")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    played.desktop.result = Sent::Result::NotSent; // the desktop finds the target without the keyboard
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    test.hit(Qt::Key_Return);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+    const bool isOther = GENERATE(true, false);
+    INFO((isOther ? "another one" : "the program below itself"));
+    if (isOther)
+        played.desktop.below = PlayedPasteDesktop::target("another"); // the window has not heard of it yet
+    played.desktop.areKeysUp = true;
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK_FALSE(test.quick->isVisible());
+    CHECK(played.desktop.activated == (isOther ? 0 : 1)); // the user's window keeps the keyboard
+}
+
+TEST_CASE("Nothing is called copied before it is")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    QWidget other;
+    {
+        Occupied busy(*test.service);
+        test.hit(Qt::Key_Return);
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+        CHECK(eventually([&] { return !test.quick->isVisible(); }));
+        QTest::qWait(500); // the paste has given up
+        CHECK(notifications.told.isEmpty());
+        busy.release();
+    }
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.value(0).title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(QApplication::clipboard()->text() == u"text 5");
+}
+
+TEST_CASE("Program below is asked for when the window opens")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target("old");
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    played.desktop.beforeActive = [&] { played.desktop.below = PlayedPasteDesktop::target("new"); };
+    test.quick->open();
+    test.show();
+    CHECK(test.said("quickEnter") == u"вставить");
+    test.hit(Qt::Key_Return);
+    CHECK(eventually([&] { return played.desktop.sent == QStringList{"new"}; }));
+    SECTION("closed before the answer")
+    {
+        played.desktop.beforeActive = [] {};
+        test.quick->open();
+        test.quick->dismiss(); // as when Clip quits
+        QTest::qWait(100);
+        CHECK_FALSE(test.quick->isVisible());
+    }
+    SECTION("called again before the answer")
+    {
+        for (const int times : {2, 3}) {
+            INFO(times);
+            for (int i = 0; i < times; ++i) {
+                played.desktop.beforeActive = [] {};
+                test.quick->toggle();
+            }
+            QTest::qWait(100);
+            CHECK(test.quick->isVisible() == (times % 2 == 1)); // an even number ends as it began
+        }
+    }
+}
+
+TEST_CASE("Paste of the small window is taken over")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    {
+        std::optional<Occupied> busy;
+        const bool isRead = GENERATE(true, false);
+        INFO((isRead ? "after the entry has been copied" : "before"));
+        if (!isRead)
+            busy.emplace(*test.service);
+        test.hit(Qt::Key_Return);
+        if (isRead)
+            REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+        QTest::qWait(50);
+        played.paste.takeOver(); // by the function for pasting without formatting
+        if (busy)
+            busy->release();
+    }
+    CHECK(eventually([&] { return !test.quick->isVisible(); }));
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.value(0).title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(QApplication::clipboard()->text() == u"text 5");
+    CHECK(played.desktop.sent.isEmpty());
+}
+
+namespace {
+
+// Both windows over a program that can be pasted into. They say with `choose` what the user does.
+struct ChoosingWindows {
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    QuickTest test;
+
+    explicit ChoosingWindows(const Choosing& choosing, const std::function<void(HistoryStore&)>& fill = {}, Language language = Language::Russian)
+    {
+        prepare(test.file, fill ? fill : [](HistoryStore& store) {
+            for (int i = 1; i <= 8; ++i)
+                REQUIRE(store.add(formattedCopy(QString("entry %1").arg(i), QString("<b>entry %1</b>").arg(i).toUtf8(), i * 1'000)));
+        });
+        test.language = language;
+        played.desktop.below = played.desktop.before = PlayedPasteDesktop::target();
+        test.begin();
+        test.quick->pasteWith(played.desktop, played.paste);
+        test.window->attach(played.desktop, played.paste);
+        set(choosing);
+    }
+    void set(const Choosing& choosing)
+    {
+        test.quick->setChoosing(choosing);
+        test.window->setChoosing(choosing);
+    }
+    QStringList told() const
+    {
+        QStringList result;
+        for (const PlayedNotifications::Told& one : notifications.told)
+            result << one.title;
+        return result;
+    }
+    void forget()
+    {
+        played.desktop.below = PlayedPasteDesktop::target();
+        played.desktop.sent.clear();
+        notifications.told.clear();
+        QApplication::clipboard()->setText("untouched");
+    }
+    void openMain()
+    {
+        played.desktop.below.reset(); // no other window is active then
+        test.window->showFresh();
+        REQUIRE(QTest::qWaitForWindowActive(test.window.get()));
+        REQUIRE(test.settled());
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    }
+    // In the small window, which it opens; `way` is "Enter", "Alt+2" or "click" and stands for the second row unless it is Enter.
+    void chooseSmall(const QString& way, Qt::KeyboardModifiers shift = Qt::NoModifier)
+    {
+        test.show();
+        if (way == u"Enter")
+            test.hit(Qt::Key_Return, shift);
+        else if (way == u"Alt+2")
+            test.hit(Qt::Key_2, Qt::AltModifier | shift);
+        else
+            QTest::mouseClick(test.rows()->viewport(), Qt::LeftButton, shift, test.middleOf(1));
+        REQUIRE(eventually([&] { return !test.quick->isVisible(); }));
+    }
+    [[nodiscard]] bool isPasted(int times = 1) { return eventually([&] { return played.desktop.sent.size() == times; }); }
+    [[nodiscard]] bool mainSaysCopied()
+    {
+        return eventually([&] { return test.child("copied")->isVisible() && test.label("copied") == u"Скопировано"; });
+    }
+};
+
+const QString pressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
+
+// The clipboard as other programs read it: the text and, with formatting, the same bytes.
+void checkClipboard(const QString& text, bool isPlain)
+{
+    const auto found = pasted();
+    CHECK(QString::fromUtf8(found.value("text/plain")) == text);
+    CHECK(found.value("text/html") == (isPlain ? QByteArray() : "<b>" + text.toUtf8() + "</b>"));
+}
+
+} // namespace
+
+TEST_CASE("Only copying from both windows")
+{
+    ChoosingWindows both({.pastes = false});
+    for (const auto& [way, text] : {std::pair("Enter", "entry 8"), std::pair("click", "entry 7"), std::pair("Alt+2", "entry 7")}) {
+        INFO(way);
+        both.forget();
+        both.chooseSmall(way);
+        CHECK(eventually([&] { return both.told() == QStringList{pressCtrlV}; }));
+        checkClipboard(text, false);
+        CHECK(both.played.desktop.activated == 0);
+    }
+    both.forget();
+    both.openMain();
+    both.test.press(Qt::Key_Return);
+    CHECK(both.mainSaysCopied());
+    checkClipboard("entry 8", false);
+    QTest::qWait(400); // longer than a paste takes
+    CHECK(both.test.window->isVisible());
+    CHECK(both.played.desktop.sent.isEmpty());
+    CHECK(both.told().isEmpty());
+
+    // Pasting again, without opening anything anew.
+    both.set({});
+    both.test.press(Qt::Key_Return);
+    CHECK(both.isPasted());
+    CHECK_FALSE(both.test.window->isVisible());
+}
+
+TEST_CASE("Only copying names the keys of a terminal")
+{
+    ChoosingWindows both({.pastes = false});
+    const auto tells = [&](const std::optional<Target>& below, const QString& words) {
+        INFO(words.toStdString());
+        both.forget();
+        both.played.desktop.below = below;
+        both.chooseSmall("Enter");
+        CHECK(eventually([&] { return both.told() == QStringList{words}; }));
+        CHECK(both.played.desktop.sent.isEmpty());
+    };
+    Target terminal = PlayedPasteDesktop::target("Konsole");
+    terminal.keys = PasteKeys::CtrlShiftV;
+    tells(terminal, "Скопировано. Нажмите Ctrl+Shift+V");
+    terminal.keys = PasteKeys::CtrlShiftInsert;
+    tells(terminal, "Скопировано. Нажмите Ctrl+Shift+Insert");
+    terminal.canPaste = false;
+    tells(terminal, "Скопировано. Вставьте командой самой программы");
+    tells(std::nullopt, pressCtrlV);
+}
+
+TEST_CASE("Shift changes its meaning")
+{
+    const bool isPlain = GENERATE(true, false);
+    INFO((isPlain ? "without formatting by default" : "with formatting by default"));
+    ChoosingWindows both({.isPlain = isPlain});
+    for (const Qt::KeyboardModifier shift : {Qt::NoModifier, Qt::ShiftModifier}) {
+        const bool leavesOut = isPlain != (shift == Qt::ShiftModifier);
+        INFO((shift ? "with Shift" : "without Shift"));
+        for (const auto& [way, text] : {std::pair("Enter", "entry 8"), std::pair("click", "entry 7"), std::pair("Alt+2", "entry 7")}) {
+            INFO(way);
+            both.forget();
+            both.chooseSmall(way, shift);
+            CHECK(both.isPasted());
+            checkClipboard(text, leavesOut);
+            CHECK(both.test.takeChosen() == QStringList{QString(text) + (leavesOut ? " plain" : "")});
+        }
+        both.forget();
+        both.openMain();
+        both.test.press(Qt::Key_Return, shift);
+        CHECK(both.isPasted());
+        checkClipboard("entry 8", leavesOut);
+        CHECK_FALSE(both.test.window->isVisible());
+    }
+}
+
+TEST_CASE("Entries that have no plain form")
+{
+    const QByteArray png = pngOf({30, 20}), rtf = "{\\rtf1 x}";
+    const Files files;
+    ChoosingWindows both({.isPlain = true}, [&](HistoryStore& store) {
+        NewEntry onlyRtf;
+        onlyRtf.formats = {{"text/rtf", rtf}};
+        REQUIRE(store.add(onlyRtf));
+        REQUIRE(store.add(fileCopy({files.made("a.txt"), files.made("b.txt")}, 2'000)));
+        REQUIRE(store.add(pictureCopy(png, {30, 20}, "image/png", 3'000)));
+    });
+    const auto check = [&](int row) {
+        CHECK(both.isPasted());
+        const auto found = pasted();
+        if (row == 0)
+            CHECK(found.value("image/png") == png);
+        else if (row == 1)
+            CHECK(found.value("text/uri-list").count("file://") == 2);
+        else
+            CHECK(found.value("text/rtf") == rtf);
+    };
+    for (int row = 0; row < 3; ++row) {
+        INFO(row);
+        both.forget();
+        both.test.show();
+        for (int i = 0; i < row; ++i)
+            both.test.hit(Qt::Key_Down);
+        both.test.hit(Qt::Key_Return);
+        check(row);
+        CHECK_FALSE(both.test.quick->isVisible());
+        both.forget();
+        both.openMain();
+        for (int i = 0; i < row; ++i)
+            both.test.press(Qt::Key_Down);
+        both.test.press(Qt::Key_Return);
+        check(row);
+        CHECK_FALSE(both.test.window->isVisible());
+        CHECK_FALSE(both.told().contains("В этой записи нет простого текста"));
+    }
+}
+
+TEST_CASE("Copying always takes everything")
+{
+    ChoosingWindows both({.pastes = GENERATE(true, false), .isPlain = true});
+    WindowTest& test = both.test;
+    both.openMain();
+    test.press(Qt::Key_C, Qt::ControlModifier);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"entry 8"; }));
+    checkClipboard("entry 8", false);
+    both.forget();
+    test.click("copy");
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"entry 8"; }));
+    checkClipboard("entry 8", false);
+    both.forget();
+    test.click("copyPlain");
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"entry 8"; }));
+    checkClipboard("entry 8", true);
+    // The same button when Enter keeps formatting.
+    both.set({});
+    both.forget();
+    test.click("copyPlain");
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"entry 8"; }));
+    checkClipboard("entry 8", true);
+    CHECK(test.window->isVisible());
+    CHECK(both.played.desktop.sent.isEmpty());
+}
+
+TEST_CASE("Words in all four cases")
+{
+    struct Case { Choosing choosing; QString enter, main, shift, copyKey, plainKey; };
+    const bool isRussian = GENERATE(true, false);
+    ChoosingWindows both({}, {}, isRussian ? Language::Russian : Language::English);
+    QuickTest& test = both.test;
+    both.openMain();
+    const QList<Case> cases = isRussian
+        ? QList<Case>{{{true, false}, "вставить", "вставить в «Редактор»", "без оформления", "Ctrl+C", ""},
+                      {{true, true}, "вставить без оформления", "вставить в «Редактор» без оформления", "с оформлением", "Ctrl+C", ""},
+                      {{false, false}, "копировать", "копировать", "без оформления", "Enter", "Shift+Enter"},
+                      {{false, true}, "копировать без оформления", "копировать без оформления", "с оформлением", "Ctrl+C", "Enter"}}
+        : QList<Case>{{{true, false}, "paste", "paste into “Редактор”", "without formatting", "Ctrl+C", ""},
+                      {{true, true}, "paste without formatting", "paste into “Редактор” without formatting", "with formatting", "Ctrl+C", ""},
+                      {{false, false}, "copy", "copy", "without formatting", "Enter", "Shift+Enter"},
+                      {{false, true}, "copy without formatting", "copy without formatting", "with formatting", "Ctrl+C", "Enter"}};
+    int number = 0;
+    for (const Case& c : cases) {
+        INFO(c.main.toStdString());
+        both.set(c.choosing); // the main window is open
+        both.played.desktop.below = PlayedPasteDesktop::target();
+        CHECK(test.label("enterHint") == c.main);
+        CHECK(test.child("enterHint")->isVisible());
+        CHECK(test.child<Button>("copy")->key() == c.copyKey);
+        CHECK(test.child<Button>("copyPlain")->key() == c.plainKey);
+        test.show();
+        CHECK(test.said("quickEnter") == c.enter);
+        CHECK(test.said("quickShiftEnter") == c.shift); // and it is there: both fit
+        const QString name = QString("choosing-%1-%2").arg(isRussian ? "ru" : "en").arg(++number);
+        keepPicture(test, name);
+        for (const Label* label : test.quick->findChildren<Label*>()) {
+            if (label->isVisible()) {
+                INFO(label->text().toStdString() << " at " << label->mapTo(test.quick.get(), QPoint()).x());
+                CHECK(label->width() >= label->sizeHint().width());
+            }
+        }
+        test.window->grab().save("main-" + name + ".png");
+        test.quick->close();
+    }
+    // Without a program below it is as when only copying is wanted.
+    both.set({.isPlain = true});
+    both.played.desktop.below.reset();
+    both.played.desktop.before.reset();
+    both.played.desktop.tellChange();
+    CHECK(test.label("enterHint") == cases[3].main);
+    CHECK(test.child<Button>("copyPlain")->key() == u"Enter");
+    test.show();
+    CHECK(test.said("quickEnter") == cases[3].enter);
 }

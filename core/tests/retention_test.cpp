@@ -503,3 +503,64 @@ TEST_CASE("Copy does not write back a large log")
     eraseAll(*store);
     CHECK(QFileInfo(file.path() + "-wal").size() == 0);
 }
+
+TEST_CASE("Entries of chosen programs")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    const auto add = [&](const QString& text, const std::optional<Program>& program) {
+        NewEntry copy = textCopy(text, 100);
+        copy.program = program;
+        return valueOf(store->add(copy));
+    };
+    const Program one{"org.example.One", "One"}, oneToo{"one", "One"}, other{"it's, \"other\"", "Other"};
+    add("first", one);
+    add("second", oneToo);
+    add("third", other);
+    add("unknown", std::nullopt);
+    REQUIRE(store->setPinned(add("pinned", one), true));
+    REQUIRE(store->remove({add("deleted", one)}));
+    REQUIRE(store->hide(entriesAt(*store, {add("hidden", one)}), HistoryStore::Reason::Limit));
+
+    const auto chosen = [&](const HistoryStore::Range& range) {
+        QStringList titles;
+        for (const HistoryStore::EntryAt& entry : valueOf(store->inRange(range)))
+            titles << valueOf(store->entry(entry.id)).summary.title;
+        return titles;
+    };
+    CHECK(chosen({}) == QStringList{"first", "second", "third", "unknown"}); // no program given: all
+    CHECK(chosen({.programIds = {"org.example.One"}}) == QStringList{"first"});
+    CHECK(chosen({.programIds = {"org.example.One", "one", "absent"}}) == QStringList{"first", "second"});
+    CHECK(chosen({.programIds = {other.id}}) == QStringList{"third"});
+    CHECK(chosen({.programIds = {"absent"}}).isEmpty());
+    CHECK(chosen({.programIds = {""}}).isEmpty());
+    CHECK(chosen({.fromMs = 101, .programIds = {"one"}}).isEmpty()); // both count
+}
+
+TEST_CASE("Counts by program")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    CHECK(valueOf(store->programCounts()).isEmpty());
+    const auto add = [&](const QString& text, const QString& id) {
+        NewEntry copy = textCopy(text);
+        if (!id.isEmpty())
+            copy.program = Program{id, "Name of " + id};
+        return valueOf(store->add(copy));
+    };
+    REQUIRE(store->setPinned(add("1", "a"), true));
+    add("2", "a");
+    add("3", "a");
+    REQUIRE(store->setPinned(add("4", "only pinned"), true));
+    REQUIRE(store->remove({add("5", "only deleted")}));
+    REQUIRE(store->remove({add("6", "a")}));
+    REQUIRE(store->hide(entriesAt(*store, {add("7", "a")}), HistoryStore::Reason::Clearing));
+    add("8", "");
+    add("9", "newest");
+
+    QStringList found;
+    for (const HistoryStore::ProgramCount& count : valueOf(store->programCounts()))
+        found << QStringLiteral("%1, %2: %3 and %4").arg(count.program.id, count.program.name).arg(count.entries).arg(count.pinned);
+    // The most recently used first, as in programs().
+    CHECK(found == QStringList{"newest, Name of newest: 1 and 0", "only pinned, Name of only pinned: 0 and 1", "a, Name of a: 2 and 1"});
+}

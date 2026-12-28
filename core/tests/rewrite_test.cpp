@@ -377,7 +377,9 @@ TEST_CASE("History that cannot be opened after a rewrite")
         }
     });
 
-    CHECK(errorOf(store->rewrite()) == expected);
+    // In two steps, because the rewrite sets what is expected.
+    const StoreError error = errorOf(store->rewrite());
+    CHECK(error == expected);
     CHECK_FALSE(store->page({}, 10));
     CHECK_FALSE(store->add(textCopy("too early")));
 

@@ -75,6 +75,7 @@ ProgramIcons::ProgramIcons(Read read, QObject* parent) : QObject(parent), m_read
     connect(&m_reading, &QFutureWatcherBase::finished, this, [this] {
         const bool isFirst = !m_entries;
         m_entries = m_reading.result();
+        emit entriesRead();
         if (isFirst) {
             m_next.start(); // what has been asked for meanwhile
             return;
@@ -102,6 +103,12 @@ void ProgramIcons::readEntries()
         promise->addResult(read());
         promise->finish();
     });
+}
+
+void ProgramIcons::prepare()
+{
+    if (!m_entries)
+        readEntries();
 }
 
 void ProgramIcons::refresh()

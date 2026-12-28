@@ -44,3 +44,6 @@ clip_gjs_tests(link_test.js
     "Method that does not exist"
     "Recorder with another interface"
     "Recorders come and go")
+clip_gjs_tests(process_test.js
+    "Command line of Mono in the extension"
+    "Process in the extension")

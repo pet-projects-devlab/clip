@@ -1,6 +1,7 @@
 #include "clipboard.hpp"
 #include "file_checker.hpp"
 #include "format_names.hpp"
+#include "offered_entry.hpp"
 
 #include <QMimeData>
 
@@ -35,7 +36,7 @@ void addOwnMark(QMimeData& data)
 
 std::unique_ptr<QMimeData> clipboardDataOf(const Entry& entry)
 {
-    auto data = std::make_unique<QMimeData>();
+    auto data = std::make_unique<OfferedEntry>(entry.summary.id);
     static const QByteArrayList namesForFiles{"text/uri-list", "x-special/gnome-copied-files", "application/x-kde-cutselection"};
     for (const Format& format : entry.formats) {
         if (!namesForFiles.contains(format.name) || (entry.files.isEmpty() && format.name == "text/uri-list"))
@@ -63,7 +64,7 @@ std::unique_ptr<QMimeData> plainClipboardDataOf(const Entry& entry)
     const Format* plain = plainTextIn(entry);
     if (!plain)
         return nullptr;
-    auto data = std::make_unique<QMimeData>();
+    auto data = std::make_unique<OfferedEntry>(entry.summary.id);
     data->setData(plainText, plain->data);
     addOwnMark(*data);
     return data;

@@ -1,8 +1,8 @@
+#include "database.hpp"
 #include "kwin.hpp"
 #include "kwin_programs.hpp"
+#include "program_fixture.hpp"
 #include "reader_fixture.hpp"
-#include "recording_fixture.hpp"
-#include "running_clip.hpp"
 #include "x11_program.hpp"
 
 #include <catch2/generators/catch_generators.hpp>
@@ -11,157 +11,10 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 
-#include <xcb/xcb.h>
-
 using namespace clip;
 using namespace clip::handover;
 using namespace clip::recorder;
 using namespace clip::test;
-
-namespace {
-
-// A desktop entry in the folder of this test program's user.
-class Installed {
-public:
-    explicit Installed(const QString& id)
-    {
-        const QString folder = qEnvironmentVariable("XDG_DATA_HOME") + "/applications";
-        QDir().mkpath(folder);
-        m_file.setFileName(folder + '/' + id + ".desktop");
-        REQUIRE(m_file.open(QIODevice::WriteOnly));
-        m_file.write("[Desktop Entry]\nType=Application\nName=" + nameOf(id).toUtf8() + "\n");
-        m_file.close();
-        m_program = {id, nameOf(id)};
-    }
-    ~Installed() { m_file.remove(); }
-    operator Program() const { return m_program; }
-
-private:
-    static QString nameOf(const QString& id) { return "Program " + id.section('.', -1); }
-    QFile m_file;
-    Program m_program;
-};
-
-QStringList window(const QString& id, const QString& text)
-{
-    return {"--window", id, "--text", text, "--on-key"};
-}
-
-// The recorder gets the program only after the copy has reached clip's store.
-std::optional<Program> programOf(const ClipRecording& reading, const QString& title)
-{
-    REQUIRE(eventually([&] { return reading.titles().value(0) == title; }));
-    return reading.newest().summary.program;
-}
-
-// A bus of its own with a KWin that can be stopped.
-class StoppableKWin {
-public:
-    explicit StoppableKWin(const QString& active) : m_before(qgetenv("DBUS_SESSION_BUS_ADDRESS"))
-    {
-        m_bus.start("dbus-daemon", {"--session", "--nofork", "--print-address"});
-        REQUIRE(eventually([&] { return m_bus.canReadLine(); }));
-        qputenv("DBUS_SESSION_BUS_ADDRESS", m_bus.readLine().trimmed());
-        m_process.start(PLAYED_KWIN, {active});
-        REQUIRE(says("ready"));
-        qputenv("CLIP_TEST_TIMES", "compositor=" + QByteArray::number(m_process.processId()));
-    }
-    ~StoppableKWin()
-    {
-        qputenv("DBUS_SESSION_BUS_ADDRESS", m_before);
-        qunsetenv("CLIP_TEST_TIMES");
-        for (QProcess* process : {&m_process, &m_bus}) {
-            process->kill();
-            process->waitForFinished();
-        }
-    }
-    [[nodiscard]] bool says(const QByteArray& line)
-    {
-        return eventually([&] { m_said += m_process.readAll(); return m_said.contains(line); });
-    }
-    void stop() const { killProcess(m_process.processId(), SIGSTOP); }
-    qint64 pid() const { return m_process.processId(); }
-
-private:
-    const QByteArray m_before;
-    QProcess m_bus;
-    QProcess m_process;
-    QByteArray m_said;
-};
-
-template <class Reply> std::unique_ptr<Reply, decltype(&std::free)> owned(Reply* reply)
-{
-    return {reply, &std::free};
-}
-
-// A program of its own for the X server.
-class X11Client {
-public:
-    X11Client() { REQUIRE(xcb_connection_has_error(x) == 0); }
-    ~X11Client() { xcb_disconnect(x); }
-    X11Client(const X11Client&) = delete;
-    X11Client& operator=(const X11Client&) = delete;
-
-    xcb_atom_t atom(const QByteArray& name) const
-    {
-        return owned(xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, static_cast<uint16_t>(name.size()), name.constData()), nullptr))->atom;
-    }
-    // Never shown, so no window manager knows it.
-    xcb_window_t window() const
-    {
-        const xcb_window_t id = xcb_generate_id(x);
-        xcb_create_window(x, XCB_COPY_FROM_PARENT, id, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
-        return finish(id);
-    }
-    void set(xcb_window_t window, const QByteArray& property, const QByteArray& text) const
-    {
-        xcb_change_property(x, XCB_PROP_MODE_REPLACE, window, atom(property), atom("UTF8_STRING"), 8, static_cast<uint32_t>(text.size()), text.constData());
-        finish(0);
-    }
-    void set(xcb_window_t window, const QByteArray& property, xcb_atom_t type, uint32_t value) const
-    {
-        xcb_change_property(x, XCB_PROP_MODE_REPLACE, window, atom(property), type, 32, 1, &value);
-        finish(0);
-    }
-    QList<uint32_t> numbers(xcb_window_t window, const QByteArray& property) const
-    {
-        const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, window, atom(property), XCB_ATOM_ANY, 0, 1'000), nullptr));
-        const auto* first = static_cast<const uint32_t*>(xcb_get_property_value(reply.get()));
-        return reply->format == 32 ? QList<uint32_t>(first, first + reply->value_len) : QList<uint32_t>();
-    }
-    uint32_t finish(uint32_t value) const // when the server has done everything
-    {
-        owned(xcb_get_input_focus_reply(x, xcb_get_input_focus(x), nullptr));
-        return value;
-    }
-    // Asks the window manager, as a task bar does.
-    void activate(const QByteArray& windowClass) const
-    {
-        const auto find = [&] {
-            for (const uint32_t window : numbers(root, "_NET_CLIENT_LIST")) {
-                const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, window, XCB_ATOM_WM_CLASS, XCB_ATOM_ANY, 0, 100), nullptr));
-                if (QByteArray(static_cast<const char*>(xcb_get_property_value(reply.get())), xcb_get_property_value_length(reply.get())).contains(windowClass))
-                    return window;
-            }
-            return uint32_t(XCB_NONE);
-        };
-        REQUIRE(eventually([&] { return find() != XCB_NONE; }));
-        xcb_client_message_event_t message{};
-        message.response_type = XCB_CLIENT_MESSAGE;
-        message.format = 32;
-        message.window = find();
-        message.type = atom("_NET_ACTIVE_WINDOW");
-        message.data.data32[0] = 2;
-        xcb_send_event(x, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, reinterpret_cast<const char*>(&message));
-        finish(0);
-        REQUIRE(eventually([&] { return numbers(root, "_NET_ACTIVE_WINDOW") == QList<uint32_t>{message.window}; }));
-    }
-
-    xcb_connection_t* const x = xcb_connect(nullptr, nullptr);
-    const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
-};
-
-} // namespace
 
 namespace {
 
@@ -287,7 +140,11 @@ TEST_CASE("Built for another version of Qt")
     const Installed one("org.example.one");
     ClipRecording reading;
     qunsetenv("CLIP_TEST_TIMES");
+    CHECK(eventually([&] { return reading.namings == QList<bool>{false}; }));
+    CHECK(reading.lastState == State{RecorderState::Recording, "other-qt"});
+    CHECK(reading.recording->doesNotFitQt());
     const qint64 recorder = reading.recording->recorderPid();
+    CHECK(reading.recording->doesNotFitQt());
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
     offer.copy();
@@ -297,6 +154,29 @@ TEST_CASE("Built for another version of Qt")
     REQUIRE(eventually([&] { return !reading.results.isEmpty() && reading.results.last() == ReadingResult::KeptOut; }));
     CHECK(reading.titles().value(0) == u"text");
     CHECK(reading.recording->recorderPid() == recorder); // another one would have read the copies as well
+}
+
+TEST_CASE("Recorder says whether it can name programs")
+{
+    SECTION("under KWin")
+    {
+        KWin kwin;
+        ClipRecording reading;
+        CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));
+        reading.namings.clear();
+        kwin.replace();
+        // The recorder ends with the display, sometimes before it can say that names are missing. The next one says how it is.
+        CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }, 20'000));
+        REQUIRE(eventually([&] { return reading.recording->recorderPid() > 0; }));
+        reading.namings.clear();
+        reading.killRecorder();
+        CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));
+    }
+    SECTION("in an X11 session")
+    {
+        ClipRecording reading;
+        CHECK(eventually([&] { return reading.namings == QList<bool>{true}; }));
+    }
 }
 
 TEST_CASE("Desktop does not answer")
@@ -353,7 +233,7 @@ TEST_CASE("Titles stay out")
     QByteArray messages, said;
     const auto listen = [&] {
         messages += monitor.readAllStandardOutput();
-        said += clip.process.readAllStandardError() + clip.process.readAllStandardOutput();
+        said += clip.errors() + clip.process.readAllStandardOutput();
     };
     Offering offer(window("org.example.one", "text") + QStringList{"--window-title", title});
     kwin.activate("org.example.one");
@@ -375,6 +255,77 @@ TEST_CASE("Titles stay out")
         }
     }
     CHECK(files > 0);
+}
+
+TEST_CASE("Title as the name of a program")
+{
+    const auto [isWayland, isX11Window] = GENERATE(std::pair(true, false), std::pair(true, true), std::pair(false, true));
+    INFO((isWayland ? "KWin" : "X11") << (isX11Window ? ", X11 window" : ", Wayland window"));
+    std::optional<KWin> kwin;
+    std::optional<X11Client> x11;
+    if (isWayland)
+        kwin.emplace();
+    else
+        x11.emplace();
+    if (kwin && isX11Window)
+        kwin->useX11();
+    const QString title = "Letter to Anna";
+    std::optional<Installed> installed;
+    bool isNamed = false;
+    SECTION("nothing is known by it") {}
+    SECTION("a desktop entry is found by it")
+    {
+        installed.emplace("org.example.letters", title);
+        isNamed = true;
+    }
+    const ClipRecording reading;
+    Offering offer(titledWindow(title, "one"));
+    kwin ? kwin->activate(title.toUtf8()) : x11->activate(title.toUtf8());
+    QTest::qWait(700);
+    offer.copy();
+    CHECK(programOf(reading, "one") == (isNamed ? std::optional<Program>(*installed) : std::nullopt));
+    offer.retitle("Letter to Boris"); // the class is still the old one
+    Offering next(titledWindow(title + " 2", "two"));
+    kwin ? kwin->activate((title + " 2").toUtf8()) : x11->activate((title + " 2").toUtf8());
+    kwin ? kwin->activate(title.toUtf8()) : x11->activate(title.toUtf8());
+    QTest::qWait(700);
+    const auto before = reading.results.size();
+    offer.copy();
+    REQUIRE(eventually([&] { return reading.results.size() > before; }));
+    QTest::qWait(300);
+    CHECK(reading.newest().summary.program == (isNamed ? std::optional<Program>(*installed) : std::nullopt));
+}
+
+TEST_CASE("Program run by Mono")
+{
+    const QByteArray windowClass = "Database 7f3a";
+    KWin kwin;
+    kwin.useX11();
+    QProcess monitor;
+    monitor.start("dbus-monitor", {"--session"});
+    RunningClip clip;
+    const MonoProgram mono("Ledger"); // KeePass is excluded from the start
+    Offering offer(mono.options(window(windowClass, "text") + QStringList{"--window-title", "another"}), mono.path());
+    kwin.activate(windowClass);
+    offer.copy();
+    REQUIRE(clip.has({"text"}));
+    QTest::qWait(500);
+    const QByteArray messages = monitor.readAllStandardOutput(), said = clip.errors() + clip.process.readAllStandardOutput();
+    CHECK(messages.contains("ActiveWindow")); // the monitor sees the report
+    CHECK_FALSE(messages.contains(MonoProgram::password));
+    monitor.kill();
+    monitor.waitForFinished();
+    {
+        Database db(clip.history(), SQLITE_OPEN_READWRITE);
+        CHECK(db.number("SELECT count(*) FROM program WHERE app_id = 'Ledger' AND name = 'Ledger'") == 1);
+    }
+    for (const QByteArray& hidden : {windowClass, QByteArray(MonoProgram::password)}) {
+        CHECK_FALSE(said.contains(hidden));
+        for (const QString& folder : {QFileInfo(clip.history()).path(), clip.environment.value("XDG_RUNTIME_DIR")}) {
+            for (QDirIterator all(folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); all.hasNext();)
+                CHECK_FALSE(bytesOf(all.next()).contains(hidden));
+        }
+    }
 }
 
 TEST_CASE("Script is removed at the end")
@@ -475,6 +426,7 @@ TEST_CASE("Windows of X11 programs")
     X11Programs programs(owner.x);
     const auto found = [&](xcb_window_t ownerWindow) {
         FoundProgram result = programs.find(programs.look(ownerWindow));
+        result.possible.removeAll("clip_recorder_tests"); // the process of all these windows
         result.possible.sort();
         return result;
     };
@@ -517,4 +469,84 @@ TEST_CASE("Windows of X11 programs")
     xcb_delete_property(owner.x, owner.root, owner.atom("_NET_ACTIVE_WINDOW"));
     CHECK_FALSE(found(copying).program);
     CHECK(xcb_poll_for_event(owner.x) == nullptr); // no error reaches the program's own events
+}
+
+TEST_CASE("Windows active before an X11 copy")
+{
+    const X11Client owner;
+    const Installed one("org.example.one"), two("org.example.two"), three("org.example.three");
+    const auto setActive = [&](xcb_window_t window) { owner.set(owner.root, "_NET_ACTIVE_WINDOW", XCB_ATOM_WINDOW, window); };
+    const auto windowOf = [&](const QByteArray& id) {
+        const xcb_window_t window = owner.window();
+        owner.set(window, "_KDE_NET_WM_DESKTOP_FILE", id);
+        return window;
+    };
+    const xcb_window_t first = windowOf("org.example.one"), second = windowOf("org.example.two"), third = windowOf("org.example.three");
+    setActive(first);
+    X11Programs programs(owner.x);
+    const auto found = [&](uint32_t changedAt) {
+        FoundProgram result = programs.find(programs.look(second, changedAt));
+        result.possible.removeAll("clip_recorder_tests");
+        result.possible.sort();
+        return result;
+    };
+
+    SECTION("until half a second before the copy")
+    {
+        setActive(second);
+        programs.noteActive(10'000);
+        xcb_destroy_window(owner.x, first); // what it was is known already
+        CHECK(found(10'100).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(10'100).program == Program(two)); // the name is found as before
+        CHECK(found(10'490).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(10'510).possible == QStringList{"org.example.two"});
+    }
+    SECTION("several, and moments without a window")
+    {
+        setActive(XCB_NONE);
+        programs.noteActive(10'000);
+        setActive(third);
+        programs.noteActive(10'100);
+        setActive(second);
+        programs.noteActive(10'200);
+        CHECK(found(10'150).possible == QStringList{"org.example.one", "org.example.three", "org.example.two"}); // the copy came first
+        CHECK(found(10'300).possible == QStringList{"org.example.one", "org.example.three", "org.example.two"});
+        CHECK(found(10'600).possible == QStringList{"org.example.three", "org.example.two"});
+        CHECK(found(20'000).possible == QStringList{"org.example.two"});
+    }
+    SECTION("the time of the server starts again")
+    {
+        setActive(second);
+        programs.noteActive(0xffff'ff00);
+        CHECK(found(0x50).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(0x200).possible == QStringList{"org.example.two"});
+    }
+    SECTION("the watch begins") // the time of that is not known, and the computer may have run for weeks
+    {
+        setActive(second);
+        programs.noteActive(0);
+        CHECK(found(3'000'000'000).possible == QStringList{"org.example.two"});
+        CHECK(found(1'000).possible == QStringList{"org.example.two"});
+    }
+    SECTION("the windows cannot be followed")
+    {
+        const QByteArray display = qgetenv("DISPLAY");
+        qputenv("DISPLAY", ":4711");
+        programs.watch();
+        qputenv("DISPLAY", display);
+        setActive(second);
+        CHECK(found(20'000).possible == QStringList{"org.example.two"});
+    }
+    SECTION("windows from long ago are forgotten")
+    {
+        for (uint32_t i = 0; i < 100; ++i) {
+            setActive(i % 2 == 0 ? second : first);
+            programs.noteActive(1'000 * i);
+        }
+        CHECK(programs.noted() <= 17);
+        CHECK(programs.noted() >= 15);
+        found(200'000);
+        CHECK(programs.noted() == 1); // the active one
+    }
+    CHECK(xcb_poll_for_event(owner.x) == nullptr);
 }

@@ -50,7 +50,11 @@ public:
     }
 
     Kind kind() const override { return Kind::X11; }
-    HotkeyState state(Function function) const override { return m_parts[function == Function::Quick ? 0 : 1].state; }
+    HotkeyState state(Function function) const override
+    {
+        const auto place = static_cast<std::size_t>(function);
+        return place < m_parts.size() ? m_parts[place].state : HotkeyState();
+    }
 
 private:
     struct Part {
@@ -178,6 +182,7 @@ private:
     std::unique_ptr<QSocketNotifier> m_events;
     QTimer m_newKeymap;
     uint16_t m_numLock = 0;
+    // In the order of Function. Pasting without formatting has no combination here.
     std::array<Part, 2> m_parts{Part{Function::Quick, 'v', 55, {}, {}, false, {}}, Part{Function::History, 'h', 43, {}, {}, false, {}}};
 };
 
