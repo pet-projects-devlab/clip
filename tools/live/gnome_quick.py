@@ -93,7 +93,7 @@ class X11(Target):
 gi.require_version('Gtk', '3.0')
 from gi.repository import GLib, Gtk
 GLib.set_prgname('clip-live-x11')
-window, text = Gtk.Window(title='clip-live-x11'), Gtk.TextView()
+window, text = Gtk.Window(title=sys.argv[1].rsplit('/', 1)[1]), Gtk.TextView()
 window.set_default_size(700, 400)
 window.add(text)
 def changed(buffer):
@@ -398,12 +398,18 @@ def kinds():
 
 def side_by_side(active, below):
     """The active window goes to the left half, the one below it to the right half."""
-    keys().press('leftmeta', 'left')
-    time.sleep(0.7)
+    tile('left')
     keys().press('leftalt', 'esc')
     say(f'{below.name}: the window below is active', wait(below.is_active, 2))
-    keys().press('leftmeta', 'right')
+    tile('right')
+
+
+def tile(side):
+    keys().press('leftmeta', side)
     time.sleep(0.7)
+    if active_window()[0] == 'gnome-shell':  # Ubuntu offers the other windows for the other half
+        keys().press('esc')
+        time.sleep(0.5)
 
 
 def click_now():
@@ -469,11 +475,11 @@ def windows():
         say('keyboard goes to the other window 0 to 95 ms after Enter: 20 pastes, none there', not faults, dict(results))
 
 
-def ibus():
+def ibus(names='text-editor,firefox,ptyxis'):
     """IBus with the Russian layout, Ubuntu's default."""
     set_layouts()
     say('IBus runs', bool(output('pgrep', '-u', str(os.getuid()), '-x', 'ibus-daemon')), output('ibus', 'engine'))
-    for name in ('text-editor', 'firefox', 'ptyxis'):
+    for name in names.split(','):
         with TARGETS[name]() as target:
             layout('ru')
             print(f'    engine: {output("ibus", "engine")}')

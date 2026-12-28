@@ -21,6 +21,7 @@ class HeldKeys : public QObject {
 public:
     explicit HeldKeys(QObject* parent = nullptr);
     bool isEmpty() const { return m_held.empty(); }
+    void forget(); // as if all had been released
 
 signals:
     void released(); // all of them

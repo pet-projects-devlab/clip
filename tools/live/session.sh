@@ -119,7 +119,7 @@ elif command -v apt-get >/dev/null; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 python3-pil libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
     libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
-    kate konsole dolphin firefox-esr libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
+    kate konsole dolphin $(apt-cache policy firefox-esr | grep -q 'Candidate: [0-9]' && echo firefox-esr) libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput

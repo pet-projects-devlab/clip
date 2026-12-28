@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Runs in the desktop session of the machine under test; started by session.sh, which says what the steps are."""
+import contextlib
 import os
 import pathlib
 import re
@@ -50,7 +51,7 @@ def rows(query, *values):
     file = DATA / 'history.db'
     if not file.exists():
         return []
-    with sqlite3.connect(f'file:{file}?mode=ro', uri=True, timeout=5) as history:
+    with contextlib.closing(sqlite3.connect(f'file:{file}?mode=ro', uri=True, timeout=5)) as history:
         return history.execute(query, values).fetchall()
 
 

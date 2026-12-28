@@ -348,6 +348,13 @@ void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
             m_notification.withdraw();
     });
     connect(&m_held, &HeldKeys::released, this, &MainWindow::closeIfDone);
+    // The release of a key can get lost on its way through the desktop. Seen once on GNOME; the window stayed for good.
+    m_keySilence.setSingleShot(true);
+    m_keySilence.setInterval(m_timings.silentKeyMs);
+    connect(&m_keySilence, &QTimer::timeout, this, [this] {
+        if (m_pasting == Pasting::Ending)
+            m_held.forget();
+    });
     showPasting();
 }
 
@@ -1213,6 +1220,7 @@ void MainWindow::pasteFinished(Outcome outcome)
     if (m_pasting == Pasting::Choosing) {
         m_pasting = Pasting::Ending;
         m_closingWords = words;
+        m_keySilence.start();
         closeIfDone();
         return;
     }
@@ -1437,8 +1445,11 @@ void MainWindow::select(int row)
 
 bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 {
-    if (isPastingHere())
+    if (isPastingHere()) {
+        if (m_keySilence.isActive())
+            m_keySilence.start();
         return true;
+    }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     const bool isInSearchText = origin == m_search, isInFiles = qobject_cast<FileList*>(origin);
     if (modifiers == Qt::NoModifier) {

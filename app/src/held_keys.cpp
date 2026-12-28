@@ -35,6 +35,12 @@ HeldKeys::HeldKeys(QObject* parent) : QObject(parent)
     });
 }
 
+void HeldKeys::forget()
+{
+    m_held.clear();
+    emit released();
+}
+
 bool HeldKeys::eventFilter(QObject* watched, QEvent* event)
 {
     // Each key comes to the window first, once, and then to its widgets.

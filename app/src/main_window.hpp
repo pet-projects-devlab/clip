@@ -62,6 +62,7 @@ public:
         int copiedNoticeMs = 2'000;
         int failureNoticeMs = 10'000;
         int undoMs = 10'000;
+        int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
@@ -214,6 +215,7 @@ private:
     quint64 m_choice = 0;   // the number of the last one
     bool m_isCopied = false; // the entry that is being pasted
     QString m_closingWords;
+    QTimer m_keySilence; // while Ending
     HeldKeys m_held;
     CopyNotification m_notification;
     bool m_isLastNotTaken = false; // it says that the program has not taken the entry
