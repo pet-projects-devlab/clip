@@ -7,6 +7,7 @@ add_executable(clip_core_tests
     entry_test.cpp
     open_test.cpp
     repeat_test.cpp
+    replacement_test.cpp
     retention_test.cpp
     rewrite_test.cpp
     search_test.cpp
