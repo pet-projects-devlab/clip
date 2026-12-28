@@ -10,6 +10,7 @@
 
 #include <QBoxLayout>
 #include <QCalendarWidget>
+#include <QDialog>
 #include <QMenu>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -119,14 +120,19 @@ public:
     }
     QImage picture()
     {
+        // Only one of two windows can have the keyboard and the mouse.
+        if (QWidget* focused = focusWidget())
+            focused->clearFocus();
         QTest::qWait(30);
+        for (QWidget* widget : findChildren<QWidget*>())
+            widget->setAttribute(Qt::WA_UnderMouse, false);
         return grab().toImage();
     }
 
 private:
     void take(const Look& look)
     {
-        setPalette(paletteOf(look.colours()));
+        QApplication::setPalette(paletteOf(look.colours()));
         setStyleSheet(styleSheetOf(look));
         applyLook(this, look);
         m_fill(m_part, m_wording);
@@ -162,7 +168,7 @@ TEST_CASE("Changed parts equal new ones")
     one.program = three.program = Program{"mail", "Mail"};
     const QList<FileDetails> files{{"file:///data/report.pdf", false, 1'000'000, 1'000}, {"file:///data/plan.docx", false, 1'100'000, 1'000},
                                    {"file:///data/photos", true, {}, {}}};
-    const QList<FileNow> states{{FileState::Unchanged, false, 1'000'000, 1'000}, {FileState::NotFound}, {FileState::InPlace, true}};
+    const QList<FileNow> states{{FileState::Unchanged, false, 1'000'000, 1'000}, {FileState::NotFound, false, {}, {}}, {FileState::InPlace, true, {}, {}}};
     const auto heading = [&](const EntrySummary& entry) {
         return [&](QWidget* part, const Wording& wording) {
             auto* shown = static_cast<FileHeading*>(part);

@@ -1,6 +1,7 @@
 #include "controls.hpp"
 
 #include <QApplication>
+#include <QGridLayout>
 #include <QKeyEvent>
 #include <QPainter>
 
@@ -14,14 +15,60 @@ const Look& startingLook()
     return look;
 }
 
+constexpr char measures[] = "clipMeasures", leastSize[] = "clipLeastSize"; // properties, as in the mockups
+
+void measure(QLayout* layout, const Look& look)
+{
+    const QVariant kept = layout->property(measures);
+    if (!kept.isValid())
+        return;
+    const QVariantList values = kept.toList(); // left, top, right, bottom, spacing, vertical spacing
+    const auto px = [&](int number) { return look.px(values[number].toDouble()); };
+    layout->setContentsMargins(px(0), px(1), px(2), px(3));
+    layout->setSpacing(px(4));
+    if (auto* grid = qobject_cast<QGridLayout*>(layout); grid && values[5].toDouble() >= 0)
+        grid->setVerticalSpacing(px(5));
+}
+
+void measure(QWidget* widget, const Look& look)
+{
+    const QVariant kept = widget->property(leastSize);
+    if (!kept.isValid())
+        return;
+    const QSizeF size = kept.toSizeF();
+    if (size.width() > 0)
+        widget->setMinimumWidth(look.px(size.width()));
+    if (size.height() > 0)
+        widget->setMinimumHeight(look.px(size.height()));
+}
+
 } // namespace
+
+void setMeasures(QLayout* layout, QMarginsF margins, double spacing, double verticalSpacing)
+{
+    layout->setProperty(measures, QVariantList{margins.left(), margins.top(), margins.right(), margins.bottom(), spacing, verticalSpacing});
+    measure(layout, startingLook());
+}
+
+void setLeastSize(QWidget* widget, double width, double height)
+{
+    widget->setProperty(leastSize, QSizeF(width, height));
+    measure(widget, startingLook());
+}
 
 void applyLook(QWidget* root, const Look& look)
 {
-    if (auto* themed = dynamic_cast<Themed*>(root))
-        themed->setLook(look);
-    for (QWidget* widget : root->findChildren<QWidget*>()) {
-        if (auto* themed = dynamic_cast<Themed*>(widget))
+    for (QLayout* layout : root->findChildren<QLayout*>())
+        measure(layout, look);
+    // A widget may make those in it anew.
+    QList<QPointer<QWidget>> widgets{root};
+    for (QWidget* widget : root->findChildren<QWidget*>())
+        widgets << widget;
+    for (const QPointer<QWidget>& widget : widgets) {
+        if (!widget)
+            continue;
+        measure(widget, look);
+        if (auto* themed = dynamic_cast<Themed*>(widget.data()))
             themed->setLook(look);
     }
 }
@@ -33,6 +80,8 @@ Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(pa
     setFocusPolicy(Qt::TabFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setAttribute(Qt::WA_Hover);
+    if (kind == Kind::Chip) // its label becomes bold, which needs more room
+        connect(this, &QPushButton::toggled, this, &Button::updateGeometry);
 }
 
 void Button::setLabel(const QString& label)

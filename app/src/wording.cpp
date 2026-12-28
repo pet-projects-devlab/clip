@@ -8,11 +8,18 @@ Language languageFor(const QStringList& uiLanguages)
     return first == u"ru" || first.startsWith(u"ru-") || first.startsWith(u"ru_") ? Language::Russian : Language::English;
 }
 
-Wording::Wording(Language language)
-    : m_language(language),
-      m_locale(language == Language::Russian ? QLocale(QLocale::Russian, QLocale::Russia)
-                                             : QLocale(QLocale::English, QLocale::UnitedKingdom))
+void SharedLanguage::set(Language wanted)
 {
+    language = wanted;
+    locale = wanted == Language::Russian ? QLocale(QLocale::Russian, QLocale::Russia) : QLocale(QLocale::English, QLocale::UnitedKingdom);
+}
+
+void Wording::setLanguage(Language language)
+{
+    if (language == m_shared->language)
+        return;
+    m_shared->set(language);
+    emit m_shared->changed();
 }
 
 const Text& reasonOf(StoreError error)
@@ -42,13 +49,13 @@ QString Wording::notOpened(StoreError error, const QString& history) const
 
 QString Wording::operator()(const Text& text) const
 {
-    return QString::fromUtf16(m_language == Language::Russian ? text.russian : text.english);
+    return QString::fromUtf16(m_shared->language == Language::Russian ? text.russian : text.english);
 }
 
 QString Wording::count(const Counted& thing, qint64 number) const
 {
     const char16_t* form = number == 1 ? thing.englishOne : thing.englishMany;
-    if (m_language == Language::Russian) {
+    if (m_shared->language == Language::Russian) {
         const qint64 last = number % 10, lastTwo = number % 100;
         const bool teen = lastTwo >= 11 && lastTwo <= 14;
         form = !teen && last == 1 ? thing.one : !teen && last >= 2 && last <= 4 ? thing.few : thing.many;
@@ -58,7 +65,7 @@ QString Wording::count(const Counted& thing, qint64 number) const
 
 QString Wording::number(qint64 number) const
 {
-    return m_locale.toString(number);
+    return m_shared->locale.toString(number);
 }
 
 QString Wording::size(qint64 bytes) const
@@ -69,13 +76,13 @@ QString Wording::size(qint64 bytes) const
     for (; value >= 999.5 && unit + 1 < std::size(units); ++unit)
         value /= 1000;
     const bool withTenth = unit > 0 && value < 9.95 && qRound(value * 10) % 10 != 0;
-    return (*this)(units[unit], m_locale.toString(value, 'f', withTenth ? 1 : 0));
+    return (*this)(units[unit], m_shared->locale.toString(value, 'f', withTenth ? 1 : 0));
 }
 
 QString Wording::day(QDate day, QDate today) const
 {
     const bool thisYear = day.year() == today.year() || day == today.addDays(-1);
-    return m_locale.toString(day, thisYear ? QStringLiteral("d MMMM") : QStringLiteral("d MMMM yyyy"));
+    return m_shared->locale.toString(day, thisYear ? QStringLiteral("d MMMM") : QStringLiteral("d MMMM yyyy"));
 }
 
 QString Wording::heading(QDate day, QDate today) const
@@ -90,12 +97,12 @@ QString Wording::heading(QDate day, QDate today) const
 
 QString Wording::time(const QDateTime& moment) const
 {
-    return m_locale.toString(moment.time(), QStringLiteral("HH:mm"));
+    return m_shared->locale.toString(moment.time(), QStringLiteral("HH:mm"));
 }
 
 QString Wording::fullMoment(const QDateTime& moment) const
 {
-    return (*this)(text::dayWithName, m_locale.toString(moment.date(), QStringLiteral("d MMMM yyyy")), time(moment));
+    return (*this)(text::dayWithName, m_shared->locale.toString(moment.date(), QStringLiteral("d MMMM yyyy")), time(moment));
 }
 
 QString Wording::ago(const QDateTime& moment, const QDateTime& now) const

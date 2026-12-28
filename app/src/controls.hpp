@@ -5,10 +5,13 @@
 
 #include <QFrame>
 #include <QLabel>
+#include <QMarginsF>
 #include <QPointer>
 #include <QPushButton>
 
 #include <optional>
+
+class QLayout;
 
 namespace clip::app {
 
@@ -19,8 +22,14 @@ public:
     virtual void setLook(const Look& look) = 0;
 };
 
-// Gives a widget and everything in it a look.
+// Gives a widget and everything in it a look, and works out its measures again.
 void applyLook(QWidget* root, const Look& look);
+
+// Margins and spacing as in the mockups; they follow every look that `applyLook` gives. The vertical spacing is for grids,
+// if it is another one.
+void setMeasures(QLayout* layout, QMarginsF margins, double spacing, double verticalSpacing = -1);
+// The least size in the same way; 0: none.
+void setLeastSize(QWidget* widget, double width, double height);
 
 // All buttons of the window: the main one, ordinary ones, filter chips and those with only an icon.
 class Button : public QPushButton, public Themed {

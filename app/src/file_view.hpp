@@ -73,6 +73,7 @@ private:
     int rowHeight() const;
     void fitHeight();
 
+    const Wording m_wording;
     Model* m_model;
     Look m_look;
     QString m_words;

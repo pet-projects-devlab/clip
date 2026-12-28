@@ -51,22 +51,27 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
     m_state = m_menu.addAction(QString());
     m_state->setObjectName(QStringLiteral("state"));
     m_state->setEnabled(false);
-    QAction* open = m_menu.addAction(m_wording(text::openClip));
+    QAction* open = m_menu.addAction(QString());
     open->setObjectName(QStringLiteral("open"));
     connect(open, &QAction::triggered, this, &Tray::openWanted);
     m_pause = m_menu.addAction(QString());
     m_pause->setObjectName(QStringLiteral("pause"));
     connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
     m_menu.addSeparator();
-    QAction* settings = m_menu.addAction(m_wording(text::settingsMore));
+    QAction* settings = m_menu.addAction(QString());
     settings->setObjectName(QStringLiteral("settings"));
     connect(settings, &QAction::triggered, this, &Tray::settingsWanted);
-    QAction* quit = m_menu.addAction(m_wording(text::quit));
+    QAction* quit = m_menu.addAction(QString());
     quit->setObjectName(QStringLiteral("quit"));
     // Later, because it takes away the icon whose message is being handled.
     connect(quit, &QAction::triggered, this, &Tray::quitWanted, Qt::QueuedConnection);
     connect(&m_recording, &Recording::changed, this, &Tray::showState);
-    showState();
+    m_wording.keep(this, [=, this] {
+        open->setText(m_wording(text::openClip));
+        settings->setText(m_wording(text::settingsMore));
+        quit->setText(m_wording(text::quit));
+        showState();
+    });
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     auto* service = new QDBusServiceWatcher(watcherName, bus, QDBusServiceWatcher::WatchForRegistration, this);

@@ -34,12 +34,15 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
+    void say(const Text* sentence); // null: nothing
+
     const Wording m_wording;
     Look m_look;
     QImage m_picture;
     QPixmap m_reduced; // to the size in which it was drawn last
     Symbol* m_symbol; // in place of a picture that cannot be shown
     Label* m_note;
+    const Text* m_sentence = nullptr; // in the note
     QTimer m_patience;
 };
 
