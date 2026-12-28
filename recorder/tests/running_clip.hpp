@@ -125,6 +125,7 @@ public:
         if (!QFile::exists(history()))
             return {};
         Database db(history(), SQLITE_OPEN_READWRITE);
+        sqlite3_busy_timeout(db.handle(), 5'000); // clip has the file for itself while it writes it anew
         QStringList result;
         Statement rows = db.prepare("SELECT title FROM entry WHERE deletion IS NULL ORDER BY position DESC");
         while (rows.step())

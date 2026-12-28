@@ -237,11 +237,16 @@ TEST_CASE("Erasing goes on after a restart")
     }
     const auto left = [&] {
         Database db(clip.history(), SQLITE_OPEN_READWRITE);
+        sqlite3_busy_timeout(db.handle(), 5'000);
         return db.number("SELECT count(*) FROM entry WHERE deletion IS NOT NULL");
     };
-    clip.start();
-    killProcess(clip.clips().value(0)); // the recorder starts it again
-    CHECK(left() > 0);
+    {
+        Database other(clip.history(), SQLITE_OPEN_READWRITE);
+        other.exec("BEGIN IMMEDIATE"); // else all may be erased before the kill
+        clip.start();
+        killProcess(clip.clips().value(0)); // the recorder starts it again
+        CHECK(left() == 180);
+    }
     REQUIRE(eventually([&] { return clip.isRecording(); }, 10'000));
     CHECK(clip.titles() == QStringList{"stays"});
     CHECK(eventually([&] { return left() == 0; }, 30'000));
