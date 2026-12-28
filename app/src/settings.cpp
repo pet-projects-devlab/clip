@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMap>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -21,12 +22,23 @@ const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
 const QString entriesKey = QStringLiteral("history/maxEntries");
 const QString megabytesKey = QStringLiteral("history/maxMegabytes");
 const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
+const QString trayIconKey = QStringLiteral("general/trayIcon");
+const QString choiceKey = QStringLiteral("general/choice");
+const QString formattingKey = QStringLiteral("general/formatting");
 
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {
     bool isNumber = false;
     const qint64 value = file.value(key).toString().toLongLong(&isNumber);
     return isNumber && value >= 1 && value <= most ? std::optional(value) : std::nullopt;
+}
+
+// The words in the file.
+QMap<QString, QString> wordsOf(const General& general)
+{
+    return {{trayIconKey, general.hasTray ? QStringLiteral("true") : QStringLiteral("false")},
+            {choiceKey, general.choosing.pastes ? QStringLiteral("paste") : QStringLiteral("copy")},
+            {formattingKey, general.choosing.isPlain ? QStringLiteral("leave") : QStringLiteral("keep")}};
 }
 
 // Returns the new name, or nothing if it cannot be renamed.
@@ -68,6 +80,7 @@ void Settings::read()
             if (const auto megabytes = number(file, megabytesKey, mostMegabytes))
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
+            readGeneral(file);
             return;
         }
     }
@@ -83,6 +96,34 @@ void Settings::setKeepRules(const KeepRules& rules)
     m_rules = rules;
     save();
     emit changed();
+}
+
+void Settings::setGeneral(const General& general)
+{
+    if (general == m_general && !m_isSaveFailing)
+        return;
+    const QMap<QString, QString> before = wordsOf(m_general), now = wordsOf(general);
+    for (const auto& [key, word] : now.asKeyValueRange()) {
+        if (word != before.value(key))
+            m_chosenGeneral << key;
+    }
+    m_general = general;
+    save();
+    emit changed();
+}
+
+void Settings::readGeneral(const QSettings& file)
+{
+    m_general.hasTray = file.value(trayIconKey).toString() != u"false";
+    m_general.choosing = {.pastes = file.value(choiceKey).toString() != u"copy", .isPlain = file.value(formattingKey).toString() == u"leave"};
+}
+
+// Only what the user has set, or a value that this version does not know would be lost.
+void Settings::writeGeneral(QSettings& file) const
+{
+    const QMap<QString, QString> words = wordsOf(m_general);
+    for (const QString& key : m_chosenGeneral)
+        file.setValue(key, words.value(key));
 }
 
 void Settings::setSizeTold(qint64 bytes)
@@ -118,6 +159,7 @@ void Settings::save()
     put(entriesKey, m_rules.entries);
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
+    writeGeneral(file);
     file.sync();
     QFile::setPermissions(m_path, forUser);
     const bool isFailing = file.status() != QSettings::NoError;

@@ -207,7 +207,7 @@ TEST_CASE("Autostart folders of the session")
     qputenv("XDG_CONFIG_DIRS", (parent(folders.system(1)) + ":" + parent(folders.system(2))).toUtf8());
     folders.write(folders.system(2), entry);
     CHECK(Autostart::ofSession().state() == State::On);
-    folders.write(folders.system(1), hiddenEntry);
+    folders.write(folders.system(1), entry + "Hidden=true\n");
     CHECK(Autostart::ofSession().state() == State::Off);
     CHECK_FALSE(Autostart::ofSession().set(true));
     CHECK(folders.hasUsers());
