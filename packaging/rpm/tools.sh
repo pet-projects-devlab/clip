@@ -5,7 +5,10 @@ case $ID in
     # The repository of openh264 is on a server of another company that often does not answer.
     dnf() { command dnf -y --setopt=keepcache=True "$@"; }
     prepare() {
-      sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/fedora-cisco-openh264.repo
+      # As an override, so that it holds for install.sh too, wherever Fedora keeps the file of the repository.
+      mkdir -p /etc/dnf/repos.override.d &&
+        printf '[fedora-cisco-openh264]\nenabled=0\n' > /etc/dnf/repos.override.d/50-clip-check.repo || return
+      if dnf repo list --enabled | grep openh264; then echo "the repository of openh264 is still on"; return 1; fi
       dnf --refresh upgrade
     }
     remove_clip() { dnf remove clip; }

@@ -99,6 +99,12 @@ void TakeOver::look()
     emit due();
 }
 
+namespace {
+
+const QByteArray afterUpdate = "--after-update";
+
+} // namespace
+
 Successor::Successor(const ProgramFiles& files, QByteArray argument)
     : m_program(QFile::encodeName(files.program())), m_argument(std::move(argument)),
       m_recorderFile(files.recorderFile() < 0 ? -1 : ::fcntl(files.recorderFile(), F_DUPFD_CLOEXEC, 3))
@@ -115,7 +121,7 @@ void Successor::run() const
     const auto start = [this](const char* file, const QByteArray& more) {
         // The name stays that of the program, whichever file it is.
         std::vector<char*> arguments{const_cast<char*>(m_program.constData())};
-        for (const QByteArray* argument : {&m_argument, &more}) {
+        for (const QByteArray* argument : {&m_argument, &afterUpdate, &more}) {
             if (!argument->isEmpty())
                 arguments.push_back(const_cast<char*>(argument->constData()));
         }

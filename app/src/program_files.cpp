@@ -107,6 +107,9 @@ void ProgramFiles::look()
     known.isSettled = known.isReplaced && program && recorder && now - m_sameSince >= m_times.settleMs;
     known.isMissing = !program;
     known.isRemoved = m_goneSince && now - *m_goneSince >= m_times.goneMs;
+    // Not only at the next look in the interval, which may come a moment too early.
+    if (known.isReplaced && !known.isSettled && m_sameSince == now)
+        QTimer::singleShot(m_times.settleMs + 50, this, &ProgramFiles::look);
     if (std::exchange(m_now, known) != known)
         emit changed();
 }

@@ -17,6 +17,7 @@ namespace {
 constexpr std::size_t maxWaiting = 1'000;
 constexpr qint64 maxWaitingBytes = 256 * 1024 * 1024;
 constexpr int maxFailures = 3;
+const int quietMs = handover::timeFor("quiet", 3'000);
 constexpr int noteMs = 1'000; // for the question before another version takes over
 constexpr std::size_t maxTaken = 50; // the clipboard can only have one of the last
 
@@ -57,6 +58,7 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings)),
       m_notes(m_settings.bus), m_extension(m_settings.extension, m_settings.bus)
 {
+    m_isAfterUpdate = m_settings.isAfterUpdate;
     connect(&m_extension, &GnomeExtension::changed, this, &Recording::changed);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&m_server, &QLocalServer::newConnection, this, &Recording::connected);
@@ -209,7 +211,7 @@ bool Recording::isAtWork() const
 {
     if (m_trouble == StoreError::NewerVersion || m_trouble == StoreError::NotClipHistory)
         return false;
-    return m_trouble || !m_isOpen || m_reading || m_isSaving || !m_waiting.empty() || m_start.isActive() || m_noHello.isActive();
+    return m_trouble || !m_isOpen || m_reading || m_isSaving || !m_waiting.empty() || !m_quiet.hasExpired() || m_start.isActive() || m_noHello.isActive();
 }
 
 void Recording::endWhenDone()
@@ -260,7 +262,7 @@ void Recording::historyOpened(const Result<Opening>& opening)
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
         return; // copies would wait without hope
     if (!m_finish && !m_connection && !m_isGivenUp && !m_start.isActive() && !m_noHello.isActive())
-        m_start.start(m_settings.adoptMs);
+        m_start.start(std::exchange(m_isAfterUpdate, false) ? 0 : m_settings.adoptMs);
     if (m_isOpen)
         saveNext();
     else
@@ -424,6 +426,7 @@ void Recording::take(const Reading& reading)
 void Recording::take(const ReadingDone& done)
 {
     m_reading.reset();
+    m_quiet.setRemainingTime(quietMs);
     if (m_present.paused)
         return;
     m_present.keptOut = done.result == ReadingResult::KeptOut;

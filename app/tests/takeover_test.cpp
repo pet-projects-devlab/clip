@@ -27,7 +27,8 @@ class Installed {
 public:
     explicit Installed(const QString& times = {}, const QStringList& settings = {})
         : clip(RunningClip::Quitting,
-               QStringList{"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000,quiet=100" + (times.isEmpty() ? times : ',' + times),
+               QStringList{"CLIP_TEST_TIMES=" + (times.isEmpty() ? times : times + ',') // the first of a name counts
+                               + "files-look=100,files-settle=600,take-over=100,check=2000,quiet=100",
                            "LANGUAGE=ru", "LC_ALL=ru_RU.UTF-8"} + settings)
     {}
 
@@ -63,6 +64,14 @@ public:
         put(QStringLiteral(CLIP_NEXT_RECORDER), clip.recorderProgram());
         put(file, clip.clipProgram());
     }
+    // For such a script: it takes long. The program has a file of its own, because other tests sleep beside this one.
+    QByteArray sleep() const
+    {
+        if (!QFile::exists(folder() + "/sleep"))
+            REQUIRE(QFile::copy(QFileInfo("/bin/sleep").canonicalFilePath(), folder() + "/sleep"));
+        return "exec " + QFile::encodeName(folder()) + "/sleep 30";
+    }
+    bool isSleeping() const { return !processesOf(folder() + "/sleep").isEmpty(); }
     QByteArrayList calls() const
     {
         const QString file = folder() + "/calls";
@@ -324,8 +333,8 @@ TEST_CASE("Session ends during an update")
     const qint64 clip = test.clip.clips().value(0), recorder = test.clip.recorders().value(0);
     SECTION("while the new version is checked")
     {
-        test.updateToScript("exec sleep 30");
-        REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+        test.updateToScript(test.sleep());
+        REQUIRE(eventually([&] { return test.isSleeping(); }));
     }
     SECTION("while the new version waits")
     {
@@ -348,17 +357,17 @@ TEST_CASE("Session ends during an update")
     CHECK(eventually(isOver, 5'000));
     QTest::qWait(1'500);
     CHECK(isOver());
-    CHECK(processesOf(QFileInfo("/bin/sleep").canonicalFilePath()).isEmpty()); // the check has ended, too
+    CHECK_FALSE(test.isSleeping()); // the check has ended, too
 }
 
 TEST_CASE("Files are replaced again during the check")
 {
     Installed test("check=10000");
-    test.updateToScript("exec sleep 30");
-    REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+    test.updateToScript(test.sleep());
+    REQUIRE(eventually([&] { return test.isSleeping(); }));
     test.update();
     CHECK(test.becomesNew(5'000));
-    CHECK(processesOf(QFileInfo("/bin/sleep").canonicalFilePath()).isEmpty());
+    CHECK_FALSE(test.isSleeping());
 }
 
 TEST_CASE("Copy waits for a locked history during an update")

@@ -32,7 +32,6 @@ REMOVE
 
 GOOD TO KNOW
   * On GNOME this version records nothing: that needs an extension which this version does not have yet.
-
   * The history is not encrypted. Whoever can read your files can read it.
   * A password stays out of the history only if the program it was copied from marks it as one. To be certain, pause Clip.
   * Of a copied file only the path is kept. If the file is deleted or moved, its entry is of no use.

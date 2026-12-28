@@ -429,6 +429,7 @@ int runInApplication(const std::function<void(ClipApp&)>& started, std::optional
 
     Recording::Settings settings;
     settings.isSessionStart = show == ClipApp::Show::Nothing && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");
+    settings.isAfterUpdate = arguments.contains(QStringLiteral("--after-update"));
     ClipApp program(defaultHistoryPath(), language, settings, defaultSettingsPath(), heldRecorder(arguments));
     switch (program.start(show)) {
     case ClipApp::Start::HandedOver:
@@ -449,6 +450,7 @@ int runInApplication(const std::function<void(ClipApp&)>& started, std::optional
     if (started)
         started(program);
     const int result = QApplication::exec();
+    QCoreApplication::processEvents(); // the session may have ended at the last moment
     if (program.isTakingOver()) {
         const auto* next = std::ranges::find(showArguments, program.next(), &std::pair<ClipApp::Show, const char*>::first);
         successor.emplace(program.files(), next == std::end(showArguments) ? QByteArray() : QByteArray(next->second));
