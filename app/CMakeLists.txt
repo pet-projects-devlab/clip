@@ -54,6 +54,7 @@ add_library(clip_app STATIC
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp
+    src/program_files.cpp
     src/program_icons.cpp
     src/quick_place.cpp
     src/quick_window.cpp
