@@ -36,3 +36,11 @@ add_subdirectory(core)
 add_subdirectory(recorder)
 add_subdirectory(app)
 add_subdirectory(gnome)
+
+if(BUILD_TESTING)
+    # The script of the folder that is handed over.
+    foreach(name IN ITEMS "Install and update with one command" "System without a package" "Damaged package file"
+            "GNOME is asked first" "Older than the installed version")
+        add_test(NAME "${name}" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/install_test.sh "${name}")
+    endforeach()
+endif()
