@@ -470,7 +470,8 @@ TEST_CASE("Combination given away under an earlier build")
     Desktop desktop(true, plasma);
     QuickClip clip(desktop, {"alpha"});
     REQUIRE(opens(clip, desktop, "ctrl+alt+v"));
-    clip.end();
+    killProcess(clip.clips().value(0), SIGTERM); // after a crash the combinations would stay its own
+    REQUIRE(clip.haveEnded(5'000));
     REQUIRE(KGlobalAccel::cleanComponent("org.clip.Clip"));
     {
         OtherProgram earlier(thisProgram(), {"--plasma-hotkey", "clip", "Meta+F5"});

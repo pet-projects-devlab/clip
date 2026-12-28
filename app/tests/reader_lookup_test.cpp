@@ -35,7 +35,7 @@ private:
 };
 
 const QString reads = QStringLiteral("echo ready; cat >/dev/null");
-const QString childReads = QStringLiteral("cat <&0 >/dev/null & exec </dev/null; echo ready; wait");
+const QString childReads = QStringLiteral("exec 3<&0 </dev/null; cat <&3 >/dev/null & exec 3<&-; echo ready; wait");
 const QString readsNothing = QStringLiteral("exec </dev/null; echo ready; sleep 60");
 
 struct Asking {

@@ -15,6 +15,7 @@
 
 using namespace clip;
 using namespace clip::app;
+using clip::test::eventually;
 
 namespace {
 

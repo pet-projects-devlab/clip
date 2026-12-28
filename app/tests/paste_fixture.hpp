@@ -7,6 +7,7 @@
 #include <QDir>
 
 #include <algorithm>
+#include <cstdio>
 
 namespace clip::test {
 
@@ -93,9 +94,10 @@ class PastingClip {
 public:
     // `times` as in CLIP_TEST_TIMES.
     PastingClip(Desktop& desktop, const QStringList& texts, const QString& times = {})
-        : m_desktop(desktop), clip(desktop, texts, {"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1" + (times.isEmpty() ? QString() : "," + times)})
+        : m_desktop(desktop), clip(desktop, texts, {"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1,log=1" + (times.isEmpty() ? QString() : "," + times)})
     {
     }
+    ~PastingClip() { std::fprintf(stderr, "%s", errors().constData()); } // shown when the test fails
     // Opens the small window over this program and presses these keys there.
     void choose(PasteTarget& target, const QStringList& keys = {"enter"})
     {
@@ -114,12 +116,10 @@ public:
     {
         return eventually([&] { return told() == QStringList{words}; });
     }
-    // What clip has written to its error output so far.
-    QByteArray errors() { return m_errors += clip.process.readAllStandardError(); }
+    QByteArray errors() const { return clip.errors(); }
 
 private:
     Desktop& m_desktop;
-    QByteArray m_errors;
 
 public:
     PlayedNotifications notifications;

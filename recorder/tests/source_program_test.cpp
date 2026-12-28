@@ -353,7 +353,7 @@ TEST_CASE("Titles stay out")
     QByteArray messages, said;
     const auto listen = [&] {
         messages += monitor.readAllStandardOutput();
-        said += clip.process.readAllStandardError() + clip.process.readAllStandardOutput();
+        said += clip.errors() + clip.process.readAllStandardOutput();
     };
     Offering offer(window("org.example.one", "text") + QStringList{"--window-title", title});
     kwin.activate("org.example.one");

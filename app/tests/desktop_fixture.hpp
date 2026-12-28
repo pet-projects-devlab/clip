@@ -11,6 +11,7 @@
 #include <QKeySequence>
 
 #include <xcb/xcb.h>
+#include <xcb/xtest.h>
 
 #include <memory>
 
@@ -78,15 +79,41 @@ public:
             event.window = window;
             event.type = atom("_NET_ACTIVE_WINDOW");
             event.data.data32[0] = 2;
+            event.data.data32[1] = now(root); // without it a window that got the keyboard later keeps it
             xcb_send_event(m_connection, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
                            reinterpret_cast<const char*>(&event));
-            xcb_flush(m_connection);
+            // The server has it before this connection ends.
+            (void)answer(xcb_get_input_focus_reply(m_connection, xcb_get_input_focus(m_connection), nullptr));
             return;
         }
         FAIL("no window to activate");
     }
 
+    void releaseKeys()
+    {
+        const auto keys = answer(xcb_query_keymap_reply(m_connection, xcb_query_keymap(m_connection), nullptr));
+        for (unsigned code = 8; keys && code < 256; ++code) {
+            if (keys->keys[code / 8] & (1U << (code % 8)))
+                xcb_test_fake_input(m_connection, XCB_KEY_RELEASE, static_cast<quint8>(code), XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        }
+        (void)answer(xcb_get_input_focus_reply(m_connection, xcb_get_input_focus(m_connection), nullptr)); // the server has it
+    }
+
 private:
+    // The time of the X server.
+    xcb_timestamp_t now(xcb_window_t root)
+    {
+        const xcb_window_t window = xcb_generate_id(m_connection);
+        const quint32 wanted = XCB_EVENT_MASK_PROPERTY_CHANGE;
+        xcb_create_window(m_connection, 0, window, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, XCB_CW_EVENT_MASK, &wanted);
+        xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, 1, "x");
+        xcb_flush(m_connection);
+        while (const auto event = answer(xcb_wait_for_event(m_connection))) {
+            if ((event->response_type & 0x7f) == XCB_PROPERTY_NOTIFY)
+                return reinterpret_cast<const xcb_property_notify_event_t*>(event.get())->time;
+        }
+        return XCB_CURRENT_TIME;
+    }
     QByteArray bytes(xcb_window_t window, const char* property)
     {
         const auto reply = answer(xcb_get_property_reply(m_connection, xcb_get_property(m_connection, 0, window, atom(property), XCB_ATOM_ANY, 0, 1'000), nullptr));
@@ -140,6 +167,8 @@ struct Desktop {
     }
     ~Desktop()
     {
+        if (!isWayland)
+            X11Windows().releaseKeys(); // a Clip that is ended in the middle of a paste leaves them down for the next test
         for (QProcess* process : {&manager, &screen}) {
             process->terminate();
             process->waitForFinished(3'000);
@@ -215,6 +244,7 @@ public:
         second.setProcessEnvironment(environment);
         second.start(clipProgram(), arguments);
         REQUIRE(eventually([&] { return second.state() == QProcess::NotRunning; }, 10'000));
+        INFO(second.readAllStandardError().toStdString());
         CHECK(second.exitCode() == 0);
     }
     QList<Seen> windows() { return m_desktop.windowsOf(clips().value(0)); }

@@ -1202,7 +1202,7 @@ TEST_CASE("Program below is asked for when the window opens")
     {
         played.desktop.beforeActive = [] {};
         test.quick->open();
-        test.quick->close(); // as when Clip quits
+        test.quick->dismiss(); // as when Clip quits
         QTest::qWait(100);
         CHECK_FALSE(test.quick->isVisible());
     }

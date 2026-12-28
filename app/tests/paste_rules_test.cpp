@@ -111,5 +111,5 @@ TEST_CASE("Rules for windows")
     CHECK(name("", "Unheard Of") == u"Unheard Of");
     CHECK(name("org.example.odd") == u"Black & <White> new");
     CHECK(name("org.example.long") == u"A program with a name of more…");
-    CHECK(name("", QString(28, u'a') + u"\U0001F600" + "bcd") == QString(28, u'a') + u"…"); // not half a letter
+    CHECK(name("", QString(28, u'a') + QStringLiteral(u"\U0001F600") + "bcd") == QString(28, u'a') + QStringLiteral(u"…")); // not half a letter
 }

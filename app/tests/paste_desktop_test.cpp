@@ -36,8 +36,13 @@ TEST_CASE("Test target takes a paste")
     {
         if (!isWayland)
             return;
+        PasteTarget target(desktop, {"--class", "XTerm"}, PasteTarget::X11InKWin); // first, because Xwayland starts with it
         const Offering offer({"--text", "alpha"});
-        PasteTarget target(desktop, {"--class", "XTerm"}, PasteTarget::X11InKWin);
+        // KWin hands the clipboard over to X11 when an X11 window becomes active after a copy.
+        const PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
+        target.activate();
+        REQUIRE(target.becomesActive());
+        QTest::qWait(300);
         desktop.press({"ctrl+v"});
         CHECK(target.gets("alpha"));
     }
@@ -101,14 +106,18 @@ TEST_CASE("Test target takes a paste")
         PasteTarget target(desktop, {"--desktop-file", "org.example.other"});
         OtherProgram two(QStringLiteral(CLIP_TARGET), {"--windows", "2"});
         QByteArray said;
-        const auto isLast = [&](const QByteArray& line) {
+        // On X11 one window can say that it is active before the other one says that it no longer is.
+        const auto isActive = [&](const QByteArray& number) {
             said += two.output();
-            return said.trimmed().endsWith(line);
+            return said.lastIndexOf(number + ":active\n") > said.lastIndexOf(number + ":inactive\n");
         };
-        REQUIRE(eventually([&] { return isLast("active"); }));
+        REQUIRE(eventually([&] { return isActive("1") || isActive("2"); }));
+        QTest::qWait(500); // until both are there
         for (const char* number : {"1", "2", "1"}) {
             desktop.activate(two.pid(), QByteArray("Secret title ") + number);
-            CHECK(eventually([&] { return isLast(QByteArray(number) + ":active"); }));
+            const bool hasSwitched = eventually([&] { return isActive(number); });
+            INFO(said.toStdString());
+            CHECK(hasSwitched);
         }
         target.activate();
         CHECK(target.becomesActive());
@@ -350,7 +359,36 @@ TEST_CASE("Locks are no keys that are held")
     desktop.press({"capslock", "numlock"});
     test.choose(target);
     CHECK(target.gets("alpha"));
+    desktop.press({"capslock", "numlock"}); // off again for the tests that follow on this display
     CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("Target ignores the paste or takes it late")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"alpha"});
+    SECTION("ignores")
+    {
+        PasteTarget target(desktop, {"--takes", "nothing"});
+        test.choose(target);
+        CHECK(test.tells(copiedPressCtrlV));
+        QTest::qWait(1'500);
+        CHECK(target.keys() == ctrlV); // never a second time
+        CHECK(test.notifications.withdrawn.isEmpty());
+        CHECK(pasted().value("text/plain") == "alpha");
+    }
+    SECTION("late")
+    {
+        PasteTarget target(desktop, {"--freeze", "2500", "--takes", "text"});
+        test.choose(target);
+        CHECK(test.tells(copiedPressCtrlV));
+        CHECK(target.gets("alpha", 10'000));
+        CHECK(eventually([&] { return test.notifications.withdrawn.size() == 1; }));
+        QTest::qWait(300);
+        CHECK(target.pasted().size() == 1);
+    }
 }
 
 TEST_CASE("Another program asks for the data")
@@ -487,7 +525,10 @@ TEST_CASE("Clip ends between the keys")
     killProcess(test.clip.clips().value(0), signal);
     // After a crash on X11 the recorder has to start Clip again first.
     const bool isLater = !isWayland && signal == SIGKILL;
-    CHECK(eventually([&] { return target.keys().contains("up 55") && target.keys().contains("up 37"); }, isLater ? 10'000 : 300));
+    const bool areReleased = eventually([&] { return target.keys().contains("up 55") && target.keys().contains("up 37"); }, isLater ? 10'000 : 300);
+    INFO("signal " << signal << ", clip: " << test.clip.clips().size() << ", clip-recorder: " << test.clip.recorders().size()
+                   << ", keys: " << target.keys().join(' ').toStdString());
+    CHECK(areReleased);
     checkNoKeyIsDown(desktop, target);
     if (!isWayland)
         CHECK_FALSE(QFile::exists(test.clip.environment.value("XDG_RUNTIME_DIR") + "/clip/keys-down"));
@@ -616,10 +657,10 @@ TEST_CASE("Enter pastes from the small window")
     desktop.press({QStringLiteral("click:%1,%2").arg(middle.x()).arg(middle.y())});
     REQUIRE(eventually([&] { return !target.pasted().isEmpty(); }));
     CHECK(target.becomesActive());
-    CHECK(target.pasted().size() == 1);
-    CHECK(std::ranges::count_if(texts, [&](const QString& text) { return target.count(text.toUtf8()) == 1; }) == 1);
     CHECK(test.clip.windows().isEmpty());
     QTest::qWait(1'200);
+    CHECK(std::ranges::count_if(texts, [&](const QString& text) { return target.count(text.toUtf8()) > 0; }) == 1);
+    CHECK(target.keys().count("down 55") == 1);
     CHECK(test.told().isEmpty());
 }
 
@@ -739,6 +780,7 @@ TEST_CASE("Program used before the panel")
     Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     PasteTarget target(desktop);
+    QTest::qWait(300); // Clip has heard of it
     PasteTarget panel(desktop, {"--desktop-file", "org.kde.plasmashell"});
     test.clip.command({});
     REQUIRE(panel.becomesActive(false));
@@ -750,6 +792,28 @@ TEST_CASE("Program used before the panel")
     CHECK(panel.keys().isEmpty());
 }
 
+TEST_CASE("Program used before has gone")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget target(desktop);
+    const QByteArray how = GENERATE("close\n", "minimise\n");
+    INFO(how.toStdString());
+    test.clip.command({});
+    REQUIRE(target.becomesActive(false));
+    QTest::qWait(500);
+    target.write(how);
+    QTest::qWait(500);
+    desktop.press({"enter"});
+    CHECK(eventually([&] { return pasted().value("text/plain") == "alpha"; }));
+    QTest::qWait(300);
+    CHECK(test.clip.windows().size() == 1); // only copied, and the window says so
+    CHECK(target.keys().isEmpty());
+    CHECK(target.pasted().isEmpty());
+}
+
 TEST_CASE("Hint names the program")
 {
     // What the hint shows is lastUsed(), see "Hint for Enter in the main window".
@@ -757,7 +821,7 @@ TEST_CASE("Hint names the program")
     const auto known = recorder::DesktopEntries::read({}, {});
     const recorder::DesktopEntries* entries = &known;
     app::PasteX11 windows([&] { return entries; });
-    const auto name = [&] { return windows.lastUsed().value_or(app::Target{}).name; };
+    const auto name = [&] { return windows.lastUsed().value_or(app::Target{}).program; };
     CHECK(name().isEmpty());
     PasteTarget first(desktop, {"--desktop-file", "org.example.first"});
     CHECK(eventually([&] { return name() == u"org.example.first"; }));
@@ -823,14 +887,14 @@ TEST_CASE("Another window becomes active while Clip is held up")
     INFO((isWayland ? "KWin" : "X11"));
     Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
-    PasteTarget first(desktop, {"--desktop-file", "org.example.first"});
-    PasteTarget second(desktop, {"--desktop-file", "org.example.second"});
+    PasteTarget first(desktop, {"--desktop-file", "org.example.first", "--takes", "text"});
+    PasteTarget second(desktop, {"--desktop-file", "org.example.second", "--takes", "text"});
     const pid_t clip = static_cast<pid_t>(test.clip.clips().value(0));
     REQUIRE(clip > 1);
     for (int i = 0; i < 5; ++i) {
         first.activate();
         REQUIRE(first.becomesActive());
-        QTest::qWait(100); // Clip has heard of it
+        REQUIRE(second.becomesActive(false)); // Qt tells this 100 ms later on X11; by then Clip has heard of it too
         REQUIRE(::kill(clip, SIGSTOP) == 0);
         QDBusMessage call = QDBusMessage::createMethodCall("org.clip.Clip", "/org/clip/Clip", "org.freedesktop.Application", "ActivateAction");
         call << QStringLiteral("quick") << QVariantList() << QVariantMap();
@@ -841,8 +905,11 @@ TEST_CASE("Another window becomes active while Clip is held up")
         REQUIRE(isSwitched);
         REQUIRE(second.becomesActive(false));
         desktop.press({"enter"});
-        CHECK(eventually([&] { return second.count("alpha") == i + 1; }));
+        CHECK(eventually([&] { return second.count("alpha") == 1; }));
         CHECK(second.becomesActive());
+        CHECK(eventually([&] { return second.keys().contains("up 37"); })); // else the next window gets that
+        second.forget();
+        REQUIRE(first.becomesActive(false));
         CHECK(first.pasted().isEmpty());
         CHECK(first.keys().isEmpty());
     }

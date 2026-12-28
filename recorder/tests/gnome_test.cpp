@@ -524,7 +524,7 @@ TEST_CASE("One notification per login")
     const qint64 first = clip.clips().value(0);
     killProcess(first);
     const bool isBack = eventually([&] { return clip.isRecording() && !clip.clips().contains(first); }, 15'000);
-    INFO("clip: " << clip.clips().size() << ", clip-recorder: " << clip.recorders().size() << ", said: " << clip.process.readAllStandardError().toStdString());
+    INFO("clip: " << clip.clips().size() << ", clip-recorder: " << clip.recorders().size() << ", said: " << clip.errors().toStdString());
     REQUIRE(isBack);
     QTest::qWait(3'000);
     CHECK(told().size() == 1);

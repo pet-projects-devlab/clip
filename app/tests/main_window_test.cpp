@@ -1,4 +1,5 @@
 #include "file_fixture.hpp"
+#include "helpers.hpp"
 #include "played_gnome.hpp"
 #include "played_paste.hpp"
 #include "recording_window_fixture.hpp"

@@ -116,8 +116,10 @@ TEST_CASE("Keyboard returns to the program")
         desktop.press({key});
         REQUIRE(field.becomesActive());
         CHECK(clip.windows().isEmpty());
-        if (key == std::string_view("enter"))
+        if (key == std::string_view("enter")) {
             REQUIRE(field.gets("xbeta")); // Clip has pasted it
+            QTest::qWait(200); // and has released its keys
+        }
         desktop.press({"x"});
     }
     CHECK(field.gets("xbetax"));

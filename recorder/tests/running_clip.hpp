@@ -82,9 +82,11 @@ public:
             const rlimit cores{0, 1};
             ::setrlimit(RLIMIT_CORE, &cores);
         });
+        // A file, because a pipe would end with this process, and with it a clip that the recorder starts and that writes to it.
+        process.setStandardErrorFile(m_folder.filePath("errors"), QIODevice::Append);
         process.start(clipProgram(), {"--background"});
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
-        INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << process.readAllStandardError().toStdString());
+        INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << errors().toStdString());
         REQUIRE(isUp);
     }
 
@@ -103,6 +105,9 @@ public:
             connections += line.contains(folder) && !line.contains("extension.sock") && line.simplified().split(' ').value(5) == "03";
         return connections == 1 && clips().size() == 1 && recorders().size() == 1;
     }
+
+    // What all of them have written to their error output.
+    QByteArray errors() const { return bytesOf(m_folder.filePath("errors")); }
 
     QString history() const { return m_folder.filePath("data/clip/history.db"); }
     // Whether both have ended, and stay so.

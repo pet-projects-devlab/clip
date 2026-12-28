@@ -7,6 +7,7 @@
 
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QClipboard>
 #include <QDeadlineTimer>
 
 #include <csignal>
@@ -235,6 +236,7 @@ TEST_CASE("Present copy is not in the history")
         // Its numbers begin again.
         test.inStore([](HistoryStore& store) { REQUIRE(store.add(textCopy("another one"))); });
         CHECK(test.refuses());
+        QApplication::clipboard()->clear(); // else the next recorder finds the entry there
     }
 }
 

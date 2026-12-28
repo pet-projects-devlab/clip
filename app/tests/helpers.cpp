@@ -4,6 +4,7 @@
 #include "service_fixture.hpp"
 
 #include <KGlobalAccel>
+#include <KSystemClipboard>
 
 #include <QAction>
 #include <QApplication>
@@ -26,7 +27,13 @@ namespace {
 int paste()
 {
     QMap<QString, QByteArray> found;
-    const QMimeData* data = QApplication::clipboard()->mimeData();
+    // Not QClipboard: on Wayland it shows nothing to a program without the keyboard.
+    KSystemClipboard* clipboard = KSystemClipboard::instance();
+    const auto present = [clipboard] { return clipboard->mimeData(QClipboard::Clipboard); };
+    (void)QTest::qWaitFor([&] { return present() && !present()->formats().isEmpty(); }, 1'000);
+    const QMimeData* data = present();
+    if (!data)
+        return 1;
     for (const QString& name : data->formats())
         found[name] = data->data(name);
     QFile out;

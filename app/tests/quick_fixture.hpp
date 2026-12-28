@@ -38,6 +38,7 @@ public:
     void show()
     {
         quick->open();
+        REQUIRE(eventually([this] { return quick->isVisible(); })); // the desktop is asked first
         REQUIRE(QTest::qWaitForWindowActive(quick.get()));
         REQUIRE(isSettled());
     }
