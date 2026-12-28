@@ -18,6 +18,7 @@ public:
     app::Sent::Result result = app::Sent::Result::Done;
     QStringList sent; // the names of the targets that have got keys
     int activated = 0;
+    bool areKeysUp = true;
 
     void tellChange() { emit changed(); }
 
@@ -27,7 +28,7 @@ public:
     void activate(const app::Target&) override { ++activated; }
     void askReleased(std::function<void(bool)> answer) override
     {
-        QMetaObject::invokeMethod(this, [answer = std::move(answer)] { answer(true); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, answer = std::move(answer)] { answer(areKeysUp); }, Qt::QueuedConnection);
     }
     void send(const app::Target& target, app::PasteKeys, QDeadlineTimer, std::function<void(app::Sent)> done) override
     {

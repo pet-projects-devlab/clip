@@ -1,4 +1,5 @@
 #include "paste_fixture.hpp"
+#include "paste_x11.hpp"
 #include "pictures.hpp"
 #include "played_paste.hpp"
 #include "quick_fixture.hpp"
@@ -678,4 +679,112 @@ TEST_CASE("KWin refuses access")
         CHECK(QApplication::clipboard()->text() == u"alpha");
         CHECK(played.desktop.sent.isEmpty());
     }
+}
+
+TEST_CASE("Enter pastes from the main window")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"plain words"});
+    const QByteArray html = "<b>bold words</b>";
+    {
+        const Offering offer({"--text", "bold words", "--html", html});
+        REQUIRE(eventually([&] { return test.clip.titles().size() == 2; }));
+    }
+    PasteTarget target(desktop);
+    const QStringList held = isWayland ? QStringList{"down:enter", "wait:600", "up:enter"}
+                                       : QStringList{"down:enter", "wait:300", "repeat:enter", "wait:300", "up:enter"};
+    for (const auto& [keys, content] : {std::pair(QStringList{"enter"}, html), std::pair(QStringList{"shift+enter"}, QByteArray("bold words")),
+                                        std::pair(QStringList{"down", "enter"}, QByteArray("plain words")), std::pair(held, html)}) {
+        INFO(keys.join(' ').toStdString());
+        target.forget();
+        test.clip.command({});
+        REQUIRE(target.becomesActive(false));
+        QTest::qWait(500); // until the list is there
+        desktop.press(keys);
+        CHECK(target.gets(content));
+        CHECK(target.becomesActive());
+        CHECK(test.clip.windows().isEmpty());
+        CHECK(eventually([&] { return target.keys() == ctrlV; })); // nothing of the user's keys
+    }
+    QTest::qWait(1'200);
+    CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("Program used before the panel")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget target(desktop);
+    PasteTarget panel(desktop, {"--desktop-file", "org.kde.plasmashell"});
+    test.clip.command({});
+    REQUIRE(panel.becomesActive(false));
+    QTest::qWait(500);
+    desktop.press({"enter"});
+    CHECK(target.gets("alpha"));
+    CHECK(target.becomesActive());
+    CHECK(panel.pasted().isEmpty());
+    CHECK(panel.keys().isEmpty());
+}
+
+TEST_CASE("Hint names the program")
+{
+    // What the hint shows is lastUsed(), see "Hint for Enter in the main window".
+    Desktop desktop(false);
+    const auto known = recorder::DesktopEntries::read({}, {});
+    const recorder::DesktopEntries* entries = &known;
+    app::PasteX11 windows([&] { return entries; });
+    const auto name = [&] { return windows.lastUsed().value_or(app::Target{}).name; };
+    CHECK(name().isEmpty());
+    PasteTarget first(desktop, {"--desktop-file", "org.example.first"});
+    CHECK(eventually([&] { return name() == u"org.example.first"; }));
+    QWidget own;
+    own.show();
+    own.activateWindow();
+    REQUIRE(QTest::qWaitForWindowActive(&own));
+    CHECK(name() == u"org.example.first");
+    SECTION("closed, and another one")
+    {
+        int changes = 0;
+        QObject::connect(&windows, &app::PasteDesktop::changed, &own, [&] { ++changes; });
+        first.write("close\n");
+        CHECK(eventually([&] { return changes > 0 && name().isEmpty(); }));
+        PasteTarget second(desktop, {"--desktop-file", "org.example.second"});
+        CHECK(eventually([&] { return name() == u"org.example.second"; }));
+    }
+    SECTION("minimised")
+    {
+        int changes = 0;
+        QObject::connect(&windows, &app::PasteDesktop::changed, &own, [&] { ++changes; });
+        first.write("minimise\n");
+        CHECK(eventually([&] { return changes > 0 && name().isEmpty(); }));
+        first.write("show\n");
+        CHECK(eventually([&] { return name() == u"org.example.first"; }));
+    }
+}
+
+TEST_CASE("Windows from before the programs are known")
+{
+    Desktop desktop(false);
+    const recorder::DesktopEntries* entries = nullptr;
+    app::PasteX11 windows([&] { return entries; });
+    PasteTarget target(desktop, {"--desktop-file", "org.example.first"});
+    PasteTarget panel(desktop, {"--desktop-file", "org.kde.plasmashell"});
+    QWidget own;
+    own.show();
+    own.activateWindow();
+    REQUIRE(QTest::qWaitForWindowActive(&own));
+    CHECK_FALSE(windows.lastUsed());
+    CHECK(windows.access() == app::PasteDesktop::Access::Pending);
+    const auto known = recorder::DesktopEntries::read({}, {});
+    entries = &known;
+    int changes = 0;
+    QObject::connect(&windows, &app::PasteDesktop::changed, &own, [&] { ++changes; });
+    windows.programsKnown();
+    CHECK(changes == 1);
+    REQUIRE(windows.lastUsed());
+    CHECK(windows.lastUsed()->program == u"org.example.first");
 }
