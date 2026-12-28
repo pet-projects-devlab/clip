@@ -1,20 +1,41 @@
 #pragma once
 
 #include "history_page.hpp"
+#include "played_paste.hpp"
 #include "recording_window_fixture.hpp"
 #include "settings_window.hpp"
 
 #include <QDialog>
+#include <QDir>
 #include <QMenu>
 #include <QRegularExpression>
 
 namespace clip::test {
 
+class ChosenHotkeys : public app::Hotkeys {
+public:
+    Kind kind() const override { return present; }
+    app::HotkeyState state(app::Function function) const override { return function == app::Function::Quick ? quick : history; }
+    void set(const app::HotkeyState& forQuick, const app::HotkeyState& forHistory)
+    {
+        quick = forQuick;
+        history = forHistory;
+        emit changed();
+    }
+
+    Kind present = Kind::Plasma;
+    app::HotkeyState quick{.works = app::defaultHotkey(app::Function::Quick), .isTaken = false, .owner = {}};
+    app::HotkeyState history{.works = app::defaultHotkey(app::Function::History), .isTaken = false, .owner = {}};
+};
+
 // The settings beside the main window, on a real history.
 class SettingsTest : public RecordingWindow {
+    const QTemporaryDir m_folder; // before what uses it
+
 public:
     SettingsTest()
     {
+        REQUIRE(QDir().mkpath(m_folder.path() + "/config"));
         beforeOpening = [this, before = beforeOpening](app::HistoryService& service) {
             before(service);
             values = std::make_unique<app::Settings>(settingsPath());
@@ -27,14 +48,19 @@ public:
         page.reset();
         retention.reset();
     }
-    QString settingsPath() const { return m_folder.path() + "/clip.conf"; }
+    QString settingsPath() const { return m_folder.path() + "/config/clip.conf"; }
+    QString userFolder() const { return m_folder.path() + "/user"; } // of the autostart
+    QString systemFolder() const { return m_folder.path() + "/system"; }
     void openSettings(app::SettingsPage shown = app::SettingsPage::History)
     {
-        page = std::make_unique<app::SettingsWindow>(*retention, recording.get(), window->icons(), scheme, app::Wording(language), clock);
+        page = std::make_unique<app::SettingsWindow>(
+            app::GeneralPage::Sources{.settings = *values, .autostart = autostart, .hotkeys = hotkeys, .recording = recording.get(), .paste = paste,
+                                      .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = "KDE Plasma, Wayland"},
+            *retention, window->icons(), scheme, app::Wording(language), clock);
         page->showPage(shown);
         page->show();
         REQUIRE(QTest::qWaitForWindowActive(page.get()));
-        REQUIRE(eventually([&] { return retention->overview() || retention->trouble(); }));
+        REQUIRE(eventually([&] { return shown == app::SettingsPage::General || retention->overview() || retention->trouble(); }));
     }
     template <class T = QWidget>
     T* part(const char* name) const
@@ -94,13 +120,14 @@ public:
         return result;
     }
 
+    ChosenHotkeys hotkeys;
+    PlayedPasteDesktop paste;
+    const app::Autostart autostart{userFolder(), {systemFolder()}};
+    bool isGnome = false, isPlasmaWayland = true;
     app::Retention::Times times;
     std::unique_ptr<app::Settings> values;
     std::unique_ptr<app::Retention> retention;
     std::unique_ptr<app::SettingsWindow> page;
-
-private:
-    QTemporaryDir m_folder;
 };
 
 // That nothing in this window is cut off, or lies outside of what it is in.

@@ -5,14 +5,19 @@
 #include "program.hpp"
 #include "recording_window_fixture.hpp"
 
+#include <QClipboard>
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDir>
+#include <QMenu>
+#include <QMimeData>
 #include <QMutex>
 #include <QPainter>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QtEndian>
 
@@ -237,15 +242,15 @@ class RunningClip {
     const HistoryFile m_file;
 
 public:
-    explicit RunningClip(const QString& platform = {})
+    explicit RunningClip(const QString& platform = {}, const QString& settingsPath = {})
     {
         qputenv("XDG_RUNTIME_DIR", m_runtime.path().toUtf8());
         Recording::Settings settings;
         settings.recorder = QStringLiteral(CLIP_RECORDER);
         settings.platform = platform;
         settings.adoptMs = 0;
-        prepare(m_file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
-        program = std::make_unique<ClipApp>(m_file.path(), Language::Russian, settings);
+        prepare(m_file, [](HistoryStore& store) { REQUIRE(store.add(formattedCopy("a", "<b>a</b>"))); });
+        program = std::make_unique<ClipApp>(m_file.path(), Language::Russian, settings, settingsPath.isEmpty() ? defaultSettingsPath() : settingsPath);
         finished = std::make_unique<QSignalSpy>(program.get(), &ClipApp::finished);
         REQUIRE(program->start() == ClipApp::Start::Running);
         REQUIRE(eventually([&] { return window().isUpToDate() && window().isActiveWindow(); }, 10'000));
@@ -596,6 +601,123 @@ TEST_CASE("Tray icon follows the settings of the program")
 
     settings.setGeneral({});
     CHECK(eventually([&] { return desktop.isIconThere(); }));
+}
+
+namespace {
+
+// The folders of the autostart, for this process, with Clip's entry in that of the system.
+class AutostartFolders {
+public:
+    AutostartFolders()
+    {
+        REQUIRE(QDir().mkpath(m_folder.path() + "/system/autostart"));
+        QFile file(m_folder.path() + "/system/autostart/org.clip.Clip.desktop");
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write("[Desktop Entry]\nType=Application\nName=Clip\nExec=clip --background\n");
+        for (const auto& [name, value] : {std::pair("XDG_CONFIG_HOME", user()), std::pair("XDG_CONFIG_DIRS", m_folder.path() + "/system")}) {
+            m_before << std::pair(QByteArray(name), qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt);
+            qputenv(name, value.toUtf8());
+        }
+    }
+    ~AutostartFolders()
+    {
+        for (const auto& [name, value] : m_before)
+            value ? qputenv(name, *value) : qunsetenv(name);
+    }
+    QString user() const { return m_folder.path() + "/user"; }
+
+private:
+    const QTemporaryDir m_folder;
+    QList<std::pair<QByteArray, std::optional<QByteArray>>> m_before;
+};
+
+template <class T = QWidget>
+T* inSettings(const RunningClip& clip, const char* name)
+{
+    REQUIRE(clip.program->settingsWindow());
+    T* found = clip.program->settingsWindow()->findChild<T*>(QString::fromLatin1(name));
+    REQUIRE(found);
+    return found;
+}
+
+// As the user does it.
+void openSettings(const RunningClip& clip)
+{
+    clip.window().findChild<QPushButton*>("menu")->click();
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    REQUIRE(menu);
+    menu->findChild<QAction*>("settings")->trigger();
+    menu->close();
+    REQUIRE(eventually([&] { return clip.program->settingsWindow() && clip.program->settingsWindow()->isActiveWindow(); }));
+}
+
+} // namespace
+
+TEST_CASE("General page with its defaults")
+{
+    PlayedTray desktop;
+    const AutostartFolders folders;
+    const QString path = folders.user() + "/clip/clip.conf";
+    const RunningClip clip({}, path);
+    openSettings(clip);
+    CHECK(inSettings<QAbstractButton>(clip, "generalItem")->isChecked());
+    CHECK(inSettings<QAbstractButton>(clip, "autostart")->isChecked());
+    CHECK(inSettings<QAbstractButton>(clip, "autostart")->isEnabled());
+    CHECK(inSettings<QAbstractButton>(clip, "trayIcon")->isChecked());
+    CHECK(inSettings<QAbstractButton>(clip, "choice")->text() == u"Сразу вставлять");
+    CHECK_FALSE(inSettings<QAbstractButton>(clip, "formatting")->isChecked());
+    CHECK(inSettings<QLabel>(clip, "pasteFact")->isVisible());
+    QTest::qWait(200);
+    CHECK_FALSE(QFileInfo::exists(path));
+    CHECK_FALSE(QFileInfo::exists(folders.user() + "/autostart"));
+
+    // Switching the autostart does not end or start Clip.
+    const qint64 recorder = clip.recording().recorderPid();
+    for (const bool on : {false, true}) {
+        inSettings<QAbstractButton>(clip, "autostart")->click();
+        CHECK(inSettings<QAbstractButton>(clip, "autostart")->isChecked() == on);
+        CHECK(QFileInfo::exists(folders.user() + "/autostart/org.clip.Clip.desktop") == !on);
+    }
+    QTest::qWait(300);
+    CHECK(clip.finished->isEmpty());
+    CHECK((recorder == 0 || clip.recording().recorderPid() == recorder));
+}
+
+TEST_CASE("General choices survive a restart")
+{
+    const AutostartFolders folders;
+    const QTemporaryDir other;
+    const QString path = folders.user() + "/clip/clip.conf", later = other.path() + "/clip.conf";
+    {
+        PlayedTray desktop;
+        const RunningClip clip({}, path);
+        REQUIRE(desktop.hasIcon());
+        openSettings(clip);
+        for (const char* name : {"autostart", "trayIcon", "formatting"})
+            inSettings<QAbstractButton>(clip, name)->click();
+        inSettings<QAbstractButton>(clip, "choice")->click();
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu);
+        menu->actions().last()->trigger();
+        menu->close();
+        CHECK(eventually([&] { return !desktop.isIconThere(); }, 1'000));
+    }
+    // Under another name, or Qt would answer from the memory of this process instead of the file.
+    REQUIRE(QFile::copy(path, later));
+    PlayedTray desktop;
+    const RunningClip clip({}, later);
+    QApplication::clipboard()->setText("before");
+    QTest::keyClick(clip.window().findChild<QLineEdit*>("search"), Qt::Key_Return);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"a"; }));
+    CHECK_FALSE(QApplication::clipboard()->mimeData()->hasHtml());
+    QTest::qWait(500);
+    CHECK(clip.window().isVisible()); // only copied
+    CHECK(desktop.items().isEmpty()); // no icon at any moment
+    openSettings(clip);
+    CHECK_FALSE(inSettings<QAbstractButton>(clip, "autostart")->isChecked());
+    CHECK_FALSE(inSettings<QAbstractButton>(clip, "trayIcon")->isChecked());
+    CHECK(inSettings<QAbstractButton>(clip, "choice")->text() == u"Только копировать");
+    CHECK(inSettings<QAbstractButton>(clip, "formatting")->isChecked());
 }
 
 TEST_CASE("Desktop without a tray")

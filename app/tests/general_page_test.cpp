@@ -1,10 +1,9 @@
 #include "general_page.hpp"
-#include "played_paste.hpp"
-#include "recording_window_fixture.hpp"
+#include "settings_fixture.hpp"
 
 #include <QAccessible>
 #include <QMenu>
-#include <QVBoxLayout>
+#include <QScrollArea>
 
 using namespace clip;
 using namespace clip::app;
@@ -12,43 +11,19 @@ using namespace clip::test;
 
 namespace {
 
-class ChosenHotkeys : public Hotkeys {
-public:
-    Kind kind() const override { return present; }
-    HotkeyState state(Function function) const override { return function == Function::Quick ? quick : history; }
-    void set(const HotkeyState& forQuick, const HotkeyState& forHistory)
-    {
-        quick = forQuick;
-        history = forHistory;
-        emit changed();
-    }
-
-    Kind present = Kind::Plasma;
-    HotkeyState quick{.works = defaultHotkey(Function::Quick), .isTaken = false, .owner = {}};
-    HotkeyState history{.works = defaultHotkey(Function::History), .isTaken = false, .owner = {}};
-};
-
 const HotkeyState noKeys;
 const HotkeyState takenKeys{.works = {}, .isTaken = true, .owner = "Other"};
 
 const QByteArray entry = "[Desktop Entry]\nType=Application\nName=Clip\nExec=/usr/bin/clip --background\n";
 
-// The page alone in a window.
-class GeneralTest : public RecordingWindow {
-    const QTemporaryDir m_folder; // before what uses it
-
+// The page in the settings.
+class GeneralTest : public SettingsTest {
 public:
     explicit GeneralTest(bool hasEntry = true)
     {
         if (hasEntry)
             write(systemFolder(), entry);
-        values = std::make_unique<Settings>(configFolder() + "/clip.conf");
     }
-    ~GeneralTest() { host.reset(); }
-
-    QString configFolder() const { return m_folder.path() + "/config"; }
-    QString userFolder() const { return m_folder.path() + "/user"; }
-    QString systemFolder() const { return m_folder.path() + "/system"; }
     static QString in(const QString& folder) { return folder + "/org.clip.Clip.desktop"; }
     static void write(const QString& folder, const QByteArray& bytes)
     {
@@ -60,48 +35,18 @@ public:
 
     void openPage()
     {
-        const Look look(false, QApplication::font());
-        host = std::make_unique<QWidget>();
-        auto* rows = new QVBoxLayout(host.get());
-        rows->setContentsMargins(0, 0, 0, 0);
-        rows->addWidget(new GeneralPage({.settings = *values, .autostart = autostart, .hotkeys = hotkeys, .recording = recording.get(),
-                                         .paste = paste, .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = "KDE Plasma, Wayland"},
-                                        Wording(language), look));
-        new FocusRing(host.get());
-        host->setPalette(paletteOf(look.colours()));
-        applyLook(host.get(), look);
-        host->resize(750, 640);
-        activate();
+        if (!service)
+            open();
+        openSettings(SettingsPage::General);
     }
     void activate()
     {
-        host->show();
-        host->activateWindow();
-        REQUIRE(QTest::qWaitForWindowActive(host.get()));
-    }
-    template <class T = QWidget>
-    T* part(const char* name) const
-    {
-        T* found = host->findChild<T*>(QString::fromLatin1(name));
-        if (!found)
-            FAIL("no part " << name);
-        return found;
-    }
-    QString said(const char* name) const
-    {
-        const auto* label = part<QLabel>(name);
-        return label->isVisible() ? label->text() : QString();
+        page->show();
+        page->activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(page.get()));
     }
     void turn(const char* name) { QTest::mouseClick(part<Switch>(name), Qt::LeftButton); }
     bool isOn(const char* name) const { return part<Switch>(name)->isChecked(); }
-
-    ChosenHotkeys hotkeys;
-    const Autostart autostart{userFolder(), {systemFolder()}};
-    PlayedPasteDesktop paste;
-    bool isGnome = false, isPlasmaWayland = true;
-    std::unique_ptr<Settings> values;
-    std::unique_ptr<QWidget> host;
-
 };
 
 } // namespace
@@ -143,17 +88,21 @@ TEST_CASE("General page with the keyboard alone")
     test.openPage();
     const auto press = [](Qt::Key key) { QTest::keyClick(QApplication::focusWidget(), key); };
     const auto isOn = [&](const char* name) { return QAccessible::queryAccessibleInterface(test.part(name))->state().checked == 1; };
-    test.part("autostart")->setFocus();
+    CHECK(QApplication::focusWidget() == test.part("generalItem"));
+    for (const char* item : {"generalItem", "historyItem", "privacyItem"}) {
+        CHECK(QApplication::focusWidget() == test.part(item));
+        press(Qt::Key_Tab);
+    }
     int lowest = -1;
     for (const char* name : {"autostart", "trayIcon", "choice", "formatting"}) {
         CAPTURE(name);
         QWidget* const control = test.part(name);
         REQUIRE(QApplication::focusWidget() == control);
-        const int top = control->mapTo(test.host.get(), QPoint()).y();
+        const int top = control->mapTo(test.page.get(), QPoint()).y();
         CHECK(top > lowest);
         lowest = top;
-        const auto* ring = test.host->findChild<FocusRing*>();
-        CHECK(eventually([&] { return ring->isVisible() && ring->geometry().contains(QRect(control->mapTo(test.host.get(), QPoint()), control->size())); }));
+        const auto* ring = test.page->findChild<FocusRing*>();
+        CHECK(eventually([&] { return ring->isVisible() && ring->geometry().contains(QRect(control->mapTo(test.page.get(), QPoint()), control->size())); }));
         QAccessibleInterface* const reading = QAccessible::queryAccessibleInterface(control);
         CHECK_FALSE(reading->text(QAccessible::Name).isEmpty());
         if (name != QByteArray("choice")) {
@@ -170,10 +119,11 @@ TEST_CASE("General page with the keyboard alone")
             QTest::keyClick(menu, Qt::Key_Down);
             QTest::keyClick(menu, Qt::Key_Return);
             CHECK(reading->text(QAccessible::Name) == u"Только копировать");
-            REQUIRE(eventually([&] { return test.host->isActiveWindow() && QApplication::focusWidget() == control; }));
+            REQUIRE(eventually([&] { return test.page->isActiveWindow() && QApplication::focusWidget() == control; }));
         }
         press(Qt::Key_Tab);
     }
+    CHECK(QApplication::focusWidget() == test.part("generalItem"));
     CHECK((test.values->general() == General{.hasTray = false, .choosing = {.pastes = false, .isPlain = true}}));
     CHECK(test.autostart.state() == Autostart::State::Off);
     CHECK(test.said("choiceHint") == u"Clip скопирует запись и назовёт клавиши для вставки.");
@@ -232,7 +182,7 @@ TEST_CASE("Autostart switch on the page")
         CHECK(test.said("autostartHint") == u"Clip установлен без записи для автозапуска.");
 
         test.write(test.userFolder(), entry);
-        test.host->hide();
+        test.page->hide();
         test.activate();
         CHECK(eventually([&] { return test.isOn("autostart"); }));
         CHECK(test.part("autostart")->isEnabled());
@@ -272,6 +222,8 @@ TEST_CASE("Facts about this computer")
         says("recordingFact", "Запись истории: работает.");
         test.recording->setPaused(true);
         says("recordingFact", "Запись истории: приостановлена.");
+        test.recording->pauseFor(std::chrono::minutes(60));
+        says("recordingFact", "Запись истории: приостановлена до " + Wording(Language::Russian).time(test.recording->pausedUntil().value()) + ".");
         test.recording->setPaused(false);
         says("recordingFact", "Запись истории: работает.");
         test.service->failNext(StoreError::DiskFull, 1'000);
@@ -342,15 +294,82 @@ TEST_CASE("Choice on the page that cannot be saved")
     GeneralTest test;
     test.openPage();
     CHECK(test.said("notSaved").isEmpty());
-    REQUIRE(QDir().mkpath(test.configFolder()));
-    setMode(test.configFolder(), 0500);
+    REQUIRE(QDir().mkpath(QFileInfo(test.settingsPath()).path()));
+    setMode(QFileInfo(test.settingsPath()).path(), 0500);
     test.turn("formatting");
     CHECK(test.isOn("formatting"));
     CHECK(test.said("notSaved") == u"Настройки не удалось сохранить. Они действуют, пока Clip работает.");
-    setMode(test.configFolder(), 0700);
+    setMode(QFileInfo(test.settingsPath()).path(), 0700);
     test.turn("trayIcon");
     CHECK(test.said("notSaved").isEmpty());
-    CHECK((Settings(test.configFolder() + "/clip.conf").general() == General{.hasTray = false, .choosing = {.isPlain = true}}));
+    CHECK((Settings(test.settingsPath()).general() == General{.hasTray = false, .choosing = {.isPlain = true}}));
+}
+
+TEST_CASE("Size is still mentioned after only the general page")
+{
+    constexpr qint64 gigabyte = 1'000'000'000;
+    GeneralTest test;
+    test.times.bytes = [] { return gigabyte; };
+    test.times.everyMs = 40;
+    test.open();
+    test.window->hide();
+    REQUIRE(eventually([&] { return test.retention->largeSize().has_value(); }));
+    test.openPage();
+    QTest::qWait(200);
+    CHECK(test.values->sizeTold() == 0);
+    test.page->close();
+    test.window->showFresh();
+    CHECK(eventually([&] { return test.child("historyLarge")->isVisible(); }));
+    test.window->hide();
+    test.values->setSizeTold(0);
+    test.openPage();
+    test.page->showPage(SettingsPage::History);
+    CHECK(test.values->sizeTold() == gigabyte);
+}
+
+TEST_CASE("General page in both languages and themes")
+{
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(GENERATE(15, 30));
+    QApplication::setFont(font);
+    GeneralTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    const bool isDark = GENERATE(false, true);
+    test.scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    test.openPage();
+    const auto save = [&](const char* name) { // for people to look at
+        QTest::qWait(100);
+        if (font.pixelSize() == 15)
+            test.page->grab().save(QString("general-%1-%2-%3.png").arg(name, test.language == Language::Russian ? "ru" : "en", isDark ? "dark" : "light"));
+    };
+    save("page");
+    // With the longest lines, and with all that can appear.
+    test.isGnome = true;
+    test.isPlasmaWayland = true;
+    test.openPage();
+    test.hotkeys.set(test.hotkeys.quick, noKeys);
+    test.paste.where = PasteDesktop::Access::None;
+    test.paste.tellChange();
+    test.recording->pauseFor(std::chrono::minutes(60));
+    REQUIRE(QDir().mkpath(test.userFolder()));
+    setMode(test.userFolder(), 0500);
+    const QString folder = QFileInfo(test.settingsPath()).path();
+    setMode(folder, 0500);
+    test.turn("autostart");
+    test.turn("formatting");
+    CHECK_FALSE(test.said("autostartFailed").isEmpty());
+    CHECK_FALSE(test.said("notSaved").isEmpty());
+    test.page->resize(test.page->minimumSize());
+    QTest::qWait(100);
+    checkLook(test.page.get());
+    const auto* page = test.page->findChild<QScrollArea*>("page");
+    CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
+    CHECK(page->viewport()->grab().toImage().pixelColor(5, 5) == coloursOf(isDark).win);
+    save("everything");
+    setMode(test.userFolder(), 0700);
+    setMode(folder, 0700);
 }
 
 TEST_CASE("Names of the desktops")
