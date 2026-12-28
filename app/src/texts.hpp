@@ -32,6 +32,14 @@ inline constexpr Text hotkeyTaken{
 inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
                                    u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
 inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
+inline constexpr Text hotkeyNeedsModifier{u"Добавьте Win или Ctrl+Alt: без них клавиша нужна программам.",
+                                          u"Add Win or Ctrl+Alt: programs need the key without them."};
+inline constexpr Text hotkeyUsedByPrograms{u"%1 используют сами программы. Добавьте Win.", u"Programs use %1 themselves. Add Win."};
+inline constexpr Text hotkeySwitchesLayout{u"Сочетание с %1 может переключить раскладку. Выберите другое.",
+                                           u"A combination with %1 can switch the keyboard layout. Choose another one."};
+inline constexpr Text hotkeyOpensConsole{u"%1 открывает текстовую консоль. Выберите другое.", u"%1 opens a text console. Choose another one."};
+inline constexpr Text hotkeyWrongKey{u"Подойдёт буква, цифра, знак или F1–F12.", u"A letter, a digit, a sign or F1 to F12 will do."};
+inline constexpr Text hotkeyShiftNeedsLetter{u"С Win+Shift подойдёт буква или F1–F12.", u"With Win+Shift a letter or F1 to F12 will do."};
 inline constexpr Text notSet{u"не задано", u"not set"};
 inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
 inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};

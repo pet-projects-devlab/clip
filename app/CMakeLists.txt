@@ -31,6 +31,7 @@ add_library(clip_app STATIC
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/hotkey_rules.cpp
     src/hotkeys.cpp
     src/hotkeys_plasma.cpp
     src/hotkeys_x11.cpp
