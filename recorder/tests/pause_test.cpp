@@ -150,7 +150,7 @@ TEST_CASE("Older recorder hands over its copies")
     old.connectToServer(socketPath());
     REQUIRE(old.waitForConnected());
     old.write(frameOf(Hello{2, 4'000'000}));
-    const QByteArray welcome = QByteArray::fromHex("00000010" "01") + frameOf(Hello{protocolVersion, 0}).mid(5, 4)
+    const QByteArray welcome = QByteArray::fromHex("0000000e" "01") + frameOf(Hello{protocolVersion, 0}).mid(5, 4)
         + QByteArray::fromHex("00" "ffffffff" "00" "00" "00" "00"); // not paused, no fingerprint, no tries, nothing kept out
     const QByteArray finish = frameOf(Finish{5'000});
     QByteArray said;

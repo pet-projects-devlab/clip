@@ -26,6 +26,7 @@ namespace {
 constexpr qsizetype htmlForText = 1024 * 1024;
 constexpr qsizetype filesWithDetails = 1'000;
 constexpr qsizetype maxFiles = 500'000; // many more would not fit into one message to clip
+constexpr qint64 megabyte = 1024 * 1024;
 
 QByteArray kindOf(const QByteArray& name)
 {
@@ -161,15 +162,45 @@ Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits&
     connect(&m_loopEnd, &QTimer::timeout, this, [this] { m_isLoop = false; });
 }
 
+void Reader::setRules(const Rules& rules)
+{
+    const std::scoped_lock lock(m_rulesMutex);
+    m_rules = rules;
+    m_rules.maxBytes = std::clamp(rules.maxBytes, megabyte, 64 * megabyte);
+}
+
 void Reader::begin(const Welcome& known)
 {
+    m_hasBegun = true;
+    const std::optional<Early> early = std::exchange(m_early, {});
+    const int missed = std::exchange(m_earlyCopies, 0) - (early && early->isCopy ? 1 : 0);
     m_known = known;
     if (known.paused)
         m_isPaused = true;
     if (known.isLogin)
         m_login.emplace(m_limits.loginMs);
-    if (!m_isPaused)
+    if (m_isPaused)
+        return;
+    if (!known.isLogin) { // then the first change is the desktop's
+        for (int i = 0; i < missed; ++i)
+            m_listener.problem(ProblemKind::TooEarly);
+    }
+    if (early)
+        readNow(early->change, early->copiedAt, &known);
+    else
         readNow({}, QDateTime::currentDateTimeUtc(), &known);
+}
+
+void Reader::noteEarly(const Change& change)
+{
+    m_early.reset();
+    if (change.emptied)
+        return;
+    const QList<QByteArray> names = m_source.offer().names;
+    const bool isCopy = !change.refill && !change.present && !names.contains(refillMark) && !names.contains(ownMark) && !names.contains(selectionMark);
+    m_early = Early{change, QDateTime::currentDateTimeUtc(), isCopy};
+    if (isCopy)
+        m_earlyCopies += change.changes;
 }
 
 void Reader::setPaused(bool on)
@@ -182,6 +213,10 @@ void Reader::setPaused(bool on)
 
 void Reader::askCurrent(std::function<void(quint64)> answer)
 {
+    if (!m_hasBegun) {
+        answer(0);
+        return;
+    }
     m_questions.push_back(std::move(answer));
     answerQuestions();
 }
@@ -236,6 +271,10 @@ void Reader::takeChange(const Change& change)
     ++m_changes;
     const quint64 refilled = std::exchange(m_refilled, 0);
     const quint64 before = std::max(std::exchange(m_current, 0), refilled); // one of them is 0
+    if (!m_hasBegun) {
+        noteEarly(change);
+        return;
+    }
     if (change.emptied) {
         if (before != 0) // else it may be told twice
             m_beforeEmptied = before;

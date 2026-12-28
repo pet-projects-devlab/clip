@@ -69,19 +69,19 @@ TEST_CASE("Changes before the rules")
     };
     const auto [name, happens, known, reported, recorded] = GENERATE_COPY(values<Case>({
         {"nothing", [](MadeReading&) {}, {}, 0, {}},
-        {"one copy", [&](MadeReading& r) { r.clipboard.copy(one); }, {}, 0, {"one"}},
-        {"one change for three copies", [&](MadeReading& r) { r.clipboard.copy(one, {.changes = 3}); }, {}, 2, {"one"}},
-        {"a closed program, then a copy", [&](MadeReading& r) { r.clipboard.copy(one), r.clipboard.empty(), r.clipboard.copy(two); }, {}, 1, {"two"}},
-        {"told anew by the desktop", [&](MadeReading& r) { r.clipboard.copy(one, {.present = true}); }, {}, 0, {"one"}},
-        {"a refill", [&](MadeReading& r) { r.clipboard.copy(refill); }, {}, 0, {}},
-        {"a refill told by the source", [&](MadeReading& r) { r.clipboard.copy(one, {.refill = true}); }, {}, 0, {}},
-        {"a copy, then its refill", [&](MadeReading& r) { r.clipboard.copy(one), r.clipboard.empty(), r.clipboard.copy(refill); }, {}, 1, {}},
-        {"Clip's own", [&](MadeReading& r) { r.clipboard.copy(own); }, {}, 0, {}},
-        {"a copy, then Clip's own", [&](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(own); }, {}, 1, {}},
-        {"a selection copied by Klipper", [&](MadeReading& r) { r.clipboard.copy(selected); }, {}, 0, {}},
-        {"in a pause", [&](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(two); }, {.paused = true}, 0, {}},
-        {"at a login", [&](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(two); }, {.isLogin = true}, 0, {}},
-        {"kept out before", [&](MadeReading& r) { r.clipboard.copy(one); }, {.keptOut = true}, 0, {}},
+        {"one copy", [=](MadeReading& r) { r.clipboard.copy(one); }, {}, 0, {"one"}},
+        {"one change for three copies", [=](MadeReading& r) { r.clipboard.copy(one, {.changes = 3}); }, {}, 2, {"one"}},
+        {"a closed program, then a copy", [=](MadeReading& r) { r.clipboard.copy(one), r.clipboard.empty(), r.clipboard.copy(two); }, {}, 1, {"two"}},
+        {"told anew by the desktop", [=](MadeReading& r) { r.clipboard.copy(one, {.present = true}); }, {}, 0, {"one"}},
+        {"a refill", [=](MadeReading& r) { r.clipboard.copy(refill); }, {}, 0, {}},
+        {"a refill told by the source", [=](MadeReading& r) { r.clipboard.copy(one, {.refill = true}); }, {}, 0, {}},
+        {"a copy, then its refill", [=](MadeReading& r) { r.clipboard.copy(one), r.clipboard.empty(), r.clipboard.copy(refill); }, {}, 1, {}},
+        {"Clip's own", [=](MadeReading& r) { r.clipboard.copy(own); }, {}, 0, {}},
+        {"a copy, then Clip's own", [=](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(own); }, {}, 1, {}},
+        {"a selection copied by Klipper", [=](MadeReading& r) { r.clipboard.copy(selected); }, {}, 0, {}},
+        {"in a pause", [=](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(two); }, {.paused = true}, 0, {}},
+        {"at a login", [=](MadeReading& r) { r.clipboard.copy(one), r.clipboard.copy(two); }, {.isLogin = true}, 0, {}},
+        {"kept out before", [=](MadeReading& r) { r.clipboard.copy(one); }, {.keptOut = true}, 0, {}},
     }));
     INFO(name);
     MadeReading reading(MadeReading::Later);

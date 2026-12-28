@@ -335,6 +335,7 @@ inline constexpr Text tooLarge{u"слишком большие: %1", u"too large
 inline constexpr Text noAnswer{u"программа не ответила: %1", u"the program did not answer: %1"};
 inline constexpr Text tooManyWaiting{u"не хватило памяти: %1", u"too many waiting: %1"};
 inline constexpr Text savingFailed{u"ошибка сохранения: %1", u"saving failed: %1"};
+inline constexpr Text tooEarly{u"сделаны до начала записи: %1", u"made before recording began: %1"};
 inline constexpr Text recordedWithoutFormatting{u"Без оформления записано: %1.", u"Recorded without formatting: %1."};
 inline constexpr Text copiedTooOften{u"Одна из программ меняла буфер обмена слишком часто, записано только последнее",
                                      u"A program changed the clipboard too often; only the last content was recorded"};

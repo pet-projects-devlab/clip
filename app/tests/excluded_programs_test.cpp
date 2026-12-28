@@ -9,7 +9,7 @@ namespace {
 
 DesktopEntry installed(const QString& id, const QString& name, bool isHidden = false)
 {
-    return {.id = id, .name = name, .icon = {}, .windowClass = {}, .isHidden = isHidden};
+    return {.id = id, .name = name, .icon = {}, .windowClass = {}, .categories = {}, .isHidden = isHidden};
 }
 
 QStringList names(const QList<Choice>& choices)

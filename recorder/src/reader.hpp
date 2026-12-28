@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <deque>
+#include <mutex>
 
 namespace clip::recorder {
 
@@ -45,8 +46,11 @@ public:
 
     Reader(ClipboardSource& source, ReadingListener& listener, const Limits& limits = {}, FileLookup lookUp = {});
 
-    // The content that is already there is read as far as clip's knowledge of it allows. If the desktop tells it anew
-    // later, this object's own knowledge counts.
+    // From any thread; counts at once.
+    void setRules(const handover::Rules& rules);
+    // Before this nothing is read, only watched; the rules have to be there. The content that is already there is read as far
+    // as clip's knowledge of it allows. If the desktop tells it anew later, this object's own knowledge counts. Copies from
+    // before that cannot be read any more are reported.
     void begin(const handover::Welcome& known);
     void setPaused(bool on); // from any thread
 
@@ -56,6 +60,7 @@ public:
 
 private:
     void takeChange(const Change& change);
+    void noteEarly(const Change& change);
     void takeWaiting();
     void readNow(const Change& change, const QDateTime& copiedAt, const handover::Welcome* known);
     // `known` is what is known of a content that was there already; null for a change.
@@ -77,6 +82,16 @@ private:
     const Limits m_limits;
     const FileLookup m_lookUp;
     std::atomic<bool> m_isPaused = false;
+    std::mutex m_rulesMutex;
+    handover::Rules m_rules; // under it
+    bool m_hasBegun = false;
+    struct Early {
+        Change change;
+        QDateTime copiedAt;
+        bool isCopy = false;
+    };
+    std::optional<Early> m_early; // the last change before the beginning, unless its program has closed
+    int m_earlyCopies = 0;
     handover::Welcome m_known; // of the last content: its names, whether it failed and whether it was kept out
     std::optional<QDeadlineTimer> m_login; // until the first content after a login has come
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a

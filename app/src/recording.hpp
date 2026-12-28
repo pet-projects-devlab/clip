@@ -39,6 +39,7 @@ public:
         int noAnswer = 0;
         int lost = 0; // too many were waiting
         int notSaved = 0;
+        int tooEarly = 0; // replaced before the recorder knew what it may read
         int withoutFormatting = 0;
         bool loop = false;
         bool operator==(const Report&) const = default;
@@ -53,6 +54,9 @@ public:
     // Nothing is read during a pause. It ends with the session.
     void setPaused(bool on);
     bool isPaused() const { return m_present.paused; }
+
+    // What the recorder must not read; counts at once.
+    void setRules(const handover::Rules& rules);
 
     // The damaged file is kept. When a copy waits, this also happens by itself: at once if no window is visible, else
     // after a time or when the window is closed.
@@ -186,6 +190,7 @@ private:
     bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
+    handover::Rules m_rules;
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
     bool m_isLogin = false;      // until the first content after it has come
     int m_triesBefore = 0;       // of this content, by earlier recorders

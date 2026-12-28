@@ -59,7 +59,8 @@ QString reportText(const Recording::Report& report, const Wording& wording)
     QStringList reasons;
     int all = 0;
     for (const auto& [count, words] : {std::pair(report.tooLarge, &text::tooLarge), std::pair(report.noAnswer, &text::noAnswer),
-                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed)}) {
+                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed),
+                                       std::pair(report.tooEarly, &text::tooEarly)}) {
         all += count;
         if (count > 0)
             reasons << wording(*words, wording.number(count));

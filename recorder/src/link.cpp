@@ -129,6 +129,7 @@ void Link::connected(std::unique_ptr<Connection> connection)
 void Link::disconnected()
 {
     m_isWelcomed = false;
+    m_hasRules = false;
     {
         const std::scoped_lock lock(m_mutex);
         m_isClipAway = true;
@@ -141,9 +142,14 @@ void Link::disconnected()
 
 void Link::take(const Message& message)
 {
-    if (const auto* welcome = std::get_if<Welcome>(&message)) {
+    if (const auto* rules = std::get_if<Rules>(&message)) {
+        m_hasRules = true;
+        emit rulesChanged(*rules);
+    } else if (const auto* welcome = std::get_if<Welcome>(&message)) {
         m_isWelcomed = true;
         sendEverything();
+        if (!m_hasRules && !m_wasWelcomed)
+            return; // an older clip, which ends this recorder next
         if (!std::exchange(m_wasWelcomed, true)) {
             {
                 const std::scoped_lock lock(m_mutex);
@@ -180,8 +186,19 @@ void Link::take(const Message& message)
 
 void Link::send(const Message& message)
 {
-    if (m_isWelcomed)
-        m_connection->send(message);
+    if (!m_isWelcomed)
+        return;
+    if (!m_hasRules) {
+        const auto* done = std::get_if<ReadingDone>(&message);
+        const auto* problem = std::get_if<Problem>(&message);
+        if (done && done->result == ReadingResult::NotACopy) {
+            m_connection->send(ReadingDone{ReadingResult::KeptOut});
+            return;
+        }
+        if (std::holds_alternative<Naming>(message) || (problem && problem->kind == ProblemKind::TooEarly))
+            return;
+    }
+    m_connection->send(message);
 }
 
 void Link::sendEverything()

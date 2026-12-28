@@ -47,24 +47,35 @@ int main(int argc, char** argv)
     limits.retryMs = handover::timeFor("retry", limits.retryMs);
     limits.loginMs = handover::timeFor("login", limits.loginMs);
     limits.changes = handover::timeFor("changes", limits.changes);
+    // The clipboard is watched from the start, so that no copy vanishes without a word while clip has not answered yet.
+    if (recorder::KguiSource::isSupported()) {
+        source = std::make_unique<recorder::KguiSource>();
+    } else if (recorder::ExtensionSource::isSupported()) {
+        auto made = std::make_unique<recorder::ExtensionSource>();
+        extension = made.get();
+        source = std::move(made);
+    }
+    if (source) {
+        reader = std::make_unique<recorder::Reader>(*source, link, limits);
+        forLink = reader.get();
+    }
+    QObject::connect(&link, &recorder::Link::rulesChanged, &link, [&](const handover::Rules& rules) {
+        if (recorder::Reader* const current = forLink)
+            current->setRules(rules);
+    }, Qt::DirectConnection);
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
-        if (recorder::KguiSource::isSupported()) {
-            source = std::make_unique<recorder::KguiSource>();
-            link.setState({handover::RecorderState::Recording, {}});
-        } else if (recorder::ExtensionSource::isSupported()) {
-            auto made = std::make_unique<recorder::ExtensionSource>();
-            extension = made.get();
-            link.setState(extension->state());
-            QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
-                             [&link](const handover::State& state) { link.setState(state); });
-            source = std::move(made);
-        } else {
+        if (!reader) {
             link.setState({handover::RecorderState::Unsupported, {}});
             QMetaObject::invokeMethod(&link, [&link] { link.finish(1'000); }, Qt::QueuedConnection);
             return;
         }
-        reader = std::make_unique<recorder::Reader>(*source, link, limits);
-        forLink = reader.get();
+        if (extension) {
+            link.setState(extension->state());
+            QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
+                             [&link](const handover::State& state) { link.setState(state); });
+        } else {
+            link.setState({handover::RecorderState::Recording, {}});
+        }
         isPaused = isPaused || known.paused;
         if (isPaused)
             reader->setPaused(true); // it may have come after `known`

@@ -34,7 +34,9 @@ public:
     void answerCurrent(quint64 question, quint64 copy);
 
 signals:
-    // clip has answered for the first time.
+    // What is not to be read. Comes before the next one and at every change. Take it at once, in this object's thread.
+    void rulesChanged(const clip::handover::Rules& rules);
+    // clip has answered for the first time, and has given its rules.
     void welcomed(const clip::handover::Welcome& known);
     // Nothing more is to be read, or it is again. Take it at once, in this object's thread.
     void pauseChanged(bool on);
@@ -60,6 +62,7 @@ private:
     // Of the link's thread.
     std::unique_ptr<handover::Connection> m_connection;
     bool m_isWelcomed = false;
+    bool m_hasRules = false; // from this clip; an older one has none, and does not know everything that is said since then
     bool m_wasWelcomed = false;
     bool m_isOver = false; // the end is intended
     std::optional<QDeadlineTimer> m_finish;

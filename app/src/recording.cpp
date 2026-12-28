@@ -135,6 +135,12 @@ void Recording::setPaused(bool on)
     emit changed();
 }
 
+void Recording::setRules(const Rules& rules)
+{
+    if (std::exchange(m_rules, rules) != rules && m_connection && m_canAnswer)
+        m_connection->send(m_rules);
+}
+
 void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
 {
     const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry)); };
@@ -339,10 +345,12 @@ void Recording::take(const Hello& hello)
     m_start.stop();
     if (std::exchange(m_isGivenUp, false))
         emit changed();
-    m_connection->send(m_present);
-    m_present.isLogin = false; // for the first recorder only
     // After an update the old one is still running. It hands over what it has and makes room.
     m_isOutdated = hello.version != protocolVersion;
+    if (!m_isOutdated) // else it would end the connection, and its copies would be lost
+        m_connection->send(m_rules);
+    m_connection->send(m_present);
+    m_present.isLogin = false; // for the first recorder only
     m_canAnswer = !m_isOutdated;
     if (m_isOutdated || m_finish)
         m_connection->send(Finish{m_finish ? static_cast<qint32>(m_finish->remainingTime()) : 5'000});
@@ -380,8 +388,8 @@ void Recording::take(const ReadingDone& done)
     m_reading.reset();
     if (m_present.paused)
         return;
-    m_present.keptOut = done.result == ReadingResult::KeptOut;
-    if (std::exchange(m_isLogin, false) && m_present.keptOut)
+    m_present.keptOut = done.result == ReadingResult::KeptOut || done.result == ReadingResult::NotACopy;
+    if (std::exchange(m_isLogin, false) && done.result == ReadingResult::KeptOut)
         m_notes.set(keptOutNote, true);
     if (done.result == ReadingResult::Failed) {
         tryFailed();
@@ -394,7 +402,7 @@ void Recording::take(const ReadingDone& done)
 void Recording::take(const Problem& problem)
 {
     const int count = static_cast<int>(problem.count);
-    if (m_reading && problem.kind != ProblemKind::Loop && problem.kind != ProblemKind::Lost)
+    if (m_reading && problem.kind != ProblemKind::Loop && problem.kind != ProblemKind::Lost && problem.kind != ProblemKind::TooEarly)
         m_present.isReported = true;
     switch (problem.kind) {
     case ProblemKind::TooLarge: m_report.tooLarge += count; break;
@@ -402,6 +410,7 @@ void Recording::take(const Problem& problem)
     case ProblemKind::NoAnswer: m_report.noAnswer += count; break;
     case ProblemKind::Loop: m_report.loop = true; break;
     case ProblemKind::Lost: m_report.lost += count; break;
+    case ProblemKind::TooEarly: m_report.tooEarly += count; break;
     }
     emit changed();
 }
