@@ -14,6 +14,8 @@ class ProgramIcons;
 struct RowStyle {
     Density density = Density::Spacious;
     bool hasKeys = false; // a column at the end for the keys that choose the rows
+    bool hasDetails = true; // time, program and the like; what is said about missing files stays
+    bool isEven = false;    // every row as high as one with a picture
 };
 
 // Draws the rows: the heading of a group as the top of its first row, icon, title with marked matches, details.
@@ -28,15 +30,17 @@ public:
     // Alt+1 to Alt+0 stand on so many rows from this one on. With 0 none are drawn, but their place stays free.
     void setKeyRows(int first, int count);
     QSizeF pictureSize() const; // how large a thumbnail is at most, without its border
-    int rowHeight() const { return m_rowHeight; } // of a text, without a heading
+    int rowHeight() const { return m_rowHeight; } // of a text, without a heading; with `isEven` of every row
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 
 private:
     struct Measures { // before scaling
         int row;
-        int highRow; // with a picture or files
+        int lowRow;  // without details
+        int highRow; // with a picture or files, also without details, so that nothing moves when a file turns out to be missing
         int air;     // above and below the two lines together
+        int lowAir;  // above and below the title alone
         QSize symbol;
         int sheet; // of a file
     };

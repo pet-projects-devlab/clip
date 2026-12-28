@@ -179,6 +179,8 @@ QVariant EntryList::data(const QModelIndex& index, int role) const
         const RowDetails details = this->details(index.row());
         return joined({details.time, details.program, details.rest});
     }
+    case Qt::ToolTipRole:
+        return m_hasDetails ? QString() : QStringLiteral("<qt>%1</qt>").arg(data(index, DetailsRole).toString().toHtmlEscaped());
     case StateRole:
         return rowState(row.entry, m_wording, files(index.row()));
     case HeadingRole: {

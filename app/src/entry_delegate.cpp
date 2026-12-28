@@ -18,7 +18,7 @@ EntryDelegate::EntryDelegate(const Look& look, QObject* parent) : QStyledItemDel
 
 const EntryDelegate::Measures& EntryDelegate::measures() const
 {
-    static constexpr Measures spacious{50, 64, 10, {76, 52}, 34}, compact{44, 44, 2, {56, 38}, 29};
+    static constexpr Measures spacious{50, 40, 64, 10, 10, {76, 52}, 34}, compact{44, 30, 44, 2, 4, {56, 38}, 29};
     return m_style.density == Density::Compact ? compact : spacious;
 }
 
@@ -45,8 +45,11 @@ void EntryDelegate::setLook(const Look& look)
     m_look = look;
     const auto height = [&](double size, QFont::Weight weight) { return QFontMetrics(look.font(size, weight)).height(); };
     m_headingHeight = look.px(10) + height(13, QFont::DemiBold) + look.px(4);
-    m_rowHeight = std::max(look.px(measures().row), height(15, QFont::Normal) + height(13, QFont::Normal) + look.px(measures().air));
-    m_highRowHeight = std::max(look.px(measures().highRow), m_rowHeight);
+    const int title = height(15, QFont::Normal), both = title + height(13, QFont::Normal) + look.px(measures().air);
+    m_highRowHeight = std::max(look.px(measures().highRow), both);
+    m_rowHeight = m_style.isEven ? m_highRowHeight
+        : m_style.hasDetails     ? std::max(look.px(measures().row), both)
+                                 : std::max(look.px(measures().lowRow), title + look.px(measures().lowAir));
     emit sizeHintChanged({});
 }
 
@@ -180,7 +183,9 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
 
     const QFont titleFont = m_look.font(15), detailsFont = m_look.font(13);
     const int titleHeight = QFontMetrics(titleFont).height(), detailsHeight = QFontMetrics(detailsFont).height();
-    const int top = row.top() + (row.height() - titleHeight - detailsHeight) / 2;
+    const QString state = index.data(EntryList::StateRole).toString();
+    const bool hasSecondLine = m_style.hasDetails || !state.isEmpty();
+    const int top = row.top() + (row.height() - titleHeight - (hasSecondLine ? detailsHeight : 0)) / 2;
     const RowFiles* files = list.files(index.row());
     const bool isGone = files && !files->now.isEmpty() && files->count(FileState::NotFound) == files->now.size();
     drawMarkedLine(*painter, QRect(texts.left(), top, texts.width(), titleHeight), index.data(Qt::DisplayRole).toString(),
@@ -196,13 +201,15 @@ void EntryDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->drawText(line, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, shown);
         line.setLeft(line.left() + metrics.horizontalAdvance(shown));
     };
+    if (!state.isEmpty())
+        write(state, m_look.font(13, QFont::DemiBold), colours.later);
+    if (!m_style.hasDetails) {
+        painter->restore();
+        return;
+    }
     const RowDetails details = list.details(index.row());
     const QString separator = QStringLiteral(" · ");
-    QString before = details.time + separator;
-    if (const QString state = index.data(EntryList::StateRole).toString(); !state.isEmpty()) {
-        write(state, m_look.font(13, QFont::DemiBold), colours.later);
-        before.prepend(separator);
-    }
+    const QString before = (state.isEmpty() ? QString() : separator) + details.time + separator;
     write(before, detailsFont, colours.mute);
     if (const int size = px(14); m_icons && entry.program && line.width() > size + px(5)) {
         m_icons->draw(*painter, QRectF(line.left(), line.top() + (line.height() - size) / 2, size, size), *entry.program, colours.mute);

@@ -494,7 +494,7 @@ public:
     }
     static QSize expected(QSize picture, QSize box)
     {
-        return picture.width() <= box.width() && picture.height() <= box.height() ? picture : picture.scaled(box, Qt::KeepAspectRatio);
+        return picture.width() <= box.width() && picture.height() <= box.height() ? picture : picture.toSizeF().scaled(box, Qt::KeepAspectRatio).toSize();
     }
     int height(const EntryDelegate& delegate, int row) const { return delegate.sizeHint({}, list.index(row)).height(); }
     bool hasHeading(int row) const { return !list.index(row).data(EntryList::HeadingRole).toString().isEmpty(); }
