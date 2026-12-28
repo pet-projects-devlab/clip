@@ -130,10 +130,9 @@ export default class ClipTestHelper extends Extension {
             const keyboard = create.call(seat, type);
             if (isClips()) {
                 ++this._keyboards;
-                const press = keyboard.notify_key;
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
-                    press.call(keyboard, time, code, state);
+                    Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
                 };
                 const dispose = keyboard.run_dispose;
                 keyboard.run_dispose = () => {
