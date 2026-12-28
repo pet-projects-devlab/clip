@@ -294,6 +294,41 @@ TEST_CASE("Copy from an excluded program survives the update")
     CHECK(test.clip.records("after"));
 }
 
+TEST_CASE("Refills stay out after an update")
+{
+    // Only after a copy that could not be read does Clip read what Klipper puts back, and only if nothing was kept out in this login.
+    const bool isRead = GENERATE(true, false);
+    INFO((isRead ? "nothing was kept out" : "an excluded copy"));
+    Installed test({}, {"XDG_SESSION_ID=5"});
+    REQUIRE(test.clip.records("before"));
+    const QString note = test.folder() + "/../runtime/clip/refills-readable";
+    REQUIRE(QFile::exists(note));
+    if (!isRead) {
+        Offering password({"--window", "org.keepassxc.KeePassXC", "--text", "hunter2", "--on-key"});
+        QTest::qWait(500); // until its window is the active one
+        password.copy();
+        QTest::qWait(300);
+        REQUIRE(password.requests().isEmpty());
+        REQUIRE_FALSE(QFile::exists(note));
+    }
+    QTest::qWait(700); // until the excluded program counts no more
+    test.update();
+    REQUIRE(test.becomesNew());
+    REQUIRE(test.clip.records("after"));
+
+    const QString text = "text/plain;charset=utf-8";
+    {
+        Offering unread({"--text", "x", "--silent", text});
+        REQUIRE(eventually([&] { return !unread.requests().isEmpty(); }));
+        QTest::qWait(5'500); // Clip gives a silent program up after 4.5 s
+    }
+    QTest::qWait(100);
+    Offering earlier({"--text", "hunter2", "--format", "application/x-kde-onlyReplaceEmpty=1"});
+    QTest::qWait(1'000);
+    CHECK(earlier.requests().contains(text.toUtf8()) == isRead);
+    CHECK(test.clip.titles().contains("hunter2") == isRead);
+}
+
 TEST_CASE("Kept out content survives the update")
 {
     Installed test;
