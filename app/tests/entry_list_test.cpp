@@ -94,6 +94,89 @@ TEST_CASE("Days and pinned group")
     }
 }
 
+namespace {
+
+// So many entries with these numbers, the newest first; the numbers go on where those before end.
+QList<EntrySummary> entries(int count, qint64 newest, const QDateTime& moment, bool pinned = false)
+{
+    QList<EntrySummary> result;
+    for (int i = 0; i < count; ++i)
+        result << entryAt(newest - i, moment, (pinned ? "p" : "o") + QString::number(i + 1), pinned);
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Newest then pinned then older")
+{
+    const QDateTime now(QDate(2026, 12, 27), QTime(15, 0));
+    EntryList list(Wording(Language::Russian), clockAt(now), EntryList::Order::Quick, 32);
+    const auto show = [&](int others, int pinned) {
+        list.reset({entries(pinned, 2'000, now.addDays(-9), true), entries(others, 5'000, now.addSecs(-125)), {}});
+        return rows(list);
+    };
+    CHECK(show(8, 2) == QStringList{"o1", "o2", "o3", "o4", "o5", "p1", "p2", "o6", "o7", "o8"});
+    CHECK(list.firstToSelect() == 0);
+    CHECK(list.loaded() == 10);
+    CHECK(list.rowOf(2'000) == 5);
+    CHECK(list.rowOf(4'995) == 7);
+    CHECK(show(3, 2) == QStringList{"o1", "o2", "o3", "p1", "p2"});
+    CHECK(show(0, 2) == QStringList{"p1", "p2"});
+    CHECK(list.firstToSelect() == 0);
+    CHECK(show(0, 0).isEmpty());
+    CHECK(list.firstToSelect() == -1);
+
+    for (const int pinned : {27, 28, 1'000}) {
+        const QStringList shown = show(40, pinned);
+        INFO(pinned << " pinned");
+        CHECK(shown.size() == 32);
+        CHECK(shown.first(5) == QStringList{"o1", "o2", "o3", "o4", "o5"});
+        CHECK(shown[5] == u"p1");
+        CHECK(shown.last() == u"p27");
+        CHECK(list.loaded() == 40 + pinned);
+        CHECK(list.rowOf(2'000 - 27) == -1); // loaded, but not listed
+    }
+    CHECK(show(40, 26).last() == u"o6");
+
+    SECTION("details and the text read aloud")
+    {
+        EntrySummary picture = entryAt(9, now.addSecs(-125));
+        picture.type = EntryType::Image;
+        picture.imageSize = QSize(40, 30);
+        picture.imageFormat = "image/png";
+        picture.size = 5'000;
+        EntrySummary file = entryAt(8, now.addSecs(-125), "Договор.docx");
+        file.type = EntryType::Files;
+        file.fileCount = 1;
+        file.filesSize = 5'000;
+        EntrySummary files = entryAt(7, now.addSecs(-125), "a.pdf, b.pdf");
+        files.type = EntryType::Files;
+        files.fileCount = 2;
+        files.filesSize = 5'000;
+        EntrySummary formatted = entryAt(6, now.addSecs(-125), "x", true);
+        formatted.formatted = true;
+        list.reset({{formatted}, {picture, file, files}, {}});
+        const auto details = [&](int row) { return list.index(row).data(EntryList::DetailsRole).toString(); };
+        CHECK(details(0) == u"2 минуты назад · Почта");
+        CHECK(details(1) == u"2 минуты назад · Почта · документ Word");
+        CHECK(details(2) == u"2 минуты назад · Почта");
+        CHECK(details(3) == u"Закреплено · Почта · текст с оформлением");
+        CHECK(list.details(3).time == u"Закреплено");
+        CHECK(list.index(0).data(Qt::AccessibleTextRole) == "Картинка 40 × 30, 2 минуты назад · Почта");
+    }
+    SECTION("a new copy, and one of an entry that is there")
+    {
+        show(8, 2);
+        EntrySummary again = entryAt(5'001, now, "o7");
+        again.id = 5'000 - 6;
+        const EntrySummary added = entryAt(5'002, now, "new");
+        const EntrySummary pinned = entryAt(5'003, now, "p0", true);
+        REQUIRE(list.takeNews({{pinned}, {added, again}, {}}));
+        CHECK(rows(list) == QStringList{"new", "o7", "o1", "o2", "o3", "p0", "p1", "p2", "o4", "o5", "o6", "o8"});
+        CHECK(list.details(0).time == u"только что");
+    }
+}
+
 TEST_CASE("Headings after midnight")
 {
     const QDateTime now(QDate(2026, 12, 27), QTime(23, 59, 59, 700));

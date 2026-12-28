@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QUrl>
 
@@ -19,6 +20,10 @@
 template <>
 struct Catch::StringMaker<QString> {
     static std::string convert(const QString& text) { return '"' + text.toStdString() + '"'; }
+};
+template <>
+struct Catch::StringMaker<QStringList> {
+    static std::string convert(const QStringList& texts) { return "[" + texts.join(QStringLiteral(" | ")).toStdString() + "]"; }
 };
 template <>
 struct Catch::StringMaker<QByteArray> {

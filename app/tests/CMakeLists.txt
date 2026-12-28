@@ -6,6 +6,7 @@ include(Catch)
 add_executable(clip_app_tests
     change_test.cpp
     clipboard_test.cpp
+    entry_copy_test.cpp
     entry_list_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp
@@ -27,6 +28,7 @@ add_executable(clip_app_tests
     preview_test.cpp
     program_icons_test.cpp
     program_test.cpp
+    quick_window_test.cpp
     recording_window_test.cpp
     retention_test.cpp
     row_contents_test.cpp
@@ -38,20 +40,24 @@ add_executable(clip_app_tests
 )
 # The tests also use the internal headers of the store, to prepare and to damage history files.
 target_include_directories(clip_app_tests PRIVATE ../../core/src ../../core/tests)
-target_link_libraries(clip_app_tests PRIVATE clip_app clip_warnings SQLite::SQLite3 Catch2::Catch2 Qt6::Network Qt6::Test ${CMAKE_DL_LIBS})
+target_link_libraries(clip_app_tests PRIVATE clip_app clip_warnings SQLite::SQLite3 Catch2::Catch2 Qt6::Network Qt6::Test
+    PkgConfig::XCB_KEYS KF6::GlobalAccel ${CMAKE_DL_LIBS})
 # So that the libraries use the functions of file_watch.cpp.
 set_target_properties(clip_app_tests PROPERTIES ENABLE_EXPORTS ON)
 target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>")
 add_dependencies(clip_app_tests clip clip-recorder)
 if(CLIP_DEVELOPER_PROGRAMS)
-    target_sources(clip_app_tests PRIVATE sample_test.cpp)
-    target_compile_definitions(clip_app_tests PRIVATE CLIP_SAMPLE="$<TARGET_FILE:clip-sample>")
-    add_dependencies(clip_app_tests clip-sample)
+    target_sources(clip_app_tests PRIVATE desktop_fixture.hpp hotkeys_test.cpp quick_desktop_test.cpp sample_test.cpp)
+    target_include_directories(clip_app_tests PRIVATE ../../recorder/tests)
+    target_compile_definitions(clip_app_tests PRIVATE CLIP_SAMPLE="$<TARGET_FILE:clip-sample>" CLIP_KEYS="$<TARGET_FILE:clip-keys>"
+        CLIP_OFFER="$<TARGET_FILE:clip-offer>")
+    add_dependencies(clip_app_tests clip-sample clip-keys clip-offer)
 endif()
 catch_discover_tests(clip_app_tests DISCOVERY_TIMEOUT 60)
 
 if(CLIP_PERFORMANCE_TESTS)
     add_executable(clip_app_performance_tests helpers.cpp main.cpp performance_test.cpp)
+    target_link_libraries(clip_app_performance_tests PRIVATE PkgConfig::XCB_KEYS KF6::GlobalAccel)
     target_include_directories(clip_app_performance_tests PRIVATE ../../core/src ../../core/tests)
     target_link_libraries(clip_app_performance_tests PRIVATE clip_app clip_warnings SQLite::SQLite3 Catch2::Catch2 Qt6::Test)
     catch_discover_tests(clip_app_performance_tests DISCOVERY_TIMEOUT 60)

@@ -27,6 +27,18 @@ const Text& reasonOf(StoreError error)
     }
 }
 
+QString Wording::notOpened(StoreError error, const QString& history) const
+{
+    switch (error) {
+    case StoreError::NewerVersion: return (*this)(text::newerVersion);
+    case StoreError::NotClipHistory: return (*this)(text::notClipHistory, history);
+    case StoreError::NoAccess: return (*this)(text::noAccessTo, history);
+    case StoreError::Busy: return (*this)(text::historyBusy);
+    case StoreError::DiskFull: return (*this)(text::diskFull);
+    default: return (*this)(text::cannotOpen);
+    }
+}
+
 QString Wording::operator()(const Text& text) const
 {
     return QString::fromUtf16(m_language == Language::Russian ? text.russian : text.english);
@@ -83,6 +95,16 @@ QString Wording::time(const QDateTime& moment) const
 QString Wording::fullMoment(const QDateTime& moment) const
 {
     return (*this)(text::dayWithName, m_locale.toString(moment.date(), QStringLiteral("d MMMM yyyy")), time(moment));
+}
+
+QString Wording::ago(const QDateTime& moment, const QDateTime& now) const
+{
+    const qint64 minutes = moment.secsTo(now) / 60; // below zero if the clock was set back
+    if (minutes < 1)
+        return (*this)(text::justNow);
+    if (minutes < 60)
+        return count(text::minutesAgo, minutes);
+    return moment.date() == now.date() ? count(text::hoursAgo, minutes / 60) : this->moment(moment, now.date());
 }
 
 QString Wording::moment(const QDateTime& moment, QDate today) const

@@ -146,9 +146,9 @@ TEST_CASE("Quit from the menu")
     REQUIRE(eventually([] { return QApplication::activePopupWidget() != nullptr; }));
     auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
     REQUIRE(menu);
-    REQUIRE(menu->actions().size() == 1);
-    CHECK(menu->actions().first()->text() == u"Завершить Clip");
-    QTest::keyClick(menu, Qt::Key_Down);
+    REQUIRE_FALSE(menu->actions().isEmpty());
+    CHECK(menu->actions().last()->text() == u"Завершить Clip");
+    QTest::keyClick(menu, Qt::Key_Up); // from the end
     QTest::keyClick(menu, Qt::Key_Return);
     CHECK(eventually([&] { return finished.size() == 1; }));
     CHECK_FALSE(window.isVisible());

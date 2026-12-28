@@ -3,28 +3,18 @@
 #include <QByteArray>
 #include <QProcess>
 #include <QStringList>
-#include <QTest>
 
+#include "eventually.hpp"
 #include "history_fixture.hpp" // readable values
 
 #include <catch2/catch_test_macros.hpp>
 
-template <>
-struct Catch::StringMaker<QStringList> {
-    static std::string convert(const QStringList& texts) { return "[" + texts.join(QStringLiteral(" | ")).toStdString() + "]"; }
-};
 template <>
 struct Catch::StringMaker<QByteArrayList> {
     static std::string convert(const QByteArrayList& texts) { return "[" + texts.join(" | ").toStdString() + "]"; }
 };
 
 namespace clip::test {
-
-template <class Condition>
-[[nodiscard]] bool eventually(Condition condition, int ms = 5'000)
-{
-    return QTest::qWaitFor(condition, ms);
-}
 
 // clip-offer with these options. It offers its content until it is replaced or this object is gone.
 class Offering {

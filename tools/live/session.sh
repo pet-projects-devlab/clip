@@ -2,6 +2,8 @@
 # Checks of Clip in a real desktop session on a test machine.
 #   CLIP_SSH="<command that runs a command in the machine>" tools/live/session.sh <step> [...]
 #   build                 release build in the test container, packed into ~/clip-test/live.tar on the laptop (needs no machine)
+#   build-inside FILE     Fedora: build the committed state in the machine itself and fetch it as FILE, for prepare; a build from
+#                         Debian does not fit the Qt there
 #   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions; then a new
 #                         login, except on GNOME, where Clip has something to say before it
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
@@ -55,7 +57,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here"/{check,previews,sources}.py "$1"; do
+  for file in "$here"/{check,previews,sources,quick}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -86,17 +88,36 @@ END
 }
 
 case $step in
+  build-inside)
+    [ $# = 1 ] || usage
+    { echo 'mkdir -p ~/clip-live/src; base64 -d <<END | tar -x -C ~/clip-live/src'; git -C "$here/../.." archive HEAD | base64; echo END; } | in_machine || exit
+    in_machine <<'END' || exit
+set -e
+sudo dnf install -y -q --setopt=install_weak_deps=False gcc-c++ cmake ninja-build pkgconf-pkg-config extra-cmake-modules qt6-qtbase-private-devel \
+  'cmake(Qt6Svg)' 'cmake(KF6GuiAddons)' 'cmake(KF6WindowSystem)' 'cmake(KF6GlobalAccel)' 'cmake(LayerShellQt)' 'cmake(PlasmaWaylandProtocols)' \
+  'pkgconfig(sqlite3)' 'pkgconfig(xcb-keysyms)' 'pkgconfig(xcb-xfixes)' 'pkgconfig(xcb-xtest)' 'pkgconfig(wayland-client)' 2>&1 | tail -n 3
+cd ~/clip-live/src
+cmake --preset release -B ~/clip-live/build -DCMAKE_INSTALL_PREFIX=/usr -DCLIP_PERFORMANCE_TESTS=OFF -DBUILD_TESTING=OFF -DCLIP_WERROR=OFF >/dev/null
+cmake --build ~/clip-live/build | tail -n 1
+DESTDIR=~/clip-live/root cmake --install ~/clip-live/build >/dev/null
+install -D -t ~/clip-live/root/usr/bin ~/clip-live/build/recorder/clip-offer ~/clip-live/build/app/dev/clip-sample
+tar -cf ~/clip-live/clip.tar -C ~/clip-live/root .
+END
+    echo 'cat ~/clip-live/clip.tar; rm -rf ~/clip-live/{src,build,root,clip.tar}' | in_machine > "$1"
+    tar -tf "$1" | grep -q 'usr/bin/clip$' && echo "ok built in the machine: $1" ;;
   prepare)
     [ $# = 1 ] || usage
     { echo 'base64 -d > /tmp/clip-live.tar <<END'; base64 "$1"; echo END; } | in_machine || exit
     in_machine <<'END'
 if command -v dnf >/dev/null; then
   sudo dnf install -y -q qt6-qtbase-gui qt6-qtwayland qt6-qtsvg kf6-kguiaddons kf6-kwindowsystem libxcb libwayland-client python3-evdev \
+    kf6-kglobalaccel layer-shell-qt xcb-util-keysyms fcitx5 konsole \
     wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
 elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 libkf6windowsystem6 \
-    libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite 2>&1 | tail -n 3
+    libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
+    libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 fcitx5 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput

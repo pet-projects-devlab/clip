@@ -5,9 +5,16 @@ GenericName=Clipboard history
 GenericName[ru]=История буфера обмена
 Comment=Find and reuse what you copied
 Comment[ru]=Поиск и повторное использование скопированного
-Exec=clip
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/clip
 Icon=org.clip.Clip
 Terminal=false
 Categories=Utility;Qt;
 Keywords=clipboard;history;copy;буфер;история;копирование;
 StartupNotify=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
+Actions=quick;
+
+[Desktop Action quick]
+Name=Quick paste
+Name[ru]=Быстрая вставка
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/clip --quick

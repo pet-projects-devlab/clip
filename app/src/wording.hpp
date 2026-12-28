@@ -36,11 +36,13 @@ public:
     QString count(const Counted& thing, qint64 number) const;
     QString number(qint64 number) const;
     QString size(qint64 bytes) const;
+    QString notOpened(StoreError error, const QString& history) const; // why the history could not be opened
 
     QString day(QDate day, QDate today) const;             // 27 декабря; 5 мая 2025
     QString heading(QDate day, QDate today) const;         // Сегодня, 27 декабря; 3 ноября
     QString time(const QDateTime& moment) const;           // 14:32
     QString moment(const QDateTime& moment, QDate today) const;         // Сегодня, 14:32; 12 декабря, 10:05
+    QString ago(const QDateTime& moment, const QDateTime& now) const;   // 2 минуты назад; Вчера, 14:32
 
     QString fullMoment(const QDateTime& moment) const;                   // 26 декабря 2026, 18:20
 

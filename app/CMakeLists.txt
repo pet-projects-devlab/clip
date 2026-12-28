@@ -1,14 +1,39 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets DBus Svg)
 find_package(KF6WindowSystem 6.13 REQUIRED)
+find_package(KF6GlobalAccel 6.13 REQUIRED)
+find_package(LayerShellQt 6.3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XCB_KEYS REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
+pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
+
+# What a program needs to speak a protocol of Wayland: <name of the file>-client.h and its code.
+enable_language(C)
+function(clip_wayland_protocol target file)
+    get_filename_component(name ${file} NAME_WE)
+    set(folder ${CMAKE_CURRENT_BINARY_DIR}/${target}-protocols)
+    file(MAKE_DIRECTORY ${folder})
+    add_custom_command(OUTPUT ${folder}/${name}-client.h
+        COMMAND ${WAYLAND_SCANNER} client-header ${file} ${folder}/${name}-client.h DEPENDS ${file} VERBATIM)
+    add_custom_command(OUTPUT ${folder}/${name}.c
+        COMMAND ${WAYLAND_SCANNER} private-code ${file} ${folder}/${name}.c DEPENDS ${file} VERBATIM)
+    set_source_files_properties(${folder}/${name}-client.h ${folder}/${name}.c PROPERTIES SKIP_AUTOMOC ON)
+    target_sources(${target} PRIVATE ${folder}/${name}-client.h ${folder}/${name}.c)
+    target_include_directories(${target} SYSTEM PRIVATE ${folder})
+endfunction()
 
 add_library(clip_app STATIC
     src/clipboard.cpp
     src/controls.cpp
+    src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/hotkeys.cpp
+    src/hotkeys_plasma.cpp
+    src/hotkeys_x11.cpp
     src/file_actions.cpp
     src/file_checker.cpp
     src/file_types.cpp
@@ -22,12 +47,15 @@ add_library(clip_app STATIC
     src/marked_text.cpp
     src/notification.cpp
     src/picture_reader.cpp
+    src/plasma_windows.cpp
     src/picture_saver.cpp
     src/picture_view.cpp
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp
     src/program_icons.cpp
+    src/quick_place.cpp
+    src/quick_window.cpp
     src/recording.cpp
     src/recording_text.cpp
     src/retention.cpp
@@ -39,7 +67,9 @@ add_library(clip_app STATIC
     src/wording.cpp
 )
 target_include_directories(clip_app PUBLIC src)
-target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus PRIVATE Qt6::Svg KF6::WindowSystem clip_warnings)
+target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
+    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::XCB_KEYS clip_warnings)
+clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/plasma-window-management.xml)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
@@ -49,8 +79,11 @@ add_executable(clip src/main.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)
 
 install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES data/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES data/org.clip.Clip-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME org.clip.Clip.desktop)
+# With the whole path of the program, because KWin up to 6.7 compares it with that of the program that asks for more rights.
+configure_file(data/org.clip.Clip.desktop.in org.clip.Clip.desktop @ONLY)
+configure_file(data/org.clip.Clip-autostart.desktop.in org.clip.Clip-autostart.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.clip.Clip.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.clip.Clip-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart RENAME org.clip.Clip.desktop)
 install(FILES data/org.clip.Clip.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 if(CLIP_DEVELOPER_PROGRAMS)

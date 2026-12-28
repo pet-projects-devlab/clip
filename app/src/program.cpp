@@ -1,6 +1,7 @@
 #include "program.hpp"
 
 #include <KWindowSystem>
+#include <KX11Extras>
 
 #include <QApplication>
 #include <QDBusAbstractAdaptor>
@@ -24,6 +25,13 @@ const QString busName = QStringLiteral("org.clip.Clip");
 const QString busPath = QStringLiteral("/org/clip/Clip");
 const QString busInterface = QStringLiteral("org.freedesktop.Application");
 const QString tokenName = QStringLiteral("activation-token");
+const QString quickAction = QStringLiteral("quick");
+
+void takeToken(const QString& token)
+{
+    if (!token.isEmpty())
+        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+}
 
 // What a second start calls: the part of the desktops' common interface that Clip needs.
 class Activation : public QDBusAbstractAdaptor {
@@ -34,6 +42,11 @@ public:
 
 public slots:
     void Activate(const QVariantMap& platformData) { m_program->activate(platformData.value(tokenName).toString()); }
+    void ActivateAction(const QString& name, const QVariantList&, const QVariantMap& platformData)
+    {
+        if (name == quickAction)
+            m_program->toggleQuick(platformData.value(tokenName).toString());
+    }
 
 private:
     ClipApp* const m_program;
@@ -45,8 +58,9 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     : m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
-      m_recording(std::make_unique<Recording>(
-          *m_service, [this] { return m_window->isVisible() && !m_window->isMinimized(); }, settings)),
+      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
+                                            m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
+      m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, settings)),
       m_wording(language)
 {
     m_scheme.followDesktop();
@@ -54,10 +68,28 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
+    connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
+    connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), [this](const QString& words) {
+        qunsetenv("XDG_ACTIVATION_TOKEN"); // that of the command, which the small window may have left; Clip has the keyboard now
+        m_window->showWith(words);
+    });
+    const auto closed = [this] {
+        if (!isWindowVisible())
+            m_recording->windowClosed();
+    };
+    // While the signals are sent the windows are still visible.
+    connect(m_window.get(), &MainWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+    connect(m_quick.get(), &QuickWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+}
+
+bool ClipApp::isWindowVisible() const
+{
+    return (m_window->isVisible() && !m_window->isMinimized()) || m_quick->isVisible();
 }
 
 ClipApp::~ClipApp()
 {
+    m_hotkeys.reset();
     m_notification.reset();
     m_tray.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
@@ -87,16 +119,25 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
+            m_hotkeys = Hotkeys::forDesktop(m_wording);
+            connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
+            m_window->attach(*m_hotkeys);
             m_window->openHistory();
             if (show == Show::Window)
                 m_window->showFresh();
+            else if (show == Show::Quick)
+                m_quick->open();
             return Start::Running;
         }
         if (show == Show::Nothing) {
             bus.unregisterObject(busPath);
             return Start::HandedOver;
         }
-        QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface, QStringLiteral("Activate"));
+        const bool isQuick = show == Show::Quick;
+        QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface,
+                                                           isQuick ? QStringLiteral("ActivateAction") : QStringLiteral("Activate"));
+        if (isQuick)
+            call << quickAction << QVariantList();
         call << QVariantMap{{tokenName, qEnvironmentVariable("XDG_ACTIVATION_TOKEN")}};
         const QDBusMessage answer = bus.call(call, QDBus::Block, 5'000);
         if (answer.type() == QDBusMessage::ReplyMessage)
@@ -112,9 +153,28 @@ ClipApp::Start ClipApp::start(Show show)
 
 void ClipApp::activate(const QString& token)
 {
-    if (!token.isEmpty())
-        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+    takeToken(token);
     m_window->showFresh();
+}
+
+void ClipApp::toggleQuick(const QString& token)
+{
+    if (!m_quick->isVisible())
+        takeToken(token);
+    m_quick->toggle();
+}
+
+void ClipApp::hotkeyPressed(Function function)
+{
+    if (function == Function::Quick) {
+        m_quick->toggle();
+        return;
+    }
+    m_window->showFresh();
+    if (KWindowSystem::isPlatformX11())
+        KX11Extras::forceActiveWindow(m_window->winId());
+    else
+        m_plasmaWindows.activateOwn();
 }
 
 void ClipApp::openFromTray()
@@ -130,6 +190,7 @@ void ClipApp::quit()
     if (m_tray)
         m_tray->hide();
     m_window->close();
+    m_quick->close();
     m_recording->finish(5'000);
 }
 

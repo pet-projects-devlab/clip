@@ -18,14 +18,15 @@ using Clock = std::function<QDateTime()>;
 
 // The texts of a row.
 QString rowTitle(const EntrySummary& entry, const Wording& wording);
-// `files` is null as long as nothing but the summary is known.
-QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files = nullptr);
 struct RowDetails {
     QString time;
     QString program; // or that it is unknown
     QString rest; // may be empty
 };
+// `files` is null as long as nothing but the summary is known.
 RowDetails rowDetailsInParts(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files);
+// For the small window: the time in words, no format and no sizes.
+RowDetails quickRowDetails(const EntrySummary& entry, const Wording& wording, const QDateTime& now, const RowFiles* files);
 QString joined(const QStringList& details); // without the empty ones
 QString rowState(const EntrySummary& entry, const Wording& wording, const RowFiles* files); // empty if there is nothing to say
 FileType rowFileType(const EntrySummary& entry, const RowFiles* files, qsizetype number);
@@ -35,27 +36,40 @@ QString shortened(const QString& text, qsizetype limit); // with an ellipsis
 QString programName(const Program& program);
 QString programName(const EntrySummary& entry, const Wording& wording);
 
-// The loaded entries: the pinned ones, then the others, both newest first.
+// The loaded entries, pinned ones and others, both newest first.
 class EntryList : public QAbstractListModel {
     Q_OBJECT
 public:
     enum Role { HeadingRole = Qt::UserRole + 1, DetailsRole, StateRole };
 
-    EntryList(Wording wording, Clock clock, QObject* parent = nullptr);
+    enum class Order {
+        ByDay, // the pinned ones, then the others, with headings
+        Quick  // five others, the pinned ones, the rest of the others. For one page of the store, so without append()
+    };
+
+    EntryList(Wording wording, Clock clock, QObject* parent = nullptr) : EntryList(std::move(wording), std::move(clock), Order::ByDay, 0, parent) {}
+    // Lists at most so many rows, 0: all. The other entries stay loaded.
+    EntryList(Wording wording, Clock clock, Order order, int most, QObject* parent = nullptr);
 
     // Where thumbnails and files of the rows come from. What changes there is for the view to draw again.
     void setContents(const RowContents& contents) { m_contents = &contents; }
     const QPixmap* picture(int row) const { return m_contents ? m_contents->picture(at(row).id) : nullptr; }
     const RowFiles* files(int row) const { return m_contents ? m_contents->files(at(row)) : nullptr; }
 
-    RowDetails details(int row) const { return rowDetailsInParts(at(row), m_wording, m_today, files(row)); }
+    RowDetails details(int row) const
+    {
+        return m_order == Order::Quick ? quickRowDetails(at(row), m_wording, m_filled, files(row))
+                                       : rowDetailsInParts(at(row), m_wording, m_today, files(row));
+    }
 
     int rowCount(const QModelIndex& parent = {}) const override;
+    int loaded() const { return static_cast<int>(m_pinned.size() + m_others.size()); } // also those that have no row
     QVariant data(const QModelIndex& index, int role) const override;
 
     const EntrySummary& at(int row) const;
     int rowOf(qint64 id) const; // -1 if it is not loaded
-    // The row that a new list selects: the first entry under a day heading, else the first pinned one, else -1.
+    // The row that a new list selects: the first entry under a day heading, else the first pinned one, else -1. With
+    // the order Quick the first one.
     int firstToSelect() const;
     bool hasOthers() const { return !m_others.empty(); }
     // The row of the entry itself, or of the one that has taken its place.
@@ -100,6 +114,9 @@ private:
 
     const Wording m_wording;
     const Clock m_clock;
+    const Order m_order;
+    const int m_most;
+    QDateTime m_filled; // when the rows came; the times in words are from then
     QPointer<const RowContents> m_contents;
     Rows m_pinned;
     Rows m_others;

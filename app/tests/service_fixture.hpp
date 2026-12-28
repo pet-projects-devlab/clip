@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../recorder/tests/eventually.hpp"
 #include "history_service.hpp"
 #include "printing.hpp"
 
@@ -17,7 +18,13 @@ class Occupied {
 public:
     explicit Occupied(app::HistoryService& service)
     {
-        service.occupy([gate = m_gate](HistoryStore*) { gate->acquire(); });
+        // Waits until it holds, because a reading asked for right after this would overtake it.
+        const auto holds = std::make_shared<std::binary_semaphore>(0);
+        service.occupy([gate = m_gate, holds](HistoryStore*) {
+            holds->release();
+            gate->acquire();
+        });
+        REQUIRE(holds->try_acquire_for(std::chrono::seconds(10)));
     }
     ~Occupied() { release(); }
     void release()
@@ -31,10 +38,11 @@ private:
     bool m_released = false;
 };
 
-template <class Condition>
-[[nodiscard]] bool eventually(Condition condition, int ms = 5'000)
+inline void openService(app::HistoryService& service)
 {
-    return QTest::qWaitFor(condition, ms);
+    bool opened = false;
+    service.open(&service, [&](const Result<app::Opening>& result) { opened = result.ok(); });
+    REQUIRE(eventually([&] { return opened; }));
 }
 
 // Fills a history before the window or the service opens it.

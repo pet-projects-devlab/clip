@@ -1,0 +1,148 @@
+#pragma once
+
+#include "controls.hpp"
+#include "entry_delegate.hpp"
+#include "entry_list.hpp"
+#include "notification.hpp"
+#include "quick_place.hpp"
+#include "row_contents.hpp"
+
+#include <QTimer>
+#include <QWidget>
+
+#include <optional>
+#include <set>
+
+class QLineEdit;
+class QScrollBar;
+class QVBoxLayout;
+
+namespace clip::app {
+
+struct CopyOutcome;
+
+// How many whole rows the small window shows on a screen of this height, if everything around the list is `others` high.
+int visibleRows(int screenHeight, int rowHeight, int others);
+
+// The small window for quick paste: a search field, the newest entries, and keys that choose one of them. It is made
+// once and hidden; while it is hidden it keeps nothing of the history.
+class QuickWindow : public QWidget {
+    Q_OBJECT
+public:
+    struct Timings {
+        int searchDelayMs = 150;
+        int searchingNoticeMs = 300;
+    };
+
+    // It lists at most so many entries.
+    QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
+                FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings);
+
+    // Always begins anew, unless it is open already.
+    void open();
+    void toggle(); // what its hotkey does
+    void setScreenSize(QSize size) { m_screenSize = size; } // for tests: of the screen on which it will open
+    // From a choice until it is closed or has failed.
+    bool isBusy() const { return m_isBusy; }
+    // Whether the list belongs to what is in the search field.
+    bool isUpToDate() const { return !m_isOutdated; }
+    const RowContents& contents() const { return m_contents; }
+
+public slots:
+    void copySaved(); // a recorded one is in the history now
+
+signals:
+    void closed();
+    void chosen(qint64 id, bool plain);
+    void historyWanted(const QString& words); // the whole one, with this search. It is still open then
+
+protected:
+    bool event(QEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    // What a key does to the list. While the list is on its way, such keys wait for it.
+    struct Action {
+        enum Kind { Up, Down, PageUp, PageDown, ChooseSelected, ChooseByKey } kind;
+        int key = 0; // the row in view that it stands for
+        bool plain = false;
+    };
+
+    void build();
+    QWidget* buildBottom();
+    void updateLook();
+    void layOut();
+
+    void closeByItself();
+    bool isListOnItsWay() const;
+    bool handleKey(const QKeyEvent& event);
+    static std::optional<Action> actionOf(const QKeyEvent& event);
+    void act(const Action& action);
+    void choose(int row, bool plain);
+    void copied(quint64 choice, const CopyOutcome& outcome);
+    void closeIfDone();
+
+    void opened(const Result<Opening>& opening);
+    void inputChanged();
+    void startSearch();
+    void askForList();
+    void takePage(const ListPage& page);
+    void askForNews();
+    void countMatches();
+    void showNumber();
+    void showMessage(const QString& message = {}); // in the place of the list; empty: the list
+    void select(int row);
+    int firstInView() const;
+    void updateKeys();
+    void showRowContents();
+    void dropContents();
+
+    HistoryService& m_service;
+    SchemeSource& m_scheme;
+    const Wording m_wording;
+    const Timings m_timings;
+    Look m_look;
+    ProgramIcons& m_icons;
+    RowContents m_contents;
+    EntryList* m_list;
+    EntryDelegate* m_delegate;
+    QuickPlace m_place;
+    std::optional<QSize> m_screenSize;
+
+    bool m_isOutdated = true;
+    bool m_isListAsked = false;
+    bool m_isReopening = false; // the history, after a failure
+    bool m_isTouched = false;   // the user has begun to choose: the rows stand still from now on
+    bool m_hasNews = false;     // saved since the list was asked for
+    bool m_areNewsAsked = false;
+    bool m_isBusy = false;
+    bool m_isSlow = false;
+    bool m_wasActive = false; // since it was opened
+    quint64 m_choice = 0;     // the number of the last one
+    quint64 m_opening = 0;    // the same for the times it was opened
+    bool m_isCopied = false;  // it is on the clipboard, and nobody has been told yet
+    std::set<quint32> m_pressed; // the keys that have been pressed in the window and not released yet
+    CopyNotification m_notification;
+    QList<Action> m_waiting; // keys for the list that is on its way
+    QString m_words;         // that the list was asked for with
+    std::optional<qint64> m_matches; // if there are more than the list has rows
+    QTimer m_searchDelay;
+    QTimer m_searchingNotice;
+
+    QVBoxLayout* m_rows;
+    QWidget* m_top;
+    FieldFrame* m_field;
+    QLineEdit* m_search;
+    Label* m_number;
+    QWidget* m_area; // the place of the list
+    EntryView* m_view;
+    QScrollBar* m_bar;
+    Label* m_message;
+    Label* m_failure; // of a choice, over the last row
+    QWidget* m_bottom;
+    QList<QWidget*> m_hints; // the ones that go first when there is no room
+};
+
+} // namespace clip::app

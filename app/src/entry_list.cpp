@@ -76,12 +76,6 @@ QString joined(const QStringList& details)
     return parts.join(separator);
 }
 
-QString rowDetails(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files)
-{
-    const RowDetails details = rowDetailsInParts(entry, wording, today, files);
-    return joined({details.time, details.program, details.rest});
-}
-
 RowDetails rowDetailsInParts(const EntrySummary& entry, const Wording& wording, QDate today, const RowFiles* files)
 {
     const QDateTime moment = copiedAt(entry);
@@ -101,6 +95,16 @@ RowDetails rowDetailsInParts(const EntrySummary& entry, const Wording& wording, 
     return details;
 }
 
+RowDetails quickRowDetails(const EntrySummary& entry, const Wording& wording, const QDateTime& now, const RowFiles* files)
+{
+    RowDetails details{entry.pinned ? wording(text::isPinned) : wording.ago(copiedAt(entry), now), programName(entry, wording), {}};
+    if (entry.type == EntryType::Files && entry.fileCount == 1)
+        details.rest = wordsOf(rowFileType(entry, files, 0), wording);
+    else if (entry.type != EntryType::Image && entry.formatted && !entry.title.isEmpty())
+        details.rest = wording(text::formattedMark);
+    return details;
+}
+
 Icon rowIcon(const EntrySummary& entry)
 {
     switch (entry.type) {
@@ -112,8 +116,8 @@ Icon rowIcon(const EntrySummary& entry)
     return Icon::Text;
 }
 
-EntryList::EntryList(Wording wording, Clock clock, QObject* parent)
-    : QAbstractListModel(parent), m_wording(std::move(wording)), m_clock(std::move(clock))
+EntryList::EntryList(Wording wording, Clock clock, Order order, int most, QObject* parent)
+    : QAbstractListModel(parent), m_wording(std::move(wording)), m_clock(std::move(clock)), m_order(order), m_most(most)
 {
     m_midnight.setSingleShot(true);
     m_midnight.setTimerType(Qt::PreciseTimer);
@@ -138,13 +142,18 @@ void EntryList::checkDay()
 
 int EntryList::rowCount(const QModelIndex& parent) const
 {
-    return parent.isValid() ? 0 : static_cast<int>(m_pinned.size() + m_others.size());
+    return parent.isValid() ? 0 : m_most > 0 ? std::min(loaded(), m_most) : loaded();
 }
 
 const EntryList::Row& EntryList::row(int number) const
 {
-    const auto index = static_cast<std::size_t>(number);
-    return index < m_pinned.size() ? m_pinned[index] : m_others[index - m_pinned.size()];
+    auto index = static_cast<std::size_t>(number);
+    // So many of the others stand before the pinned ones.
+    const std::size_t before = m_order == Order::Quick ? std::min<std::size_t>(m_others.size(), 5) : 0;
+    if (index < before)
+        return m_others[index];
+    index -= before;
+    return index < m_pinned.size() ? m_pinned[index] : m_others[before + index - m_pinned.size()];
 }
 
 const EntrySummary& EntryList::at(int number) const
@@ -166,18 +175,22 @@ QVariant EntryList::data(const QModelIndex& index, int role) const
     switch (role) {
     case Qt::DisplayRole:
         return rowTitle(row.entry, m_wording);
-    case DetailsRole:
-        return rowDetails(row.entry, m_wording, m_today, files(index.row()));
+    case DetailsRole: {
+        const RowDetails details = this->details(index.row());
+        return joined({details.time, details.program, details.rest});
+    }
     case StateRole:
         return rowState(row.entry, m_wording, files(index.row()));
     case HeadingRole: {
+        if (m_order == Order::Quick)
+            return QString();
         const auto others = static_cast<int>(m_pinned.size());
         const bool first = index.row() == 0 || index.row() == others
             || (index.row() > others && this->row(index.row() - 1).day != row.day);
         return first ? headingOf(index.row()) : QString();
     }
     case Qt::AccessibleTextRole: {
-        QStringList parts{headingOf(index.row())};
+        QStringList parts{m_order == Order::Quick ? QString() : headingOf(index.row())};
         for (const int part : {static_cast<int>(Qt::DisplayRole), static_cast<int>(StateRole), static_cast<int>(DetailsRole)})
             parts << data(index, part).toString();
         parts.removeAll(QString());
@@ -201,7 +214,7 @@ int EntryList::firstToSelect() const
 {
     if (rowCount() == 0)
         return -1;
-    return m_others.empty() ? 0 : static_cast<int>(m_pinned.size());
+    return m_order == Order::Quick || m_others.empty() ? 0 : static_cast<int>(m_pinned.size());
 }
 
 int EntryList::rowAt(const EntrySummary& entry) const
@@ -222,6 +235,7 @@ EntryList::Row EntryList::rowFor(const EntrySummary& entry) const
 void EntryList::reset(const ListPage& firstPage)
 {
     beginResetModel();
+    m_filled = m_clock();
     m_pinned.clear();
     m_others.clear();
     for (const EntrySummary& entry : firstPage.pinned)
@@ -253,8 +267,14 @@ bool EntryList::takeNews(const News& news)
     if (hasOthers)
         entries += news.others;
     entries.removeIf([&](const EntrySummary& entry) { return !isNew(entry); });
+    if (m_order == Order::Quick) { // one that comes also moves others across the pinned ones
+        beginResetModel();
+        m_filled = m_clock();
+    }
     for (auto entry = entries.crbegin(); entry != entries.crend(); ++entry) // of each group the oldest first
         putOnTop(*entry);
+    if (m_order == Order::Quick)
+        endResetModel();
     for (const EntrySummary& entry : entries)
         m_newest = std::max(m_newest, entry.position);
     return true;
@@ -263,6 +283,12 @@ bool EntryList::takeNews(const News& news)
 void EntryList::putOnTop(const EntrySummary& entry)
 {
     Rows& group = entry.pinned ? m_pinned : m_others;
+    if (m_order == Order::Quick) {
+        for (Rows* rows : {&m_pinned, &m_others})
+            std::erase_if(*rows, [&](const Row& row) { return row.entry.id == entry.id; });
+        group.insert(group.begin(), rowFor(entry));
+        return;
+    }
     const int top = entry.pinned ? 0 : static_cast<int>(m_pinned.size());
     const int number = rowOf(entry.id);
     if (number < 0) {

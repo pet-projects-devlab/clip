@@ -1,7 +1,10 @@
 #pragma once
 
+#include "hotkeys.hpp"
 #include "main_window.hpp"
 #include "notification.hpp"
+#include "plasma_windows.hpp"
+#include "quick_window.hpp"
 #include "recording.hpp"
 #include "tray.hpp"
 
@@ -26,7 +29,7 @@ public:
     ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {});
     ~ClipApp() override;
 
-    enum class Show { Window, Nothing };
+    enum class Show { Window, Quick, Nothing };
     Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
@@ -37,20 +40,27 @@ public:
 
     // Called by a further start.
     void activate(const QString& token);
+    // Opens the small window, or closes it if it is open.
+    void toggleQuick(const QString& token = {});
 
 signals:
     void finished();
 
 private:
     void openFromTray();
+    void hotkeyPressed(Function function);
+    bool isWindowVisible() const; // one of them
 
     SchemeSource m_scheme; // follows the desktop
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
+    std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
     const Wording m_wording;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
+    std::unique_ptr<Hotkeys> m_hotkeys;
+    PlasmaWindows m_plasmaWindows;
     bool m_isRunning = false;
 };
 

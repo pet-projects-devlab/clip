@@ -1,7 +1,9 @@
+#include "file_fixture.hpp"
 #include "made_up_copies.hpp"
 #include "measuring.hpp"
 #include "picture_view.hpp"
 #include "pictures.hpp"
+#include "quick_window.hpp"
 #include "window_fixture.hpp"
 
 #include <QFile>
@@ -109,6 +111,64 @@ QList<QPair<QByteArray, QByteArray>> largePictures()
     photo = photo.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     all << qMakePair("image/jpeg", encoded(photo, "jpg")) << qMakePair("image/png", encoded(photo, "png"));
     return all;
+}
+
+// The small window beside the main one, as in the program. The main one stays hidden.
+class QuickMeasurement : public WindowTest {
+public:
+    explicit QuickMeasurement(Report& report) : m_report(report) { file = HistoryFile(QStringLiteral("performance-XXXXXX")); }
+    void begin()
+    {
+        service = std::make_unique<HistoryService>(file.path());
+        window = std::make_unique<MainWindow>(*service, scheme, Wording(language), clock, timings, outside);
+        quick = std::make_unique<QuickWindow>(*service, scheme, Wording(language), clock, window->pictures(), window->files(), window->icons(), 32,
+                                              QuickWindow::Timings());
+        window->openHistory();
+        REQUIRE(eventually([&] { return service->lastOpening().has_value(); }, 20'000));
+    }
+    EntryView* rows() const { return quick->findChild<EntryView*>("quickList"); }
+    QLineEdit* field() const { return quick->findChild<QLineEdit*>("quickSearch"); }
+    void shown() const
+    {
+        waitFor([&] { return quick->isUpToDate(); });
+        rows()->viewport()->repaint();
+        REQUIRE(rows()->rowsInView().size() == 12);
+    }
+    bool isComplete() const
+    {
+        const auto& entries = *static_cast<const EntryList*>(rows()->model());
+        return std::ranges::all_of(rows()->rowsInView(), [&](int row) { return entries.at(row).type != EntryType::Image || entries.picture(row); });
+    }
+    void check(const QString& what, QList<double> times, double limitMs)
+    {
+        std::ranges::sort(times);
+        ::check(m_report, what, times[times.size() / 2], limitMs);
+    }
+
+    std::unique_ptr<QuickWindow> quick;
+
+private:
+    Report& m_report;
+};
+
+void fill(HistoryFile& file, int pinned, int newestPictures)
+{
+    Copies copies;
+    const QList<QPair<QByteArray, QByteArray>> pictures = newestPictures > 0 ? largePictures() : QList<QPair<QByteArray, QByteArray>>();
+    prepare(file, [&](HistoryStore& store) {
+        StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+        for (int i = 0; i < entryCount; ++i) {
+            const int picture = i - (entryCount - newestPictures);
+            const auto id = picture < 0
+                ? store.add(copies.next())
+                : store.add(pictureCopy(pictures[picture % pictures.size()].second + QByteArray::number(picture), {1920, 1080},
+                                        pictures[picture % pictures.size()].first));
+            if (!id)
+                FAIL("copy " << i << " was not saved");
+            if (i % (entryCount / std::max(1, pinned)) == 7 && pinned > 0 && !store.setPinned(id.value(), true))
+                FAIL("entry " << i << " was not pinned");
+        }
+    });
 }
 
 qint64 residentBytes()
@@ -245,6 +305,68 @@ TEST_CASE("window performance with 100000 entries")
         std::ranges::sort(times);
         check(QStringLiteral("preview of %1, longest pause").arg(extreme.name), times.last(), 300);
     }
+}
+
+TEST_CASE("Small window opens fast")
+{
+    Report report("quick-performance.txt");
+    limitProcessors(report);
+    QuickMeasurement test(report);
+    fill(test.file, 120, 0);
+    test.begin();
+    const Copies copies;
+    QList<double> openings, searches;
+    PauseMeter pauses;
+    qint64 longest = 0;
+    for (int run = 0; run < 10; ++run) {
+        QElapsedTimer clock;
+        pauses.restart();
+        clock.start();
+        test.quick->open();
+        test.shown();
+        openings << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+        QTest::qWait(100);
+        clock.start();
+        test.field()->insert(copies.words().at(run % 3).left(4));
+        waitFor([&] { return test.quick->isUpToDate(); });
+        searches << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+        QTest::qWait(50);
+        test.quick->close();
+        QTest::qWait(50);
+        longest = std::max(longest, pauses.longestMs());
+    }
+    test.check("small window until the first entries", openings, 300);
+    test.check("  search", searches, 700);
+    check(report, "  longest pause", static_cast<double>(longest), 100);
+}
+
+TEST_CASE("Small window full of pictures")
+{
+    Report report("quick-performance-pictures.txt");
+    limitProcessors(report);
+    QuickMeasurement test(report);
+    fill(test.file, 0, 32);
+    test.begin();
+    QList<double> openings, thumbnails;
+    PauseMeter pauses;
+    qint64 longest = 0;
+    for (int run = 0; run < 10; ++run) {
+        QElapsedTimer clock;
+        pauses.restart();
+        clock.start();
+        test.quick->open();
+        test.shown();
+        openings << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+        clock.start();
+        waitFor([&] { return test.isComplete(); });
+        thumbnails << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+        test.quick->close();
+        QTest::qWait(50);
+        longest = std::max(longest, pauses.longestMs());
+    }
+    test.check("small window until the first entries", openings, 300);
+    test.check("  until all thumbnails in view", thumbnails, 1'000);
+    check(report, "  longest pause", static_cast<double>(longest), 100);
 }
 
 TEST_CASE("window performance with pictures and files")

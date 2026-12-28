@@ -14,6 +14,7 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::DamageFound, QStringLiteral("damageFound"), true, false);
     add(Kind::RecorderGone, QStringLiteral("recorderGone"), true, false);
     add(Kind::Extension, QStringLiteral("extension"), true, false);
+    add(Kind::HotkeyTaken, QStringLiteral("hotkeyTaken"), true, true);
     add(Kind::Unrecorded, QStringLiteral("unrecorded"), true, true);
     add(Kind::CopiedTooOften, QStringLiteral("copiedTooOften"), true, true);
     add(Kind::ReadFailed, QStringLiteral("readFailed"), true, false);
@@ -21,6 +22,7 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::UndoOffer, QStringLiteral("undoOffer"), false, false);
     add(Kind::Copied, QStringLiteral("copied"), false, false);
     add(Kind::Saved, QStringLiteral("saved"), false, true);
+    add(Kind::HotkeyHelp, QStringLiteral("hotkeyHelp"), false, true);
 }
 
 void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed)

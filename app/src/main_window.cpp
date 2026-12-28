@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 #include "clipboard.hpp"
+#include "entry_copy.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -11,6 +12,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QProcess>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QScreen>
@@ -20,6 +22,11 @@
 
 namespace clip::app {
 
+bool openPlasmaHotkeys()
+{
+    return QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_keys")});
+}
+
 MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
@@ -27,7 +34,8 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
       m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
-      m_chooseFile(outside.chooseFile), m_saver(outside.write), m_list(new EntryList(wording, clock, this)),
+      m_chooseFile(outside.chooseFile), m_openHotkeySettings(outside.openHotkeySettings), m_saver(outside.write),
+      m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
     m_list->setContents(m_contents);
@@ -286,7 +294,6 @@ void MainWindow::attach(Recording& recording)
     m_recording = &recording;
     connect(&recording, &Recording::changed, this, &MainWindow::showRecording);
     connect(&recording, &Recording::saved, this, &MainWindow::copySaved);
-    connect(this, &MainWindow::closed, &recording, &Recording::windowClosed, Qt::QueuedConnection); // it is still visible
     connect(m_notices, &Notices::dismissed, &recording, [&recording](Notices::Kind kind) {
         if (kind == Notices::Kind::Unrecorded)
             recording.dismissReport();
@@ -296,6 +303,36 @@ void MainWindow::attach(Recording& recording)
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
     showRecording();
+}
+
+void MainWindow::attach(Hotkeys& hotkeys)
+{
+    m_hotkeys = &hotkeys;
+    connect(&hotkeys, &Hotkeys::changed, this, &MainWindow::showHotkeys);
+    connect(m_notices, &Notices::dismissed, &hotkeys, [&hotkeys](Notices::Kind kind) {
+        if (kind == Notices::Kind::HotkeyTaken)
+            hotkeys.dismissReport();
+    });
+    showHotkeys();
+}
+
+void MainWindow::showHotkeys()
+{
+    const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
+    if (taken.isEmpty()) {
+        m_notices->hide(Notices::Kind::HotkeyTaken);
+        return;
+    }
+    Notices::Action action;
+    if (m_hotkeys->kind() == Hotkeys::Kind::Plasma)
+        action = {m_wording(text::openSettings), {}, [this] { openHotkeySettings(); }};
+    m_notices->show(Notices::Kind::HotkeyTaken, taken, 0, action);
+}
+
+void MainWindow::openHotkeySettings()
+{
+    if (!m_openHotkeySettings())
+        m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened), m_timings.failureNoticeMs);
 }
 
 void MainWindow::showRecording()
@@ -344,6 +381,17 @@ void MainWindow::openMenu()
 {
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_hotkeys) {
+        for (const Function function : {Function::Quick, Function::History}) {
+            connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
+                if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
+                    openHotkeySettings();
+                else
+                    m_notices->show(Notices::Kind::HotkeyHelp, helpText(function, m_wording));
+            });
+        }
+        menu->addSeparator();
+    }
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
@@ -448,6 +496,17 @@ void MainWindow::showFresh()
     show();
     raise();
     activateWindow();
+}
+
+void MainWindow::showWith(const QString& words)
+{
+    showFresh();
+    if (m_search->text() != words || m_filters->filters() != Filters()) {
+        m_filters->clear();
+        m_search->setText(words);
+        inputChanged(0);
+    }
+    m_search->setFocus();
 }
 
 void MainWindow::clearInput()
@@ -680,7 +739,7 @@ void MainWindow::showRowContents()
     QList<EntrySummary> entries;
     for (const int row : m_view->rowsInView())
         entries << m_list->at(row);
-    m_contents.show(entries, (QSizeF(m_look.px(74), m_look.px(50)) * m_view->devicePixelRatioF()).toSize());
+    m_contents.show(entries, (m_delegate->pictureSize() * m_view->devicePixelRatioF()).toSize());
 }
 
 void MainWindow::refreshCounts(HistoryService::Sender sender)
@@ -716,17 +775,7 @@ void MainWindow::showCounts()
 void MainWindow::showPage()
 {
     if (m_state == State::Failed) {
-        const auto message = [&] {
-            switch (m_openingFailure) {
-            case StoreError::NewerVersion: return m_wording(text::newerVersion);
-            case StoreError::NotClipHistory: return m_wording(text::notClipHistory, m_service.path());
-            case StoreError::NoAccess: return m_wording(text::noAccessTo, m_service.path());
-            case StoreError::Busy: return m_wording(text::historyBusy);
-            case StoreError::DiskFull: return m_wording(text::diskFull);
-            default: return m_wording(text::cannotOpen);
-            }
-        };
-        m_message->setText(message());
+        m_message->setText(m_wording.notOpened(m_openingFailure, m_service.path()));
         m_messageButton->setLabel(m_wording(text::tryAgain));
         m_messageButton->setVisible(m_openingFailure != StoreError::NewerVersion && m_openingFailure != StoreError::NotClipHistory);
         m_pages->setCurrentIndex(1);
@@ -951,23 +1000,19 @@ void MainWindow::copy(bool plain)
     const EntrySummary* entry = selected();
     if (!entry)
         return;
-    m_service.copySource(entry->id, this, [this, plain](const Result<Entry>& read) {
-        if (!read) {
-            reportFailure(text::copyFailed, read.error());
+    copyEntry(m_service, entry->id, plain, this, [this](const CopyOutcome& outcome) {
+        if (outcome.result == CopyOutcome::Result::NotRead) {
+            reportFailure(text::copyFailed, outcome.error);
             return;
         }
-        const EntryType type = read.value().summary.type;
-        const bool isText = type == EntryType::Text || type == EntryType::Link;
-        auto data = plain && isText ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
-        if (!data) {
-            m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::noPlainText), m_timings.failureNoticeMs);
+        if (outcome.result != CopyOutcome::Result::Copied) {
+            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
             return;
         }
-        QApplication::clipboard()->setMimeData(data.release());
         m_notices->hide(Notices::Kind::ChangeFailed);
         // As far as it is known already; copying does not wait for a disk.
-        const EntrySummary& summary = read.value().summary;
-        const RowFiles* files = type == EntryType::Files ? m_contents.files(summary) : nullptr;
+        const EntrySummary& summary = outcome.entry;
+        const RowFiles* files = summary.type == EntryType::Files ? m_contents.files(summary) : nullptr;
         const int missing = files ? files->count(FileState::NotFound) : 0;
         showSaid(missing == 0               ? QString()
                      : summary.fileCount == 1 ? m_wording(text::copiedNotFound)

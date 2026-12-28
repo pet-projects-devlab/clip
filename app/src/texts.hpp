@@ -22,6 +22,23 @@ namespace text {
 
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
+inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text hotkeyTakenBy{
+    u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
+    u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
+inline constexpr Text hotkeyTaken{
+    u"Сочетание %1 («%2») уже занято другой программой. Назначьте в настройках системы своё сочетание для команды %3.",
+    u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
+inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
+                                   u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
+inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
+inline constexpr Text notSet{u"не задано", u"not set"};
+inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
+inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
+inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
+inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
+inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
+inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
 inline constexpr Text foundOf{u"Найдено %1 из %2", u"Found %1 of %2"};
 inline constexpr Text searching{u"Ищем…", u"Searching…"};
 inline constexpr Counted entries{u"%1 запись", u"%1 записи", u"%1 записей", u"%1 entry", u"%1 entries"};
@@ -38,6 +55,9 @@ inline constexpr Text pinned{u"Закреплённые", u"Pinned"};
 inline constexpr Text anyTime{u"За всё время", u"Any time"};
 inline constexpr Text today{u"Сегодня", u"Today"};
 inline constexpr Text yesterday{u"Вчера", u"Yesterday"};
+inline constexpr Text justNow{u"только что", u"just now"};
+inline constexpr Counted minutesAgo{u"%1 минуту назад", u"%1 минуты назад", u"%1 минут назад", u"%1 minute ago", u"%1 minutes ago"};
+inline constexpr Counted hoursAgo{u"%1 час назад", u"%1 часа назад", u"%1 часов назад", u"%1 hour ago", u"%1 hours ago"};
 inline constexpr Text last7Days{u"Последние 7 дней", u"Last 7 days"};
 inline constexpr Text last30Days{u"Последние 30 дней", u"Last 30 days"};
 inline constexpr Text chooseDates{u"Выбрать даты…", u"Choose dates…"};
@@ -50,6 +70,7 @@ inline constexpr Text program{u"Программа", u"Program"};
 inline constexpr Text allPrograms{u"Все программы", u"All programs"};
 
 inline constexpr Text dayWithName{u"%1, %2", u"%1, %2"}; // Today, 27 December
+inline constexpr Text isPinned{u"Закреплено", u"Pinned"}; // in place of the time
 inline constexpr Text pictureOfSize{u"Картинка %1 × %2", u"Picture %1 × %2"};
 inline constexpr Text formattedMark{u"текст с оформлением", u"formatted text"};
 inline constexpr Text unknownSource{u"Источник неизвестен", u"Unknown source"};
@@ -96,6 +117,7 @@ inline constexpr Text pin{u"Закрепить", u"Pin"};
 inline constexpr Text unpin{u"Открепить", u"Unpin"};
 inline constexpr Text remove{u"Удалить", u"Delete"};
 inline constexpr Text copied{u"Скопировано", u"Copied"};
+inline constexpr Text copiedNowPaste{u"Скопировано. Нажмите Ctrl+V", u"Copied. Press Ctrl+V"};
 inline constexpr Text entryDeleted{u"Запись удалена", u"Entry deleted"};
 inline constexpr Text entriesDeleted{u"Удалено записей: %1", u"Entries deleted: %1"};
 inline constexpr Text undo{u"Отменить", u"Undo"};
@@ -190,6 +212,8 @@ inline constexpr Text unpinFailed{u"Не удалось открепить: %1",
 inline constexpr Text removeFailed{u"Не удалось удалить: %1", u"Could not delete: %1"};
 inline constexpr Text restoreFailed{u"Не удалось вернуть: %1", u"Could not restore: %1"};
 inline constexpr Text reasonGone{u"записи больше нет", u"the entry is gone"};
+inline constexpr Text reasonRefused{u"рабочий стол не принял запись", u"the desktop did not accept the entry"};
+inline constexpr Text reasonClosed{u"окно закрылось раньше, чем нашлась запись", u"the window closed before the entry was found"};
 inline constexpr Text reasonBusy{u"история занята другой программой", u"another program is using the history"};
 inline constexpr Text reasonNoAccess{u"нет доступа к файлу истории", u"no access to the history file"};
 inline constexpr Text reasonDiskFull{u"на диске нет места", u"the disk is full"};
@@ -244,6 +268,8 @@ inline constexpr Text copiedTooOften{u"Одна из программ менял
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
+inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
+inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};
 inline constexpr Text keyClear{u"очистить поиск", u"clear search"};
 inline constexpr Text keyDelete{u"удалить", u"delete"};
 

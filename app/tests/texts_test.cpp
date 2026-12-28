@@ -51,6 +51,34 @@ TEST_CASE("Sizes in words")
     }
 }
 
+TEST_CASE("Times in words")
+{
+    const Wording russian(Language::Russian), english(Language::English);
+    const QDateTime now(QDate(2026, 12, 27), QTime(15, 0));
+    const auto at = [](int month, int day, int hour, int minute, int second = 0) {
+        return QDateTime(QDate(2026, month, day), QTime(hour, minute, second));
+    };
+    struct Case { QDateTime moment, now; QString russian, english; };
+    for (const Case& c : {Case{now.addSecs(-20), now, "только что", "just now"},
+                          Case{now.addSecs(-59), now, "только что", "just now"},
+                          Case{now.addSecs(3'600), now, "только что", "just now"}, // the clock was set back
+                          Case{now.addSecs(-60), now, "1 минуту назад", "1 minute ago"},
+                          Case{now.addSecs(-2 * 60), now, "2 минуты назад", "2 minutes ago"},
+                          Case{now.addSecs(-25 * 60 - 59), now, "25 минут назад", "25 minutes ago"},
+                          Case{now.addSecs(-59 * 60 - 59), now, "59 минут назад", "59 minutes ago"},
+                          Case{now.addSecs(-65 * 60), now, "1 час назад", "1 hour ago"},
+                          Case{at(12, 27, 12, 30), now, "2 часа назад", "2 hours ago"},
+                          Case{at(12, 27, 0, 0), now, "15 часов назад", "15 hours ago"},
+                          Case{at(12, 26, 14, 32), now, "Вчера, 14:32", "Yesterday, 14:32"},
+                          Case{at(12, 12, 10, 5), now, "12 декабря, 10:05", "12 December, 10:05"},
+                          // Just after midnight.
+                          Case{at(12, 26, 23, 50), at(12, 27, 0, 10), "20 минут назад", "20 minutes ago"},
+                          Case{at(12, 26, 23, 5), at(12, 27, 0, 10), "Вчера, 23:05", "Yesterday, 23:05"}}) {
+        CHECK(russian.ago(c.moment, c.now) == c.russian);
+        CHECK(english.ago(c.moment, c.now) == c.english);
+    }
+}
+
 TEST_CASE("Days in words")
 {
     const Wording russian(Language::Russian), english(Language::English);

@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -90,19 +91,26 @@ public:
     void open(QObject* context, Callback<Opening> callback);
     void replaceDamaged(QObject* context, Callback<Opening> callback);
 
-    // Without a cursor this drops all earlier lists and counts, also results that have not been delivered yet.
-    // `downTo` reads on until the ordinary entries reach this position.
+    // How the last opening ended; nothing before the first one.
+    const std::optional<Result<Opening>>& lastOpening() const { return m_lastOpening; }
+
+    // Without a cursor this drops all earlier lists, counts and news of the same context, also results that have not
+    // been delivered yet. `downTo` reads on until the ordinary entries reach this position.
     void list(const Query& query, const Cursor& cursor, QObject* context, Callback<ListPage> callback,
               std::optional<qint64> downTo = {}, Sender sender = Sender::User);
     void count(const Query& query, QObject* context, Callback<Counts> callback, Sender sender = Sender::User);
     // The newest matching entries, for a list that is shown already.
     void news(const Query& query, QObject* context, Callback<News> callback);
-    // Drops all earlier ones.
+    // Drops all earlier ones of the same context.
     void read(qint64 id, QObject* context, Callback<Entry> callback, Sender sender = Sender::User);
 
     // Behind everything the user waits for; like a recorded copy it does not put off a rewrite for long.
     void rowContents(qint64 id, QObject* context, Callback<RowSource> callback);
 
+    // Drops all lists, counts, news and reads of a context.
+    void drop(const QObject* context);
+
+    // Not found if the history has been replaced by a new one meanwhile, whose numbers begin again.
     void copySource(qint64 id, QObject* context, Callback<Entry> callback);
     void setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback);
     void remove(const QList<qint64>& ids, QObject* context, Callback<qint64> callback);
@@ -159,6 +167,7 @@ private:
     enum class Lane { Change, Copy, Hide, Preview, Search, Other, Rows, Erase, Rewrite };
     struct Job {
         Lane lane;
+        const QObject* context; // only compared
         std::function<void()> run;
     };
 
@@ -166,8 +175,9 @@ private:
     void ask(Lane lane, QObject* context, Callback<T> callback, Work work, Sender sender = Sender::User);
     template <class Work>
     void askToOpen(QObject* context, Callback<Opening> callback, Work work);
-    void post(Lane lane, std::function<void()> run);
-    void dropWaiting(Lane lane);
+    void post(Lane lane, const QObject* context, std::function<void()> run);
+    void dropWaiting(Lane lane, const QObject* context);
+    quint64 generation(Lane lane, const QObject* context) const;
     void touch(Sender sender = Sender::User);
     void historyOpened(const Result<Opening>& result);
     void rewriteNow();
@@ -206,11 +216,14 @@ private:
     bool m_isOverviewAsked = false;
     bool m_isOverviewOutdated = false; // asked for again meanwhile
     QList<StoreError> m_nextFailures;
-    quint64 m_generations[2] = {}; // of Preview and Search
-    quint64& generation(Lane lane) { return m_generations[lane == Lane::Search ? 1 : 0]; }
+    // Of Preview and Search, for each context: what was asked for in an earlier one is not delivered.
+    std::map<std::pair<const QObject*, Lane>, quint64> m_generations;
+    std::optional<Result<Opening>> m_lastOpening;
+    quint64 m_newHistories = 0; // that everybody has been told of
 
     std::unique_ptr<HistoryStore> m_store; // used in the store's thread only
-    quint64 m_storeNumber = 0;             // this too; numbers of entries belong to one store
+    quint64 m_newHistoriesMade = 0;        // this too
+    quint64 m_storeNumber = 0;             // this too, also counts the same history opened again
 
     std::mutex m_mutex; // guards what follows
     std::condition_variable m_wake;
