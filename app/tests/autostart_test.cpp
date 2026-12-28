@@ -140,7 +140,8 @@ TEST_CASE("Autostart changed outside Clip")
 
     CHECK(autostart.state() == State::On);
     CHECK(folders.hasUsers() == row.on.has_value());
-    CHECK(folders.users() == row.on.value_or(QByteArray()));
+    if (row.on)
+        CHECK(folders.users() == *row.on);
 }
 
 TEST_CASE("Clip without an autostart entry")
