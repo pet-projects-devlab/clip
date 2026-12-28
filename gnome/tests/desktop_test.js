@@ -121,6 +121,15 @@ async function withChoice(body, formats = {[MARK]: '7', 'text/plain': 'invented'
     });
 }
 
+test('Class that is only a title', () => withClip([EDITOR], async clip => {
+    const title = 'org.example.Letter';
+    const program = await openProgram(title, title);
+    await until(async () => (await activeWindow(clip))[4] === 'gjs-console', 'the process stands for its class');
+    program.end();
+    await until(async () => await active() === EDITOR, 'it has ended');
+    check(!JSON.stringify(clip.said).includes(title), 'the title is in no message');
+}));
+
 test('Clips come and go', async () => {
     for (let i = 0; i < 10; ++i) {
         const clip = new PlayedClip();

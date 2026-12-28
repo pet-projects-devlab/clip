@@ -49,6 +49,10 @@ export default class ClipExtension extends Extension {
                     const app = this._tracker.get_window_app(window);
                     return app && !app.is_window_backed() ? {id: app.get_id().replace(/\.desktop$/, ''), name: app.get_name()} : null;
                 },
+                classOf: window => { // or what its process runs, if the class is only its title
+                    const {names, ownName} = this._look(window);
+                    return ownName || names.at(-1);
+                },
                 grab: accelerator => this._grab(accelerator),
                 release: action => this._release(action),
                 isNormal: () => Main.actionMode === Shell.ActionMode.NORMAL,

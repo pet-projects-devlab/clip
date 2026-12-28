@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 #include <QSessionManager>
 #include <QThread>
+#include <QTimer>
 #include <QTranslator>
 #include <QWindow>
 
@@ -299,14 +300,7 @@ ClipApp::Start ClipApp::start(Show show)
             m_window->attach(*m_hotkeys);
             m_window->openHistory();
             watchForUpdate();
-            if (show == Show::Window)
-                m_window->showFresh();
-            else if (show == Show::Quick)
-                m_quick->open();
-            else if (show == Show::PastePlain)
-                pastePlain(); // nothing is known of the present copy, and that is said
-            else if (show == Show::Settings)
-                openSettings();
+            openFirst(show);
             return Start::Running;
         }
         if (show == Show::Nothing) {
@@ -409,6 +403,33 @@ void ClipApp::hotkeyPressed(Function function)
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+// On GNOME only the extension knows the program below and can give a window the keyboard, and it comes a moment later.
+void ClipApp::openFirst(Show show)
+{
+    const auto open = [this, show] {
+        if (show == Show::Window)
+            m_window->showFresh();
+        else if (show == Show::Quick)
+            m_quick->open();
+        else if (show == Show::PastePlain)
+            pastePlain(); // nothing is known of the present copy, and that is said
+        else if (show == Show::Settings)
+            openSettings();
+    };
+    if (!m_gnome || m_gnome->isConnected() || show == Show::Nothing) {
+        open();
+        return;
+    }
+    auto* const wait = new QTimer(this);
+    wait->setSingleShot(true);
+    connect(wait, &QTimer::timeout, this, [wait, open] {
+        wait->deleteLater();
+        open();
+    });
+    connect(m_gnome.get(), &GnomeDesktop::connected, wait, [wait] { wait->start(0); });
+    wait->start(3'000);
 }
 
 // GNOME would only tell that Clip is ready.

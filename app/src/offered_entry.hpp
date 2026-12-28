@@ -19,7 +19,7 @@ public:
     static void offer(std::unique_ptr<QMimeData> entry);
 
 signals:
-    void asked(qint64 bytes) const;
+    void asked(qint64 bytes, bool isForFiles) const;
 
 protected:
     QVariant retrieveData(const QString& format, QMetaType type) const override;

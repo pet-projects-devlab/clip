@@ -83,7 +83,7 @@ public:
         process.waitForFinished();
     }
 
-    void start()
+    void start(const QStringList& arguments = {"--background"})
     {
         process.setProcessEnvironment(environment);
         process.setChildProcessModifier([] { // as in a system where crash dumps are off, but not for good
@@ -92,7 +92,7 @@ public:
         });
         // A file, because a pipe would end with this process, and with it a clip that the recorder starts and that writes to it.
         process.setStandardErrorFile(m_folder.filePath("errors"), QIODevice::Append);
-        process.start(clipProgram(), {"--background"});
+        process.start(clipProgram(), arguments);
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
         INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << errors().toStdString());
         REQUIRE(isUp);

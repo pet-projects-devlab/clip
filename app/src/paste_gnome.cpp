@@ -285,19 +285,19 @@ void PasteGnome::entryOffered()
     m_offeredAt = monotonicNow();
     m_isFiles = entry->hasUrls();
     m_late.offered(m_offeredAt / 1'000, m_isFiles);
-    connect(entry, &OfferedEntry::asked, this, &PasteGnome::requested, Qt::DirectConnection);
+    connect(entry, &OfferedEntry::asked, this, [this](qint64, bool isForFiles) { requested(isForFiles); }, Qt::DirectConnection);
 }
 
-void PasteGnome::requested()
+void PasteGnome::requested(bool isForFiles)
 {
     m_found = find();
     if (m_found == ReaderIs::Unproved)
         m_late.ambiguous();
-    m_late.request(monotonicNow() / 1'000, m_found == ReaderIs::Target);
+    m_late.request(monotonicNow() / 1'000, m_found == ReaderIs::Target, isForFiles);
     if (m_sending && m_found == ReaderIs::Target)
         m_sending->hasAsked = true;
     if (handover::timeFor("log", 0) != 0)
-        std::fprintf(stderr, "clip: asked %lld ms after the offering by %s, late readers: %d, late readers of files: %d\n", static_cast<long long>((monotonicNow() - m_offeredAt) / 1'000),
+        std::fprintf(stderr, "clip: asked for %s %lld ms after the offering by %s, late readers: %d, late readers of files: %d\n", isForFiles ? "files" : "data", static_cast<long long>((monotonicNow() - m_offeredAt) / 1'000),
                      m_found == ReaderIs::Target ? "the target" : m_found == ReaderIs::Other ? "another one" : "somebody",
                      static_cast<int>(m_late.state(monotonicNow() / 1'000)), static_cast<int>(m_late.state(monotonicNow() / 1'000, true)));
 }
@@ -317,7 +317,7 @@ bool PasteGnome::hasLeftTarget() const { return m_sending && m_sending->hasLeft;
 ReaderIs PasteGnome::reader()
 {
     if (!m_found)
-        requested();
+        requested(false);
     return *std::exchange(m_found, std::nullopt);
 }
 

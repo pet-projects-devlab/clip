@@ -54,7 +54,7 @@ TEST_CASE("Late readers of files are told apart")
     SECTION("somebody reads files late")
     {
         readers.offered(0, true);
-        readers.request(80, false);
+        readers.request(80, false, true);
         CHECK(states(80) == std::pair(State::Unknown, State::Somebody)); // nothing is known of texts and pictures yet
         readers.offered(2'000);
         CHECK(states(3'000) == std::pair(State::Nobody, State::Somebody));
@@ -66,6 +66,13 @@ TEST_CASE("Late readers of files are told apart")
         CHECK(states(80) == std::pair(State::Somebody, State::Somebody)); // then files as well
         readers.offered(2'000, true);
         CHECK(states(3'000) == std::pair(State::Somebody, State::Somebody));
+    }
+    SECTION("somebody asks a file for its text")
+    {
+        readers.offered(0);
+        readers.offered(2'000, true);
+        readers.request(2'200, false);
+        CHECK(states(2'200) == std::pair(State::Somebody, State::Somebody));
     }
     SECTION("nobody reads late")
     {

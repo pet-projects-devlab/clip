@@ -54,7 +54,8 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
     m_keySilence.setSingleShot(true);
     m_keySilence.setInterval(m_timings.silentKeyMs);
     connect(&m_keySilence, &QTimer::timeout, this, [this] {
-        m_pressed.clear();
+        if (!isAnyKeyDownOnX11(m_pressed))
+            m_pressed.clear();
         closeIfDone();
     });
     m_searchingNotice.setSingleShot(true);

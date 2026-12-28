@@ -17,6 +17,7 @@ clip_shell_tests(shell_test.js
     "Desktop answers during slow and large copies"
     "Time for 63 MB")
 clip_shell_tests(desktop_test.js
+    "Class that is only a title"
     "Clips come and go"
     "Hotkeys for Clip"
     "Windows for Clip"

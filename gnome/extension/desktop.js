@@ -189,7 +189,7 @@ export class Desktop {
             ]});
         }
         const program = this._shell.programOf(window);
-        return [number, window.get_pid(), textFrom(program?.id), textFrom(program?.name), textFrom(window.get_wm_class()),
+        return [number, window.get_pid(), textFrom(program?.id), textFrom(program?.name), textFrom(this._shell.classOf(window)),
             window.is_skip_taskbar(), this._shell.isX11(window)];
     }
 

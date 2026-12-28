@@ -131,7 +131,7 @@ QVariant OfferedEntry::retrieveData(const QString& format, QMetaType type) const
         data = transfer.isEmpty() ? bytesOf(files) : transfer;
     }
     if (const qsizetype size = bytesOf(data).size(); size > 0)
-        emit asked(size);
+        emit asked(size, format == formatOfFiles || format == formatOfPortal || format == u"x-special/gnome-copied-files");
     return data;
 }
 

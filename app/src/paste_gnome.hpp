@@ -58,7 +58,7 @@ private:
     void request(const Target& target, PasteKeys keys, QDeadlineTimer end);
     void finish(Sent::Result result, qint64 pressedAt = 0);
     void entryOffered();
-    void requested();
+    void requested(bool isForFiles);
     ReaderIs find();
     void noteKeyboard();
     void connectionBroken();

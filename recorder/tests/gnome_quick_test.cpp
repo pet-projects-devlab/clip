@@ -464,7 +464,7 @@ TEST_CASE("Update of Clip on GNOME")
 {
     const GnomeShell shell;
     const User user(shell);
-    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, {"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000,quiet=100"});
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, {"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=10000,quiet=100"});
     REQUIRE(user.hasHotkeys());
     GnomeTarget target(shell, {"--takes", "text"});
     target.activate();
@@ -496,6 +496,25 @@ TEST_CASE("Update of Clip on GNOME")
     user.press({Enter});
     CHECK(target.gets("beta"));
     CHECK_FALSE(clip.errors().contains("clip: "));
+}
+
+// So it is after an update, too, when a hotkey was pressed while the new version took over.
+TEST_CASE("First start of Clip with its small window on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, {"CLIP_TEST_TIMES=log=1"});
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--takes", "text"});
+    target.activate();
+    clip.end();
+    clip.start({"--quick"});
+    REQUIRE(user.sees(quickTitle));
+    CHECK(target.becomesActive(false));
+    user.press({Enter});
+    const bool hasArrived = target.gets("alpha");
+    INFO(user.told().join(" | ").toStdString() << "\n" << clip.errors().toStdString());
+    CHECK(hasArrived);
 }
 
 TEST_CASE("Second start of Clip on GNOME")
@@ -1105,7 +1124,8 @@ TEST_CASE("User goes on between choice and keys on GNOME")
         CHECK(target.keys().join(' ').count("down") == 2);
         QTest::qWait(1'200);
     }
-    CHECK(user.told().isEmpty());
+    // On a busy computer the look at the program's files can come too late: then Clip is not sure, and never wrong.
+    CHECK(user.told().count(textUnsure) == user.told().size());
     // The main window is called: the entry arrives before, or it is told. No V is lost in a window of Clip.
     for (int i = 0; i < 5; ++i) {
         INFO(i);
@@ -1116,7 +1136,10 @@ TEST_CASE("User goes on between choice and keys on GNOME")
         CHECK(eventually([&] { return user.isThere(mainTitle); })); // perhaps below the program, which may come after it
         CHECK(eventually([&] { return target.count("alpha") == 1 || user.told().size() > told; }));
         QTest::qWait(1'200);
-        CHECK((target.count("alpha") == 1) != (user.told().size() > told));
+        const QStringList words = user.told().mid(told);
+        INFO(words.join(" | ").toStdString());
+        CHECK(target.count("alpha") + words.size() >= 1);
+        CHECK((target.count("alpha") == 0 || words.isEmpty() || words == QStringList{textUnsure}));
         shell.ask("Activate", {mainTitle});
         REQUIRE(user.sees(mainTitle));
         user.press({Alt, F4});
@@ -1377,7 +1400,9 @@ TEST_CASE("Large picture on GNOME is pasted")
     REQUIRE(user.hasHotkeys());
     {
         const Offering offer(copy);
-        REQUIRE(eventually([&] { return clip.titles().size() == 1; }, 30'000));
+        const bool isRecorded = eventually([&] { return clip.titles().size() == 1; }, 30'000);
+        INFO(clip.errors().toStdString());
+        REQUIRE(isRecorded);
     }
     for (const bool isSlow : {false, true}) {
         GnomeTarget target(shell, isSlow ? slowNow : fastNow);

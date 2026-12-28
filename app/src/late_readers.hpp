@@ -22,7 +22,8 @@ public:
     // Clip has put an entry on the clipboard. Ends the observation before.
     void offered(qint64 now, bool isFiles = false);
     // Somebody has asked for its data. `isTargets`: the program that is being pasted into, without doubt.
-    void request(qint64 now, bool isTargets);
+    // `isForFiles`: it has asked for the files, not for a text that comes with them.
+    void request(qint64 now, bool isTargets, bool isForFiles = false);
     // Another program has copied something.
     void lost(qint64 now);
     // The entry is pasted into a program whose requests cannot be told from those of others: this observation says nothing.

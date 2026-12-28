@@ -352,8 +352,8 @@ void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
     m_keySilence.setSingleShot(true);
     m_keySilence.setInterval(m_timings.silentKeyMs);
     connect(&m_keySilence, &QTimer::timeout, this, [this] {
-        if (m_pasting == Pasting::Ending)
-            m_held.forget();
+        if (m_pasting == Pasting::Ending && !m_held.forget())
+            m_keySilence.start();
     });
     showPasting();
 }

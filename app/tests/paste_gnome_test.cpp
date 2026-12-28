@@ -176,7 +176,7 @@ public:
     ReaderIs reader()
     {
         REQUIRE(OfferedEntry::current());
-        emit OfferedEntry::current()->asked(10);
+        emit OfferedEntry::current()->asked(10, false);
         return desktop->reader();
     }
     [[nodiscard]] bool isAsked(const QStringList& expected) { return eventually([&] { return shell->asked == expected; }); }

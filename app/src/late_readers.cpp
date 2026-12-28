@@ -9,11 +9,11 @@ void LateReaders::offered(qint64 now, bool isFiles)
     m_offeredAt = now;
 }
 
-void LateReaders::request(qint64 now, bool isTargets)
+void LateReaders::request(qint64 now, bool isTargets, bool isForFiles)
 {
     conclude(now);
     if (m_offeredAt && !isTargets && now - *m_offeredAt > atOnceMs)
-        (m_isFiles ? m_stateOfFiles : m_state) = State::Somebody;
+        (isForFiles ? m_stateOfFiles : m_state) = State::Somebody;
 }
 
 void LateReaders::lost(qint64 now)

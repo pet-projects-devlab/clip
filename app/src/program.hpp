@@ -75,6 +75,7 @@ signals:
 private:
     void watchForUpdate();
     bool isForNext(Show show); // it opens there, because this Clip is just ending
+    void openFirst(Show show);
     void openFromTray();
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
