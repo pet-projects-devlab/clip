@@ -1,6 +1,7 @@
 // The window of Clip with invented data in a temporary folder. It cannot reach a real history: it takes no path.
 #include "main_window.hpp"
 #include "sample_data.hpp"
+#include "settings_window.hpp"
 #include "tray.hpp"
 
 #include <QApplication>
@@ -57,17 +58,33 @@ public:
         outside.markFolder = m_folder.path() + "/marks"; // not that of a real Clip
         outside.readPrograms = [programs] { return recorder::DesktopEntries::read({programs}, {}); };
         m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings(), outside);
+        m_settings = std::make_unique<Settings>(m_folder.path() + "/clip.conf");
+        Retention::Times times;
+        times.wallMs = [clock] { return clock().toMSecsSinceEpoch(); };
+        m_retention = std::make_unique<Retention>(*m_service, nullptr, *m_settings, times);
+        QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock] {
+            if (!m_page)
+                m_page = std::make_unique<SettingsWindow>(*m_retention, m_window->scheme(), wording, clock);
+            m_page->show();
+            m_page->activateWindow();
+        });
         m_window->openHistory();
         m_window->showFresh();
     }
     MainWindow& window() { return *m_window; }
+    HistoryService& service() { return *m_service; }
+    Retention& retention() { return *m_retention; }
+    SettingsWindow* page() { return m_page.get(); }
     template <class T>
     T* child(const char* name) { return m_window->findChild<T*>(QString::fromLatin1(name)); }
 
 private:
     QTemporaryDir m_folder; // goes last
     std::unique_ptr<HistoryService> m_service;
+    std::unique_ptr<Settings> m_settings;
+    std::unique_ptr<Retention> m_retention;
     std::unique_ptr<MainWindow> m_window;
+    std::unique_ptr<SettingsWindow> m_page;
 };
 
 void letPass(int ms)

@@ -35,6 +35,7 @@ QString Wording::notOpened(StoreError error, const QString& history) const
     case StoreError::NoAccess: return (*this)(text::noAccessTo, history);
     case StoreError::Busy: return (*this)(text::historyBusy);
     case StoreError::DiskFull: return (*this)(text::diskFull);
+    case StoreError::Damaged: return (*this)(text::historyDamaged);
     default: return (*this)(text::cannotOpen);
     }
 }

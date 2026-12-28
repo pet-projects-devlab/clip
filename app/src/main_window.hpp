@@ -63,6 +63,7 @@ public:
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
+    SchemeSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     void openHistory();

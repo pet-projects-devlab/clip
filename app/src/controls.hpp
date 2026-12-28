@@ -40,6 +40,7 @@ public:
     // It does nothing for a moment and looks like that, but keeps the keyboard focus, which a disabled one would lose.
     void setWaiting(bool waiting);
 
+    bool isWholeLabelShown() const { return shownLabel() == m_label; }
     bool isRound() const { return m_kind == Kind::Chip; }
 
     void setLook(const Look& look) override;

@@ -42,6 +42,7 @@ inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
 inline constexpr Text foundOf{u"Найдено %1 из %2", u"Found %1 of %2"};
 inline constexpr Text searching{u"Ищем…", u"Searching…"};
 inline constexpr Counted entries{u"%1 запись", u"%1 записи", u"%1 записей", u"%1 entry", u"%1 entries"};
+inline constexpr Counted days{u"%1 день", u"%1 дня", u"%1 дней", u"%1 day", u"%1 days"};
 inline constexpr Counted characters{u"%1 символ", u"%1 символа", u"%1 символов", u"%1 character", u"%1 characters"};
 inline constexpr Counted files{u"%1 файл", u"%1 файла", u"%1 файлов", u"%1 file", u"%1 files"};
 
@@ -258,6 +259,42 @@ inline constexpr Text trayNotRecorded{u"Не записано копий: %1", u
 inline constexpr Text settingsMore{u"Настройки…", u"Settings…"};
 inline constexpr Text settingsTitle{u"Clip — настройки", u"Clip settings"};
 inline constexpr Text historyPage{u"История и хранение", u"History and storage"};
+inline constexpr Text historyPageHint{u"Сколько хранить и где лежат данные. Изменения применяются сразу.", u"How much to keep and where it is. Changes work at once."};
+inline constexpr Text settingsNotSaved{u"Настройки не удалось сохранить. Они действуют, пока Clip работает.",
+                                       u"The settings could not be saved. They hold as long as Clip runs."};
+inline constexpr Text ageAndSize{u"Срок и объём", u"Age and size"};
+inline constexpr Text keepEntries{u"Хранить записи", u"Keep entries"};
+inline constexpr Text keepEntriesHint{u"Закреплённые записи не удаляются никогда.", u"Pinned entries are never deleted."};
+inline constexpr Text keepPictures{u"Хранить картинки", u"Keep pictures"};
+inline constexpr Text keepPicturesHint{u"Картинки занимают больше всего места.", u"Pictures take most of the space."};
+inline constexpr Text maxEntries{u"Количество записей", u"Number of entries"};
+inline constexpr Text maxEntriesHint{u"Закреплённые не считаются.", u"Pinned ones do not count."};
+inline constexpr Text maxSize{u"Размер истории", u"Size of the history"};
+inline constexpr Text maxSizeHint{u"Когда место кончается, удаляются самые старые записи.", u"When it is full, the oldest entries are deleted."};
+inline constexpr Text noLimit{u"Без ограничения", u"No limit"};
+inline constexpr Text likeOtherEntries{u"Как остальные записи", u"Like other entries"};
+inline constexpr Text oneYear{u"1 год", u"1 year"};
+inline constexpr Text pinnedExceed{u"Закреплённые записи занимают больше этого размера. Они остаются.",
+                                   u"The pinned entries need more than this size. They stay."};
+inline constexpr Text aboutToDelete{u"Будет удалено записей: %1. Вернуть их нельзя.", u"Entries to be deleted: %1. They cannot be brought back."};
+inline constexpr Text aboutToDeleteAround{u"Будет удалено записей: около %1. Вернуть их нельзя.",
+                                          u"Entries to be deleted: about %1. They cannot be brought back."};
+inline constexpr Text database{u"База", u"Database"};
+inline constexpr Text usedBy{u"Занято %1, %2", u"%1 used, %2"};
+inline constexpr Text clearPartMore{u"Очистить часть истории…", u"Clear a part of the history…"};
+inline constexpr Text clearPart{u"Очистить часть истории", u"Clear a part of the history"};
+inline constexpr Text clearLastHour{u"За последний час", u"Last hour"};
+inline constexpr Text clearToday{u"За сегодня", u"Today"};
+inline constexpr Text clearOlderThan30Days{u"Старше 30 дней", u"Older than 30 days"};
+inline constexpr Text clearOlderThanYear{u"Старше года", u"Older than a year"};
+inline constexpr Text onlyPictures{u"Только картинки", u"Only pictures"};
+inline constexpr Text pinnedStay{u"Закреплённые записи останутся.", u"Pinned entries stay."};
+inline constexpr Text nothingToDelete{u"Удалять нечего", u"Nothing to delete"};
+inline constexpr Text clearingFailed{u"Удалить удалось не всё: %1. Попробуйте ещё раз.", u"Not everything could be deleted: %1. Please try again."};
+inline constexpr Text waitingEntries{u"Скрыто, но ещё не стёрто из файла: %1. Clip стирает их в фоне.",
+                                     u"Hidden, but not yet erased from the file: %1. Clip erases them in the background."};
+inline constexpr Text erasingFails{u"Стереть пока не удаётся: %1. Clip попробует снова.", u"Erasing does not work yet: %1. Clip will try again."};
+inline constexpr Text historyDamaged{u"История повреждена.", u"The history is damaged."};
 inline constexpr Text settingsSetAside{u"Файл настроек был повреждён. Он сохранён как %1, действуют обычные настройки.",
                                        u"The settings file was damaged. It is kept as %1; the defaults are in use."};
 inline constexpr Text quit{u"Завершить Clip", u"Quit Clip"};

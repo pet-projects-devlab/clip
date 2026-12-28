@@ -1,4 +1,5 @@
 #include "settings_window.hpp"
+#include "history_page.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -57,7 +58,7 @@ void SettingsWindow::build()
     m_page->setWidgetResizable(true);
     m_page->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_page->setFocusPolicy(Qt::NoFocus);
-    m_page->setWidget(new QWidget);
+    m_page->setWidget(new HistoryPage(m_retention, m_wording, m_clock, m_look));
     columns->addWidget(m_page, 1);
     layout()->addWidget(m_contents);
     applyLook(m_contents, m_look);
