@@ -87,14 +87,15 @@ def kwin_says(script):
 
 def place_fault():
     """What is wrong with how the small window stands on the desktop; empty if nothing. It must be a part of the desktop,
-    as the panel is: no ordinary window that can be moved, no entry in the taskbar, above all others."""
+    as the panel is: no ordinary window that can be moved, no entry in the taskbar, above all others. The main window must be
+    closed: a part of the desktop has no title by which KWin could tell them apart."""
     windows = kwin_says('const all = workspace.stackingOrder; answer(all.map((w, i) => ({pid: w.pid, taskbar: !w.skipTaskbar, moves: w.moveable, '
-                        'covered: all.slice(i + 1).some(o => o.normalWindow && o.pid != w.pid), title: w.caption})));')
+                        'covered: all.slice(i + 1).some(o => o.normalWindow && o.pid != w.pid)})));')
     if windows is None:
         return 'KWin gives no answer'
-    own = [window for window in windows if window['pid'] in map(int, pids('clip')) and window['title'].startswith(TITLES)]
+    own = [window for window in windows if window['pid'] in pids('clip')]
     if len(own) != 1:
-        return f'{len(own)} small windows'
+        return f'{len(own)} windows of Clip'
     return ', '.join(what for key, what in (('taskbar', 'in the taskbar'), ('moves', 'an ordinary window'), ('covered', 'covered')) if own[0][key])
 
 
