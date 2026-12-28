@@ -4,6 +4,7 @@
 Every letter that is pressed while Clip is in front must end in Clip, every one pressed afterwards in the program. So
 each program is asked at the end for its whole text, which may hold nothing but what was meant for it."""
 import contextlib
+import json
 import os
 import pathlib
 import shutil
@@ -54,6 +55,47 @@ def has_keyboard(window):
 def is_open():
     window = small()
     return bool(window) and has_keyboard(window)
+
+
+def kwin_says(script):
+    """What a script gives back that KWin runs; `answer(...)` in it takes something JSON can hold."""
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    told, loop = [], GLib.MainLoop()
+
+    def called(_bus, _sender, _path, _interface, _method, arguments, invocation):
+        told.append(json.loads(arguments[0]))
+        invocation.return_value(None)
+        loop.quit()
+
+    interface = Gio.DBusNodeInfo.new_for_xml(
+        '<node><interface name="org.clip.Told"><method name="tell"><arg type="s" direction="in"/></method></interface></node>').interfaces[0]
+    object_ = bus.register_object('/told', interface, called, None, None)
+    file, name = FOLDER / 'kwin.js', f'clip-live-{time.monotonic_ns()}'
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"const answer = said => callDBus('{bus.get_unique_name()}', '/told', 'org.clip.Told', 'tell', JSON.stringify(said));\n{script}")
+    kwin = lambda path, method, *arguments: output('busctl', '--user', 'call', 'org.kde.KWin', path, *method.rsplit('.', 1), *arguments)
+    number = kwin('/Scripting', 'org.kde.kwin.Scripting.loadScript', 'ss', str(file), name).split()[-1]
+    kwin(f'/Scripting/Script{number}', 'org.kde.kwin.Script.run')
+    GLib.timeout_add(3000, loop.quit)
+    if not told:
+        loop.run()
+    kwin('/Scripting', 'org.kde.kwin.Scripting.unloadScript', 's', name)
+    bus.unregister_object(object_)
+    return told[0] if told else None
+
+
+def place_fault():
+    """What is wrong with how the small window stands on the desktop; empty if nothing. It must be a part of the desktop,
+    as the panel is: no ordinary window that can be moved, no entry in the taskbar, above all others."""
+    windows = kwin_says('const all = workspace.stackingOrder; answer(all.map((w, i) => ({pid: w.pid, taskbar: !w.skipTaskbar, moves: w.moveable, '
+                        'covered: all.slice(i + 1).some(o => o.normalWindow && o.pid != w.pid), title: w.caption})));')
+    if windows is None:
+        return 'KWin gives no answer'
+    own = [window for window in windows if window['pid'] in map(int, pids('clip')) and window['title'].startswith(TITLES)]
+    if len(own) != 1:
+        return f'{len(own)} small windows'
+    return ', '.join(what for key, what in (('taskbar', 'in the taskbar'), ('moves', 'an ordinary window'), ('covered', 'covered')) if own[0][key])
 
 
 def is_typed(text):
@@ -170,7 +212,7 @@ def programs():
 def choose(rounds='10'):
     """1: hotkey, letters at once, Down, Enter, and a letter for the program."""
     fill()
-    opened, back, arrived = [], [], 0
+    opened, back, arrived, faults = [], [], 0, []
     words = iter([f'wort{i}' for i in range(10, 34)] * 2)
     names = programs()
     each = -(-int(rounds) // len(names))
@@ -184,6 +226,7 @@ def choose(rounds='10'):
             took = time.monotonic() - begin
             if came:
                 opened.append(took)
+            faults += [fault] if (fault := place_fault()) else []
             keys().press('esc')
             wait(lambda: not small(), 2)
             wait(program.is_active, 2)
@@ -219,6 +262,7 @@ def choose(rounds='10'):
         program.close()
     total = each * len(names)
     say('hotkey, letters, Down, Enter', arrived == total, f'{arrived} of {total}')
+    say('each opening: part of the desktop, not in the taskbar', not faults, f'{total - len(faults)} of {total} {faults[:3]}')
     for what, times in (('key to keyboard in the small window', opened), ('Enter to keyboard in the program', back)):
         if times:
             print(f'    {what}, with 0.28 or 0.16 s for pressing the keys: middle {statistics.median(times):.2f} s, longest {max(times):.2f} s')
@@ -280,7 +324,9 @@ def closing():
         keys().press(*QUICK)
         came = wait(is_open, 3)
         time.sleep(0.3)
-        picture(f'quick-opening-{number}')  # the same each time: no entry in the taskbar
+        fault = place_fault()
+        say(f'opening {number}: part of the desktop, not in the taskbar', not fault, fault)
+        picture(f'quick-opening-{number}')
         close()
         gone = wait(lambda: not small(), 2)
         say(f'closed by {way}', came and gone and wait(program.is_active, 3), f'opened {came}, closed {gone}, {active_window()[0]!r} is active')
