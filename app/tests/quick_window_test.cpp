@@ -974,9 +974,9 @@ TEST_CASE("One picture in both windows")
     });
     test.begin();
     test.window->showFresh();
-    test.quick->open();
+    REQUIRE(QTest::qWaitForWindowActive(test.window.get())); // else it could take the keyboard from the small one later
+    test.show();
     REQUIRE(test.settled());
-    REQUIRE(test.isSettled());
     CHECK(eventually([&] { return test.quick->contents().pictureCount() == 5 && test.window->contents().pictureCount() == 5; }));
     // Only the large one is left when the small window has gone.
     test.quick->close();
