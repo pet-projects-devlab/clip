@@ -1,4 +1,5 @@
 #include "paste_fixture.hpp"
+#include "pictures.hpp"
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -108,4 +109,228 @@ TEST_CASE("Test target takes a paste")
         target.activate();
         CHECK(target.becomesActive());
     }
+}
+
+namespace {
+
+const QString copiedPressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
+const QByteArrayList ctrlV{"down 37", "down 55", "up 55", "up 37"};
+
+QString escaped(const QByteArray& bytes)
+{
+    QString result;
+    for (const char byte : bytes)
+        result += "\\x" + QString::fromLatin1(QByteArray(1, byte).toHex());
+    return result;
+}
+
+void pastesEverything(Desktop& desktop)
+{
+    PastingClip test(desktop, {"plain words"});
+    const QByteArray html = "<b>bold words</b>", picture = pngOf({20, 10}), files = "file:///tmp/one\r\nfile:///tmp/two\r\n";
+    int entries = 1;
+    for (const QStringList& copy : {QStringList{"--text", "bold words", "--html", html}, QStringList{"--format", "image/png=" + escaped(picture)},
+                                    QStringList{"--files", "file:///tmp/one", "file:///tmp/two"}}) {
+        const Offering offer(copy);
+        REQUIRE(eventually([&, wanted = ++entries] { return test.clip.titles().size() == wanted; }));
+    }
+    PasteTarget target(desktop);
+    // The files are the newest entry and stay so: a choice moves nothing.
+    for (const auto& [key, content] : {std::pair("alt+4", QByteArray("plain words")), std::pair("alt+3", html), std::pair("alt+2", picture),
+                                       std::pair("alt+1", files)}) {
+        INFO(key);
+        target.forget();
+        test.choose(target, {key});
+        CHECK(target.gets(content));
+        CHECK(target.becomesActive());
+        CHECK(eventually([&] { return target.keys().contains("up 37"); }));
+        CHECK(target.keys().count("down 55") == 1);
+        QTest::qWait(1'200); // longer than the wait for the proof
+        CHECK(test.told().isEmpty());
+    }
+    CHECK_FALSE(test.errors().contains("Secret title"));
+    CHECK(test.clip.titles().size() == 4);
+}
+
+} // namespace
+
+TEST_CASE("Paste on KDE Wayland")
+{
+    Desktop desktop(true);
+    pastesEverything(desktop);
+    PastingClip test(desktop, {"for the other kind"});
+    PasteTarget target(desktop, {"--class", "Example"}, PasteTarget::X11InKWin);
+    test.choose(target);
+    CHECK(target.gets("for the other kind"));
+    CHECK(eventually([&] { return target.keys().contains("up 37"); }));
+    CHECK(target.keys().count("down 55") == 1);
+    QTest::qWait(1'200);
+    CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("No window to paste into")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    std::unique_ptr<PasteTarget> target;
+    SECTION("the empty desktop") {}
+    SECTION("the main window of Clip")
+    {
+        test.clip.command({});
+        REQUIRE(test.clip.isOpen());
+        QTest::qWait(500);
+    }
+    SECTION("a window of Plasma") { target = std::make_unique<PasteTarget>(desktop, QStringList{"--desktop-file", "org.kde.plasmashell"}); }
+    SECTION("a dialog for a password")
+    {
+        target = std::make_unique<PasteTarget>(desktop, QStringList{"--desktop-file", "org.kde.polkit-kde-authentication-agent-1"});
+    }
+    const qsizetype before = test.clip.windows().size();
+    test.clip.command();
+    REQUIRE(eventually([&] { return test.clip.windows().size() == before + 1; }));
+    QTest::qWait(300);
+    desktop.press({"enter"});
+    CHECK(test.tells(copiedPressCtrlV));
+    QTest::qWait(300);
+    if (target)
+        CHECK(target->keys().isEmpty());
+    CHECK(pasted().value("text/plain") == "alpha");
+}
+
+TEST_CASE("Target closes during the choice")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
+    PasteTarget target(desktop);
+    test.clip.command();
+    REQUIRE(target.becomesActive(false));
+    target.write("close\n");
+    REQUIRE(eventually([&] { return target.lines().contains("closed"); }));
+    other.forget();
+    desktop.press({"enter"});
+    CHECK(test.tells(copiedPressCtrlV));
+    CHECK(other.keys().isEmpty());
+}
+
+TEST_CASE("Terminals get their own keys")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    const QString folder = test.clip.environment.value("XDG_DATA_HOME") + "/applications";
+    REQUIRE(QDir().mkpath(folder));
+    QFile entry(folder + "/org.example.terminal.desktop");
+    REQUIRE(entry.open(QIODevice::WriteOnly));
+    entry.write("[Desktop Entry]\nType=Application\nName=Terminal\nCategories=System;TerminalEmulator;\n");
+    entry.close();
+    SECTION("by its category")
+    {
+        PasteTarget target(desktop, {"--desktop-file", "org.example.terminal", "--terminal"});
+        test.clip.command(); // from now on the new entry is known
+        REQUIRE(target.becomesActive(false));
+        desktop.press({"esc"});
+        REQUIRE(target.becomesActive());
+        QTest::qWait(500);
+        target.forget();
+        test.choose(target);
+        CHECK(target.gets("alpha"));
+        CHECK(eventually([&] { return target.keys() == QByteArrayList{"down 37", "down 62", "down 55", "up 55", "up 62", "up 37"}; }));
+    }
+    SECTION("Ptyxis")
+    {
+        PasteTarget target(desktop, {"--desktop-file", "org.gnome.Ptyxis", "--insert"});
+        test.choose(target);
+        CHECK(target.gets("alpha"));
+        CHECK(eventually([&] { return target.keys() == QByteArrayList{"down 37", "down 62", "down 118", "up 118", "up 62", "up 37"}; }));
+    }
+    SECTION("XTerm")
+    {
+        PasteTarget target(desktop, {"--class", "XTerm"}, PasteTarget::X11InKWin);
+        test.choose(target);
+        CHECK(test.tells("Скопировано. Вставьте командой самой программы"));
+        CHECK(target.keys().isEmpty());
+    }
+}
+
+TEST_CASE("Another window takes the keyboard")
+{
+    Desktop desktop(true);
+    const bool isEarly = GENERATE(true, false);
+    PastingClip test(desktop, {"alpha"}, "paste-settle=600");
+    PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
+    PasteTarget target(desktop);
+    if (isEarly) {
+        test.clip.command();
+        REQUIRE(target.becomesActive(false));
+        OtherProgram held(CLIP_KEYS, {"down:enter", "wait:700", "up:enter"}); // the choice waits for the release
+        QTest::qWait(200);
+        other.activate();
+        REQUIRE(other.becomesActive());
+        REQUIRE(held.wait() == 0);
+    } else {
+        test.choose(target);
+        REQUIRE(target.becomesActive()); // the first check follows at once, the second one later
+        QTest::qWait(200);
+        other.activate();
+    }
+    CHECK(test.tells(copiedPressCtrlV));
+    CHECK(other.isActive());
+    for (PasteTarget* one : {&target, &other}) {
+        CHECK(one->pasted().isEmpty());
+        CHECK_FALSE(one->keys().contains("down 55"));
+    }
+}
+
+TEST_CASE("Another program copies in between")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"}, "paste-settle=600");
+    PasteTarget target(desktop);
+    test.choose(target);
+    REQUIRE(target.becomesActive());
+    const Offering offer({"--text", "somebody else's"});
+    CHECK(test.tells("Не вставлено: буфер обмена изменила другая программа"));
+    CHECK(target.keys().isEmpty());
+}
+
+TEST_CASE("Paste goes to the window used")
+{
+    Desktop desktop(true);
+    PasteTarget first(desktop, {"--desktop-file", "org.example.other"}); // there before Clip
+    OtherProgram two(QStringLiteral(CLIP_TARGET), {"--windows", "2"});
+    QByteArray said;
+    const auto has = [&](const QByteArray& line) {
+        said += two.output();
+        return said.contains(line);
+    };
+    REQUIRE(eventually([&] { return has("1:active\n") || has("2:active\n"); }));
+    PastingClip test(desktop, {"alpha"});
+    for (const QByteArray number : {"1", "2"}) {
+        INFO(number.toStdString());
+        desktop.activate(two.pid(), "Secret title " + number);
+        QTest::qWait(500);
+        (void)has({});
+        said.clear();
+        test.clip.command();
+        REQUIRE(eventually([&] { return has(number + ":inactive\n"); }));
+        desktop.press({"enter"});
+        CHECK(eventually([&] { return has(number + ":pasted "); }));
+        QTest::qWait(300);
+        CHECK_FALSE(has((number == "1" ? "2" : "1") + QByteArray(":pasted ")));
+    }
+    first.activate();
+    REQUIRE(first.becomesActive());
+    test.choose(first);
+    CHECK(first.gets("alpha"));
+}
+
+TEST_CASE("Locks are no keys that are held")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget target(desktop);
+    desktop.press({"capslock", "numlock"});
+    test.choose(target);
+    CHECK(target.gets("alpha"));
+    CHECK(test.told().isEmpty());
 }

@@ -1,4 +1,5 @@
 #include "../../recorder/tests/eventually.hpp"
+#include "history_fixture.hpp" // readable values
 #include "paste.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -368,4 +369,32 @@ TEST_CASE("Second choice or the end at every step")
     }
     for (const char* key : {"Ctrl", "V"})
         CHECK(test.desktop.keys.count(QString("+") + key) == test.desktop.keys.count(QString("-") + key));
+}
+
+TEST_CASE("Words for what has become of a paste")
+{
+    const auto said = [](Outcome outcome, EntryType type, PasteKeys keys, Language language) {
+        return pasteWords(outcome, type, keys, Wording(language));
+    };
+    struct Case { Outcome outcome; EntryType type; PasteKeys keys; QString russian, english; };
+    for (const Case& c : {
+             Case{Outcome::Arrived, EntryType::Text, PasteKeys::CtrlV, "", ""},
+             Case{Outcome::NotSent, EntryType::Text, PasteKeys::CtrlV, "Скопировано. Нажмите Ctrl+V", "Copied. Press Ctrl+V"},
+             Case{Outcome::NotSent, EntryType::Image, PasteKeys::CtrlShiftV, "Скопировано. Нажмите Ctrl+Shift+V", "Copied. Press Ctrl+Shift+V"},
+             Case{Outcome::NotTaken, EntryType::Text, PasteKeys::CtrlShiftInsert, "Скопировано. Нажмите Ctrl+Shift+Insert",
+                  "Copied. Press Ctrl+Shift+Insert"},
+             Case{Outcome::NotTaken, EntryType::Link, PasteKeys::CtrlV, "Скопировано. Нажмите Ctrl+V", "Copied. Press Ctrl+V"},
+             Case{Outcome::NotTaken, EntryType::Image, PasteKeys::CtrlV, "Скопировано. Похоже, программа не принимает картинки",
+                  "Copied. The program does not seem to take pictures"},
+             Case{Outcome::NotTaken, EntryType::Files, PasteKeys::CtrlV, "Скопировано. Похоже, программа не принимает файлы",
+                  "Copied. The program does not seem to take files"},
+             Case{Outcome::KeyTaken, EntryType::Text, PasteKeys::CtrlShiftV,
+                  "Скопировано. Clip не может вставить: сочетание Ctrl+Shift+V занято в системе",
+                  "Copied. Clip cannot paste: Ctrl+Shift+V is taken by a global shortcut"},
+             Case{Outcome::ClipboardLost, EntryType::Text, PasteKeys::CtrlV, "Не вставлено: буфер обмена изменила другая программа",
+                  "Not pasted: another program has changed the clipboard"}}) {
+        INFO(c.english.toStdString());
+        CHECK(said(c.outcome, c.type, c.keys, Language::Russian) == c.russian);
+        CHECK(said(c.outcome, c.type, c.keys, Language::English) == c.english);
+    }
 }

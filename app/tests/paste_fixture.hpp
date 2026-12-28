@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop_fixture.hpp"
+#include "played_gnome.hpp"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -85,6 +86,44 @@ private:
 
     Desktop& m_desktop;
     QByteArray m_said;
+};
+
+// The real Clip and recorder in Russian, and what they tell the user.
+class PastingClip {
+public:
+    // `times` as in CLIP_TEST_TIMES.
+    PastingClip(Desktop& desktop, const QStringList& texts, const QString& times = {})
+        : m_desktop(desktop), clip(desktop, texts, {"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1" + (times.isEmpty() ? QString() : "," + times)})
+    {
+    }
+    // Opens the small window over this program and presses these keys there.
+    void choose(PasteTarget& target, const QStringList& keys = {"enter"})
+    {
+        clip.command();
+        REQUIRE(target.becomesActive(false));
+        m_desktop.press(keys);
+    }
+    QStringList told() const
+    {
+        QStringList result;
+        for (const PlayedNotifications::Told& one : notifications.told)
+            result << one.title;
+        return result;
+    }
+    [[nodiscard]] bool tells(const QString& words)
+    {
+        return eventually([&] { return told() == QStringList{words}; });
+    }
+    // What clip has written to its error output so far.
+    QByteArray errors() { return m_errors += clip.process.readAllStandardError(); }
+
+private:
+    Desktop& m_desktop;
+    QByteArray m_errors;
+
+public:
+    PlayedNotifications notifications;
+    QuickClip clip;
 };
 
 } // namespace clip::test

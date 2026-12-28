@@ -189,7 +189,8 @@ struct Desktop {
 // The real Clip with some entries, and its command for the small window.
 class QuickClip : public RunningClip {
 public:
-    QuickClip(Desktop& desktop, const QStringList& texts) : RunningClip(Real, desktop.session()), m_desktop(desktop)
+    // `more`: further variables; the later one of two counts.
+    QuickClip(Desktop& desktop, const QStringList& texts, const QStringList& more = {}) : RunningClip(Real, desktop.session() + more), m_desktop(desktop)
     {
         if (desktop.isWayland)
             QTest::qWait(1'000); // until the recorder has begun: what is on the clipboard then is from before the login
