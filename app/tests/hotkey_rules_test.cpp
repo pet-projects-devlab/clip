@@ -77,7 +77,7 @@ TEST_CASE("Which combinations suit")
     CHECK(refusalOf(QKeySequence()) == Refusal::WrongKey);
 }
 
-TEST_CASE("Combination entered with the Russian layout")
+TEST_CASE("Key meant in other layouts")
 {
     struct Case { Stroke stroke; const char* expected; };
     for (const Case& c : {
