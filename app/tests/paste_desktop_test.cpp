@@ -334,3 +334,63 @@ TEST_CASE("Locks are no keys that are held")
     CHECK(target.gets("alpha"));
     CHECK(test.told().isEmpty());
 }
+
+TEST_CASE("Another program asks for the data")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget greedy(desktop, {"--greedy"});
+    PasteTarget target(desktop, {"--takes", "nothing"});
+    test.choose(target);
+    REQUIRE(eventually([&] { return target.keys().contains("down 55"); }));
+    const int before = greedy.count("alpha");
+    ::kill(static_cast<pid_t>(greedy.pid()), SIGUSR1);
+    CHECK(eventually([&] { return greedy.count("alpha") > before; }));
+    CHECK(test.tells(copiedPressCtrlV));
+}
+
+TEST_CASE("Asking program cannot be found")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget target(desktop, {"--protected"});
+    test.choose(target);
+    CHECK(target.gets("alpha"));
+    QTest::qWait(1'500);
+    CHECK(test.told().isEmpty());
+    CHECK(test.errors().count("clip: paste into org.example.target: the asking program could not be found\n") == 1);
+    CHECK_FALSE(test.errors().contains("Secret title"));
+}
+
+TEST_CASE("Search for the asking program holds nothing up")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {"alpha"}, "reader-lookup=10000");
+    PasteTarget target(desktop, {"--takes", "text"});
+    test.choose(target);
+    REQUIRE(eventually([&] { return target.keys().contains("down 55"); }));
+    CHECK(target.gets("alpha", 50)); // it asks right after it has said so
+}
+
+TEST_CASE("Large picture is pasted")
+{
+    Desktop desktop(true);
+    PastingClip test(desktop, {});
+    const QByteArray picture = pngOf({20, 10});
+    {
+        const Offering offer({"--format", "image/png=" + escaped(picture), "--size", "60"});
+        REQUIRE(eventually([&] { return test.clip.titles().size() == 1; }, 30'000));
+    }
+    const PasteTarget greedy(desktop, {"--greedy"});
+    PasteTarget target(desktop, {"--takes", "picture"});
+    test.choose(target);
+    const bool arrived = eventually([&] { return !target.pasted().isEmpty() || !test.told().isEmpty(); }, 30'000) && !target.pasted().isEmpty();
+    QTest::qWait(1'500);
+    if (arrived) {
+        CHECK(target.count(picture.leftJustified(60 * 1024 * 1024, ' ')) == 1);
+        CHECK(test.told().isEmpty());
+    } else {
+        CHECK(target.keys().isEmpty());
+        CHECK(test.told() == QStringList{copiedPressCtrlV});
+    }
+}

@@ -398,3 +398,46 @@ TEST_CASE("Words for what has become of a paste")
         CHECK(said(c.outcome, c.type, c.keys, Language::English) == c.english);
     }
 }
+
+TEST_CASE("Request of a program that is known, unknown or still looked for")
+{
+    PasteTest test;
+    int prepared = 0, unknown = 0;
+    std::function<void(ReaderIs)> answer;
+    test.paste.findReaderWith([&](qint64 pid) { prepared += pid == target.pid; }, [&](std::function<void(ReaderIs)> then) { answer = std::move(then); });
+    QObject::connect(&test.paste, &Paste::readerUnknown, &test.paste, [&] { ++unknown; });
+    test.takeAt("-Ctrl");
+    test.choose();
+    REQUIRE(eventually([&] { return bool(answer); }));
+    CHECK(prepared == 1);
+    CHECK(test.outcomes.isEmpty());
+    SECTION("the target")
+    {
+        answer(ReaderIs::Target);
+        CHECK(test.outcomes == QList{Outcome::Arrived});
+        CHECK(unknown == 0);
+    }
+    SECTION("it cannot be found")
+    {
+        answer(ReaderIs::Unknown);
+        CHECK(test.outcomes == QList{Outcome::Arrived});
+        CHECK(unknown == 1);
+    }
+    SECTION("no answer before the limit")
+    {
+        CHECK(test.ends(Outcome::Arrived));
+        CHECK(unknown == 1);
+        answer(ReaderIs::Other); // too late to matter
+        CHECK(test.outcomes.size() == 1);
+    }
+    SECTION("another one, and later the target")
+    {
+        answer(ReaderIs::Other);
+        CHECK(test.ends(Outcome::NotTaken));
+        CHECK(unknown == 0);
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 0);
+        answer(ReaderIs::Target);
+        CHECK(test.withdrawals == 1);
+    }
+}

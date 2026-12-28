@@ -31,6 +31,7 @@ add_executable(clip_app_tests
     program_icons_test.cpp
     program_test.cpp
     quick_window_test.cpp
+    reader_lookup_test.cpp
     recording_window_test.cpp
     row_contents_test.cpp
     texts_test.cpp
