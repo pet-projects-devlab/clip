@@ -15,13 +15,15 @@ namespace clip::test {
 // A desktop entry in the folder of this test program's user.
 class Installed {
 public:
-    explicit Installed(const QString& id)
+    explicit Installed(const QString& id, const QString& windowClass = {})
     {
         const QString folder = qEnvironmentVariable("XDG_DATA_HOME") + "/applications";
         QDir().mkpath(folder);
         m_file.setFileName(folder + '/' + id + ".desktop");
         REQUIRE(m_file.open(QIODevice::WriteOnly));
         m_file.write("[Desktop Entry]\nType=Application\nName=" + nameOf(id).toUtf8() + "\n");
+        if (!windowClass.isEmpty())
+            m_file.write("StartupWMClass=" + windowClass.toUtf8() + "\n");
         m_file.close();
         m_program = {id, nameOf(id)};
     }

@@ -445,6 +445,22 @@ TEST_CASE("Windows active before an X11 copy")
         CHECK(found(0x50).possible == QStringList{"org.example.one", "org.example.two"});
         CHECK(found(0x200).possible == QStringList{"org.example.two"});
     }
+    SECTION("the watch begins") // the time of that is not known, and the computer may have run for weeks
+    {
+        setActive(second);
+        programs.noteActive(0);
+        CHECK(found(3'000'000'000).possible == QStringList{"org.example.two"});
+        CHECK(found(1'000).possible == QStringList{"org.example.two"});
+    }
+    SECTION("the windows cannot be followed")
+    {
+        const QByteArray display = qgetenv("DISPLAY");
+        qputenv("DISPLAY", ":4711");
+        programs.watch();
+        qputenv("DISPLAY", display);
+        setActive(second);
+        CHECK(found(20'000).possible == QStringList{"org.example.two"});
+    }
     SECTION("windows from long ago are forgotten")
     {
         for (uint32_t i = 0; i < 100; ++i) {

@@ -129,7 +129,7 @@ TEST_CASE("Refill that must not be read cannot be pasted")
     QTest::qWait(300);
     test.plain->start(); // not refuses(): that reads the clipboard itself
     const QStringList told(QStringLiteral("Программа, из которой скопировано, закрыта. Содержимое вернула Plasma, и Clip его не читает: оно может быть из исключённой "
-                       u"программы. Скопируйте ещё раз или выберите запись в Clip"));
+                       u"программы или скопировано во время паузы. Скопируйте ещё раз или выберите запись в Clip"));
     CHECK(eventually([&] { return test.told() == told; }));
     QTest::qWait(100);
     CHECK(test.told() == told);

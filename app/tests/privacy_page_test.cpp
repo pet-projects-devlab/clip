@@ -418,6 +418,39 @@ TEST_CASE("Entries of an excluded program are deleted")
     CHECK_FALSE(test.child("undoOffer")->isVisible());
 }
 
+TEST_CASE("Entries of an excluded program cannot be deleted")
+{
+    PrivacyTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(from(notes, "note"))); });
+    test.openPage();
+    CHECK(test.said("entriesFailed").isEmpty());
+    SECTION("the history cannot be read")
+    {
+        test.part<QPushButton>("addProgram")->click();
+        test.find("notes");
+        test.service->failNext(StoreError::Busy);
+        test.answer("choose");
+        CHECK(eventually([&] { return test.said("entriesFailed") == u"Не удалось прочитать историю: история занята другой программой."; }));
+        CHECK(test.isExcluded(notes.id));
+        CHECK_FALSE(test.dialog());
+    }
+    SECTION("the disk is full")
+    {
+        test.add("notes");
+        test.question();
+        test.service->failNext(StoreError::DiskFull);
+        test.answer("delete");
+        CHECK(eventually([&] { return test.said("entriesFailed") == u"Удалить удалось не всё: на диске нет места. Попробуйте ещё раз."; }));
+        CHECK(test.stored() == QStringList{"note"});
+        // The next attempt takes the sentence away.
+        test.press("delete:", notes.id);
+        test.question();
+        test.answer("delete");
+        CHECK(eventually([&] { return test.stored().isEmpty(); }));
+        CHECK(eventually([&] { return test.said("entriesFailed").isEmpty(); }));
+    }
+}
+
 TEST_CASE("Entries are kept at first")
 {
     PrivacyTest test;

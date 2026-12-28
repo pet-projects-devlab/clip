@@ -100,9 +100,11 @@ public:
         requests << name;
         const auto answer = std::ranges::find(content, name, &Answer::name);
         REQUIRE(answer != content.end());
-        const recorder::Content result = answer->data.size() > maxBytes ? recorder::Content{recorder::Outcome::TooLarge, {}} : recorder::Content{answer->outcome, answer->data};
-        if (whileReading)
+        recorder::Content result = answer->data.size() > maxBytes ? recorder::Content{recorder::Outcome::TooLarge, {}} : recorder::Content{answer->outcome, answer->data};
+        if (whileReading) {
             std::exchange(whileReading, {})();
+            result.mayBeNext = mayBeNext;
+        }
         return result;
     }
 
@@ -110,6 +112,7 @@ public:
     recorder::Outcome offerOutcome = recorder::Outcome::Complete;
     QByteArrayList requests;
     std::function<void()> whileReading;
+    bool mayBeNext = false; // what was read when something happened meanwhile
     std::function<void()> whileCatchingUp;
 };
 

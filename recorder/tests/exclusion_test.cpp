@@ -397,6 +397,18 @@ TEST_CASE("Refill with an earlier copy stays out")
         {"excluded only after it", true, [=](MadeReading& reading) { reading.clipboard.copy(password, from({secret})), reading.reader.setRules({.excluded = {"org.example.else", secret}, .areRefillsRead = true}); }},
         {"in the life of an earlier recorder", true, [](MadeReading& reading) { reading.reader.setRules({.excluded = {"org.example.else"}}); }},
         {"and clip still thinks otherwise", true, [=](MadeReading& reading) { reading.clipboard.copy(password, from({"org.example.else"})), reading.reader.setRules({.excluded = {"org.example.else"}, .areRefillsRead = true}); }},
+        {"copied during a pause", true, [=](MadeReading& reading) { reading.reader.setPaused(true), reading.clipboard.copy(password, other), reading.reader.setPaused(false); }},
+        {"over before its turn came", true, [=](MadeReading& reading) {
+            reading.clipboard.whileReading = [=, &reading] { reading.clipboard.copy(password, from({"org.example.else"})), reading.clipboard.copy(text, other); };
+            reading.clipboard.copy(text, other);
+            QTest::qWait(20);
+        }},
+        {"nothing copied during a pause", false, [=](MadeReading& reading) { reading.reader.setPaused(true), reading.reader.setPaused(false); }},
+        {"another one over before its turn came", false, [=](MadeReading& reading) {
+            reading.clipboard.whileReading = [=, &reading] { reading.clipboard.copy(password, other), reading.clipboard.copy(text, other); };
+            reading.clipboard.copy(text, other);
+            QTest::qWait(20);
+        }},
         {"nothing excluded", false, [=](MadeReading& reading) { reading.clipboard.copy(password, other); }},
         {"a program removed", false, [](MadeReading& reading) { reading.reader.setRules({.areRefillsRead = true}); }},
     }));
@@ -433,6 +445,93 @@ TEST_CASE("Refill with an earlier copy stays out")
         CHECK(reading.presentCopy().copy == static_cast<quint64>(entries + 2));
         CHECK_FALSE(reading.presentCopy().isRefillUnread);
     }
+}
+
+TEST_CASE("Early copy that nobody looked at")
+{
+    // Klipper can have kept it, and puts it back later.
+    using Content = QList<MadeClipboard::Answer>;
+    const Content password{{"text/plain", "hunter2"}}, klippers{{refillMark, ""}, {"text/plain", "hunter2"}}, text{{"text/plain", "text"}},
+        closed{{"text/plain", "", Outcome::Empty}};
+    const Change other = from({"org.example.other"});
+    const auto [name, first, isPaused, isKeptOut] = GENERATE_COPY(table<std::string, Change, bool, bool>({
+        {"of an excluded program", from({secret}), false, true},
+        {"of another program", other, false, false},
+        {"during a pause", other, true, true},
+    }));
+    const bool isClosed = GENERATE(false, true);
+    INFO(name << (isClosed ? ", closed" : ""));
+    MadeReading reading(MadeReading::Later);
+    reading.clipboard.copy(password, first);
+    if (isClosed)
+        reading.clipboard.empty();
+    reading.clipboard.copy(text, other);
+    reading.reader.setRules({.excluded = {secret}, .areRefillsRead = true});
+    reading.reader.begin({.paused = isPaused});
+    reading.reader.setPaused(false);
+    reading.clipboard.copy(closed, other);
+    reading.clipboard.empty();
+    reading.clipboard.requests.clear();
+    reading.clipboard.copy(klippers);
+    CHECK(reading.clipboard.requests.isEmpty() == isKeptOut);
+}
+
+TEST_CASE("Excluded program copies while another copy is read")
+{
+    // X11 asks whoever has the clipboard at that moment.
+    const QList<MadeClipboard::Answer> password{{"text/plain", "hunter2"}}, text{{"text/plain", "text"}};
+    const Change other = from({"org.example.other"});
+    MadeReading reading;
+    reading.reader.setRules({.excluded = {secret}, .areRefillsRead = true});
+    SECTION("whose content it may be")
+    {
+        reading.clipboard.mayBeNext = true;
+        reading.clipboard.whileReading = [&] { reading.clipboard.copy(password, from({secret})); };
+        reading.clipboard.copy(text, other);
+        QTest::qWait(20);
+        CHECK(reading.results == QList<ReadingResult>{ReadingResult::Failed, ReadingResult::KeptOut});
+        CHECK(reading.entries.isEmpty());
+        CHECK_FALSE(reading.soFar);
+    }
+    SECTION("whose content it may be, in a pause")
+    {
+        reading.clipboard.mayBeNext = true;
+        reading.clipboard.whileReading = [&] { reading.reader.setPaused(true), reading.clipboard.copy(password, other); };
+        reading.clipboard.copy(text, other);
+        QTest::qWait(20);
+        CHECK(reading.entries.isEmpty());
+    }
+    SECTION("whose content it cannot be")
+    {
+        reading.clipboard.whileReading = [&] { reading.clipboard.copy(password, from({secret})); };
+        reading.clipboard.copy(text, other);
+        QTest::qWait(20);
+        CHECK(reading.results == QList<ReadingResult>{ReadingResult::Taken, ReadingResult::KeptOut});
+    }
+    SECTION("and it is not excluded")
+    {
+        reading.clipboard.mayBeNext = true;
+        reading.clipboard.whileReading = [&] { reading.clipboard.copy(text, other); };
+        reading.clipboard.copy(text, other);
+        QTest::qWait(20);
+        CHECK(reading.results == QList<ReadingResult>(2, ReadingResult::Taken));
+    }
+}
+
+TEST_CASE("Program with a desktop entry of another name")
+{
+    // As an AppImage that has been integrated: the window says what the entry is not called.
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desk desk(isWayland);
+    const Installed program("appimagekit_12ab-secret", secret);
+    Excluding reading({secret});
+    Offering offer(window(secret, "hunter2"));
+    desk.activate(secret.toUtf8());
+    offer.copy();
+    CHECK(reading.resultsAre({ReadingResult::KeptOut}));
+    CHECK(offer.requests() == QByteArrayList{});
+    CHECK(reading.titles() == QStringList{});
 }
 
 TEST_CASE("Refills stay out until the login ends")
@@ -508,6 +607,45 @@ TEST_CASE("Refills stay out until the login ends")
         reading.recording->setRules({.excluded = {secret, "org.example.late"}});
         reading.isReady = false;
         REQUIRE(eventually([&] { return reading.isReady; }));
+        refill(false);
+    }
+    SECTION("a pause without a copy")
+    {
+        reading.recording->setPaused(true);
+        QTest::qWait(100);
+        reading.recording->setPaused(false);
+        refill(true);
+    }
+    SECTION("a copy during a pause")
+    {
+        reading.recording->setPaused(true);
+        QTest::qWait(100);
+        {
+            const Offering offer({"--text", "hunter2"});
+            QTest::qWait(300);
+        }
+        reading.recording->setPaused(false);
+        SECTION("the same recorder") {}
+        SECTION("another recorder") { reading.killRecorder(); }
+        refill(false);
+    }
+    SECTION("a copy during a pause while no recorder runs")
+    {
+        const bool isKilledFirst = GENERATE(true, false);
+        const qint64 recorder = reading.recording->recorderPid();
+        reading.isReady = false;
+        if (!isKilledFirst)
+            reading.recording->setPaused(true);
+        killProcess(recorder);
+        REQUIRE(eventually([&] { return reading.recording->recorderPid() != recorder; }));
+        if (isKilledFirst)
+            reading.recording->setPaused(true);
+        {
+            const Offering offer({"--text", "hunter2"});
+            REQUIRE(eventually([&] { return reading.isReady; }));
+        }
+        QTest::qWait(300);
+        reading.recording->setPaused(false);
         refill(false);
     }
     SECTION("nobody can say whether there was one")
@@ -706,18 +844,22 @@ TEST_CASE("Rules stay while Clip is gone")
     const Installed program(secret);
     PlayedClip clip({}, PlayedClip::WithoutRules);
     clip.rules.excluded = {secret};
+    clip.rules.login = "5";
     clip.giveRules();
     REQUIRE(eventually([&] { return clip.isReady; }));
+    const QString note = clip.runtime() + "/clip/kept-out"; // for the next start, if both end before clip comes back
     Offering password(window(secret, "hunter2"));
     desk.activate(secret.toUtf8());
     clip.goAway();
     password.copy();
     QTest::qWait(300);
     CHECK(password.requests() == QByteArrayList{});
+    CHECK(bytesOf(note) == "5");
     password.close();
     QTest::qWait(700);
     const Offering offer({"--text", "ordinary"});
     QTest::qWait(500);
+    CHECK_FALSE(QFile::exists(note));
     clip.listen();
     CHECK(clip.has("ordinary"));
     CHECK(clip.texts() == QStringList{"ordinary"});

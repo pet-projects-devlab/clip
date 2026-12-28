@@ -151,6 +151,11 @@ test('Recent programs', async () => {
     equal(await recent([[vault, 900], [editor, 100]], null, ofMemory), ['', []], 'refill');
     equal(await recent([[vault, 900], [editor, 100]], ofMemory), ['', [e, v]], 'memory source');
 
+    // An entry of another name than the program's window, as that of an integrated AppImage.
+    const packed = {...program('appimagekit_12ab-vault', 'Vault'), windowNames: ['org.example.Vault', '', 'appimagekit_12ab-vault', null]};
+    equal(await recent([[packed, 900]], ofProgram), ['appimagekit_12ab-vault', ['appimagekit_12ab-vault', v]], 'names of the active window');
+    equal(await recent([[packed, 900], [editor, 100]], ofProgram), [e, ['appimagekit_12ab-vault', e, v]], 'names of the window before');
+
     // Decided when the change comes, not when it is reported.
     const shell = new Shell();
     shell.formats = ['text/plain'];

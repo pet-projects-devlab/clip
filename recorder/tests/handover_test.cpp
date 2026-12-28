@@ -79,7 +79,7 @@ TEST_CASE("Hand-over messages survive the way")
                                   Goodbye{Farewell::GaveUp},
                                   AreYouCurrent{11},
                                   Current{11, 7, true},
-                                  Rules{{"org.keepassxc.KeePassXC", "программа"}, 5 * 1024 * 1024, true},
+                                  Rules{{"org.keepassxc.KeePassXC", "программа"}, 5 * 1024 * 1024, true, "5"},
                                   Naming{false},
                                   Problem{ProblemKind::TooEarly, 2},
                                   ReadingDone{ReadingResult::NotACopy}};
