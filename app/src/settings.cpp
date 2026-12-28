@@ -8,6 +8,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 namespace clip::app {
 
 namespace {
@@ -16,6 +18,10 @@ constexpr qint64 megabyte = 1'000'000;
 constexpr qint64 mostDays = 36'500;
 constexpr qint64 mostEntries = 10'000'000;
 constexpr qint64 mostMegabytes = 10'000'000;
+constexpr qint64 copyMegabyte = 1'024 * 1'024;
+constexpr qint64 mostCopyMegabytes = 64;
+constexpr int mostPrograms = 500;
+constexpr qsizetype longestId = 200;
 
 const QString daysKey = QStringLiteral("history/keepDays");
 const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
@@ -26,6 +32,12 @@ const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
 const QString trayIconKey = QStringLiteral("program/trayIcon");
 const QString choiceKey = QStringLiteral("program/choice");
 const QString formattingKey = QStringLiteral("program/formatting");
+const QString maxCopyKey = QStringLiteral("history/maxCopyMegabytes");
+const QString removedManagersKey = QStringLiteral("privacy/removedManagers");
+const QString programsKey = QStringLiteral("privacy/programs");
+const QString namelessToldKey = QStringLiteral("privacy/namelessTold");
+const QString nameKey = QStringLiteral("name");
+const QString idsKey = QStringLiteral("ids");
 
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {
@@ -40,6 +52,28 @@ QMap<QString, QString> wordsOf(const General& general)
     return {{trayIconKey, general.hasTray ? QStringLiteral("true") : QStringLiteral("false")},
             {choiceKey, general.choosing.pastes ? QStringLiteral("paste") : QStringLiteral("copy")},
             {formattingKey, general.choosing.isPlain ? QStringLiteral("leave") : QStringLiteral("keep")}};
+}
+
+// The user's own ones. An item that cannot be used is left out, and the others stay.
+QList<Exclusion> programsIn(QSettings& file)
+{
+    QList<Exclusion> result;
+    const int size = std::min(file.beginReadArray(programsKey), mostPrograms);
+    for (int i = 0; i < size; ++i) {
+        file.setArrayIndex(i);
+        Exclusion program{.name = file.value(nameKey).toStringList().join(QStringLiteral(", ")), .ids = {}};
+        for (const QString& id : file.value(idsKey).toStringList()) {
+            if (!id.trimmed().isEmpty() && id.size() <= longestId && !program.covers(id))
+                program.ids << id;
+        }
+        if (program.ids.isEmpty())
+            continue;
+        if (program.name.isEmpty())
+            program.name = program.ids.first();
+        result << program;
+    }
+    file.endArray();
+    return result;
 }
 
 // Returns the new name, or nothing if it cannot be renamed.
@@ -66,10 +100,11 @@ Settings::Settings(QString path) : m_path(std::move(path))
 
 void Settings::read()
 {
+    m_maxCopyBytes = mostCopyMegabytes * copyMegabyte;
     if (!QFileInfo::exists(m_path))
         return;
     {
-        const QSettings file(m_path, QSettings::IniFormat);
+        QSettings file(m_path, QSettings::IniFormat);
         const bool isDamaged = file.status() == QSettings::FormatError
             || (file.status() == QSettings::NoError && QFileInfo(m_path).size() > 0 && file.allKeys().isEmpty());
         if (!isDamaged) {
@@ -82,6 +117,10 @@ void Settings::read()
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
             readGeneral(file);
+            m_maxCopyBytes = number(file, maxCopyKey, mostCopyMegabytes).value_or(mostCopyMegabytes) * copyMegabyte;
+            m_removedManagers = file.value(removedManagersKey).toStringList();
+            m_programs = programsIn(file);
+            m_isNamelessTold = file.value(namelessToldKey).toBool();
             return;
         }
     }
@@ -95,6 +134,55 @@ void Settings::setKeepRules(const KeepRules& rules)
     if (rules == m_rules && !m_isSaveFailing)
         return;
     m_rules = rules;
+    change();
+}
+
+QList<Exclusion> Settings::exclusions() const
+{
+    QList<Exclusion> result;
+    for (const Exclusion& manager : knownManagers()) {
+        if (!m_removedManagers.contains(manager.key))
+            result << manager;
+    }
+    return result + m_programs;
+}
+
+void Settings::exclude(const Exclusion& exclusion)
+{
+    if (exclusion.isKnown()) {
+        if (m_removedManagers.removeAll(exclusion.key) == 0)
+            return;
+    } else {
+        if (exclusion.ids.isEmpty() || m_programs.contains(exclusion) || m_programs.size() >= mostPrograms)
+            return;
+        m_programs << exclusion;
+    }
+    change();
+}
+
+void Settings::include(const Exclusion& exclusion)
+{
+    if (exclusion.isKnown()) {
+        if (m_removedManagers.contains(exclusion.key))
+            return;
+        m_removedManagers << exclusion.key;
+    } else if (!m_programs.removeOne(exclusion)) {
+        return;
+    }
+    change();
+}
+
+void Settings::setMaxCopyBytes(qint64 bytes)
+{
+    bytes = std::clamp(bytes / copyMegabyte, qint64(1), mostCopyMegabytes) * copyMegabyte;
+    if (bytes == m_maxCopyBytes && !m_isSaveFailing)
+        return;
+    m_maxCopyBytes = bytes;
+    change();
+}
+
+void Settings::change()
+{
     save();
     emit changed();
 }
@@ -125,6 +213,14 @@ void Settings::writeGeneral(QSettings& file) const
     const QMap<QString, QString> words = wordsOf(m_general);
     for (const QString& key : m_chosenGeneral)
         file.setValue(key, words.value(key));
+}
+
+void Settings::setNamelessTold(bool on)
+{
+    if (on == m_isNamelessTold)
+        return;
+    m_isNamelessTold = on;
+    save();
 }
 
 void Settings::setSizeTold(qint64 bytes)
@@ -161,6 +257,25 @@ void Settings::save()
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
     writeGeneral(file);
+    put(maxCopyKey, m_maxCopyBytes < mostCopyMegabytes * copyMegabyte ? std::optional(m_maxCopyBytes / copyMegabyte) : std::nullopt);
+    if (m_removedManagers.isEmpty())
+        file.remove(removedManagersKey);
+    else
+        file.setValue(removedManagersKey, m_removedManagers);
+    if (m_isNamelessTold)
+        file.setValue(namelessToldKey, true);
+    else
+        file.remove(namelessToldKey);
+    file.remove(programsKey); // also what a longer list has left
+    if (!m_programs.isEmpty()) {
+        file.beginWriteArray(programsKey, static_cast<int>(m_programs.size()));
+        for (int i = 0; i < m_programs.size(); ++i) {
+            file.setArrayIndex(i);
+            file.setValue(nameKey, m_programs[i].name);
+            file.setValue(idsKey, m_programs[i].ids);
+        }
+        file.endArray();
+    }
     file.sync();
     QFile::setPermissions(m_path, forUser);
     const bool isFailing = file.status() != QSettings::NoError;

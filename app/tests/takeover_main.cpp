@@ -64,6 +64,8 @@ void obey(ClipApp& program, const QString& command)
         program.pastePlain();
     else if (name == "pause")
         program.recording().setPaused(value == "on");
+    else if (name == "pause-minutes")
+        program.recording().pauseFor(std::chrono::minutes(value.toInt()));
     else if (name == "close")
         QApplication::closeAllWindows();
 }

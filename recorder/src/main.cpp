@@ -55,25 +55,41 @@ int main(int argc, char** argv)
     limits.retryMs = handover::timeFor("retry", limits.retryMs);
     limits.loginMs = handover::timeFor("login", limits.loginMs);
     limits.changes = handover::timeFor("changes", limits.changes);
+    // The clipboard is watched from the start, so that no copy vanishes without a word while clip has not answered yet.
+    if (recorder::KguiSource::isSupported()) {
+        source = std::make_unique<recorder::KguiSource>();
+    } else if (recorder::ExtensionSource::isSupported()) {
+        auto made = std::make_unique<recorder::ExtensionSource>();
+        extension = made.get();
+        source = std::move(made);
+    }
+    if (source) {
+        reader = std::make_unique<recorder::Reader>(*source, link, limits);
+        forLink = reader.get();
+        // Asked anew each time in the link's thread, so that the last answer is the present one.
+        const auto tellNaming = [&] {
+            QMetaObject::invokeMethod(&link, [&] { link.setNaming(source->canName()); }, Qt::QueuedConnection);
+        };
+        source->setNamingListener(tellNaming);
+        tellNaming();
+    }
+    QObject::connect(&link, &recorder::Link::rulesChanged, &link, [&](const handover::Rules& rules) {
+        if (recorder::Reader* const current = forLink)
+            current->setRules(rules);
+    }, Qt::DirectConnection);
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
-        if (recorder::KguiSource::isSupported()) {
-            source = std::make_unique<recorder::KguiSource>();
-            const bool fits = !QGuiApplication::platformName().startsWith(u"wayland") || handover::waylandConnection();
-            link.setState({handover::RecorderState::Recording, fits ? QString() : QString(handover::otherQt)});
-        } else if (recorder::ExtensionSource::isSupported()) {
-            auto made = std::make_unique<recorder::ExtensionSource>();
-            extension = made.get();
-            link.setState(extension->state());
-            QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
-                             [&link](const handover::State& state) { link.setState(state); });
-            source = std::move(made);
-        } else {
+        if (!reader) {
             link.setState({handover::RecorderState::Unsupported, {}});
             QMetaObject::invokeMethod(&link, [&link] { link.finish(1'000); }, Qt::QueuedConnection);
             return;
         }
-        reader = std::make_unique<recorder::Reader>(*source, link, limits);
-        forLink = reader.get();
+        if (extension) {
+            link.setState(extension->state());
+            QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
+                             [&link](const handover::State& state) { link.setState(state); });
+        } else {
+            link.setState({handover::RecorderState::Recording, recorder::KguiSource::fitsQt() ? QString() : QString(handover::otherQt)});
+        }
         isPaused = isPaused || known.paused;
         if (isPaused)
             reader->setPaused(true); // it may have come after `known`
@@ -101,9 +117,9 @@ int main(int argc, char** argv)
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::currentAsked, &app, [&](quint64 question) {
         if (reader)
-            reader->askCurrent([&link, question](quint64 copy) { link.answerCurrent(question, copy); });
+            reader->askCurrent([&link, question](const recorder::PresentCopy& present) { link.answerCurrent(question, present); });
         else
-            link.answerCurrent(question, 0);
+            link.answerCurrent(question, {});
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
     const handover::TerminationRequest termination;
@@ -111,6 +127,8 @@ int main(int argc, char** argv)
     QObject::connect(&linkThread, &QThread::started, &link, &recorder::Link::start);
     linkThread.start();
     const int result = QGuiApplication::exec();
+    if (source)
+        source->setNamingListener({}); // the link goes first
     linkThread.quit();
     linkThread.wait();
     return result;

@@ -14,13 +14,26 @@ namespace clip::handover {
 
 // Of the messages. A later version must still read Copy as it is here, because after an update a recorder that is
 // still running hands over what it has.
-inline constexpr quint32 protocolVersion = 2;
+inline constexpr quint32 protocolVersion = 3;
 inline constexpr quint32 maxFrame = 80 * 1024 * 1024;
 
 enum class Stage : quint8 { Mark = 1, Content };
-enum class ReadingResult : quint8 { Taken = 1, Nothing, Failed, KeptOut };
+enum class ReadingResult : quint8 {
+    Taken = 1,
+    Nothing,
+    Failed,
+    KeptOut,
+    NotACopy // Clip's own, or Klipper's copy of a selection
+};
 enum class RecorderState : quint8 { Recording = 1, NotWorking, Unsupported };
-enum class ProblemKind : quint8 { TooLarge = 1, FormattingLeftOut, NoAnswer, Loop, Lost };
+enum class ProblemKind : quint8 {
+    TooLarge = 1,
+    FormattingLeftOut,
+    NoAnswer,
+    Loop,
+    Lost,
+    TooEarly // replaced or gone before the rules came
+};
 enum class Farewell : quint8 {
     Ended = 1, // as it was asked to
     GaveUp     // the recorder cannot get out of a reading; start another one
@@ -66,7 +79,7 @@ struct Problem {
 struct Welcome {
     quint32 version = protocolVersion;
     bool paused = false;
-    QByteArray fingerprint; // of the content whose last reading failed or that was kept out, else empty
+    QByteArray fingerprint = {}; // of the content whose last reading failed or that was kept out, else empty
     quint8 tries = 0;       // how often it was tried
     bool keptOut = false;
     bool isReported = false; // that it could not be read, or not completely
@@ -95,6 +108,7 @@ struct AreYouCurrent { // which copy is on the clipboard now?
 struct Current {
     quint64 number = 0; // of the question
     quint64 copy = 0;   // 0: none that clip has got, or it is not certain
+    bool isRefillUnread = false; // the desktop has put it back, and it must not be read to find out
     bool operator==(const Current&) const = default;
 };
 
@@ -110,9 +124,26 @@ struct Goodbye { // the end is intended
     bool operator==(const Goodbye&) const = default;
 };
 
+// From clip: what is not to be read. It comes before Welcome and at every change, and only to a recorder of the same version.
+// Without it a recorder reads nothing.
+struct Rules {
+    QStringList excluded = {}; // ids of programs, without regard to case
+    qint64 maxBytes = 64 * 1024 * 1024; // of one copy
+    // Whether what Klipper puts back may ever be read. Not once a copy of an excluded program may be among it.
+    bool areRefillsRead = false;
+    QByteArray login = {}; // what notes of this login contain
+    bool operator==(const Rules&) const = default;
+};
+
+// From the recorder.
+struct Naming { // whether it can tell which program a copy comes from
+    bool isWorking = true;
+    bool operator==(const Naming&) const = default;
+};
+
 // The place of a type here is its number on the wire, so new ones go to the end.
 using Message = std::variant<Hello, Welcome, State, Reading, ReadingDone, Copy, Settled, Problem, Pause, Finish, Ping, Pong, Goodbye,
-                             AreYouCurrent, Current>;
+                             AreYouCurrent, Current, Rules, Naming>;
 
 // The bytes on the wire: the length of the rest, the type, the fields.
 QByteArray frameOf(const Message& message);

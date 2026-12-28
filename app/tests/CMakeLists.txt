@@ -9,6 +9,7 @@ add_executable(clip_app_tests
     clipboard_test.cpp
     entry_copy_test.cpp
     entry_list_test.cpp
+    excluded_programs_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp
     file_types_test.cpp
@@ -30,6 +31,7 @@ add_executable(clip_app_tests
     played_gnome.hpp
     preview_document_test.cpp
     preview_test.cpp
+    privacy_page_test.cpp
     program_files_test.cpp
     program_icons_test.cpp
     program_test.cpp

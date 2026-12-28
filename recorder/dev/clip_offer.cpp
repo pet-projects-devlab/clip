@@ -27,6 +27,7 @@
 #include <thread>
 
 #include <poll.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 namespace {
@@ -145,7 +146,10 @@ Options optionsFrom(QStringList arguments)
             options.window = value().toUtf8();
         } else if (option == "--window-title") { // of the window
             options.title = value().toUtf8();
-        } else if (option == "--on-key") { // copies when its window gets the key C, or for each line of the input; on X11 "id NAME" there changes the window
+        } else if (option == "--hidden") { // other programs may not look at this process
+            ::prctl(PR_SET_DUMPABLE, 0);
+        } else if (option.endsWith(".exe") || option.startsWith("-pw:")) { // for whoever looks at the command line
+        } else if (option == "--on-key") { // copies when its window gets the key C, or for each line of the input; "title TEXT" there and on X11 "id NAME" change the window
             options.onKey = true;
         } else {
             refuse("unknown option " + option);
@@ -247,6 +251,8 @@ public:
                 m_hasInput = line.has_value();
                 if (line && line->startsWith("id ")) // the window goes on as that of another program
                     setClass(line->sliced(3));
+                else if (line && line->startsWith("title "))
+                    setText(XCB_ATOM_WM_NAME, line->sliced(6));
                 else if (line)
                     offer();
             }
@@ -524,7 +530,10 @@ int offerOnWayland(const Options& options)
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     input.setEnabled(options.onKey);
     QObject::connect(&input, &QSocketNotifier::activated, qApp, [&] {
-        if (takeLine())
+        const std::optional<QByteArray> line = takeLine();
+        if (line && line->startsWith("title ") && window)
+            window->setTitle(QString::fromUtf8(line->sliced(6)));
+        else if (line)
             offer();
         else
             input.setEnabled(false);

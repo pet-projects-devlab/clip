@@ -36,6 +36,9 @@ class Program {
         const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
         return line;
     }
+    retitle(title) {
+        this.process.get_stdin_pipe().write_all(`${title}\n`, null);
+    }
     end() {
         this.process.get_stdin_pipe().close(null);
     }
@@ -105,8 +108,8 @@ test('Programs in the Shell', () => withPartner(async (partner, offer) => {
     const known = new Program('gjs', '-m', 'window.js', 'org.example.Editor', 'secret title');
     equal(await known.line(), 'shown', 'first window');
     let report;
-    const copyFrom = async (id, format) => {
-        await until(async () => (await askHelper('Active'))[0] === id, `the window of ${id} has the focus`, 20_000);
+    const copyFrom = async (id, format, windowName = id) => {
+        await until(async () => (await askHelper('Active'))[0] === windowName, `the window of ${id} has the focus`, 20_000);
         await until(async () => {
             await offer({[format]: '1'});
             report = partner.reports.at(-1);
@@ -116,12 +119,52 @@ test('Programs in the Shell', () => withPartner(async (partner, offer) => {
     await copyFrom('org.example.Editor', 'a/one');
     await sleep(600); // the first window alone counts now
     await copyFrom('org.example.Editor', 'a/again');
-    equal([report.programId, report.programName, report.recentIds], ['org.example.Editor', 'Invented Editor', ['org.example.Editor']], 'known program');
+    equal([report.programId, report.programName, report.recentIds], ['org.example.Editor', 'Invented Editor', ['org.example.Editor', 'gjs-console']], 'known program, with what its process runs');
+    const packed = new Program('gjs', '-m', 'window.js', 'org.example.Packed', 'secret title');
+    equal(await packed.line(), 'shown', 'window with an entry of another name');
+    await copyFrom('packed-12ab', 'a/packed', 'org.example.Packed');
+    check(report.recentIds.includes('org.example.Packed'), `the window's own name is among ${report.recentIds}`);
+    packed.end();
     const unknown = new Program('gjs', '-m', 'window.js', 'org.example.Unknown', 'secret title');
     equal(await unknown.line(), 'shown', 'second window');
     await copyFrom('org.example.Unknown', 'a/two');
     equal(report.programName, 'org.example.Unknown', 'name of a program without a desktop entry');
     unknown.end();
+    // A window whose class is its title.
+    const title = 'org.example.Letter';
+    const titled = new Program('gjs', '-m', 'window.js', title, title);
+    equal(await titled.line(), 'shown', 'window named after its title');
+    const copyFromTitled = async (format, isIt) => {
+        await until(async () => (await askHelper('Active'))[0] === title, 'it has the focus', 20_000);
+        await until(async () => {
+            await offer({[format]: '1'});
+            report = partner.reports.at(-1);
+            return isIt();
+        }, `${format} comes from it`);
+    };
+    await copyFromTitled('a/titled', () => report.recentIds.includes(title));
+    equal([report.programId, report.programName], ['', ''], 'its title is no name');
+    titled.retitle('another');
+    await sleep(300);
+    await sleep(600);
+    await copyFromTitled('a/retitled', () => report.recentIds.includes(title));
+    equal([report.programId, report.programName], ['', ''], 'nor is it later');
+    titled.end();
+    // The same of a program that Mono runs. Here it is gjs under these names.
+    const folder = GLib.Dir.make_tmp('clip-mono-XXXXXX');
+    const copy = (from, to) => Gio.File.new_for_path(from).copy(Gio.File.new_for_path(`${folder}/${to}`), Gio.FileCopyFlags.NONE, null, null);
+    copy(GLib.file_read_link('/proc/self/exe'), 'mono-sgen');
+    copy('window.js', 'Vault.exe');
+    const mono = new Program(`${folder}/mono-sgen`, '-m', `${folder}/Vault.exe`, title, title, '-pw:hidden');
+    equal(await mono.line(), 'shown', 'window of a program that Mono runs');
+    await copyFromTitled('a/mono', () => report.programId === 'Vault');
+    await sleep(600);
+    await copyFromTitled('a/mono-again', () => report.programId === 'Vault');
+    equal([report.programName, report.recentIds], ['Vault', ['Vault']], 'its name');
+    check(!JSON.stringify(partner.reports).includes('hidden'), 'no report has another argument');
+    mono.end();
+    for (const file of ['mono-sgen', 'Vault.exe', ''])
+        Gio.File.new_for_path(`${folder}/${file}`).delete(null);
     known.end();
     await until(async () => (await askHelper('Active'))[0] === '', 'no window has the focus', 20_000);
     await sleep(600);

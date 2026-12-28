@@ -34,6 +34,7 @@ add_library(clip_app STATIC
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/excluded_programs.cpp
     src/history_service.cpp
     src/hotkeys.cpp
     src/hotkeys_plasma.cpp
@@ -47,6 +48,8 @@ add_library(clip_app STATIC
     src/general_page.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
+    src/privacy_page.cpp
+    src/program_dialog.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -26,6 +27,8 @@ namespace {
 constexpr qsizetype htmlForText = 1024 * 1024;
 constexpr qsizetype filesWithDetails = 1'000;
 constexpr qsizetype maxFiles = 500'000; // many more would not fit into one message to clip
+constexpr qint64 megabyte = 1024 * 1024;
+constexpr std::size_t maxSkipped = 20;
 
 QByteArray kindOf(const QByteArray& name)
 {
@@ -132,6 +135,19 @@ QByteArrayList addressesIn(const QByteArray& list, bool isGnomes)
     return addresses;
 }
 
+FoundProgram programOf(const Change& change, FirstReport first)
+{
+    return change.findProgram ? change.findProgram(first) : FoundProgram{change.program, change.possible};
+}
+
+QStringList idsOf(const FoundProgram& found)
+{
+    QStringList ids = found.possible;
+    if (found.program && !ids.contains(found.program->id))
+        ids << found.program->id;
+    return ids;
+}
+
 FileDetails lookUpFile(const QByteArray& uri)
 {
     FileDetails file{uri, {}, {}, {}};
@@ -161,15 +177,121 @@ Reader::Reader(ClipboardSource& source, ReadingListener& listener, const Limits&
     connect(&m_loopEnd, &QTimer::timeout, this, [this] { m_isLoop = false; });
 }
 
+void Reader::setRules(const Rules& rules)
+{
+    const std::scoped_lock lock(m_rulesMutex);
+    const bool hasGrown = m_rules && std::ranges::any_of(rules.excluded, [&](const QString& id) {
+        return !m_rules->excluded.contains(id, Qt::CaseInsensitive);
+    });
+    m_areRefillsRead = rules.areRefillsRead && !m_areRefillsOver && (!m_rules || m_areRefillsRead);
+    if (hasGrown) { // the program may have copied before
+        ++m_additions;
+        keepRefillsOut();
+    }
+    m_rules = rules;
+    m_rules->maxBytes = std::clamp(rules.maxBytes, megabyte, 64 * megabyte);
+}
+
+bool Reader::hasExclusions()
+{
+    const std::scoped_lock lock(m_rulesMutex);
+    return m_rules && !m_rules->excluded.isEmpty();
+}
+
+bool Reader::isExcluded(const FoundProgram& found)
+{
+    const std::scoped_lock lock(m_rulesMutex);
+    const QStringList ids = idsOf(found);
+    const auto id = std::ranges::find_if(ids, [&](const QString& id) { return m_rules && m_rules->excluded.contains(id, Qt::CaseInsensitive); });
+    if (id == ids.end())
+        return false;
+    keepRefillsOut();
+    if (timeFor("sources", 0) != 0) // for checks in real sessions
+        std::fprintf(stderr, "clip-recorder: kept out: program %s\n", qUtf8Printable(*id));
+    return true;
+}
+
+void Reader::keepRefillsOut()
+{
+    m_areRefillsRead = false;
+    if (!std::exchange(m_areRefillsOver, true))
+        forbidRefills();
+}
+
+void Reader::skip(const Change& change)
+{
+    if (!change.refill && !change.present && m_skipped.size() <= maxSkipped)
+        m_skipped.push_back(change);
+}
+
+void Reader::judgeSkipped()
+{
+    const std::vector<Change> skipped = std::exchange(m_skipped, {});
+    if (skipped.empty() || !hasExclusions())
+        return;
+    if (skipped.size() > maxSkipped) { // too many to ask for each
+        const std::scoped_lock lock(m_rulesMutex);
+        keepRefillsOut();
+        return;
+    }
+    for (const Change& change : skipped) {
+        if (isExcluded(programOf(change, FirstReport::NotAwaited)))
+            return;
+    }
+}
+
+bool Reader::isNextKeptOut()
+{
+    QCoreApplication::sendPostedEvents(); // the source reports a change only after the handling of the display's events
+    if (m_isPaused)
+        return true;
+    if (!hasExclusions())
+        return false;
+    const auto isKeptOut = [this](const Change& change) { return isExcluded(programOf(change, FirstReport::NotAwaited)); };
+    return m_skipped.size() > maxSkipped || std::ranges::any_of(m_skipped, isKeptOut) || (m_waiting && isKeptOut(m_waiting->change));
+}
+
 void Reader::begin(const Welcome& known)
 {
+    m_hasBegun = true;
+    const std::optional<Early> early = std::exchange(m_early, {});
+    const int missed = std::exchange(m_earlyCopies, 0) - (early && early->isCopy ? 1 : 0);
     m_known = known;
     if (known.paused)
         m_isPaused = true;
     if (known.isLogin)
         m_login.emplace(m_limits.loginMs);
-    if (!m_isPaused)
+    if (m_isPaused) {
+        if ((early && early->isCopy) || !m_skipped.empty()) {
+            const std::scoped_lock lock(m_rulesMutex);
+            keepRefillsOut();
+        }
+        m_skipped.clear();
+        return;
+    }
+    judgeSkipped();
+    if (!known.isLogin) { // then the first change is the desktop's
+        for (int i = 0; i < missed; ++i)
+            m_listener.problem(ProblemKind::TooEarly);
+    }
+    if (early)
+        readNow(early->change, early->copiedAt, &known);
+    else
         readNow({}, QDateTime::currentDateTimeUtc(), &known);
+}
+
+void Reader::noteEarly(const Change& change)
+{
+    if (m_early && m_early->isCopy)
+        skip(m_early->change);
+    m_early.reset();
+    if (change.emptied)
+        return;
+    const QList<QByteArray> names = m_source.offer().names;
+    const bool isCopy = !change.refill && !change.present && !names.contains(refillMark) && !names.contains(ownMark) && !names.contains(selectionMark);
+    m_early = Early{change, QDateTime::currentDateTimeUtc(), isCopy};
+    if (isCopy)
+        m_earlyCopies += change.changes;
 }
 
 void Reader::setPaused(bool on)
@@ -180,8 +302,12 @@ void Reader::setPaused(bool on)
     }
 }
 
-void Reader::askCurrent(std::function<void(quint64)> answer)
+void Reader::askCurrent(std::function<void(const PresentCopy&)> answer)
 {
+    if (!m_hasBegun) {
+        answer({});
+        return;
+    }
     m_questions.push_back(std::move(answer));
     answerQuestions();
 }
@@ -212,7 +338,7 @@ void Reader::answerQuestions()
     for (std::size_t i = 0; i < asked; ++i) {
         const auto answer = std::move(m_questions.front());
         m_questions.pop_front();
-        answer(m_current);
+        answer({m_current, m_isRefillUnread});
     }
     answerLater();
 }
@@ -222,6 +348,12 @@ void Reader::compareRefill()
 {
     if (m_refilled == 0)
         return;
+    // The desktop does not tell whose it is: Klipper's can be of an excluded program, and any of one excluded since the copy.
+    if ((m_refillNames.contains(refillMark) && !m_areRefillsRead) || m_plainAdditions != m_additions) {
+        m_refilled = 0;
+        m_isRefillUnread = true;
+        return;
+    }
     m_isReading = true; // a change that comes now waits
     m_source.readingBegins();
     const bool isSame = isSameText(m_refillNames);
@@ -234,8 +366,13 @@ void Reader::compareRefill()
 void Reader::takeChange(const Change& change)
 {
     ++m_changes;
+    m_isRefillUnread = false;
     const quint64 refilled = std::exchange(m_refilled, 0);
     const quint64 before = std::max(std::exchange(m_current, 0), refilled); // one of them is 0
+    if (!m_hasBegun) {
+        noteEarly(change);
+        return;
+    }
     if (change.emptied) {
         if (before != 0) // else it may be told twice
             m_beforeEmptied = before;
@@ -246,6 +383,10 @@ void Reader::takeChange(const Change& change)
         m_beforeEmptied = 0;
     if (m_isPaused) {
         m_hasFailed = false;
+        if (!change.refill && !change.present) { // Klipper keeps what is copied now
+            const std::scoped_lock lock(m_rulesMutex);
+            keepRefillsOut();
+        }
         return;
     }
     const bool isInLoop = !change.present && isLoop(change);
@@ -254,9 +395,12 @@ void Reader::takeChange(const Change& change)
         m_hasFailed = false;
         m_beforeEmptied = 0;
         m_loopEnd.start(m_limits.loopEndMs);
+        skip(change);
         return;
     }
     // One that waits is over with this one.
+    if (m_waiting)
+        skip(m_waiting->change);
     const int missed = m_waiting ? m_waiting->change.changes : 0;
     m_waiting = Waiting{change, QDateTime::currentDateTimeUtc()};
     m_waiting->change.changes += missed;
@@ -269,6 +413,8 @@ void Reader::takeChange(const Change& change)
 void Reader::takeWaiting()
 {
     if (m_isPaused && m_waiting) {
+        const std::scoped_lock lock(m_rulesMutex);
+        keepRefillsOut(); // it is not looked at any more
         m_waiting.reset();
         m_hasFailed = false;
     }
@@ -278,6 +424,7 @@ void Reader::takeWaiting()
         return;
     }
     const Waiting next = *std::exchange(m_waiting, {});
+    judgeSkipped();
     const Welcome known = m_known;
     readNow(next.change, next.copiedAt, next.change.present ? &known : nullptr);
 }
@@ -315,8 +462,6 @@ bool Reader::isLoop(const Change& change)
 
 bool Reader::isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline)
 {
-    if (names.contains(ownMark) || names.contains(selectionMark))
-        return false;
     if (!names.contains(passwordMark))
         return true;
     const Content mark = m_source.read(passwordMark, 1'000, deadline);
@@ -343,11 +488,11 @@ bool Reader::isSameText(const QList<QByteArray>& names)
 
 void Reader::end(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
-    m_known.keptOut = result == ReadingResult::KeptOut;
+    const ReadingListener::Ended ended = m_listener.readingEnds(result, entry, onlyIfNew);
+    m_known.keptOut = ended.isKeptOut || result == ReadingResult::KeptOut || result == ReadingResult::NotACopy;
     m_known.tries = result == ReadingResult::Failed ? 2 : 0; // not again
-    const quint64 number = m_listener.readingEnds(result, entry, onlyIfNew);
     if (m_changes == m_changesBefore)
-        m_current = number;
+        m_current = ended.copy;
 }
 
 void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome* known)
@@ -362,8 +507,9 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         end(ReadingResult::KeptOut, {}, onlyIfNew);
         return;
     }
-    const bool isRefill = change.refill || offer.names.contains(refillMark);
-    if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew)) {
+    const bool isKlippers = offer.names.contains(refillMark);
+    const bool isRefill = change.refill || isKlippers;
+    if (isRefill && (!m_hasFailed || change.changes != 1 || onlyIfNew || (isKlippers && !m_areRefillsRead))) {
         m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
@@ -374,7 +520,18 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         return;
     }
     m_hasFailed = false;
+    const auto findProgram = [&](FirstReport first) {
+        if (isRefill) // the desktop made it, while another window may have been active
+            return m_failedProgram;
+        return programOf(change, first);
+    };
     if (offer.outcome != Outcome::Complete) {
+        if (hasExclusions() && isExcluded(findProgram(FirstReport::Awaited))) {
+            m_known.fingerprint.clear();
+            m_listener.readingBegins({}, Stage::Mark, QDeadlineTimer(m_limits.readingMs), onlyIfNew);
+            end(ReadingResult::KeptOut, {}, onlyIfNew);
+            return;
+        }
         m_listener.problem(ProblemKind::NoAnswer);
         return;
     }
@@ -393,27 +550,45 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
     m_known.fingerprint = fingerprint;
     const QDeadlineTimer deadline(limitMs);
     m_listener.readingBegins(fingerprint, Stage::Mark, deadline, onlyIfNew);
+    if (names.contains(ownMark) || names.contains(selectionMark)) {
+        end(ReadingResult::NotACopy, {}, onlyIfNew);
+        return;
+    }
+    // Before anything is requested, even the password mark. If nothing is excluded, reading does not wait for this.
+    std::optional<FoundProgram> found;
+    if (hasExclusions()) {
+        found = findProgram(FirstReport::Awaited);
+        m_listener.programsKnown(idsOf(*found));
+        if (isExcluded(*found)) {
+            end(ReadingResult::KeptOut, {}, onlyIfNew);
+            return;
+        }
+    }
     if (!isReadable(names, deadline)) {
         end(ReadingResult::KeptOut, {}, onlyIfNew);
         return;
     }
     m_listener.readingBegins(fingerprint, Stage::Content, deadline, onlyIfNew);
+    const qint64 maxBytes = [&] {
+        const std::scoped_lock lock(m_rulesMutex);
+        return std::min(m_limits.bytes, m_rules ? m_rules->maxBytes : m_limits.bytes);
+    }();
     m_plainSize = -1;
+    m_plainAdditions = m_additions;
 
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
     NewEntry entry;
     // At most once, and only when the program that copied may close: finding its name can take a moment.
-    auto nameProgram = [&, isNamed = false]() mutable {
-        if (std::exchange(isNamed, true))
-            return;
-        if (isRefill) // the desktop made it, while another window may have been active
-            entry.program = m_failedProgram;
-        else
-            entry.program = change.findProgram ? change.findProgram().program : change.program;
+    const auto nameProgram = [&] {
+        if (!found) {
+            found = findProgram(FirstReport::NotAwaited);
+            m_listener.programsKnown(idsOf(*found));
+        }
+        entry.program = found->program;
     };
     entry.copiedAtMs = copiedAt.toMSecsSinceEpoch();
-    qint64 left = m_limits.bytes;
+    qint64 left = maxBytes;
     bool hasAnswer = true;
     bool hasEmptyAnswer = false; // the others may still have something
     bool isTooLarge = false;
@@ -422,6 +597,8 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         if (position < 0 || !hasAnswer)
             return false;
         Content content = m_source.read(names[position], left, deadline);
+        if (content.outcome == Outcome::Complete && content.mayBeNext && isNextKeptOut())
+            content = {Outcome::Gone, {}};
         if (content.outcome == Outcome::TooLarge)
             isTooLarge = true;
         else if (content.outcome == Outcome::Empty)
@@ -500,7 +677,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         m_hasFailed = !onlyIfNew && !names.contains(passwordMark);
         if (m_hasFailed) {
             nameProgram();
-            m_failedProgram = entry.program;
+            m_failedProgram = *found;
         }
         m_listener.problem(ProblemKind::NoAnswer);
         finish(ReadingResult::Failed);

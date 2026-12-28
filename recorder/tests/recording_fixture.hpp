@@ -46,6 +46,8 @@ public:
                 problems << problem->kind;
             if (std::holds_alternative<handover::Reading>(message))
                 ++readings;
+            if (const auto* naming = std::get_if<handover::Naming>(&message))
+                namings << naming->isWorking;
             if (const auto* copy = std::get_if<handover::Copy>(&message))
                 copies << copy->entry;
             if (const auto* state = std::get_if<handover::State>(&message)) {
@@ -53,6 +55,7 @@ public:
                 isReady = isReady || state->state != handover::RecorderState::NotWorking; // on GNOME it waits for the extension
             }
         });
+        recording->setRules(rules);
         recording->start();
     }
     // As if both programs had been killed.
@@ -132,6 +135,7 @@ public:
 
     HistoryFile file;
     app::Recording::Settings settings;
+    handover::Rules rules;
     bool isWindowVisible = false;
     std::unique_ptr<app::HistoryService> service;
     std::unique_ptr<app::Recording> recording;
@@ -143,6 +147,7 @@ public:
     QList<handover::ReadingResult> results;
     QList<NewEntry> copies;
     QList<handover::ProblemKind> problems;
+    QList<bool> namings; // whether it can name programs
 
 private:
     QTemporaryDir m_runtime;

@@ -4,9 +4,11 @@
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "quick_window.hpp"
+#include "settings_fixture.hpp"
 #include "window_fixture.hpp"
 
 #include <QFile>
+#include <QListWidget>
 #include <QPainter>
 #include <QScrollBar>
 
@@ -624,6 +626,51 @@ TEST_CASE("Copies while much is erased")
     while (last.waiting.entries > 0 && whole.elapsed() < 90'000)
         QTest::qWait(50);
     report.line(QStringLiteral("for information, the rest without any request: %1 s, %2 left").arg(whole.elapsed() / 1'000).arg(last.waiting.entries));
+}
+
+TEST_CASE("Program with 100000 entries is excluded")
+{
+    Report report("excluding.txt");
+    limitProcessors(report);
+    const Program program{"org.example.notes", "Notes"};
+    const QTemporaryDir programs;
+    for (int i = 0; i < 1'000; ++i) {
+        QFile file(programs.filePath(QStringLiteral("org.example.program%1.desktop").arg(i)));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write("[Desktop Entry]\nType=Application\nName=Program " + QByteArray::number(i) + "\n");
+    }
+    SettingsTest test;
+    test.file = HistoryFile(QStringLiteral("performance-XXXXXX"));
+    test.outside.readPrograms = [&] { return recorder::DesktopEntries::read({programs.path()}, {"en"}); };
+    prepare(test.file, [&](HistoryStore& store) {
+        StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+        for (int i = 0; i < entryCount; ++i) {
+            NewEntry copy = textCopy(QStringLiteral("note %1").arg(i), i + 1);
+            copy.program = program;
+            if (!store.add(copy))
+                FAIL("copy " << i << " was not saved");
+        }
+    });
+    test.open();
+    test.openSettings(SettingsPage::Privacy);
+    QTest::qWait(1'000);
+
+    PauseMeter pauses;
+    const auto list = [&] { return test.dialog()->findChild<QListWidget*>("programs"); };
+    test.part<QPushButton>("addProgram")->click();
+    waitFor([&] { return test.dialog() && list()->count() == 1'003; }); // with two headings
+    check(report, "1000 programs on offer, longest pause", static_cast<double>(pauses.longestMs()), 100);
+    pauses.restart();
+    typeInto(test.dialog()->findChild<QLineEdit*>("programSearch"), "notes");
+    waitFor([&] { return list()->count() == 2; });
+    check(report, "search in them, longest pause", static_cast<double>(pauses.longestMs()), 100);
+
+    pauses.restart();
+    test.answer("choose");
+    CHECK(test.question().contains(Wording(Language::Russian).number(entryCount)));
+    test.answer("delete");
+    waitFor([&] { return test.retention->overview() && test.retention->overview()->total == 0; }, 60'000);
+    check(report, "its 100000 entries are hidden, longest pause", static_cast<double>(pauses.longestMs()), 100);
 }
 
 TEST_CASE("Deleting everything is quick")

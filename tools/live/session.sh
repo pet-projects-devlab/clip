@@ -60,7 +60,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here"/{check,previews,sources,quick,paste}.py "$1"; do
+  for file in "$here"/{check,previews,sources,quick,paste,gnome}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -121,7 +121,7 @@ elif command -v apt-get >/dev/null; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 python3-pil libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
     libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
-    kate konsole dolphin firefox-esr libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
+    kate konsole dolphin libreoffice-writer libreoffice-qt6 $(apt-cache madison firefox-esr 2>/dev/null | grep -q . && echo firefox-esr) 2>&1 | tail -n 3 # Ubuntu has none
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput

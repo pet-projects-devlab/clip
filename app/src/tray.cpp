@@ -28,7 +28,7 @@ TrayState stateOf(const Recording& recording, const Wording& wording)
     if (recording.state() == Recording::State::NotWorking || recording.state() == Recording::State::Unsupported)
         return {TrayLook::Trouble, words};
     const Recording::Report& report = recording.report();
-    if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved; all > 0)
+    if (const int all = report.tooLarge + report.noAnswer + report.lost + report.notSaved + report.tooEarly; all > 0)
         return {TrayLook::Trouble, wording(text::trayNotRecorded, wording.number(all))};
     if (report.loop)
         return {TrayLook::Trouble, wording(text::copiedTooOften)};

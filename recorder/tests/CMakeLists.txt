@@ -7,6 +7,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
         active_programs_test.cpp
         desktop_entries_test.cpp
+        exclusion_test.cpp
         extension_source_test.cpp
         gnome_test.cpp
         handover_test.cpp
@@ -19,8 +20,10 @@ if(CLIP_DEVELOPER_PROGRAMS)
         own_copy_test.cpp
         pause_test.cpp
         played_extension.hpp
+        program_fixture.hpp
         reader_test.cpp
         running_clip.cpp
+        running_program_test.cpp
         saving_test.cpp
         self_check_test.cpp
         source_program_test.cpp

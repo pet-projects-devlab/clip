@@ -16,11 +16,18 @@ constexpr auto betweenWindows = 100ms; // KWin 6.3 reports "no window" at every 
 constexpr auto kept = 15s;
 constexpr int readAgainMs = 5'000;
 
+// Without the folder and the ending of a desktop entry.
+QString idIn(const QString& name)
+{
+    QString id = name.sliced(name.lastIndexOf(u'/') + 1);
+    if (id.endsWith(u".desktop", Qt::CaseInsensitive))
+        id.chop(8);
+    return id;
+}
+
 bool isOfPlasma(const QString& name)
 {
-    QString id = name.sliced(name.lastIndexOf(u'/') + 1).toLower();
-    if (id.endsWith(u".desktop"))
-        id.chop(8);
+    QString id = idIn(name).toLower();
     if (id.startsWith(u"org.kde."))
         id.slice(8);
     constexpr std::array beginnings{u"kscreenlocker", u"ksmserver", u"ksplash"};
@@ -28,11 +35,23 @@ bool isOfPlasma(const QString& name)
         || std::ranges::any_of(beginnings, [&](const char16_t* beginning) { return id.startsWith(QStringView(beginning)); });
 }
 
+// With what may be shown as the program: no title, and of Mono's programs only the program file.
+WindowReport withoutTitle(const WindowReport& window, const DesktopEntries& entries)
+{
+    if (!window.process.isRunByMono && (!window.isNamedAfterTitle || entries.find(window.desktopFile, window.windowClass)))
+        return window;
+    WindowReport result = window;
+    if (window.desktopFile.compare(window.windowClass, Qt::CaseInsensitive) == 0)
+        result.desktopFile.clear();
+    result.windowClass = window.process.isRunByMono ? window.process.name : QString();
+    return result;
+}
+
 } // namespace
 
-void ActivePrograms::add(Time time, Kind kind, const Program& program)
+void ActivePrograms::add(Time time, Kind kind, const Program& program, const QStringList& names)
 {
-    m_reports.push_back({time, kind, program});
+    m_reports.push_back({time, kind, program, names});
     while (m_reports.size() > 1 && m_reports[1].time < time - kept)
         m_reports.pop_front();
 }
@@ -48,8 +67,12 @@ FoundProgram ActivePrograms::find(Time from, Time to, const char** why) const
     for (std::size_t i = 0; i < m_reports.size() && m_reports[i].time <= to; ++i) {
         const Report& report = m_reports[i];
         const Time end = i + 1 < m_reports.size() ? std::min(m_reports[i + 1].time, to + 1ns) : to + 1ns;
-        if (report.kind == Kind::Program && end > from - afterPlasma && !found.possible.contains(report.program.id))
-            found.possible << report.program.id;
+        if ((report.kind == Kind::Program || report.kind == Kind::Nameless) && end > from - afterPlasma) {
+            for (const QString& name : QStringList{report.program.id} + report.names) {
+                if (!name.isEmpty() && !found.possible.contains(name, Qt::CaseInsensitive))
+                    found.possible << name;
+            }
+        }
         if (!reports.empty() && reports.back().kind == Kind::None) {
             if (report.kind == Kind::None)
                 continue; // it goes on
@@ -85,9 +108,22 @@ FoundProgram ActivePrograms::find(Time from, Time to, const char** why) const
     return found;
 }
 
-std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& window, const DesktopEntries& entries)
+QStringList namesOf(const WindowReport& window)
+{
+    QStringList names;
+    // The id as it is too: "com.bitwarden.desktop" is the whole name of a program.
+    for (const QString& name : {idIn(window.desktopFile), window.desktopFile, window.process.isRunByMono ? QString() : window.windowClass,
+                                window.process.name}) {
+        if (!name.isEmpty() && !name.contains(u'/') && !names.contains(name, Qt::CaseInsensitive))
+            names << name;
+    }
+    return names;
+}
+
+std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& reported, const DesktopEntries& entries)
 {
     using Kind = ActivePrograms::Kind;
+    const WindowReport window = withoutTitle(reported, entries);
     if (!window.isWindow)
         return {Kind::None, {}};
     if (window.isDesktop || isOfPlasma(window.desktopFile) || isOfPlasma(window.windowClass))

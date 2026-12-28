@@ -101,7 +101,7 @@ public:
 signals:
     void closed();
     void quitWanted();
-    void settingsWanted();
+    void settingsWanted(clip::app::SettingsPage page = SettingsPage::History);
 
 protected:
     bool event(QEvent* event) override;
@@ -127,6 +127,7 @@ private:
     void copySaved();
     void entriesHidden(); // by a limit or a clearing
     void showLargeSize();
+    void showNameless();
     void askForNews();
     void takeNews(const News& news);
     void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more
