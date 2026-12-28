@@ -45,6 +45,10 @@ clip = None
 def start_clip(times='log=1'):
     """With its own log; the paste is told there in one line."""
     global clip
+    if clip:  # as long as nobody has asked for its end it is still in the list of processes
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            clip.terminate()
+            clip.wait(6)
     if not check.quit_clip():
         return False
     previews.screen_reader()
@@ -432,21 +436,26 @@ def punto():
 
 
 def frozen():
-    """2: Kate does not answer for 1.5 s."""
+    """2: Kate hangs after it has got the keyboard back. If it hangs before that, it gets the keyboard and the keys in one go and
+    Qt loses the keys: then Clip's words stay, and nothing is pasted."""
+    start_clip('log=1,paste-settle=600')
     with Editor() as target:
         text = offer_text()
         before = len(told())
         keys().press(*quick.QUICK)
         wait(quick.is_open, 3)
         keys().press('down')
-        os.kill(target.process.pid, signal.SIGSTOP)
+        time.sleep(0.1)
         keys().press('enter')
-        time.sleep(1.3)
+        time.sleep(0.35)
+        os.kill(target.process.pid, signal.SIGSTOP)
+        time.sleep(2.2)
         picture('paste-frozen-told')
         os.kill(target.process.pid, signal.SIGCONT)
         time.sleep(1.5)
         picture('paste-frozen-withdrawn')
         say('frozen editor: said first, text there once', told()[before:] == [(told()[-1][0], 'not taken')] and target.got(text), told()[before:])
+    start_clip()
 
 
 PICTURE, FILES = 3, 4  # kinds of entries in the history
@@ -545,10 +554,12 @@ def plain():
     say('hotkey without formatting after a copy in Firefox', arrived == 10, f'{arrived} of 10 {faults[:3]}')
     with Editor() as target:
         copy('--text', 'held', '--html', '<b>held</b>')
+        time.sleep(1)
         for value, order in ((1, PLAIN), (0, reversed(PLAIN))):
             for key in order:
                 keys().device.write(keys().codes.EV_KEY, keys().codes.ecodes['KEY_' + key.upper()], value)
                 keys().device.syn()
+                time.sleep(0.02)  # KWin misses a combination whose keys come all at once
             time.sleep(0.5)
         time.sleep(1)
         found = target.text()
@@ -571,6 +582,7 @@ def killed():
         time.sleep(0.3)  # Ctrl is down
         say('Clip is still at it', clip.poll() is None and len(told()) == before)
         os.kill(clip.pid, signal.SIGKILL)
+        clip.wait()
         time.sleep(0.5 if ON_WAYLAND else 5)  # on X11 the next Clip releases it
         keys().type('sb')
         found = target.text()

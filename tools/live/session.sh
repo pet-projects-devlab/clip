@@ -124,6 +124,7 @@ fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput
 sudo tar -xf /tmp/clip-live.tar -C / --no-same-owner --keep-directory-symlink
+sudo gtk-update-icon-cache -qf /usr/share/icons/hicolor 2>/dev/null || sudo touch /usr/share/icons/hicolor  # as a package does
 missing=$(ldd /usr/bin/clip /usr/bin/clip-recorder /usr/bin/clip-offer | grep "not found")
 [ -z "$missing" ] && echo "ok the build starts here" || { echo "FAILED missing libraries:"; echo "$missing"; }
 . /etc/os-release; echo "system: $PRETTY_NAME"
