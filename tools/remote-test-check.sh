@@ -50,6 +50,7 @@ case $1 in
     [[ $name =~ ^clip-run-[0-9]+$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
     echo "$key" > "$HOME/running/$name"
     log "$part $key $cpus"
+    [[ $all =~ --timeout=([0-9]+) ]]; echo "${BASH_REMATCH[1]-none}" >> "$HOME/limits"
     for ((i = 0; i < seconds * 10; i++)); do [ -e "$HOME/running/$name" ] || exit 137; sleep 0.1; done
     rm "$HOME/running/$name"; log "end $key"; exit "${ends:-0}" ;;
 esac
@@ -108,7 +109,7 @@ checks=("three at once" "same checkout" "old script" "beside other projects" "wi
   "image build" "pause in an image build" "signals only its own"
   "timing alone" "timing gets its turn" "machine starts in between"
   "full run in two halves" "second half waits" "failed and cut halves" "pause in the second half"
-  "Laptop is paused or busy" "packages beside a test run")
+  "Laptop is paused or busy" "packages beside a test run" "time limit")
 check() {
   case $1 in
     "three at once")         # 4 for a lone run, 3 for each of several; the fourth finds no place
@@ -191,6 +192,9 @@ check() {
         grep -q "debug: 1, release: 0" "$HOME/a.out" && grep -q "debug: 70, release: 0" "$HOME/b.out" && grep -q "debug: 2, release: 70" "$HOME/c.out" ;;
     "pause in the second half")
       run a --full; seen "release a 4" && touch "$HOME/clip-test/PAUSE" && code a 75 && seen "stop a" && never "alone" ;;
+    "time limit")            # 45 minutes for every container, of tests and of packages; who is cut is told so
+      echo 255 > "$HOME/end-a-debug"; run a --full; run_packages b debian:13; code a 70 && code b-package 0 &&
+        [ "$(sort -u "$HOME/limits")" = 2700 ] && grep -q "limit of 45 minutes (code 255)" "$HOME/a.out" ;;
     *) echo "No such check: $1" >&2; exit 64 ;;
   esac
 }
