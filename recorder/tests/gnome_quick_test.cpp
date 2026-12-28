@@ -6,12 +6,17 @@
 #include "running_clip.hpp"
 #include "target_output.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+
 #include <QBuffer>
+#include <QElapsedTimer>
 #include <QDBusConnectionInterface>
 #include <QImage>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLocalSocket>
+
+#include <algorithm>
 
 using namespace clip;
 using namespace clip::app;
@@ -28,7 +33,7 @@ const QString mainTitle = QStringLiteral("Clip"), quickTitle = QStringLiteral("C
 const QString russianTitle = QStringLiteral("Clip, быстрая вставка — Clip");
 const QString copiedPressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -197,6 +202,24 @@ struct Timeline {
 };
 
 const QByteArrayList ctrlV{"down 37", "down 55", "up 55", "up 37"};
+
+QByteArray smallPicture()
+{
+    QByteArray picture;
+    QBuffer buffer(&picture);
+    QImage image(20, 10, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    REQUIRE(image.save(&buffer, "PNG"));
+    return picture;
+}
+// For the options of clip-offer.
+QString escaped(const QByteArray& bytes)
+{
+    QString result;
+    for (const char byte : bytes)
+        result += "\\x" + QString::fromLatin1(QByteArray(1, byte).toHex());
+    return result;
+}
 
 bool saysReady(const User& user)
 {
@@ -563,16 +586,9 @@ TEST_CASE("Paste on GNOME")
     const User user(shell);
     GnomeClip clip(shell, {"plain words"}, RunningClip::Real, inRussian);
     const QByteArray html = "<b>bold words</b>", files = "file:///tmp/one\r\nfile:///tmp/two\r\n";
-    QByteArray picture;
-    QBuffer buffer(&picture);
-    QImage image(20, 10, QImage::Format_RGB32);
-    image.fill(Qt::red);
-    REQUIRE(image.save(&buffer, "PNG"));
-    QString escaped;
-    for (const char byte : std::as_const(picture))
-        escaped += "\\x" + QString::fromLatin1(QByteArray(1, byte).toHex());
+    const QByteArray picture = smallPicture();
     int entries = 1;
-    for (const QStringList& copy : {QStringList{"--text", "bold words", "--html", html}, QStringList{"--format", "image/png=" + escaped},
+    for (const QStringList& copy : {QStringList{"--text", "bold words", "--html", html}, QStringList{"--format", "image/png=" + escaped(picture)},
                                     QStringList{"--files", "file:///tmp/one", "file:///tmp/two"}}) {
         const Offering offer(copy);
         REQUIRE(eventually([&, wanted = ++entries] { return clip.titles().size() == wanted; }));
@@ -963,4 +979,191 @@ TEST_CASE("User goes on between choice and keys on GNOME")
         user.press({Alt, F4});
         REQUIRE(user.isGone("Clip"));
     }
+}
+
+namespace {
+
+const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
+constexpr int proofMs = 1'200; // a little longer than Clip waits for the proof
+
+} // namespace
+
+TEST_CASE("Program ignores the paste on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--takes", "nothing"});
+    user.choose(target);
+    REQUIRE(eventually([&] { return target.keys() == ctrlV; }));
+    QTest::qWait(500);
+    CHECK(user.told().isEmpty());
+    CHECK(user.isTold({copiedPressCtrlV}));
+    QTest::qWait(500);
+    CHECK(target.keys() == ctrlV); // once only
+    CHECK(user.told().size() == 1);
+    CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Late clipboard reader on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    QStringList told;
+    for (const int ms : {100, 300}) {
+        shell.ask("ReadLate", {ms});
+        for (const char* takes : {"text", "nothing"}) {
+            INFO(ms << " ms, takes " << takes);
+            GnomeTarget target(shell, {"--takes", takes});
+            user.choose(target);
+            const bool isTaken = takes == QLatin1StringView("text");
+            if (isTaken)
+                CHECK(target.gets("alpha"));
+            else
+                told << copiedPressCtrlV;
+            QTest::qWait(proofMs);
+            CHECK(target.keys() == ctrlV);
+            CHECK(target.count("alpha") == (isTaken ? 1 : 0));
+            CHECK(user.isTold(told));
+        }
+    }
+}
+
+TEST_CASE("X11 program with and without a late reader")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget modern(shell), old(shell, {"--class", "Example", "--takes", "text"}, GnomeTarget::X11);
+    QStringList told;
+    const auto pasteInto = [&](GnomeTarget& target) {
+        target.activate();
+        user.choose(target);
+        CHECK(target.gets("alpha"));
+        QTest::qWait(proofMs);
+        CHECK(target.count("alpha") == 1);
+        CHECK(target.keys() == ctrlV);
+        CHECK(user.isTold(told));
+    };
+    told << textUnsure;
+    pasteInto(old);
+    pasteInto(modern);
+    pasteInto(old);
+    // A copy by Ctrl+C is as good for noticing somebody.
+    shell.ask("ReadLate", {300});
+    SECTION("noticed at a paste")
+    {
+        pasteInto(modern);
+    }
+    SECTION("noticed at a copy")
+    {
+        user.history();
+        REQUIRE(user.sees(mainTitle));
+        user.press({Ctrl, C});
+        REQUIRE(eventually([&] { return user.clipboard() == "alpha"; }));
+        QTest::qWait(proofMs);
+    }
+    told << textUnsure;
+    pasteInto(old);
+}
+
+TEST_CASE("Files of the program cannot be looked at")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const bool isProtected = GENERATE(true, false); // else it takes too long
+    INFO(isProtected);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + (isProtected ? QStringList() : QStringList{"CLIP_TEST_TIMES=target-pipes=60"}));
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, isProtected ? QStringList{"--protected"} : QStringList());
+    QStringList told;
+    for (int i = 0; i < 2; ++i) {
+        user.choose(target);
+        CHECK(target.gets("alpha"));
+        CHECK(user.isTold(told << textUnsure));
+        QTest::qWait(proofMs);
+        CHECK(target.count("alpha") == 1);
+        CHECK(target.keys() == ctrlV);
+    }
+    CHECK(user.told() == told);
+    CHECK(clip.errors().count("clip: paste into org.example.target: its open files cannot be read") == 1);
+}
+
+TEST_CASE("Hundred pastes on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian + QStringList{"CLIP_TEST_TIMES=log=1"});
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--takes", "text"});
+    for (int i = 1; i <= 100; ++i) {
+        INFO(i);
+        const QByteArray text = "text " + QByteArray::number(i);
+        REQUIRE(clip.records(QString::fromLatin1(text)));
+        user.choose(target);
+        REQUIRE(target.gets(text));
+        REQUIRE(target.becomesActive());
+        REQUIRE(eventually([&] { return target.keys() == ctrlV; }));
+        REQUIRE(target.pasted().size() == 1);
+    }
+    QTest::qWait(1'500);
+    CHECK(target.pasted().size() == 1);
+    CHECK(user.told().isEmpty());
+    CHECK(clip.titles().size() == 100);
+
+    // For the record: how long the looks into the files of the program took.
+    QList<qint64> took;
+    int found = 0;
+    for (const QByteArray& line : clip.errors().split('\n')) {
+        if (!line.startsWith("clip: look into "))
+            continue;
+        found += line.contains(": new pipe,");
+        took << line.split(' ').value(line.count(' ') - 1).toLongLong();
+    }
+    REQUIRE_FALSE(took.isEmpty());
+    std::ranges::sort(took);
+    CHECK(found >= 100);
+    WARN("looks: " << took.size() << ", with a new pipe: " << found << ", median " << took[took.size() / 2] << " us, longest " << took.last() << " us");
+}
+
+TEST_CASE("Large picture on GNOME is pasted")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    const QByteArray picture = smallPicture();
+    {
+        const Offering offer({"--format", "image/png=" + escaped(picture), "--size", "60"});
+        REQUIRE(eventually([&] { return clip.titles().size() == 1; }, 30'000));
+    }
+    GnomeTarget target(shell, {"--takes", "picture", "--slow", "5000"});
+    user.choose(target);
+    qint64 longestMs = 0, downMs = 0;
+    QElapsedTimer whole, sinceDown;
+    whole.start();
+    while (target.pasted().isEmpty() && !whole.hasExpired(30'000)) {
+        QElapsedTimer one;
+        one.start();
+        const bool isDown = user.held() != 0;
+        longestMs = std::max(longestMs, one.elapsed());
+        if (isDown && !sinceDown.isValid())
+            sinceDown.start();
+        if (!isDown && sinceDown.isValid() && downMs == 0)
+            downMs = std::max<qint64>(sinceDown.elapsed(), 1);
+    }
+    CHECK(whole.elapsed() >= 5'000);
+    CHECK(downMs > 0); // seen at all; Ctrl goes down before V
+    CHECK(downMs <= 200);
+    CHECK(longestMs <= 200);
+    CHECK(eventually([&] { return target.keys() == ctrlV; }));
+    QTest::qWait(proofMs);
+    CHECK(target.pasted().size() == 1);
+    CHECK(target.count(picture.leftJustified(60 * 1024 * 1024, ' ')) == 1);
+    CHECK(user.told().isEmpty());
+    WARN("keys down for " << downMs << " ms, longest answer of the Shell " << longestMs << " ms");
 }

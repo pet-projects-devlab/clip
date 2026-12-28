@@ -39,6 +39,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Timeline"><arg type="as" direction="out"/></method>
+  <method name="ReadLate"><arg type="i" direction="in"/></method>
   <method name="Told"><arg type="as" direction="out"/></method>
   <method name="ClipboardText"><arg type="s" direction="out"/></method>
 </interface></node>`;
@@ -301,6 +302,15 @@ export default class ClipTestHelper extends Extension {
                     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, value);
             }, ms);
         });
+    }
+    // As a clipboard manager: reads what is copied, so many ms after each change; 0: not any more.
+    ReadLate(ms) {
+        if (this._reader)
+            this._selection.disconnect(this._reader);
+        this._reader = ms ? this._selection.connect('owner-changed', (_selection, type, source) => {
+            if (type === Meta.SelectionType.SELECTION_CLIPBOARD && source)
+                setTimeout(() => St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, () => {}), ms);
+        }) : 0;
     }
     ClipboardTextAsync(_values, invocation) {
         St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) =>

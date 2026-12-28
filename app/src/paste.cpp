@@ -37,6 +37,7 @@ QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wordin
         if (type == EntryType::Files)
             return wording(text::filesNotTaken);
         break;
+    case Outcome::Unsure:
     case Outcome::NotSent: break;
     }
     return wording(text::copiedPress, nameOf(keys));

@@ -209,4 +209,8 @@ void PasteGnome::cancel()
         m_desktop.call(QStringLiteral("Cancel"), {}, afterMs, [](const QDBusMessage&) {});
 }
 
+ReaderIs PasteGnome::reader() { return ReaderIs::Target; }
+
+bool PasteGnome::isProvedByTime(qint64, qint64) const { return false; }
+
 } // namespace clip::app

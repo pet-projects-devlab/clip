@@ -16,7 +16,8 @@ enum class Outcome {
     NotSent, // no key that pastes
     KeyTaken,
     ClipboardLost,
-    NotTaken // the keys were pressed, and the target has not asked for the data
+    NotTaken, // the keys were pressed, and the target has not asked for the data
+    Unsure // somebody has asked, and perhaps it was not the target
 };
 
 // What the user is to know of it; empty if the entry has arrived.
@@ -28,7 +29,8 @@ QString copiedWords(const std::optional<Target>& target, const Wording& wording)
 enum class ReaderIs {
     Target,
     Other,  // does not count
-    Unknown // counts, because the target may hide its open files
+    Unknown, // counts, because the target may hide its open files
+    Unproved // the same on GNOME, where a clipboard manager may have asked as well: the time decides
 };
 
 struct PasteRequest {
@@ -49,6 +51,9 @@ public:
     // Its answer may come later. The second may be called in another thread, see requested(). Without them every request is one of the target.
     using FindReader = std::function<void(std::function<void(ReaderIs)>)>;
     void findReaderWith(std::function<void(qint64)> prepare, FindReader find);
+    // Whether a request at this time comes from the target although nobody could find out who it was. Both by monotonicNow().
+    using ProveByTime = std::function<bool(qint64 askedAt, qint64 pressedAt)>;
+    void proveWith(ProveByTime prove) { m_prove = std::move(prove); }
 
     // At the choice, while the entry is being copied. A paste that is still on its way ends without a word.
     // Returns its number, by which one of several windows knows its own.
@@ -113,6 +118,7 @@ private:
     std::atomic<quint64> m_lastAsked = 0;
     std::function<void(qint64)> m_prepareReader;
     FindReader m_findReader;
+    ProveByTime m_prove;
     QTimer m_limit;
     QTimer m_again;
 };

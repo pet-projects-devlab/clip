@@ -7,6 +7,8 @@
 #include "service_fixture.hpp"
 
 #include <QDBusConnectionInterface>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 using namespace clip;
@@ -120,6 +122,30 @@ public:
     {
         desktop->send(target, keys, QDeadlineTimer(ms, Qt::PreciseTimer), [this](const Sent& sent) { answers << sent; });
     }
+    // Sends to this window and lets the extension have pressed the keys, unless the test goes on by itself.
+    void sendTo(const ShellWindow& window, bool isAnswered = true)
+    {
+        shell->active(window);
+        REQUIRE(eventually([&] { return desktop->active() && desktop->active()->window == QByteArray::number(window.number); }));
+        answers.clear();
+        shell->asked.clear();
+        Target to = target;
+        to.window = QByteArray::number(window.number);
+        to.pid = window.pid;
+        desktop->send(to, PasteKeys::CtrlV, QDeadlineTimer(3'000), [this](const Sent& sent) { answers << sent; });
+        REQUIRE(eventually([&] { return shell->asked.size() == 1; }));
+        if (!isAnswered)
+            return;
+        shell->answer("sent", monotonicNow());
+        REQUIRE(endsAs(Sent::Result::Done));
+    }
+    // Somebody asks for the entry on the clipboard.
+    ReaderIs reader()
+    {
+        REQUIRE(OfferedEntry::current());
+        emit OfferedEntry::current()->asked(10);
+        return desktop->reader();
+    }
     [[nodiscard]] bool isAsked(const QStringList& expected) { return eventually([&] { return shell->asked == expected; }); }
     [[nodiscard]] bool endsAs(Sent::Result result, int ms = 5'000)
     {
@@ -134,6 +160,7 @@ public:
         auto entry = std::make_unique<OfferedEntry>(id);
         entry->setData("text/plain", "entry " + QByteArray::number(id));
         OfferedEntry::offer(std::move(entry));
+        QCoreApplication::processEvents();
     }
 
     bool areProgramsKnown = true;
@@ -150,6 +177,53 @@ private:
     const QByteArray m_before;
     const recorder::DesktopEntries m_entries = installed();
 };
+
+// A program that opens a pipe when it is told to, as one does that wants the data of the clipboard.
+class Reading {
+public:
+    Reading()
+    {
+        m_process.start(QStandardPaths::findExecutable("bash"), {"-c", "echo ready; read x; exec 5< <(sleep 5); echo done; read x"});
+        next("ready");
+    }
+    ~Reading()
+    {
+        m_process.kill();
+        m_process.waitForFinished();
+    }
+    void openPipe()
+    {
+        m_process.write("go\n");
+        next("done");
+    }
+    ShellWindow window() const
+    {
+        ShellWindow result = editor;
+        result.pid = static_cast<int>(m_process.processId());
+        return result;
+    }
+
+private:
+    void next(const QByteArray& line)
+    {
+        REQUIRE(eventually([&] { return m_process.canReadLine(); }));
+        REQUIRE(m_process.readLine().trimmed() == line);
+    }
+    QProcess m_process;
+};
+
+ShellWindow hidden() // no such process, so its files cannot be read
+{
+    ShellWindow result = editor;
+    result.pid = 0;
+    return result;
+}
+ShellWindow onX11()
+{
+    ShellWindow result = editor;
+    result.isX11 = true;
+    return result;
+}
 
 QByteArray windowOf(const std::optional<Target>& found) { return found ? found->window : QByteArray("none"); }
 
@@ -411,6 +485,128 @@ TEST_CASE("Second choice at every step on GNOME")
     test.shell->answer("sent", 5);
     CHECK(test.endsAs(Sent::Result::Done));
     CHECK_FALSE(isFirstTold);
+}
+
+TEST_CASE("Who has asked for the data on GNOME")
+{
+    GnomeTest test;
+    GnomeTest::offer(1);
+    CHECK(test.reader() == ReaderIs::Other); // nothing has been pasted
+    Reading program;
+    test.sendTo(program.window());
+    CHECK(test.reader() == ReaderIs::Other);
+    program.openPipe();
+    CHECK(test.reader() == ReaderIs::Target);
+    test.shell->active(other); // it has the keyboard now
+    REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "8"; }));
+    CHECK(test.reader() == ReaderIs::Other);
+
+    test.sendTo(hidden());
+    CHECK(test.reader() == ReaderIs::Unproved);
+    test.sendTo(onX11());
+    CHECK(test.reader() == ReaderIs::Unproved);
+    test.shell->active(other);
+    REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "8"; }));
+    CHECK(test.reader() == ReaderIs::Other);
+    test.desktop->cancel();
+    CHECK(test.reader() == ReaderIs::Other);
+}
+
+TEST_CASE("Proof by the time on GNOME")
+{
+    constexpr qint64 ms = 1'000;
+    GnomeTest test;
+    const auto proves = [&](qint64 askedMs, qint64 pressedMs = 0) { // after the keys, and those after the offering
+        const qint64 pressedAt = monotonicNow() + pressedMs * ms;
+        return test.desktop->isProvedByTime(pressedAt + askedMs * ms, pressedAt);
+    };
+    GnomeTest::offer(1);
+    CHECK_FALSE(proves(10)); // nothing has been observed in this login
+    SECTION("nobody reads late")
+    {
+        QTest::qWait(1'050);
+        GnomeTest::offer(2);
+        const ShellWindow window = GENERATE(hidden(), onX11());
+        test.sendTo(window);
+        CHECK(test.reader() == ReaderIs::Unproved);
+        GnomeTest::offer(3);
+        CHECK(proves(10));
+        CHECK(proves(150));
+        CHECK_FALSE(proves(151));
+        CHECK(proves(10, 800));
+        CHECK_FALSE(proves(10, 900)); // so late nothing is observed any more
+        QTest::qWait(60);
+        CHECK(test.reader() == ReaderIs::Unproved); // says nothing about others
+        CHECK(proves(10));
+    }
+    SECTION("somebody reads late")
+    {
+        QTest::qWait(100);
+        CHECK(test.reader() == ReaderIs::Other);
+        QTest::qWait(1'000);
+        GnomeTest::offer(2);
+        CHECK_FALSE(proves(10));
+        QTest::qWait(1'050);
+        GnomeTest::offer(3);
+        CHECK_FALSE(proves(10));
+    }
+    SECTION("the target reads late")
+    {
+        Reading program;
+        test.sendTo(program.window());
+        program.openPipe();
+        QTest::qWait(60);
+        CHECK(test.reader() == ReaderIs::Target);
+        QTest::qWait(1'000);
+        GnomeTest::offer(2);
+        CHECK(proves(10));
+    }
+    SECTION("another program copies within the second")
+    {
+        const OtherCopy copy("somebody else's");
+        REQUIRE(eventually([] { return OfferedEntry::current() == nullptr; }));
+        QTest::qWait(1'050);
+        GnomeTest::offer(2);
+        CHECK_FALSE(proves(10));
+    }
+}
+
+TEST_CASE("Connection breaks after the keys")
+{
+    GnomeTest test;
+    GnomeTest::offer(1);
+    Reading program;
+    const bool isHidden = GENERATE(false, true);
+    INFO(isHidden);
+    test.sendTo(isHidden ? hidden() : program.window(), false);
+    const auto breaks = [&] {
+        test.shell->end();
+        REQUIRE(eventually([&] { return !test.gnome.isConnected(); }));
+    };
+    const auto takes = [&] {
+        program.openPipe();
+        CHECK(test.reader() == (isHidden ? ReaderIs::Unproved : ReaderIs::Target));
+    };
+    const qint64 before = monotonicNow();
+    SECTION("nobody has asked")
+    {
+        breaks();
+        CHECK(test.answers.isEmpty());
+        CHECK(test.endsAs(Sent::Result::NotSent, 1'500));
+    }
+    SECTION("the target has asked before")
+    {
+        takes();
+        breaks();
+        CHECK(test.endsAs(isHidden ? Sent::Result::NotSent : Sent::Result::Done, 1'500));
+        CHECK(test.answers.value(0).pressedAt <= before);
+    }
+    SECTION("it asks afterwards")
+    {
+        breaks();
+        takes();
+        CHECK(test.endsAs(isHidden ? Sent::Result::NotSent : Sent::Result::Done, 1'500));
+    }
 }
 
 #include "paste_gnome_test.moc"

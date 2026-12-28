@@ -2,6 +2,7 @@
 
 #include "entry_copy.hpp"
 #include "gnome_desktop.hpp"
+#include "paste.hpp"
 #include "paste_rules.hpp"
 
 #include <QMap>
@@ -36,6 +37,11 @@ public:
     void send(const Target& target, PasteKeys keys, QDeadlineTimer end, std::function<void(Sent)> done) override;
     void cancel() override;
     void programsKnown() override;
+
+    // While a request for the entry on the clipboard is being answered: who has asked. Takes at most 20 ms.
+    ReaderIs reader();
+    // Whether a request whose program cannot be found out comes from the target, both by monotonicNow().
+    bool isProvedByTime(qint64 askedAt, qint64 pressedAt) const;
 
 private:
     std::optional<Target> targetOf(const ShellWindow& window) const;
