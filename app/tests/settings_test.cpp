@@ -172,6 +172,17 @@ TEST_CASE("General choices reach the next process")
     CHECK((Settings(read.path()).general() == chosen));
 }
 
+TEST_CASE("General choices outlast a file that is removed")
+{
+    const SettingsFile file;
+    file.write("[program]\ntrayIcon=false\nchoice=copy\n");
+    Settings settings(file.path());
+    REQUIRE(QFile::remove(file.path()));
+    settings.setKeepRules({.days = 30});
+    for (const char* line : {"trayIcon=false", "choice=copy"})
+        CHECK(bytesOf(file.path()).contains(line));
+}
+
 TEST_CASE("Choice whose writing failed is written with the next one")
 {
     const SettingsFile file;

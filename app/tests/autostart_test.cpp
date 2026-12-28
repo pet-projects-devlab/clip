@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QTemporaryDir>
 
+#include <cerrno>
+
 using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
@@ -64,6 +66,11 @@ TEST_CASE("Autostart is switched off and on")
         CHECK(folders.users() == entry + (key.startsWith("Hidden") ? "Hidden=false\n" : "X-GNOME-Autostart-enabled=true\n"));
         REQUIRE(QFile::remove(folders.in(folders.user())));
     }
+
+    // Another program has just emptied the file.
+    folders.write(folders.user(), "");
+    CHECK_FALSE(autostart.set(false));
+    CHECK(folders.users() == hiddenEntry);
 }
 
 TEST_CASE("Own autostart file is kept")
@@ -128,6 +135,9 @@ TEST_CASE("Autostart changed outside Clip")
         {entry + "Hidden=true\nX-GNOME-Autostart-enabled=false\n", entry + "Hidden=false\nX-GNOME-Autostart-enabled=true\n"},
         // Without a command nothing is started.
         {"[Desktop Entry]\nX-Mine=1\n", "[Desktop Entry]\nX-Mine=1\nExec=/usr/bin/clip --background\n"},
+        {"[Desktop Entry]\nExec=\n", "[Desktop Entry]\nExec=/usr/bin/clip --background\n"},
+        {"# mine", "# mine\n" + entry.first(entry.indexOf("NoDisplay"))},
+        {"", {}},
         // Nor with one that is said not to be there.
         {entry + "TryExec=/nowhere/clip\n", entry},
     }));
@@ -179,6 +189,12 @@ TEST_CASE("Autostart cannot be written")
     const AutostartFolders folders;
     folders.write(folders.system(), entry);
     const Autostart autostart = folders.autostart();
+    const QString parent = QFileInfo(folders.user()).path();
+    REQUIRE(QDir().mkpath(parent));
+    setMode(parent, 0500);
+    CHECK(autostart.set(false) == qt_error_string(EACCES));
+    setMode(parent, 0700);
+
     REQUIRE(QDir().mkpath(folders.user()));
     setMode(folders.user(), 0500);
     CHECK_FALSE(autostart.set(false).value_or(QString()).isEmpty());

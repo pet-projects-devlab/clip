@@ -126,7 +126,7 @@ TEST_CASE("General page with the keyboard alone")
     CHECK(QApplication::focusWidget() == test.part("generalItem"));
     CHECK((test.values->general() == General{.hasTray = false, .choosing = {.pastes = false, .isPlain = true}}));
     CHECK(test.autostart.state() == Autostart::State::Off);
-    CHECK(test.said("choiceHint") == u"Clip скопирует запись и назовёт клавиши для вставки.");
+    CHECK(test.said("choiceHint") == u"Clip скопирует запись. Быстрая вставка назовёт и клавиши для вставки.");
 }
 
 TEST_CASE("Autostart switch on the page")

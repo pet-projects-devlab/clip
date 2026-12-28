@@ -335,6 +335,16 @@ TEST_CASE("Trouble that is not told")
         CHECK(notifications.told.isEmpty());
         isTold = false;
     }
+    SECTION("shown by the window, and new trouble after it was closed")
+    {
+        notification.setTold(true);
+        setFull(true);
+        setFull(false);
+        test.window->close();
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        setFull(true);
+    }
     SECTION("with the icon")
     {
         test.window->close();
