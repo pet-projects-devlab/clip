@@ -1,3 +1,4 @@
+#include "excluded_programs.hpp"
 #include "format_names.hpp"
 #include "kwin.hpp"
 #include "played_clip.hpp"
@@ -674,6 +675,26 @@ TEST_CASE("Excluded copy stays out after a restart")
     CHECK(eventually([&] { return reading.titles() == QStringList{"next"}; }));
     CHECK(eventually([&] { return !folder.exists("kept-out"); }));
     qunsetenv("XDG_SESSION_ID");
+}
+
+TEST_CASE("Copies from known managers stay out")
+{
+    // The real programs, without any setting.
+    const X11Client desk;
+    RunningClip clip;
+    for (const app::Exclusion& manager : app::knownManagers()) {
+        for (const QString& id : manager.ids) {
+            INFO(id.toStdString());
+            Offering offer(window(id.toUpper(), "hunter2"));
+            desk.activate(id.toUpper().toUtf8());
+            offer.copy();
+            QTest::qWait(200);
+            CHECK(offer.requests() == QByteArrayList{});
+        }
+    }
+    QTest::qWait(700);
+    CHECK(clip.records("ordinary"));
+    CHECK(clip.titles() == QStringList{"ordinary"});
 }
 
 TEST_CASE("Rules stay while Clip is gone")
