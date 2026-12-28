@@ -1,10 +1,12 @@
 #include "appearance.hpp"
+#include "file_fixture.hpp"
 #include "file_view.hpp"
 #include "filter_bar.hpp"
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "printing.hpp"
 #include "program_icons.hpp"
+#include "recording_window_fixture.hpp"
 #include "theme.hpp"
 #include "window_fixture.hpp"
 
@@ -13,7 +15,10 @@
 #include <QDialog>
 #include <QMenu>
 #include <QScopeGuard>
+#include <QScreen>
+#include <QScrollBar>
 #include <QSignalSpy>
+#include <QSplitter>
 
 using namespace clip;
 using namespace clip::app;
@@ -271,4 +276,357 @@ TEST_CASE("Open dates dialog follows a change")
     CHECK(bar->filters().time == TimeChoice::Dates);
     CHECK(bar->filters().firstDay == firstDay);
     CHECK(bar->filters().lastDay == lastDay);
+}
+
+namespace {
+
+const QDateTime noon(QDate(2026, 12, 27), QTime(12, 0));
+
+// Rows of three heights: every third one is a file, every fourth of the others a picture.
+void fillWithAll(HistoryStore& store, int count)
+{
+    for (int i = count; i >= 1; --i) {
+        const qint64 copied = noon.addSecs(-60 * i).toMSecsSinceEpoch();
+        NewEntry entry = textCopy(QString("item %1").arg(i), copied);
+        if (i % 3 == 0)
+            entry = fileCopy({{Files::uriOf(QString("/nowhere/item %1.txt").arg(i)), false, 10, 1'000}}, copied);
+        else if (i % 4 == 0)
+            entry = pictureCopy(pngOf({40 + i, 30}), {40 + i, 30}, "image/png", copied);
+        entry.program = Program{"editor", "Editor"};
+        REQUIRE(store.add(entry));
+    }
+}
+
+std::string said(const Appearance& appearance)
+{
+    QStringList words;
+    for (const auto& [key, word] : wordsOf(appearance).asKeyValueRange())
+        words << key + u'=' + word;
+    return words.join(u' ').toStdString();
+}
+
+// What the user looks at in the list.
+struct Looked {
+    qint64 first = 0; // the first row in view
+    qint64 selected = 0;
+    bool isSelectedInView = false;
+    int scrolled = 0;
+
+    explicit Looked(const WindowTest& test)
+    {
+        const QList<int> rows = test.view()->rowsInView();
+        first = rows.isEmpty() ? 0 : test.list().at(rows.first()).id;
+        if (const QModelIndex current = test.view()->currentIndex(); current.isValid()) {
+            selected = test.list().at(current.row()).id;
+            const QRect area = test.view()->visualRect(current);
+            isSelectedInView = area.top() >= 0 && area.bottom() < test.view()->viewport()->height();
+        }
+        scrolled = test.view()->verticalScrollBar()->value();
+    }
+};
+
+// One after the other, so that rows get higher and lower.
+const Appearance manyAppearances[] = {
+    {.theme = Theme::Dark},
+    {.theme = Theme::Dark, .textSize = TextSize::Large},
+    {.theme = Theme::Dark, .textSize = TextSize::Large, .density = Density::Compact},
+    {.theme = Theme::Dark, .textSize = TextSize::Large, .density = Density::Compact, .hasRowDetails = false},
+    {.theme = Theme::Light, .textSize = TextSize::Small, .density = Density::Compact, .hasRowDetails = false},
+    {.theme = Theme::Light, .textSize = TextSize::Small},
+    {},
+};
+
+} // namespace
+
+TEST_CASE("Appearance changes while the user is at work")
+{
+    WindowTest test;
+    test.clock = [] { return noon; };
+    test.timings.undoMs = 6'000;
+    prepare(test.file, [](HistoryStore& store) {
+        fillWithAll(store, 120);
+        REQUIRE(store.add(textCopy("something else", noon.toMSecsSinceEpoch())));
+    });
+    test.open();
+    test.searchFor("item");
+    test.click("time");
+    REQUIRE(eventually([] { return QApplication::activePopupWidget(); }));
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    REQUIRE(menu);
+    menu->setActiveAction(menu->actions()[1]); // today
+    QTest::keyClick(menu, Qt::Key_Return);
+    REQUIRE(test.settled());
+    const Filters filters = test.window->findChild<FilterBar*>()->filters();
+    REQUIRE(filters.time == TimeChoice::Today);
+
+    test.view()->setCurrentIndex(test.list().index(5));
+    QElapsedTimer sinceDeletion;
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+    sinceDeletion.start();
+    QScrollBar* bar = test.view()->verticalScrollBar();
+    bar->setValue(1'007);
+    const QList<int> rows = test.view()->rowsInView();
+    REQUIRE(rows.size() > 6);
+    // Its entry comes with the rows, which must not be scrolled for it.
+    test.view()->setCurrentIndex(test.list().index(rows[rows.size() / 2]));
+    const Looked before(test);
+    REQUIRE(before.isSelectedInView);
+    for (const Appearance& appearance : manyAppearances) {
+        INFO(said(appearance));
+        test.scheme.choose(appearance);
+        QTest::qWait(60);
+        const Looked now(test);
+        CHECK(now.first == before.first);
+        CHECK(now.selected == before.selected);
+        CHECK(now.isSelectedInView);
+        CHECK(test.search()->text() == u"item");
+        CHECK(test.search()->hasFocus());
+        CHECK(test.window->findChild<FilterBar*>()->filters() == filters);
+        CHECK(test.child("undoOffer")->isVisible());
+        CHECK(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        CHECK((test.search()->font().pixelSize() == Look(false, QApplication::font(), appearance.textSize).font(15).pixelSize()));
+        EntryDelegate expected(Look(false, QApplication::font(), appearance.textSize));
+        expected.setStyle({.density = appearance.density, .hasDetails = appearance.hasRowDetails});
+        CHECK(static_cast<const EntryDelegate*>(test.view()->itemDelegate())->rowHeight() == expected.rowHeight());
+    }
+    CHECK(sinceDeletion.elapsed() < 5'500);
+    CHECK(eventually([&] { return !test.child("undoOffer")->isVisible(); }, 8'000));
+    CHECK(sinceDeletion.elapsed() > 5'500);
+    CHECK(sinceDeletion.elapsed() < 7'000);
+}
+
+TEST_CASE("Place in the list at its ends and without a selection in view")
+{
+    const auto open = [](WindowTest& test, int entries) {
+        test.clock = [] { return noon; };
+        prepare(test.file, [&](HistoryStore& store) { fillWithAll(store, entries); });
+        test.open();
+    };
+    SECTION("at the top, with the selected row below")
+    {
+        WindowTest test;
+        open(test, 60);
+        test.view()->setCurrentIndex(test.list().index(2));
+        test.view()->verticalScrollBar()->setValue(0);
+        for (const Appearance& appearance : manyAppearances) {
+            INFO(said(appearance));
+            test.scheme.choose(appearance);
+            CHECK(Looked(test).scrolled == 0);
+        }
+    }
+    SECTION("at the end")
+    {
+        WindowTest test;
+        open(test, 60);
+        QScrollBar* bar = test.view()->verticalScrollBar();
+        bar->setValue(bar->maximum());
+        for (const Appearance& appearance : manyAppearances) {
+            INFO(said(appearance));
+            const qint64 first = Looked(test).first;
+            test.scheme.choose(appearance);
+            // Lower rows: more of them come into view from above.
+            CHECK((Looked(test).first == first || bar->value() == bar->maximum()));
+        }
+    }
+    SECTION("less than one page")
+    {
+        WindowTest test;
+        open(test, 3);
+        for (const Appearance& appearance : manyAppearances) {
+            INFO(said(appearance));
+            test.scheme.choose(appearance);
+            CHECK(Looked(test).scrolled == 0);
+            CHECK(test.view()->rowsInView().size() == 3);
+        }
+    }
+    SECTION("the selected row is far away")
+    {
+        WindowTest test;
+        open(test, 120);
+        const qint64 selected = Looked(test).selected;
+        test.view()->verticalScrollBar()->setValue(2'003);
+        const qint64 first = Looked(test).first;
+        for (const Appearance& appearance : manyAppearances) {
+            INFO(said(appearance));
+            test.scheme.choose(appearance);
+            CHECK(Looked(test).first == first);
+            CHECK(Looked(test).selected == selected);
+            CHECK_FALSE(Looked(test).isSelectedInView);
+        }
+    }
+    SECTION("nothing is selected, because there is nothing")
+    {
+        WindowTest test;
+        open(test, 0);
+        for (const Appearance& appearance : manyAppearances)
+            test.scheme.choose(appearance);
+        CHECK(test.child("message")->isVisible());
+    }
+}
+
+TEST_CASE("Appearance changes while something is on its way")
+{
+    WindowTest test;
+    test.clock = [] { return noon; };
+    prepare(test.file, [](HistoryStore& store) { fillWithAll(store, 60); });
+    test.open();
+    const Appearance &one = manyAppearances[3], &other = manyAppearances[4];
+    const auto isReady = [&] {
+        const auto pictures = std::ranges::count_if(test.view()->rowsInView(), [&](int row) { return test.list().at(row).type == EntryType::Image; });
+        return test.window->isPreviewUpToDate() && test.window->contents().pictureCount() >= pictures;
+    };
+    SECTION("the list")
+    {
+        Occupied store(*test.service);
+        test.type("item 2");
+        QTest::qWait(300);
+        test.scheme.choose(one);
+        test.scheme.choose(other); // at once
+        store.release();
+        REQUIRE(test.settled());
+        CHECK(test.titles().contains("item 25"));
+        CHECK_FALSE(test.titles().contains("item 31"));
+        CHECK(Looked(test).scrolled == 0);
+        CHECK(eventually(isReady));
+    }
+    SECTION("the preview and the thumbnails")
+    {
+        const auto picture = std::ranges::find_if(test.view()->rowsInView(), [&](int row) { return test.list().at(row).type == EntryType::Image; });
+        REQUIRE(picture != test.view()->rowsInView().end());
+        Occupied store(*test.service);
+        for (int row = 0; row < test.list().rowCount(); ++row) {
+            if (test.list().at(row).type == EntryType::Image) {
+                test.view()->setCurrentIndex(test.list().index(row));
+                break;
+            }
+        }
+        QTest::qWait(100);
+        test.scheme.choose(one);
+        test.scheme.choose(other);
+        store.release();
+        CHECK(eventually([&] { return test.child<PictureView>("picture")->hasPicture(); }));
+        CHECK(eventually(isReady));
+    }
+    SECTION("nothing, but the window is hidden or minimised")
+    {
+        test.scheme.choose(one);
+        test.window->showMinimized();
+        test.scheme.choose(other);
+        test.window->showFresh();
+        REQUIRE(test.settled());
+        CHECK(eventually(isReady));
+        test.window->close();
+        test.scheme.choose(one);
+        test.window->showFresh();
+        REQUIRE(test.settled());
+        CHECK(eventually(isReady));
+        CHECK(test.search()->font().pixelSize() == 18);
+        CHECK(test.child("previewTitle")->font().pixelSize() == 19);
+    }
+}
+
+namespace {
+
+// Everything of a main window in one appearance: pictures, and what is read aloud or in tool tips.
+struct Shown {
+    QString scene;
+    QImage picture;
+    QStringList words;
+};
+
+QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChangedLater)
+{
+    // As different from the wanted one as can be.
+    const Appearance other{.theme = wanted.theme == Theme::Dark ? Theme::Light : Theme::Dark,
+                           .textSize = wanted.textSize == TextSize::Large ? TextSize::Small : TextSize::Large,
+                           .density = wanted.density == Density::Compact ? Density::Spacious : Density::Compact,
+                           .hasRowDetails = !wanted.hasRowDetails};
+    RecordingWindow test;
+    test.settings.extension.holdMs = 10;
+    test.timings.undoMs = 60'000;
+    test.clock = [] { return noon; };
+    test.scheme.choose(isChangedLater ? other : wanted);
+    prepare(test.file, [&](HistoryStore& store) {
+        const FileDetails here = files.details("here.txt"), changed{files.uriOf(files.path("changed.txt")), false, 3, 1'000},
+                          gone{files.uriOf(files.path("gone.txt")), false, 10, 1'000};
+        const auto add = [&](NewEntry entry) {
+            entry.copiedAtMs = noon.addSecs(-3'600).toMSecsSinceEpoch();
+            entry.program = Program{"editor", "Editor"};
+            REQUIRE(store.add(entry));
+        };
+        add(textCopy("first"));
+        add(fileCopy({here}));
+        add(fileCopy({gone}));
+        add(fileCopy({here, gone, changed}));
+        add(pictureCopy(pngOf({300, 200}), {300, 200}));
+        add(pictureCopy("no picture", {300, 200}));
+        add(formattedCopy("second", "<b>second</b><ul><li>item</li></ul>", 2));
+    });
+    test.open();
+    test.connectRecorder();
+    QList<Shown> result;
+    const auto take = [&](const QString& scene, const std::function<QWidget*()>& what = {}) {
+        if (isChangedLater) {
+            test.scheme.choose(other);
+            QTest::qWait(40);
+            test.scheme.choose(wanted);
+        }
+        test.window->resize(1'250, 900);
+        test.window->findChild<QSplitter*>()->setSizes({600, 650});
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && test.window->contents().pictureCount() == 1; }));
+        QTest::qWait(150); // thumbnails in their new size
+        const QWidget* shown = what ? what() : test.window.get();
+        result << Shown{scene, const_cast<QWidget*>(shown)->grab().toImage(), wordsIn(*shown)};
+    };
+    take("a formatted text");
+    take("the menu", [&] {
+        test.click("menu");
+        REQUIRE(eventually([] { return QApplication::activePopupWidget(); }));
+        return QApplication::activePopupWidget();
+    });
+    QApplication::activePopupWidget()->close();
+    test.recorder->send(handover::State{handover::RecorderState::NotWorking, "extension-version"});
+    REQUIRE(eventually([&] { return test.child("extension")->isVisible(); }));
+    take("a message");
+    test.recorder->send(handover::State{handover::RecorderState::Recording, {}});
+    REQUIRE(eventually([&] { return !test.child("extension")->isVisible(); }));
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+    REQUIRE(eventually([&] { return test.child("pictureNote")->isVisible(); }));
+    take("undo, and a picture that cannot be shown");
+    test.press(Qt::Key_Down);
+    REQUIRE(eventually([&] { return test.child<PictureView>("picture")->hasPicture(); }));
+    take("a picture");
+    for (const char* state : {"Не найдено: 1; Изменено: 1", "Файл не найден", "✓ Файл на месте, после копирования не менялся"}) {
+        test.press(Qt::Key_Down);
+        REQUIRE(eventually([&] { return test.child("fileState")->isVisible() && test.label("fileState") == state; }));
+        take(state);
+    }
+    test.type("nothing like it");
+    REQUIRE(test.settled());
+    take("nothing found");
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Changed window equals a new one")
+{
+    const Files files;
+    files.write("here.txt", "0123456789");
+    files.write("changed.txt", "longer than before");
+    QApplication::setCursorFlashTime(0);
+    for (const Appearance& wanted : {Appearance{.theme = Theme::Dark, .textSize = TextSize::Large, .density = Density::Compact, .hasRowDetails = false},
+                                     Appearance{.theme = Theme::Light, .textSize = TextSize::Small, .density = Density::Compact},
+                                     Appearance{.theme = Theme::Light}}) {
+        const QList<Shown> right = scenesOf(files, wanted, false), these = scenesOf(files, wanted, true);
+        REQUIRE(these.size() == right.size());
+        for (qsizetype i = 0; i < these.size(); ++i) {
+            INFO(said(wanted) << ": " << right[i].scene.toStdString());
+            CHECK(these[i].words == right[i].words);
+            CHECK(these[i].picture.size() == right[i].picture.size());
+            CHECK(these[i].picture == right[i].picture);
+        }
+    }
 }
