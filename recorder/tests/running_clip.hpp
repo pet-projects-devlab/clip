@@ -52,6 +52,9 @@ public:
         const QString recorder = installedIn.isEmpty() ? QStringLiteral(CLIP_RECORDER) : installedIn + "/clip-recorder";
         for (const char* folder : {"bin", "config", "data", "runtime"})
             REQUIRE(QDir(m_folder.path()).mkdir(QString::fromLatin1(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        REQUIRE(QDir(m_folder.path()).mkpath("share/applications"));
+        QFile entry(m_folder.filePath("share/applications/org.clip.Clip.desktop")); // Clip only looks whether it is there
+        REQUIRE(entry.open(QIODevice::WriteOnly));
         REQUIRE(QFile::copy(original, clipProgram()));
         REQUIRE(QFile::copy(recorder, recorderProgram()));
         environment = QProcessEnvironment::systemEnvironment();
@@ -68,8 +71,12 @@ public:
     void end()
     {
         // Both at once, else the one that is left starts the other again.
-        for (int i = 0; i < 20 && !(clips() + recorders()).isEmpty(); ++i) {
-            for (const qint64 pid : clips() + recorders())
+        const auto all = [this] { // also those whose files have been replaced or removed
+            const QString gone = QStringLiteral(" (deleted)");
+            return clips() + recorders() + processesOf(clipProgram() + gone) + processesOf(recorderProgram() + gone);
+        };
+        for (int i = 0; i < 20 && !all().isEmpty(); ++i) {
+            for (const qint64 pid : all())
                 ::kill(static_cast<pid_t>(pid), SIGKILL);
             QTest::qWait(50);
         }

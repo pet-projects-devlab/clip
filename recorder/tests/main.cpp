@@ -34,20 +34,16 @@ void answer(char letter)
 
 int runAsQuittingClip(int argc, char** argv)
 {
-    const QApplication app(argc, argv);
-    QSocketNotifier input(0, QSocketNotifier::Read);
-    using Show = clip::app::ClipApp::Show;
-    const QStringList arguments = QApplication::arguments();
-    const Show show = arguments.contains("--quick") ? Show::Quick : arguments.size() == 1 ? Show::Window : Show::Nothing;
-    return clip::app::runClip(show, [&](clip::app::ClipApp& program) {
-        QObject::connect(&input, &QSocketNotifier::activated, &program, [&] {
+    return clip::app::runClip(argc, argv, [](clip::app::ClipApp& program) {
+        auto* input = new QSocketNotifier(0, QSocketNotifier::Read, &program);
+        QObject::connect(input, &QSocketNotifier::activated, &program, [&program, input] {
             char letter = 0;
             const bool isThere = ::read(0, &letter, 1) == 1; // not at the end of the input, as in one that was started again
             if (isThere && (letter == '?' || letter == '!')) {
                 answer(letter);
                 return;
             }
-            input.setEnabled(false);
+            input->setEnabled(false);
             if (isThere)
                 program.quit();
         });

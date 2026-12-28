@@ -29,6 +29,9 @@ quint32 placeOf(const QKeyEvent& key)
 HeldKeys::HeldKeys(QObject* parent) : QObject(parent)
 {
     qApp->installEventFilter(this);
+    // A key released while the keyboard goes from one window to the next is heard by neither (Qt drops it on Wayland), and
+    // the program stays active all the time.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this] { m_held.clear(); });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive)
             m_held.clear();

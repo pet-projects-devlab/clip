@@ -32,6 +32,7 @@ add_library(clip_app STATIC
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/excluded_programs.cpp
     src/history_service.cpp
     src/late_readers.cpp
     src/hotkeys.cpp
@@ -47,6 +48,8 @@ add_library(clip_app STATIC
     src/gnome_desktop.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
+    src/privacy_page.cpp
+    src/program_dialog.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
@@ -68,6 +71,7 @@ add_library(clip_app STATIC
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp
+    src/program_files.cpp
     src/program_icons.cpp
     src/quick_place.cpp
     src/quick_window.cpp
@@ -79,6 +83,7 @@ add_library(clip_app STATIC
     src/session_notes.cpp
     src/settings.cpp
     src/settings_window.cpp
+    src/take_over.cpp
     src/target_pipes.cpp
     src/theme.cpp
     src/tray.cpp
@@ -96,7 +101,7 @@ file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} reso
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
 qt_add_resources(clip_app clip_icons PREFIX /clip BASE resources FILES ${CLIP_ICONS} data/org.clip.Clip.svg)
 
-add_executable(clip src/main.cpp)
+add_executable(clip src/main.cpp src/self_check.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)
 
 install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})

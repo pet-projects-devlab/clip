@@ -27,11 +27,21 @@ QString troubleText(const Recording& recording, const Wording& wording)
 
 } // namespace
 
+QString namelessText(const Recording& recording, const Wording& wording)
+{
+    if (recording.doesNotFitQt())
+        return wording(text::exclusionsNeedPackage);
+    return recording.areNamesMissing() ? wording(text::programsNameless) + u' ' + wording(text::logInAgain) : QString();
+}
+
 QString recordingText(const Recording& recording, const Wording& wording)
 {
     switch (recording.state()) {
     case Recording::State::On: return wording(text::recordingOn);
-    case Recording::State::Paused: return wording(text::recordingPaused);
+    case Recording::State::Paused:
+        if (const std::optional<QDateTime> end = recording.pausedUntil())
+            return wording(text::recordingPausedUntil, wording.time(*end));
+        return wording(text::recordingPaused);
     case Recording::State::NotWorking:
         return wording(text::recordingFails, troubleText(recording, wording));
     case Recording::State::Starting: return wording(text::recordingStarts);
@@ -59,7 +69,8 @@ QString reportText(const Recording::Report& report, const Wording& wording)
     QStringList reasons;
     int all = 0;
     for (const auto& [count, words] : {std::pair(report.tooLarge, &text::tooLarge), std::pair(report.noAnswer, &text::noAnswer),
-                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed)}) {
+                                       std::pair(report.lost, &text::tooManyWaiting), std::pair(report.notSaved, &text::savingFailed),
+                                       std::pair(report.tooEarly, &text::tooEarly)}) {
         all += count;
         if (count > 0)
             reasons << wording(*words, wording.number(count));

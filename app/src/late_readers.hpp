@@ -20,7 +20,7 @@ public:
     static constexpr qint64 atOnceMs = 50;         // GNOME itself reads every new entry so early
 
     // Clip has put an entry on the clipboard. Ends the observation before.
-    void offered(qint64 now);
+    void offered(qint64 now, bool isFiles = false);
     // Somebody has asked for its data. `isTargets`: the program that is being pasted into, without doubt.
     void request(qint64 now, bool isTargets);
     // Another program has copied something.
@@ -28,12 +28,15 @@ public:
     // The entry is pasted into a program whose requests cannot be told from those of others: this observation says nothing.
     void ambiguous();
 
-    State state(qint64 now) const;
+    // For a paste of files, or of anything else. Who reads other things late is taken to read files late, too.
+    State state(qint64 now, bool isFiles = false) const;
 
 private:
     void conclude(qint64 now);
 
     State m_state = State::Unknown;
+    State m_stateOfFiles = State::Unknown;
+    bool m_isFiles = false; // the entry that is observed
     std::optional<qint64> m_offeredAt; // while observing
 };
 

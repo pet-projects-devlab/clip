@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 using clip::app::LateReaders;
 using State = LateReaders::State;
@@ -43,4 +44,41 @@ TEST_CASE("Late readers are noticed")
     LateReaders readers;
     events(readers);
     CHECK(readers.state(now) == expected);
+}
+
+// The icons on Ubuntu's desktop read files a little later, and nothing else.
+TEST_CASE("Late readers of files are told apart")
+{
+    LateReaders readers;
+    const auto states = [&](qint64 now) { return std::pair(readers.state(now), readers.state(now, true)); };
+    SECTION("somebody reads files late")
+    {
+        readers.offered(0, true);
+        readers.request(80, false);
+        CHECK(states(80) == std::pair(State::Unknown, State::Somebody)); // nothing is known of texts and pictures yet
+        readers.offered(2'000);
+        CHECK(states(3'000) == std::pair(State::Nobody, State::Somebody));
+    }
+    SECTION("somebody reads other things late")
+    {
+        readers.offered(0);
+        readers.request(80, false);
+        CHECK(states(80) == std::pair(State::Somebody, State::Somebody)); // then files as well
+        readers.offered(2'000, true);
+        CHECK(states(3'000) == std::pair(State::Somebody, State::Somebody));
+    }
+    SECTION("nobody reads late")
+    {
+        readers.offered(0);
+        CHECK(states(1'000) == std::pair(State::Nobody, State::Unknown));
+        readers.offered(2'000, true);
+        CHECK(states(3'000) == std::pair(State::Nobody, State::Nobody));
+    }
+    SECTION("the kind of the last entry counts")
+    {
+        readers.offered(0, true);
+        readers.offered(500);
+        readers.request(600, false);
+        CHECK(states(600) == std::pair(State::Somebody, State::Somebody));
+    }
 }

@@ -1,16 +1,17 @@
-// A window of a program. window.js ID [TITLE]; ends with its input. Prints "shown" and then every key that is pressed in
-// it, with the modifiers that are held. TITLE "Alone": the shortcuts of the Shell are switched off while it has the keyboard.
+// A window of a program. window.js ID [TITLE]; each line of its input is a new title, and it ends with it. Prints "shown" and
+// then every key that is pressed in it, with the modifiers that are held. TITLE "Alone": the shortcuts of the Shell are
+// switched off while it has the keyboard.
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GioUnix from 'gi://GioUnix';
 import Gtk from 'gi://Gtk?version=4.0';
 
-const [id, title = 'Window'] = ARGV;
+const [id, firstTitle = 'Window'] = ARGV;
 GLib.set_prgname(id);
 const app = new Gtk.Application({application_id: id, flags: Gio.ApplicationFlags.NON_UNIQUE});
 app.connect('activate', () => {
-    const window = new Gtk.ApplicationWindow({application: app, title, default_width: 300, default_height: 200});
+    const window = new Gtk.ApplicationWindow({application: app, title: firstTitle, default_width: 300, default_height: 200});
     const keys = new Gtk.EventControllerKey();
     const {CONTROL_MASK, SHIFT_MASK, ALT_MASK} = Gdk.ModifierType;
     keys.connect('key-pressed', (_keys, value, _code, state) => {
@@ -20,12 +21,19 @@ app.connect('activate', () => {
     });
     window.add_controller(keys);
     window.connect('notify::is-active', () => {
-        if (title === 'Alone' && window.is_active)
+        if (firstTitle === 'Alone' && window.is_active)
             window.get_surface().inhibit_system_shortcuts(null);
     });
     window.present();
     print('shown');
 });
 const input = new Gio.DataInputStream({base_stream: GioUnix.InputStream.new(0, false)});
-input.read_line_async(GLib.PRIORITY_DEFAULT, null, () => app.quit());
+const readNext = () => input.read_line_async(GLib.PRIORITY_DEFAULT, null, (_input, result) => {
+    const [title] = input.read_line_finish_utf8(result);
+    if (title === null)
+        return app.quit();
+    app.active_window.title = title;
+    readNext();
+});
+readNext();
 app.run([]);

@@ -283,7 +283,8 @@ void PasteGnome::entryOffered()
     }
     m_isOffering = true;
     m_offeredAt = monotonicNow();
-    m_late.offered(m_offeredAt / 1'000);
+    m_isFiles = entry->hasUrls();
+    m_late.offered(m_offeredAt / 1'000, m_isFiles);
     connect(entry, &OfferedEntry::asked, this, &PasteGnome::requested, Qt::DirectConnection);
 }
 
@@ -296,9 +297,9 @@ void PasteGnome::requested()
     if (m_sending && m_found == ReaderIs::Target)
         m_sending->hasAsked = true;
     if (handover::timeFor("log", 0) != 0)
-        std::fprintf(stderr, "clip: asked %lld ms after the offering by %s, late readers: %d\n", static_cast<long long>((monotonicNow() - m_offeredAt) / 1'000),
+        std::fprintf(stderr, "clip: asked %lld ms after the offering by %s, late readers: %d, late readers of files: %d\n", static_cast<long long>((monotonicNow() - m_offeredAt) / 1'000),
                      m_found == ReaderIs::Target ? "the target" : m_found == ReaderIs::Other ? "another one" : "somebody",
-                     static_cast<int>(m_late.state(monotonicNow() / 1'000)));
+                     static_cast<int>(m_late.state(monotonicNow() / 1'000)), static_cast<int>(m_late.state(monotonicNow() / 1'000, true)));
 }
 
 void PasteGnome::noteKeyboard()
@@ -349,7 +350,7 @@ ReaderIs PasteGnome::find()
 bool PasteGnome::isProvedByTime(qint64 askedAt, qint64 pressedAt) const
 {
     return askedAt <= pressedAt + proofMs * 1'000 && pressedAt <= m_offeredAt + observedMs * 1'000
-        && m_late.state(monotonicNow() / 1'000) == LateReaders::State::Nobody;
+        && m_late.state(monotonicNow() / 1'000, m_isFiles) == LateReaders::State::Nobody;
 }
 
 } // namespace clip::app

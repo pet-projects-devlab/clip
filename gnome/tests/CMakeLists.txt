@@ -61,3 +61,6 @@ clip_gjs_tests(link_test.js
     "Recorder with another interface"
     "Recorders come and go"
     "Process on the other side")
+clip_gjs_tests(process_test.js
+    "Command line of Mono in the extension"
+    "Process in the extension")

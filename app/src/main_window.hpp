@@ -89,6 +89,10 @@ public:
     // Whether the preview shows the selected entry.
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
     const RowContents& contents() const { return m_contents; }
+    // Open, if perhaps minimised, or an entry is being copied: also after the window has closed.
+    bool isAtWork() const { return isVisible() || m_copying > 0; }
+    // Whether to say that a new version waits for the window to be closed.
+    void showUpdate(bool isWaiting);
 
     // What the small window uses too.
     ProgramIcons& icons() { return m_icons; }
@@ -98,7 +102,7 @@ public:
 signals:
     void closed();
     void quitWanted();
-    void settingsWanted();
+    void settingsWanted(clip::app::SettingsPage page = SettingsPage::History);
 
 protected:
     bool event(QEvent* event) override;
@@ -124,6 +128,7 @@ private:
     void copySaved();
     void entriesHidden(); // by a limit or a clearing
     void showLargeSize();
+    void showNameless();
     void askForNews();
     void takeNews(const News& news);
     void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more
@@ -204,6 +209,7 @@ private:
     bool m_isTurningOn = false; // the extension, until its first answer about the hotkeys
     bool m_isOlderDismissed = false;
     bool m_isRefusalTold = false;
+    bool m_isQtDismissed = false; // until the next start
     enum class Pasting {
         No,
         Choosing, // the window is open, and nothing else can be done in it
@@ -213,6 +219,7 @@ private:
     Pasting m_pasting = Pasting::No;
     quint64 m_pasteRun = 0; // its number in Paste
     quint64 m_choice = 0;   // the number of the last one
+    int m_copying = 0;      // entries asked for and not on the clipboard yet
     bool m_isCopied = false; // the entry that is being pasted
     QString m_closingWords;
     QTimer m_keySilence; // while Ending

@@ -12,11 +12,12 @@ public:
 
     void set(const QString& name, bool on) const;
     bool has(const QString& name) const;
-
-private:
-    // Empty if it is not known.
+    // The same, but in doubt it is not there.
+    bool hasForSure(const QString& name) const;
+    // What they hold. Empty if it is not known.
     QByteArray login() const;
 
+private:
     QDBusConnection m_bus;
 };
 

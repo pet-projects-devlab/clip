@@ -1,7 +1,8 @@
 #include "store_access.hpp"
 
-
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 
 #include <algorithm>
 
@@ -92,13 +93,32 @@ QList<HistoryStore::EntryAt> HistoryStore::Private::outdated(const KeepRules& ru
 Result<QList<HistoryStore::EntryAt>> HistoryStore::inRange(const Range& range)
 {
     return d->perform([&] {
+        std::optional<QString> programs;
+        if (!range.programIds.isEmpty())
+            programs = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(range.programIds)).toJson(QJsonDocument::Compact));
         Statement rows = d->db.prepare("SELECT id, position FROM entry WHERE deletion IS NULL AND pinned = 0"
                                        " AND (?1 IS NULL OR last_copied_at >= ?1) AND (?2 IS NULL OR last_copied_at < ?2)"
-                                       " AND (?3 = 0 OR type = ?4) ORDER BY position",
-                                       range.fromMs, range.toMs, range.picturesOnly, static_cast<int>(EntryType::Image));
+                                       " AND (?3 = 0 OR type = ?4)"
+                                       " AND (?5 IS NULL OR program_id IN (SELECT id FROM program WHERE app_id IN (SELECT value FROM json_each(?5))))"
+                                       " ORDER BY position",
+                                       range.fromMs, range.toMs, range.picturesOnly, static_cast<int>(EntryType::Image), programs);
         QList<EntryAt> result;
         while (rows.step())
             result << EntryAt{rows.integer(0), rows.integer(1)};
+        return result;
+    });
+}
+
+Result<QList<HistoryStore::ProgramCount>> HistoryStore::programCounts()
+{
+    return d->perform([&] {
+        Statement rows = d->db.prepare("SELECT program.app_id, program.name, count(*) FILTER (WHERE entry.pinned = 0),"
+                                       " count(*) FILTER (WHERE entry.pinned <> 0) FROM program"
+                                       " JOIN entry ON entry.program_id = program.id WHERE entry.deletion IS NULL"
+                                       " GROUP BY program.id ORDER BY max(entry.position) DESC");
+        QList<ProgramCount> result;
+        while (rows.step())
+            result << ProgramCount{{rows.text(0), rows.text(1)}, rows.integer(2), rows.integer(3)};
         return result;
     });
 }

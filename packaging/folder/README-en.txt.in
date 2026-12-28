@@ -1,0 +1,46 @@
+Clip @VERSION@: clipboard history for KDE and GNOME
+===================================================
+
+Clip keeps what you have copied, finds it again by words and pastes it.
+
+This folder has packages for these systems (x86_64 processors only):
+@SYSTEMS@
+There are no packages here for other systems or other releases.
+
+INSTALL
+  Copy the whole folder to your computer, open a terminal in it and run:
+      sh install.sh
+  The script finds the right package, shows the command and asks for the administrator's password.
+  Then start Clip from the menu of programs, or log in again. From then on Clip starts together with the system.
+
+UPDATE
+  Run the same command in the folder of the new version. The history and the settings stay.
+  If Clip is running, it changes to the new version by itself when its windows are closed and something has been copied
+  in another program after the last entry chosen in Clip; at the latest at your next login.
+
+GO BACK TO THE EARLIER VERSION
+  Run sh install.sh in the folder of the earlier version. The script names both versions and asks. The history stays.
+
+REMOVE
+  Debian, Ubuntu:   sudo apt-get purge clip
+  Fedora:           sudo dnf remove clip
+  openSUSE:         sudo zypper remove clip
+  Manjaro, Arch:    sudo pacman -R clip
+  The history and the settings stay. To delete them too, first quit Clip in its tray menu, then run:
+      rm -r ~/.local/share/clip ~/.config/clip
+  This cannot be undone.
+
+GOOD TO KNOW
+  * On GNOME this version records nothing: that needs an extension which this version does not have yet.
+  * The history is not encrypted. Whoever can read your files can read it.
+  * A password stays out of the history only if the program it was copied from marks it as one. To be certain, pause Clip.
+  * Of a copied file only the path is kept. If the file is deleted or moved, its entry is of no use.
+  * Clip does not record more than 64 MB at once. In an X11 session on a busy computer something slightly smaller can
+    be missed too.
+  * On KDE, something copied in the first 10 seconds after a login can be missed.
+  * Now and then an update of the library Qt takes away the names of programs and pasting into programs. Recording,
+    searching and copying go on. Clip says so itself; then a new package of Clip is needed.
+
+IF SOMETHING DOES NOT WORK
+  The command clip --check shows whether Clip fits your system. What it prints has no names and paths in it, so you can
+  pass it on.

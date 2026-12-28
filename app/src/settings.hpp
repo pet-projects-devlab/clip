@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clip/history_store.hpp"
+#include "excluded_programs.hpp"
 
 #include <QObject>
 #include <QString>
@@ -12,6 +13,9 @@ namespace clip::app {
 // `clip/clip.conf` in the user's configuration folder.
 QString defaultSettingsPath();
 
+// The pages of the settings window.
+enum class SettingsPage { History, Privacy };
+
 // What the user has set. Only the one running Clip may use it, because a damaged file is renamed. Changes are used and
 // written at once; settings that this version does not know stay in the file.
 class Settings : public QObject {
@@ -22,6 +26,20 @@ public:
     // No limits unless the user has set them. A value in the file that cannot be used means no limit too.
     const KeepRules& keepRules() const { return m_rules; }
     void setKeepRules(const KeepRules& rules);
+
+    // The programs from which nothing is recorded: the known password managers but those the user has removed, then the
+    // user's own.
+    QList<Exclusion> exclusions() const;
+    void exclude(const Exclusion& exclusion);
+    void include(const Exclusion& exclusion);
+
+    // The largest size of one copy: whole megabytes of 1024 x 1024 bytes, up to 64.
+    qint64 maxCopyBytes() const { return m_maxCopyBytes; }
+    void setMaxCopyBytes(qint64 bytes);
+
+    // Whether the user has dismissed the message that programs cannot be named, since they last could.
+    bool isNamelessTold() const { return m_isNamelessTold; }
+    void setNamelessTold(bool on);
 
     // The size of the history that the user has been told last; 0 if none.
     qint64 sizeTold() const { return m_sizeTold; }
@@ -39,10 +57,15 @@ signals:
 private:
     void read();
     void save();
+    void change(); // saves and tells
 
     const QString m_path;
     KeepRules m_rules;
     qint64 m_sizeTold = 0;
+    QStringList m_removedManagers; // their keys, also those of a later version
+    QList<Exclusion> m_programs;   // the user's own
+    qint64 m_maxCopyBytes = 0;     // read() sets it
+    bool m_isNamelessTold = false;
     bool m_isSaveFailing = false;
     std::optional<QString> m_damagedFile;
 };

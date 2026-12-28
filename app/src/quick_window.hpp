@@ -33,6 +33,7 @@ public:
     struct Timings {
         int searchDelayMs = 150;
         int searchingNoticeMs = 300;
+        int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
     // It lists at most so many entries.
@@ -52,6 +53,8 @@ public:
     void setScreenSize(QSize size) { m_screenSize = size; } // for tests: of the screen on which it will open
     // From a choice until it is closed or has failed.
     bool isBusy() const { return m_isBusy; }
+    // Open or opening, an entry is being copied, or its paste has not ended: also after the window has closed.
+    bool isAtWork() const;
     // Whether the list belongs to what is in the search field.
     bool isUpToDate() const { return !m_isOutdated; }
     const RowContents& contents() const { return m_contents; }
@@ -137,6 +140,7 @@ private:
     quint64 m_question = 0;   // the last one
     bool m_wasActive = false; // since it was opened
     quint64 m_choice = 0;     // the number of the last one
+    int m_copying = 0;        // entries asked for and not on the clipboard yet
     quint64 m_opening = 0;    // the same for the times it was opened
     bool m_isCopied = false;  // it is on the clipboard, and nobody has been told yet
     std::set<quint32> m_pressed; // the keys that have been pressed in the window and not released yet
@@ -155,6 +159,7 @@ private:
     QString m_words;         // that the list was asked for with
     std::optional<qint64> m_matches; // if there are more than the list has rows
     QTimer m_searchDelay;
+    QTimer m_keySilence; // while it is open only because a key is held
     QTimer m_searchingNotice;
 
     QVBoxLayout* m_rows;

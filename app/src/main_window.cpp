@@ -313,8 +313,8 @@ void MainWindow::attach(Recording& recording)
             recording.dismissLoop();
     });
     connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
-        if (kind == Notices::Kind::ExtensionOlder)
-            m_isOlderDismissed = true;
+        m_isOlderDismissed = m_isOlderDismissed || kind == Notices::Kind::ExtensionOlder;
+        m_isQtDismissed = m_isQtDismissed || kind == Notices::Kind::OtherQt;
     });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
@@ -421,7 +421,19 @@ void MainWindow::attach(Retention& retention)
     connect(m_notices, &Notices::dismissed, &retention, [&retention](Notices::Kind kind) {
         if (kind == Notices::Kind::HistoryLarge)
             retention.dismissLargeSize();
+        else if (kind == Notices::Kind::ProgramsNameless)
+            retention.settings().setNamelessTold(true);
     });
+    connect(&retention.settings(), &Settings::changed, this, &MainWindow::showNameless);
+    showNameless();
+}
+
+void MainWindow::showUpdate(bool isWaiting)
+{
+    if (isWaiting)
+        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+    else
+        m_notices->hide(Notices::Kind::Updated);
 }
 
 void MainWindow::showLargeSize()
@@ -435,6 +447,27 @@ void MainWindow::showLargeSize()
                     {m_wording(text::setUp), {}, [this] { emit settingsWanted(); }});
     if (isVisible() && !isMinimized())
         m_retention->largeSizeSeen();
+}
+
+// That exclusions do nothing now.
+void MainWindow::showNameless()
+{
+    if (!m_recording)
+        return;
+    const bool isExcluding = m_retention && !m_retention->settings().exclusions().isEmpty();
+    if (m_recording->doesNotFitQt() && !m_isQtDismissed)
+        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString()));
+    else
+        m_notices->hide(Notices::Kind::OtherQt);
+    if (!m_retention)
+        return;
+    Settings& settings = m_retention->settings();
+    if (m_recording->areNamesWorking())
+        settings.setNamelessTold(false);
+    if (isExcluding && !m_recording->doesNotFitQt() && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
+        m_notices->show(Notices::Kind::ProgramsNameless, namelessText(*m_recording, m_wording));
+    else
+        m_notices->hide(Notices::Kind::ProgramsNameless);
 }
 
 void MainWindow::showRecording()
@@ -475,6 +508,7 @@ void MainWindow::showRecording()
         m_notices->show(Notices::Kind::ExtensionOlder, m_wording(text::extensionOlder));
     else
         m_notices->hide(Notices::Kind::ExtensionOlder);
+    showNameless();
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
@@ -507,7 +541,7 @@ void MainWindow::openMenu()
     QAction* settings = menu->addAction(m_wording(text::settingsMore));
     settings->setObjectName(QStringLiteral("settings"));
     settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
-    connect(settings, &QAction::triggered, this, &MainWindow::settingsWanted, Qt::QueuedConnection); // after the menu has gone
+    connect(settings, &QAction::triggered, this, [this] { emit settingsWanted(); }, Qt::QueuedConnection); // after the menu has gone
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
@@ -520,7 +554,8 @@ void MainWindow::openHistory()
 
 void MainWindow::showSettingsSetAside(const QString& keptFile)
 {
-    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile));
+    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost), 0,
+                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -1162,7 +1197,11 @@ void MainWindow::copy(const Choice& choice)
         m_isCopied = false;
         m_pasteRun = m_paste->begin({*into, entry->type, into->keys}, [this] { return m_held.isEmpty(); });
     }
-    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) { copied(number, outcome); });
+    ++m_copying;
+    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(number, outcome);
+    });
 }
 
 void MainWindow::copied(quint64 number, const CopyOutcome& outcome)

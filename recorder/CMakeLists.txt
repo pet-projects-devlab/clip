@@ -1,13 +1,14 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core DBus Gui Network)
 find_package(KF6GuiAddons 6.13 REQUIRED)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xfixes)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xfixes xcb-res)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
 
 # The messages between clip and clip-recorder, used by both.
-add_library(clip_handover STATIC src/handover.cpp src/process.cpp src/process.hpp)
+configure_file(src/version.cpp.in version.cpp @ONLY)
+add_library(clip_handover STATIC src/handover.cpp src/process.cpp src/process.hpp ${CMAKE_CURRENT_BINARY_DIR}/version.cpp)
 target_include_directories(clip_handover PUBLIC src)
 target_link_libraries(clip_handover PUBLIC clip::core Qt6::Core Qt6::Network PRIVATE clip_warnings)
 
@@ -24,6 +25,7 @@ add_library(clip_recorder_lib STATIC
     src/kwin_programs.cpp
     src/link.cpp
     src/reader.cpp
+    src/running_program.cpp
     src/waiting_copies.cpp
     src/x11_mark.cpp
     src/x11_program.cpp

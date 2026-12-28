@@ -6,20 +6,12 @@
 #include <QThread>
 
 #include <cstdlib>
-#include <ctime>
 
 namespace clip::app {
 
 namespace {
 
 constexpr qint64 largeBytes = 1'000'000'000;
-
-qint64 awakeMs()
-{
-    timespec now {};
-    ::clock_gettime(CLOCK_BOOTTIME, &now);
-    return now.tv_sec * 1'000LL + now.tv_nsec / 1'000'000;
-}
 
 } // namespace
 

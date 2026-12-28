@@ -6,6 +6,8 @@
 #                         Debian does not fit the Qt there
 #   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions; then a new
 #                         login, except on GNOME, where Clip has something to say before it
+#   packages EARLIER NEW  instead of prepare: copy two folders with install.sh into the machine as ~/packages/earlier and new,
+#                         and install the programs that packages.py uses; then "run packages.py STEP..."
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
 #   programs [NAME...]    copies in real programs: kate kate-x11 dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life [pause]          start at login, crashes, pause, logging out and in; or only the last two
@@ -119,7 +121,7 @@ elif command -v apt-get >/dev/null; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 python3-pil libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
     libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
-    kate konsole dolphin $(apt-cache policy firefox-esr | grep -q 'Candidate: [0-9]' && echo firefox-esr) libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
+    kate konsole dolphin libreoffice-writer libreoffice-qt6 $(apt-cache madison firefox-esr 2>/dev/null | grep -q . && echo firefox-esr) 2>&1 | tail -n 3 # Ubuntu has none
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput
@@ -132,6 +134,23 @@ if command -v rpm >/dev/null; then rpm -q kwin plasma-workspace kf6-kguiaddons q
 else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gnome-shell 2>/dev/null; fi
 END
     [ -n "$(echo 'pgrep -x gnome-shell' | in_machine)" ] || log_in_again ;;
+  packages)
+    [ $# = 2 ] && [ -f "$1/install.sh" ] && [ -f "$2/install.sh" ] || usage
+    { echo 'rm -rf ~/packages; mkdir -p ~/packages/earlier ~/packages/new; base64 -d <<END | tar -x -C ~/packages/earlier'
+      tar -c -C "$1" . | base64; printf 'END\nbase64 -d <<END | tar -x -C ~/packages/new\n'; tar -c -C "$2" . | base64; echo END; } | in_machine || exit
+    in_machine <<'END'
+if command -v dnf >/dev/null; then
+  sudo dnf install -y -q python3-evdev python3-pillow wl-clipboard kate spectacle 2>&1 | tail -n 3
+else
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-evdev python3-pil wl-clipboard kate kde-spectacle 2>&1 | tail -n 3
+fi
+echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
+sudo modprobe uinput; sudo chmod 666 /dev/uinput
+. /etc/os-release; echo "system: $PRETTY_NAME"
+ls ~/packages/*/clip* && echo "ok both folders are in the machine"
+END
+    ;;
   recording | programs | window | trouble) check "$step" "$@" ;;
   login) log_in_again ;;
   x11)

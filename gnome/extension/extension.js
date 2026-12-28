@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Desktop} from './desktop.js';
 import {Link} from './link.js';
+import {runningProgram} from './process.js';
 import {Watcher} from './watcher.js';
 
 const {NORMAL, DIALOG, MODAL_DIALOG, UTILITY} = Meta.WindowType;
@@ -24,6 +25,7 @@ export default class ClipExtension extends Extension {
         const log = text => console.warn(`${this.uuid}: ${text}`);
         this._selection = global.display.get_selection();
         this._tracker = Shell.WindowTracker.get_default();
+        this._known = new WeakMap(); // window: {process, title}
         this._watcher = new Watcher({
             mimetypes: () => this._selection.get_mimetypes(CLIPBOARD),
             isMemory: source => source instanceof Meta.SelectionSourceMemory,
@@ -88,17 +90,32 @@ export default class ClipExtension extends Extension {
             }
         }
         this._ownerHandler = this._appHandler = 0;
-        this._desktop = this._link = this._watcher = this._selection = this._tracker = null;
+        this._desktop = this._link = this._watcher = this._selection = this._tracker = this._known = null;
     }
 
-    // The name of a program without a desktop entry would be the title of its window, which nobody may learn.
+    // The name of a program without a desktop entry would be the title of its window, which nobody may learn. The class
+    // can be the title too, as with Mono, whose programs are therefore known by their process alone.
     _activeApp() {
         const app = this._tracker.focus_app;
         if (!app)
             return null;
+        const windows = app.get_windows().slice(0, 10).map(window => this._look(window));
+        const windowNames = [...new Set(windows.flatMap(({names}) => names))];
         if (!app.is_window_backed())
-            return {id: app.get_id(), name: app.get_name(), windowClass: null};
-        return {id: '', name: '', windowClass: app.get_windows()[0]?.get_wm_class() ?? ''};
+            return {id: app.get_id(), name: app.get_name(), windowClass: null, windowNames};
+        return {id: '', name: '', windowClass: windows[0]?.ownName ?? '', windowNames};
+    }
+
+    // The process is looked up once, when the window becomes active: it may close right after copying.
+    _look(window) {
+        const windowClass = window.get_wm_class() ?? '';
+        const known = this._known.get(window) ?? {process: runningProgram(window.get_pid()), title: null};
+        this._known.set(window, known);
+        if (windowClass && windowClass.toLowerCase() === window.get_title()?.toLowerCase())
+            known.title = windowClass; // remembered, because titles change
+        const {process} = known;
+        const ownName = process.isRunByMono ? process.name : known.title === windowClass ? '' : windowClass;
+        return {names: process.isRunByMono ? [process.name] : [windowClass, process.name], ownName};
     }
 
     // Works only while neither the overview nor a menu nor a dialog of the Shell is open.

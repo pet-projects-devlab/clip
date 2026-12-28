@@ -3,6 +3,7 @@
 import contextlib
 import os
 import pathlib
+import pickle
 import re
 import shutil
 import signal
@@ -51,8 +52,13 @@ def rows(query, *values):
     file = DATA / 'history.db'
     if not file.exists():
         return []
-    with contextlib.closing(sqlite3.connect(f'file:{file}?mode=ro', uri=True, timeout=5)) as history:
-        return history.execute(query, values).fetchall()
+    # In a process of its own: once Clip has been started again, SQLite can go on showing the history of before in this one.
+    script = ('import pickle, sqlite3, sys; file, query, values = pickle.load(sys.stdin.buffer);'
+              'pickle.dump(sqlite3.connect(f"file:{file}?mode=ro", uri=True, timeout=5).execute(query, values).fetchall(), sys.stdout.buffer)')
+    done = subprocess.run([sys.executable, '-I', '-c', script], input=pickle.dumps((str(file), query, values)), capture_output=True)
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.decode()[-300:])
+    return pickle.loads(done.stdout)
 
 
 def titles(count=100):

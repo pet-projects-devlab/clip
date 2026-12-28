@@ -51,6 +51,12 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
     m_searchDelay.setSingleShot(true);
     m_searchDelay.setInterval(m_timings.searchDelayMs);
     connect(&m_searchDelay, &QTimer::timeout, this, &QuickWindow::startSearch);
+    m_keySilence.setSingleShot(true);
+    m_keySilence.setInterval(m_timings.silentKeyMs);
+    connect(&m_keySilence, &QTimer::timeout, this, [this] {
+        m_pressed.clear();
+        closeIfDone();
+    });
     m_searchingNotice.setSingleShot(true);
     m_searchingNotice.setInterval(m_timings.searchingNoticeMs);
     connect(&m_searchingNotice, &QTimer::timeout, this, [this] {
@@ -298,6 +304,7 @@ void QuickWindow::openOver(const std::optional<Target>& target)
     m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
     m_waiting.clear();
     m_pressed.clear();
+    m_keySilence.stop();
     m_failure->hide();
     {
         const QSignalBlocker blocker(m_search);
@@ -641,6 +648,8 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return false;
     }
+    if (m_keySilence.isActive())
+        m_keySilence.start();
     if (!key.isAutoRepeat())
         m_pressed.insert(place);
     return handleKey(key);
@@ -649,8 +658,12 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
 // A key that is still held would go on typing into the program below.
 void QuickWindow::closeIfDone()
 {
-    if (m_isCopied && m_pasting == 0 && m_pressed.empty())
+    if (!m_isCopied || m_pasting != 0)
+        return;
+    if (m_pressed.empty())
         close();
+    else if (!m_keySilence.isActive())
+        m_keySilence.start(); // the release can have got lost
 }
 
 void QuickWindow::closeForPaste()
@@ -792,7 +805,16 @@ void QuickWindow::choose(int row, bool plain)
         m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
     }
     emit chosen(id, plain);
-    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });
+    ++m_copying;
+    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(choice, outcome);
+    });
+}
+
+bool QuickWindow::isAtWork() const
+{
+    return isVisible() || m_isOpening || m_copying > 0 || (m_pasting != 0 && m_paste->run() == m_pasteRun && m_paste->isBusy());
 }
 
 void QuickWindow::copied(quint64 choice, const CopyOutcome& outcome)

@@ -90,6 +90,7 @@ private:
     std::optional<Sending> m_sending;
     TargetPipes m_pipes;
     LateReaders m_late;
+    bool m_isFiles = false; // what Clip offers
     qint64 m_offeredAt = 0;         // the entry on the clipboard, by monotonicNow()
     QPointer<const QObject> m_entry; // that
     bool m_isOffering = false;       // Clip, that entry or one that has gone

@@ -74,6 +74,12 @@ HistoryPage::HistoryPage(Retention& retention, const Wording& wording, const Clo
     addRow(&text::keepPictures, &text::keepPicturesHint, nullptr, nullptr, choiceButton("keepPictures", text::keepPictures, Limit::PictureDays));
     addRow(&text::maxEntries, &text::maxEntriesHint, nullptr, nullptr, choiceButton("maxEntries", text::maxEntries, Limit::Entries));
     addRow(&text::maxSize, &text::maxSizeHint, nullptr, nullptr, choiceButton("maxSize", text::maxSize, Limit::Bytes));
+    m_maxCopy = new Button(Button::Kind::Normal, QStringLiteral("maxCopy"));
+    m_maxCopy->setTrailingSymbol(Icon::Chevron);
+    m_maxCopy->setWidth(220);
+    m_maxCopy->setAccessibleDescription(m_wording(text::maxCopy));
+    connect(m_maxCopy, &Button::clicked, this, &HistoryPage::openCopySizes);
+    addRow(&text::maxCopy, &text::maxCopyHint, nullptr, nullptr, m_maxCopy);
     m_pinnedExceed = addLine("pinnedExceed", &Colours::later);
     m_pinnedExceed->setText(m_wording(text::pinnedExceed));
 
@@ -175,6 +181,12 @@ void setValue(KeepRules& rules, int limit, std::optional<qint64> value)
     }
 }
 
+// Of one copy. The limit counts in 1024 x 1024 bytes, and nobody needs to know.
+QString megabytes(const Wording& wording, qint64 bytes)
+{
+    return wording.size(bytes / (1024 * 1024) * 1'000'000);
+}
+
 } // namespace
 
 QString HistoryPage::shown(Limit limit, std::optional<qint64> value) const
@@ -217,6 +229,27 @@ void HistoryPage::openChoices(Button* button, Limit limit)
     for (const qint64 value : values)
         add(value);
     menu->popup(button->mapToGlobal(QPoint(0, button->height() + m_look.px(4))));
+}
+
+void HistoryPage::openCopySizes()
+{
+    constexpr qint64 megabyte = 1024 * 1024;
+    QList<qint64> sizes{64 * megabyte, 20 * megabyte, 5 * megabyte};
+    const qint64 now = m_retention.settings().maxCopyBytes();
+    if (!sizes.contains(now)) { // from the file
+        sizes << now;
+        std::ranges::sort(sizes, std::greater());
+    }
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    for (const qint64 size : std::as_const(sizes)) {
+        QAction* const action = menu->addAction(megabytes(m_wording, size), this, [this, size] { m_retention.settings().setMaxCopyBytes(size); });
+        action->setCheckable(true);
+        action->setChecked(size == now);
+        if (size == now)
+            menu->setActiveAction(action);
+    }
+    menu->popup(m_maxCopy->mapToGlobal(QPoint(0, m_maxCopy->height() + m_look.px(4))));
 }
 
 void HistoryPage::choose(Limit limit, std::optional<qint64> value)
@@ -425,6 +458,7 @@ void HistoryPage::show()
     const KeepRules& rules = m_retention.settings().keepRules();
     for (const auto& [button, limit] : std::as_const(m_choices))
         button->setLabel(shown(limit, valueOf(rules, static_cast<int>(limit))));
+    m_maxCopy->setLabel(megabytes(m_wording, m_retention.settings().maxCopyBytes()));
     m_notSaved->setVisible(m_retention.settings().isSaveFailing());
 
     const std::optional<Overview>& overview = m_retention.overview();

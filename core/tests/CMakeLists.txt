@@ -18,7 +18,7 @@ add_executable(clip_core_tests
 target_include_directories(clip_core_tests PRIVATE ../src)
 target_link_libraries(clip_core_tests PRIVATE clip::core clip_warnings SQLite::SQLite3 Catch2::Catch2WithMain)
 
-catch_discover_tests(clip_core_tests)
+catch_discover_tests(clip_core_tests PROPERTIES LABELS core)
 
 if(CLIP_PERFORMANCE_TESTS)
     add_executable(clip_performance_tests performance_test.cpp)

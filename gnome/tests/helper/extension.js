@@ -43,6 +43,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="AfterV"><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Timeline"><arg type="as" direction="out"/></method>
   <method name="ReadLate"><arg type="i" direction="in"/></method>
+  <method name="ReadFilesLate"><arg type="i" direction="in"/></method>
   <method name="Told"><arg type="as" direction="out"/></method>
   <method name="ClipboardText"><arg type="s" direction="out"/></method>
 </interface></node>`;
@@ -337,11 +338,18 @@ export default class ClipTestHelper extends Extension {
     }
     // As a clipboard manager: reads what is copied, so many ms after each change; 0: not any more.
     ReadLate(ms) {
+        this._readLate(ms, () => St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, () => {}));
+    }
+    // As the icons on Ubuntu's desktop do.
+    ReadFilesLate(ms) {
+        this._readLate(ms, () => St.Clipboard.get_default().get_content(St.ClipboardType.CLIPBOARD, 'text/uri-list', () => {}));
+    }
+    _readLate(ms, read) {
         if (this._reader)
             this._selection.disconnect(this._reader);
         this._reader = ms ? this._selection.connect('owner-changed', (_selection, type, source) => {
             if (type === Meta.SelectionType.SELECTION_CLIPBOARD && source)
-                setTimeout(() => St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, () => {}), ms);
+                setTimeout(read, ms);
         }) : 0;
     }
     ClipboardTextAsync(_values, invocation) {

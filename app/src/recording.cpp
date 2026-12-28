@@ -4,9 +4,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 namespace clip::app {
 
@@ -17,6 +20,8 @@ namespace {
 constexpr std::size_t maxWaiting = 1'000;
 constexpr qint64 maxWaitingBytes = 256 * 1024 * 1024;
 constexpr int maxFailures = 3;
+const int quietMs = handover::timeFor("quiet", 3'000);
+constexpr int noteMs = 1'000; // for the question before another version takes over
 constexpr std::size_t maxTaken = 50; // the clipboard can only have one of the last
 
 qint64 sizeOf(const NewEntry& entry)
@@ -40,22 +45,61 @@ bool isPicture(const NewEntry& copy)
     return copy.files.isEmpty() && has("image/") && !has("text/plain");
 }
 
-bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture)
+bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture, const std::optional<Program>& program)
 {
-    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || picture);
+    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || picture)
+        && (range.programIds.isEmpty() || (program && range.programIds.contains(program->id, Qt::CaseInsensitive)));
 }
 
 // Names of notes.
 const QString pausedNote = QStringLiteral("paused");
-const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what was copied during a pause, or in the last session
 const QString startedNote = QStringLiteral("started");
 
+constexpr qint64 longestPauseMs = 24 * 3'600'000;
+
+// The end of a pause, by a clock that starts with the computer. An older clip does not know it and sees a pause without an end.
+QString pauseEndFile() { return QFileInfo(socketPath()).path() + QStringLiteral("/paused-until"); }
+
+void writePauseEnd(std::optional<qint64> end)
+{
+    const QString path = pauseEndFile();
+    if (end) {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly) && file.write(QByteArray::number(*end) + '\n') > 0 && file.commit())
+            return;
+        qWarning("clip: the end of the pause cannot be noted: %s", qPrintable(file.errorString()));
+    }
+    QFile::remove(path);
+}
+
+// Nothing if it cannot be a noted one.
+std::optional<qint64> readPauseEnd(qint64 now)
+{
+    QFile file(pauseEndFile());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray line = file.read(100);
+    bool isNumber = false;
+    const qint64 end = line.chopped(line.endsWith('\n') ? 1 : 0).toLongLong(&isNumber);
+    if (!line.endsWith('\n') || !isNumber || end < 0 || end - now > longestPauseMs)
+        return {};
+    return end;
+}
+
 } // namespace
+
+qint64 awakeMs()
+{
+    timespec now {};
+    ::clock_gettime(CLOCK_BOOTTIME, &now);
+    return now.tv_sec * 1'000LL + now.tv_nsec / 1'000'000;
+}
 
 Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings)
     : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings)),
       m_notes(m_settings.bus), m_extension(m_settings.extension, m_settings.bus)
 {
+    m_isAfterUpdate = m_settings.isAfterUpdate;
     connect(&m_extension, &GnomeExtension::changed, this, &Recording::changed);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&m_server, &QLocalServer::newConnection, this, &Recording::connected);
@@ -77,6 +121,15 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_replace.setSingleShot(true);
     m_replace.setInterval(m_settings.replaceMs);
     connect(&m_replace, &QTimer::timeout, this, &Recording::startNewHistory);
+    m_namesMissing.setSingleShot(true);
+    m_namesMissing.setInterval(m_settings.namesMissingMs);
+    connect(&m_namesMissing, &QTimer::timeout, this, [this] {
+        m_areNamesMissing = true;
+        emit changed();
+    });
+    m_pauseCheck.setSingleShot(true);
+    m_pauseCheck.setTimerType(Qt::PreciseTimer);
+    connect(&m_pauseCheck, &QTimer::timeout, this, &Recording::checkPause);
 }
 
 Recording::~Recording()
@@ -94,9 +147,20 @@ void Recording::start()
     const QString path = socketPath();
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     m_present.paused = m_notes.has(pausedNote);
-    m_present.keptOut = m_present.paused || m_notes.has(keptOutNote);
-    m_present.isLogin = m_isLogin = m_settings.isSessionStart && !m_notes.has(startedNote);
+    m_present.keptOut = m_present.paused || m_notes.has(QLatin1StringView(handover::keptOutNote));
+    if (m_present.keptOut)
+        noteKeptOut(true);
+    if (m_present.paused) {
+        m_pauseEnd = readPauseEnd(m_settings.awakeMs());
+        checkPause();
+    }
+    const bool isFirst = !m_notes.has(startedNote); // in this login
+    m_present.isLogin = m_settings.isSessionStart && isFirst;
+    if (isFirst)
+        m_notes.set(QLatin1StringView(refillNote), true);
     m_notes.set(startedNote, true);
+    if (m_present.paused)
+        forbidRefills(); // Klipper keeps what is copied while nobody watches
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
@@ -146,11 +210,64 @@ void Recording::dismissLoop()
     emit changed();
 }
 
+std::optional<QDateTime> Recording::pausedUntil() const
+{
+    if (!m_present.paused || !m_pauseEnd)
+        return {};
+    return QDateTime::fromMSecsSinceEpoch(m_settings.wallMs() + *m_pauseEnd - m_settings.awakeMs());
+}
+
+void Recording::pauseFor(std::optional<std::chrono::minutes> length)
+{
+    m_pauseEnd.reset();
+    if (length)
+        m_pauseEnd = m_settings.awakeMs() + std::chrono::milliseconds(*length).count();
+    writePauseEnd(m_pauseEnd); // first, or a pause that begins would have none for a moment
+    if (m_present.paused)
+        emit changed();
+    else
+        switchPause(true);
+    checkPause();
+}
+
+// Qt's timers stand still while the computer sleeps, so the clock is looked at now and then.
+void Recording::checkPause()
+{
+    if (!m_pauseEnd || !m_present.paused || m_finish) // when Clip ends, the next start does it
+        return;
+    const qint64 left = *m_pauseEnd - m_settings.awakeMs();
+    if (left <= 0) {
+        setPaused(false);
+        return;
+    }
+    const QDateTime end = *pausedUntil();
+    if (!m_shownPauseEnd.isValid() || std::abs(m_shownPauseEnd.msecsTo(end)) > 1'000) { // somebody has set the clock
+        m_shownPauseEnd = end;
+        emit changed();
+    }
+    m_pauseCheck.start(static_cast<int>(std::min<qint64>(left, m_settings.pauseCheckMs)));
+}
+
 void Recording::setPaused(bool on)
 {
-    if (on == m_present.paused)
+    if (on) {
+        if (!m_present.paused || m_pauseEnd)
+            pauseFor({});
         return;
-    m_notes.set(keptOutNote, true); // first, so that no moment is without one of them
+    }
+    if (!m_present.paused)
+        return;
+    m_pauseCheck.stop();
+    m_pauseEnd.reset();
+    switchPause(false);
+    writePauseEnd({}); // last, or the pause would have no end for a moment
+}
+
+void Recording::switchPause(bool on)
+{
+    noteKeptOut(true); // first, so that no moment is without one of them
+    if (on && !m_connection)
+        forbidRefills(); // else the recorder does it at the first copy
     m_notes.set(pausedNote, on);
     m_present = {};
     m_present.paused = on;
@@ -160,9 +277,35 @@ void Recording::setPaused(bool on)
     emit changed();
 }
 
+void Recording::noteKeptOut(bool on)
+{
+    if (std::exchange(m_isKeptOutNoted, on) != on)
+        m_notes.set(QLatin1StringView(handover::keptOutNote), on);
+}
+
+void Recording::setRules(const Rules& rules)
+{
+    if (m_rules == rules)
+        return;
+    // A program that is added may have copied before; not at the start, when the list is only read.
+    if (m_server.isListening() && std::ranges::any_of(rules.excluded, [&](const QString& id) { return !m_rules.excluded.contains(id, Qt::CaseInsensitive); }))
+        forbidRefills();
+    m_rules = rules;
+    if (m_connection && m_canAnswer)
+        sendRules();
+}
+
+void Recording::sendRules()
+{
+    Rules rules = m_rules;
+    rules.areRefillsRead = m_notes.hasForSure(QLatin1StringView(refillNote));
+    rules.login = m_notes.login();
+    m_connection->send(rules);
+}
+
 void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
 {
-    const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry)); };
+    const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry), copy.entry.program); };
     if (m_isSaving) {
         const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
         m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
@@ -185,8 +328,8 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
     if (m_forgotten.size() > 20)
         m_forgotten.removeFirst();
 
-    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_isLastTakenPicture)) {
-        m_notes.set(keptOutNote, true);
+    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_isLastTakenPicture, m_lastTakenProgram)) {
+        noteKeptOut(true);
         m_present.keptOut = true;
     }
     forgetTrouble();
@@ -223,6 +366,19 @@ void Recording::finish(int ms)
     endWhenDone();
 }
 
+void Recording::handOver(int ms)
+{
+    m_isHandingOver = true;
+    finish(ms);
+}
+
+bool Recording::isAtWork() const
+{
+    if (m_trouble == StoreError::NewerVersion || m_trouble == StoreError::NotClipHistory)
+        return false;
+    return m_trouble || !m_isOpen || m_reading || m_isSaving || !m_waiting.empty() || !m_quiet.hasExpired() || m_start.isActive() || m_noHello.isActive();
+}
+
 void Recording::endWhenDone()
 {
     if (!m_finish || m_isOver)
@@ -233,7 +389,32 @@ void Recording::endWhenDone()
     m_isOver = true;
     if (!m_waiting.empty())
         std::fprintf(stderr, "clip: %zu copies could not be saved\n", m_waiting.size());
-    emit finished();
+    if (m_isHandingOver)
+        noteForNext();
+    else
+        emit finished();
+}
+
+// What is on the clipboard now was kept out, or its entry has been deleted since: the next Clip must not record it. In doubt
+// it is left out, too.
+void Recording::noteForNext()
+{
+    const auto end = [this, isDone = std::make_shared<bool>(false)](bool isKeptOut) {
+        if (std::exchange(*isDone, true))
+            return;
+        if (isKeptOut)
+            noteKeptOut(true);
+        emit finished();
+    };
+    if (m_present.keptOut || !m_lastTaken || !m_isOpen) {
+        end(m_present.keptOut);
+        return;
+    }
+    QTimer::singleShot(noteMs, this, [end] { end(true); });
+    m_service.newest(this, [this, end](const Result<std::optional<Entry>>& newest) {
+        const std::optional<Entry> entry = newest ? newest.value() : std::nullopt;
+        end(!entry || !identityOf(entry->formats, entry->files, entry->summary.imageSize).isSameAs(*m_lastTaken));
+    });
 }
 
 void Recording::historyOpened(const Result<Opening>& opening)
@@ -246,7 +427,7 @@ void Recording::historyOpened(const Result<Opening>& opening)
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
         return; // copies would wait without hope
     if (!m_finish && !m_connection && !m_isGivenUp && !m_start.isActive() && !m_noHello.isActive())
-        m_start.start(m_settings.adoptMs);
+        m_start.start(std::exchange(m_isAfterUpdate, false) ? 0 : m_settings.adoptMs);
     if (m_isOpen)
         saveNext();
     else
@@ -258,8 +439,9 @@ void Recording::startRecorder()
     if (m_connection)
         return;
     QProcess recorder;
-    recorder.setProgram(m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
-                                                      : m_settings.recorder);
+    recorder.setProgram(m_settings.files                 ? m_settings.files->ownRecorder()
+                        : m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
+                                                        : m_settings.recorder);
     // Never through XWayland, where it would see only a part.
     const QString platform = qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb") : QStringLiteral("wayland");
     recorder.setArguments({QStringLiteral("-platform"), m_settings.platform.isEmpty() ? platform : m_settings.platform});
@@ -319,19 +501,24 @@ void Recording::disconnected()
     m_canAnswer = false;
     m_isExtensionThere = false;
     judgeExtension();
+    m_namesMissing.stop();
+    m_areNamesWorking = m_areNamesMissing = false;
     answer([](const Question& question) { return !question.id; }, {});
     // What it was reading has not become a copy.
     const std::optional<Stage> reading = std::exchange(m_reading, {});
-    if (m_present.paused)
+    if (m_present.paused) {
         m_present.keptOut = true;
-    else if (reading == Stage::Mark)
-        m_present.keptOut = true; // it may be a password
-    else if (reading)
+        forbidRefills(); // nobody sees what is copied until the next one is there
+    } else if (reading == Stage::Mark) { // it may be a password, or from an excluded program
+        m_present.keptOut = true;
+        noteKeptOut(true);
+        forbidRefills();
+    } else if (reading)
         tryFailed();
     if (m_finish)
         endWhenDone();
-    else if (m_farewell == Farewell::GaveUp)
-        startRecorder();
+    else if (m_farewell == Farewell::GaveUp || (m_farewell && m_isForeign))
+        startRecorder(); // which is that of this version
     else if (!m_farewell || m_isOutdated)
         recorderCrashed();
     else if (!m_isUnsupported)
@@ -366,10 +553,13 @@ void Recording::take(const Hello& hello)
     m_start.stop();
     if (std::exchange(m_isGivenUp, false))
         emit changed();
+    // After an update the old one is still running. It hands over what it has and makes room.
+    m_isForeign = m_settings.files && m_settings.files->isForeignRecorder(hello.pid);
+    m_isOutdated = m_isForeign || hello.version != protocolVersion;
+    if (hello.version == protocolVersion) // else it would end the connection, and its copies would be lost
+        sendRules();
     m_connection->send(m_present);
     m_present.isLogin = false; // for the first recorder only
-    // After an update the old one is still running. It hands over what it has and makes room.
-    m_isOutdated = hello.version != protocolVersion;
     m_canAnswer = !m_isOutdated;
     if (m_isOutdated || m_finish)
         m_connection->send(Finish{m_finish ? static_cast<qint32>(m_finish->remainingTime()) : 5'000});
@@ -385,8 +575,25 @@ void Recording::take(const handover::State& state)
     m_extension.setCode(state.state == RecorderState::NotWorking ? state.reason : QString());
     m_isExtensionThere = state.state == RecorderState::Recording;
     judgeExtension();
-    if (std::exchange(m_isUnsupported, state.state == RecorderState::Unsupported) != m_isUnsupported)
+    const bool isUnsupported = state.state == RecorderState::Unsupported;
+    const bool doesNotFitQt = state.state == RecorderState::Recording && state.reason == handover::otherQt;
+    if (isUnsupported == m_isUnsupported && doesNotFitQt == m_doesNotFitQt)
+        return;
+    m_isUnsupported = isUnsupported;
+    m_doesNotFitQt = doesNotFitQt;
+    emit changed();
+}
+
+void Recording::take(const Naming& naming)
+{
+    m_areNamesWorking = naming.isWorking;
+    if (naming.isWorking) {
+        m_namesMissing.stop();
+        m_areNamesMissing = false;
         emit changed();
+    } else if (!m_areNamesMissing && !m_namesMissing.isActive()) {
+        m_namesMissing.start();
+    }
 }
 
 void Recording::take(const Reading& reading)
@@ -394,8 +601,8 @@ void Recording::take(const Reading& reading)
     m_reading = reading.stage;
     if (m_present.paused)
         return; // begun before the pause; the content stays kept out
-    if (m_present.keptOut)
-        m_notes.set(keptOutNote, false); // another content has come
+    if (reading.stage == Stage::Mark)
+        m_isCopyCleared = false;
     if (m_present.fingerprint != reading.fingerprint || !reading.isPresent)
         m_triesBefore = 0;
     if (m_triesBefore == 0)
@@ -407,11 +614,12 @@ void Recording::take(const Reading& reading)
 void Recording::take(const ReadingDone& done)
 {
     m_reading.reset();
+    m_quiet.setRemainingTime(quietMs);
     if (m_present.paused)
         return;
-    m_present.keptOut = done.result == ReadingResult::KeptOut;
-    if (std::exchange(m_isLogin, false) && m_present.keptOut)
-        m_notes.set(keptOutNote, true);
+    const bool isCleared = std::exchange(m_isCopyCleared, false);
+    m_present.keptOut = isCleared || done.result == ReadingResult::KeptOut || done.result == ReadingResult::NotACopy;
+    noteKeptOut(isCleared || done.result == ReadingResult::KeptOut); // only now, so that no moment is without it
     if (done.result == ReadingResult::Failed) {
         tryFailed();
     } else {
@@ -423,7 +631,7 @@ void Recording::take(const ReadingDone& done)
 void Recording::take(const Problem& problem)
 {
     const int count = static_cast<int>(problem.count);
-    if (m_reading && problem.kind != ProblemKind::Loop && problem.kind != ProblemKind::Lost)
+    if (m_reading && problem.kind != ProblemKind::Loop && problem.kind != ProblemKind::Lost && problem.kind != ProblemKind::TooEarly)
         m_present.isReported = true;
     switch (problem.kind) {
     case ProblemKind::TooLarge: m_report.tooLarge += count; break;
@@ -431,6 +639,7 @@ void Recording::take(const Problem& problem)
     case ProblemKind::NoAnswer: m_report.noAnswer += count; break;
     case ProblemKind::Loop: m_report.loop = true; break;
     case ProblemKind::Lost: m_report.lost += count; break;
+    case ProblemKind::TooEarly: m_report.tooEarly += count; break;
     }
     emit changed();
 }
@@ -499,10 +708,12 @@ void Recording::take(const Copy& copy)
     m_lastTaken = identity;
     m_lastTakenMs = copy.entry.copiedAtMs;
     m_isLastTakenPicture = isPicture(copy.entry);
+    m_lastTakenProgram = copy.entry.program;
     if (std::ranges::any_of(m_forgotten, [&](const auto& cleared) {
-            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, m_isLastTakenPicture);
+            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, m_isLastTakenPicture, m_lastTakenProgram);
         })) {
-        m_notes.set(keptOutNote, true);
+        m_isCopyCleared = true;
+        noteKeptOut(true);
         m_connection->send(Settled{copy.number});
         return;
     }
@@ -523,7 +734,7 @@ void Recording::dropOldest()
     emit changed();
 }
 
-void Recording::presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer)
+void Recording::presentEntry(QObject* context, std::function<void(const Present&)> answer)
 {
     if (state() != State::On || !m_connection || !m_canAnswer) {
         answer({});
@@ -549,10 +760,10 @@ void Recording::take(const Current& current)
     if (copy != m_taken.end() && !copy->entry)
         question->id = copy->id; // answered when it is saved
     else
-        answer(isMeant, copy == m_taken.end() ? std::nullopt : copy->entry);
+        answer(isMeant, {copy == m_taken.end() ? std::nullopt : copy->entry, current.isRefillUnread});
 }
 
-void Recording::answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry)
+void Recording::answer(const std::function<bool(const Question&)>& isMeant, const Present& present)
 {
     QList<Question> meant;
     for (qsizetype i = 0; i < m_questions.size();) {
@@ -563,7 +774,7 @@ void Recording::answer(const std::function<bool(const Question&)>& isMeant, std:
     }
     for (const Question& question : std::as_const(meant)) { // which may ask something new
         if (question.context)
-            question.answer(entry);
+            question.answer(present);
     }
 }
 
@@ -573,7 +784,7 @@ void Recording::noteSaved(quint64 id, qint64 entry)
         if (taken.id == id)
             taken.entry = entry;
     }
-    answer([id](const Question& question) { return question.id == id; }, entry);
+    answer([id](const Question& question) { return question.id == id; }, {entry});
 }
 
 void Recording::noteLost(quint64 id)

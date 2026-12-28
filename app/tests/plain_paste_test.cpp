@@ -118,6 +118,26 @@ TEST_CASE("Present copy is pasted without formatting")
     CHECK(test.clip.titles() == QStringList{"bold words"});
 }
 
+TEST_CASE("Refill that must not be read cannot be pasted")
+{
+    PlainTest test;
+    auto offer = std::make_unique<Offering>(formatted);
+    test.wait(1);
+    test.recording->setRules({.excluded = {"org.example.secret"}}); // which may have copied before
+    offer.reset();
+    Offering refill(formatted + QStringList{"--format", "application/x-kde-onlyReplaceEmpty=1"});
+    QTest::qWait(300);
+    test.plain->start(); // not refuses(): that reads the clipboard itself
+    const QStringList told(QStringLiteral("Программа, из которой скопировано, закрыта. Содержимое вернула Plasma, и Clip его не читает: оно может быть из исключённой "
+                       u"программы или скопировано во время паузы. Скопируйте ещё раз или выберите запись в Clip"));
+    CHECK(eventually([&] { return test.told() == told; }));
+    QTest::qWait(100);
+    CHECK(test.told() == told);
+    CHECK(test.desktop.sent.isEmpty());
+    CHECK(refill.requests() == QByteArrayList{});
+    CHECK(pasted().contains("text/html")); // still what Plasma put there
+}
+
 TEST_CASE("Copy made just before the function")
 {
     const bool isWayland = GENERATE(true, false);

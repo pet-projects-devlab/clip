@@ -84,6 +84,9 @@ export class Program {
         const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
         return line;
     }
+    retitle(title) {
+        this.process.get_stdin_pipe().write_all(`${title}\n`, null);
+    }
     end() {
         this.process.get_stdin_pipe().close(null);
     }

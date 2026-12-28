@@ -45,7 +45,8 @@ public:
     // Returns when the report is on its way. Then the main thread is busy for a while.
     void activate(const QString& desktopFile, std::chrono::milliseconds busy = {})
     {
-        inThread([&] { m_scripting->report({QStringLiteral("window"), desktopFile, desktopFile, QStringLiteral("false"), QStringLiteral("false")}); });
+        inThread([&] { m_scripting->report({QStringLiteral("window"), desktopFile, desktopFile, QStringLiteral("false"), QStringLiteral("false"),
+                                                 QStringLiteral("0"), QStringLiteral("false")}); });
         if (busy.count() > 0)
             QMetaObject::invokeMethod(m_scripting, [busy] { QThread::sleep(busy); }, Qt::QueuedConnection);
     }
@@ -130,7 +131,8 @@ private:
         Behaviour m_behaviour;
         const QString m_name;
         QString m_file;
-        QVariantList m_active{QStringLiteral("none"), QString(), QString(), QStringLiteral("false"), QStringLiteral("false")};
+        QVariantList m_active{QStringLiteral("none"), QString(), QString(), QStringLiteral("false"), QStringLiteral("false"),
+                              QStringLiteral("0"), QStringLiteral("false")};
         mutable std::mutex m_mutex;
     };
 

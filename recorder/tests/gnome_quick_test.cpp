@@ -17,6 +17,7 @@
 #include <QLocalSocket>
 
 #include <algorithm>
+#include <cstdio>
 
 using namespace clip;
 using namespace clip::app;
@@ -457,6 +458,44 @@ TEST_CASE("Hotkeys end with Clip on GNOME")
         clip.start();
         CHECK(user.hasHotkeys(3'000));
     }
+}
+
+TEST_CASE("Update of Clip on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, {"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000,quiet=100"});
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--takes", "text"});
+    target.activate();
+    user.quick();
+    REQUIRE(user.sees(quickTitle));
+    const QList<qint64> running = clip.clips();
+    // As a package manager does it: the new file is renamed over the old one.
+    for (const auto& [source, program] : {std::pair(QString(CLIP_NEXT), clip.clipProgram()), std::pair(QString(CLIP_NEXT_RECORDER), clip.recorderProgram())}) {
+        REQUIRE(QFile::copy(source, program + ".new"));
+        REQUIRE(std::rename(QFile::encodeName(program + ".new").constData(), QFile::encodeName(program).constData()) == 0);
+    }
+    QTest::qWait(2'000);
+    CHECK(clip.clips().isEmpty()); // the old one, whose file has no name any more, waits for the end of the paste
+    CHECK(user.isThere(quickTitle));
+    user.press({Enter});
+    CHECK(target.gets("alpha"));
+    QTest::qWait(1'000);
+    CHECK(clip.clips().isEmpty()); // and for the end of its own copy
+    {
+        const Offering offer({"--text", "beta"});
+        CHECK(eventually([&] { return clip.isRecording(); }, 15'000));
+    }
+    CHECK(clip.clips() == running); // it has replaced itself; after a crash the recorder would have started another
+    REQUIRE(user.hasHotkeys());
+    CHECK(clip.titles() == QStringList{"beta", "alpha"});
+    target.activate();
+    user.quick();
+    REQUIRE(user.sees(quickTitle));
+    user.press({Enter});
+    CHECK(target.gets("beta"));
+    CHECK_FALSE(clip.errors().contains("clip: "));
 }
 
 TEST_CASE("Second start of Clip on GNOME")
@@ -1185,6 +1224,24 @@ TEST_CASE("X11 program with and without a late reader")
     pasteInto(old);
     pasteInto(modern);
     pasteInto(old);
+    // Who reads only files late says nothing about texts.
+    shell.ask("ReadFilesLate", {80});
+    {
+        const Offering offer({"--files", "file:///tmp/one"});
+        REQUIRE(eventually([&] { return clip.titles().size() == 2; }));
+    }
+    user.history();
+    REQUIRE(user.sees(mainTitle));
+    user.press({Ctrl, C});
+    REQUIRE(eventually([&] { return clip.errors().contains("late readers of files: 2"); }));
+    user.press({Alt, F4});
+    REQUIRE(user.isGone(mainTitle));
+    shell.ask("ReadFilesLate", {0});
+    {
+        const Offering offer({"--text", "alpha"}); // the newest again
+        REQUIRE(eventually([&] { return clip.titles().value(0) == "alpha"; }));
+    }
+    pasteInto(old);
     // A copy by Ctrl+C is as good for noticing somebody.
     shell.ask("ReadLate", {300});
     SECTION("noticed at a paste")
@@ -1369,6 +1426,39 @@ TEST_CASE("Paste from the main window on GNOME")
         CHECK(target.keys() == ctrlV);
     }
     CHECK(user.told().isEmpty());
+}
+
+TEST_CASE("Key released between two windows on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--desktop-file", editor, "--takes", "text"});
+    for (const Code key : {Tab, Esc}) { // both act when they are pressed: the main window opens, the small one closes
+        for (const int ms : {0, 2, 5, 10, 15, 20, 30, 50, 80, 150}) {
+            INFO((key == Tab ? "Tab" : "Esc") << " for " << ms << " ms");
+            target.activate();
+            target.forget();
+            user.quick();
+            REQUIRE(user.sees(russianTitle));
+            user.key(key, true);
+            if (ms > 0)
+                QTest::qWait(ms);
+            user.key(key, false);
+            if (key == Esc) {
+                REQUIRE(user.isGone(russianTitle));
+                user.history();
+            }
+            REQUIRE(user.sees(mainTitle));
+            QTest::qWait(100);
+            user.press({Enter});
+            CHECK(target.gets("alpha"));
+            REQUIRE(user.isGone(mainTitle));
+            REQUIRE(eventually([&] { return target.keys().contains("up 37"); }));
+            QTest::qWait(200);
+        }
+    }
 }
 
 TEST_CASE("Program closed under the main window on GNOME")

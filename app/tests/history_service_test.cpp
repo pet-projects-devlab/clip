@@ -410,3 +410,29 @@ TEST_CASE("Steady copying does not put off the rewrite")
     CHECK_FALSE(isDue);
     CHECK(kept == expected);
 }
+
+TEST_CASE("Counts by program do not put off the rewrite")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        NewEntry copy = textCopy("stays");
+        copy.program = Program{"a", "A"};
+        REQUIRE(store.add(copy));
+        REQUIRE(store.erase(valueOf(store.remove({valueOf(store.add(textCopy("goes")))}))));
+    });
+    const ino_t before = inodeOf(file.path());
+    HistoryService service(file.path());
+    service.setIdleTime(500, 50);
+    openService(service);
+    QList<HistoryStore::ProgramCount> counts;
+    QElapsedTimer clock;
+    clock.start();
+    while (inodeOf(file.path()) == before && clock.elapsed() < 5'000) {
+        service.programCounts(&service, [&](const auto& result) { counts = valueOf(result); });
+        QTest::qWait(150); // shorter than the idle time
+    }
+    CHECK(inodeOf(file.path()) != before);
+    REQUIRE(counts.size() == 1);
+    CHECK(counts.first().program == Program{"a", "A"});
+    CHECK(counts.first().entries == 1);
+}

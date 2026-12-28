@@ -233,6 +233,11 @@ inline constexpr Text cannotOpen{u"Не удалось открыть истор
 
 inline constexpr Text copyNotInHistory{u"Этой копии нет в истории, вставить без оформления нельзя",
                                        u"This copy is not in the history, so it cannot be pasted without formatting"};
+inline constexpr Text refillUnread{
+    u"Программа, из которой скопировано, закрыта. Содержимое вернула Plasma, и Clip его не читает: оно может быть из исключённой программы "
+    u"или скопировано во время паузы. Скопируйте ещё раз или выберите запись в Clip",
+    u"The program that copied this has closed. Plasma has put the content back, and Clip does not read it: it may be from an excluded program "
+    u"or copied during a pause. Copy it again, or choose the entry in Clip"};
 inline constexpr Text noPlainText{u"В этой записи нет простого текста", u"This entry has no plain text"};
 inline constexpr Text readFailed{u"Не удалось прочитать историю: %1.", u"The history could not be read: %1."};
 inline constexpr Text copyFailed{u"Не удалось скопировать: %1", u"Could not copy: %1"};
@@ -251,6 +256,7 @@ inline constexpr Text reasonUnknown{u"неизвестная ошибка", u"un
 
 inline constexpr Text recordingOn{u"Запись включена", u"Recording is on"};
 inline constexpr Text recordingPaused{u"Запись приостановлена", u"Recording is paused"};
+inline constexpr Text recordingPausedUntil{u"Запись приостановлена до %1", u"Recording is paused until %1"};
 inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
 inline constexpr Text recordingStarts{u"Запись запускается", u"Recording is starting"};
 inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
@@ -276,6 +282,13 @@ inline constexpr Text gnomeVersion{u"Clip пока не поддерживает
                                    u"Clip does not support GNOME %1 yet. Your history is safe; recording goes on after an update of Clip."};
 inline constexpr Text extensionError{u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова. %1",
                                      u"Clip's extension stopped because of an error. Log out and log in again. %1"};
+inline constexpr Text newVersionWaits{u"Clip обновлён. Новая версия запустится, когда вы закроете это окно.",
+                                      u"Clip was updated. The new version starts when you close this window."};
+inline constexpr Text otherQt{u"Система обновила библиотеку Qt, и этот пакет Clip к ней не подходит. Запись работает, но названия программ и "
+                               u"вставка в программы не действуют. Установите новый пакет Clip.",
+                              u"Your system has updated the Qt library, and this package of Clip does not fit it. Recording works, but "
+                               u"program names and pasting into programs do not. Install a new package of Clip."};
+inline constexpr Text newPackageNeeded{u"Нужен новый пакет Clip", u"A new package of Clip is needed"};
 inline constexpr Text clipUpdated{u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.",
                                   u"Clip was updated. Log out and log in again so that recording goes on."};
 inline constexpr Text notRecording{u"Clip не записывает скопированное", u"Clip is not recording"};
@@ -288,6 +301,73 @@ inline constexpr Text settingsMore{u"Настройки…", u"Settings…"};
 inline constexpr Text settingsTitle{u"Clip — настройки", u"Clip settings"};
 inline constexpr Text historyPage{u"История и хранение", u"History and storage"};
 inline constexpr Text historyPageHint{u"Сколько хранить и где лежат данные. Изменения применяются сразу.", u"How much to keep and where it is. Changes work at once."};
+inline constexpr Text maxCopy{u"Наибольший размер одной копии", u"Largest size of one copy"};
+inline constexpr Text maxCopyHint{u"Копии больше этого не записываются.", u"Larger copies are not recorded."};
+inline constexpr Text privacyPage{u"Приватность", u"Privacy"};
+inline constexpr Text privacyPageHint{u"История хранится только на этом компьютере. Clip ничего не отправляет в интернет.",
+                                      u"The history stays on this computer. Clip sends nothing to the internet."};
+inline constexpr Text passwords{u"Пароли", u"Passwords"};
+inline constexpr Text passwordsHint{u"Пароли, которые менеджер паролей пометил как секретные, не записываются никогда.",
+                                    u"Passwords that a password manager has marked as secret are never recorded."};
+inline constexpr Text excludedPrograms{u"Не записывать из программ", u"Do not record from programs"};
+inline constexpr Text excludedProgramsHint{
+    u"Clip смотрит, окно какой программы было активно при копировании. Копия из открытого окна исключённой программы не записывается.",
+    u"Clip looks at which program's window was active when something was copied. A copy from the open window of an excluded program is not recorded."};
+inline constexpr Text programsNameless{
+    u"Clip не видит, из какой программы скопировано. Исключённые программы сейчас записываются, кроме помеченных паролей.",
+    u"Clip cannot see which program a copy comes from. Excluded programs are being recorded now, except for marked passwords."};
+inline constexpr Text logInAgain{u"Выйдите из системы и войдите снова.", u"Log out and log in again."};
+inline constexpr Text exclusionsNeedPackage{u"Исключения программ сейчас не действуют: установите новый пакет Clip.",
+                                            u"Excluded programs are not recognised now: install a new package of Clip."};
+inline constexpr Text ownExclusionsLost{u"Ваш список исключённых программ потерян, добавьте программы ещё раз.",
+                                        u"Your list of excluded programs is lost; please add the programs again."};
+inline constexpr Text addedAutomatically{u"добавлено автоматически", u"added automatically"};
+inline constexpr Text addedByYou{u"добавлено вами", u"added by you"};
+inline constexpr Text entriesOfProgram{u"Записей в истории: %1", u"Entries in the history: %1"};
+inline constexpr Text deleteMore{u"Удалить…", u"Delete…"};
+inline constexpr Text recordedAgain{u"%1 снова записывается", u"%1 is recorded again"};
+inline constexpr Text putBack{u"Вернуть", u"Put back"};
+inline constexpr Text removeFromList{u"Убрать из списка: %1", u"Remove from the list: %1"};
+inline constexpr Text otherExclusions{u"Также исключены, если появятся: %1.", u"Also excluded, should they appear: %1."};
+inline constexpr Text exclusionLimits{
+    u"Clip может не узнать программу, если она копирует в фоне, без своего окна. Расширение менеджера паролей в браузере для Clip не отличается "
+    u"от самого браузера. Если нужна уверенность, приостановите запись.",
+    u"Clip may not recognise a program that copies in the background, without its window. To Clip, a password manager's browser extension looks "
+    u"like the browser itself. To be certain, pause recording."};
+inline constexpr Text more{u"Подробнее", u"More"};
+inline constexpr Text unfolded{u"развёрнуто", u"unfolded"};
+inline constexpr Text folded{u"свёрнуто", u"folded"};
+inline constexpr Text limitAfterLeaving{u"Полсекунды после ухода из исключённой программы Clip тоже не записывает.",
+                                        u"Clip also records nothing for half a second after you leave an excluded program."};
+inline constexpr Text limitAfterClosing{
+    u"Если Clip закрыть, пока в буфере обмена лежит незаписанное, то при следующем запуске он пропустит то, что там окажется.",
+    u"If Clip is closed while something unrecorded is on the clipboard, it will skip whatever is there at its next start."};
+inline constexpr Text limitBeforeStart{u"То, что лежало в буфере обмена до запуска Clip, записывается: из какой оно программы, узнать нельзя.",
+                                       u"What was on the clipboard before Clip started is recorded, because its program cannot be known."};
+inline constexpr Text limitNoAnswer{u"Если программа не отвечает, ещё одна копия, сделанная в эти секунды, может пропасть.",
+                                    u"While a program does not answer, another copy made in those seconds can be missed."};
+inline constexpr Text limitX11Password{u"После пароля из старой программы (X11) Clip секунду не записывает ничего.",
+                                       u"After a password from an older program (X11) Clip records nothing for a second."};
+inline constexpr Text limitAfterLogin{
+    u"В первые 10 секунд после входа в систему первая копия может не записаться: Plasma возвращает в буфер старое содержимое, и Clip его пропускает.",
+    u"In the first 10 seconds after logging in, the first copy may be skipped: Plasma puts old content back on the clipboard, and Clip leaves it out."};
+inline constexpr Text limitCleanUp{u"Пока вы копируете чаще, чем раз в 5 секунд, окончательная очистка файла истории откладывается.",
+                                   u"While you copy more often than every 5 seconds, the final clean-up of the history file is put off."};
+inline constexpr Text pause{u"Пауза", u"Pause"};
+inline constexpr Text fiveMinutes{u"5 минут", u"5 minutes"};
+inline constexpr Text oneHour{u"1 час", u"1 hour"};
+inline constexpr Text untilSwitchedOn{u"До включения вручную", u"Until switched on"};
+inline constexpr Text addProgram{u"Добавить программу", u"Add a program"};
+inline constexpr Text findProgram{u"Найти программу", u"Find a program"};
+inline constexpr Text inTheHistory{u"Есть в истории", u"In the history"};
+inline constexpr Text installedPrograms{u"Установленные", u"Installed"};
+inline constexpr Text programNotFound{u"Программа не найдена. Скопируйте что-нибудь в этой программе, и она появится здесь.",
+                                      u"Program not found. Copy something in it, and it will appear here."};
+inline constexpr Text deleteEntriesOf{
+    u"В истории есть записи из программы «%1»: %2. Удалить их? Вернуть их нельзя. Записи, у которых программа неизвестна, так не найти.",
+    u"The history has entries from “%1”: %2. Delete them? They cannot be brought back. Entries of unknown source are not found this way."};
+inline constexpr Text pinnedOnesStay{u"Закреплённые останутся: %1.", u"Pinned ones stay: %1."};
+inline constexpr Text keep{u"Оставить", u"Keep"};
 inline constexpr Text settingsNotSaved{u"Настройки не удалось сохранить. Они действуют, пока Clip работает.",
                                        u"The settings could not be saved. They hold as long as Clip runs."};
 inline constexpr Text ageAndSize{u"Срок и объём", u"Age and size"};
@@ -349,6 +429,7 @@ inline constexpr Text tooLarge{u"слишком большие: %1", u"too large
 inline constexpr Text noAnswer{u"программа не ответила: %1", u"the program did not answer: %1"};
 inline constexpr Text tooManyWaiting{u"не хватило памяти: %1", u"too many waiting: %1"};
 inline constexpr Text savingFailed{u"ошибка сохранения: %1", u"saving failed: %1"};
+inline constexpr Text tooEarly{u"сделаны до начала записи: %1", u"made before recording began: %1"};
 inline constexpr Text recordedWithoutFormatting{u"Без оформления записано: %1.", u"Recorded without formatting: %1."};
 inline constexpr Text copiedTooOften{u"Одна из программ меняла буфер обмена слишком часто, записано только последнее",
                                      u"A program changed the clipboard too often; only the last content was recorded"};

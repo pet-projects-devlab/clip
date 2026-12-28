@@ -194,6 +194,12 @@ public:
         std::optional<qint64> fromMs = {}; // included
         std::optional<qint64> toMs = {};   // excluded
         bool picturesOnly = false;
+        QStringList programIds = {}; // empty: of every program and of none
+    };
+    struct ProgramCount {
+        Program program;
+        qint64 entries = 0; // without the pinned ones
+        qint64 pinned = 0;
     };
     struct Waiting { // hidden, but still in the file
         qint64 entries = 0;
@@ -230,6 +236,8 @@ public:
     Result<qint64> count(const Query& query);
     // The programs that have entries, the most recently used first.
     Result<QList<Program>> programs();
+    // The same with the number of their entries.
+    Result<QList<ProgramCount>> programCounts();
 
 private:
     struct Private;

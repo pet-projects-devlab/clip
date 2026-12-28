@@ -8,6 +8,7 @@ add_executable(clip_app_tests
     clipboard_test.cpp
     entry_copy_test.cpp
     entry_list_test.cpp
+    excluded_programs_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp
     file_types_test.cpp
@@ -30,6 +31,8 @@ add_executable(clip_app_tests
     played_gnome.hpp
     preview_document_test.cpp
     preview_test.cpp
+    privacy_page_test.cpp
+    program_files_test.cpp
     program_icons_test.cpp
     program_test.cpp
     quick_window_test.cpp
@@ -61,6 +64,27 @@ if(CLIP_DEVELOPER_PROGRAMS)
     add_dependencies(clip_app_tests clip-sample clip-keys clip-offer clip-target)
 endif()
 catch_discover_tests(clip_app_tests DISCOVERY_TIMEOUT 60)
+
+if(CLIP_DEVELOPER_PROGRAMS)
+    # Another build of both programs with another number: what a package puts in the place of the running ones.
+    set(running_version ${PROJECT_VERSION})
+    set(PROJECT_VERSION 99.0.0)
+    configure_file(../../recorder/src/version.cpp.in next_version.cpp @ONLY)
+    set(PROJECT_VERSION ${running_version})
+    add_executable(clip-next ../src/main.cpp ../src/self_check.cpp ${CMAKE_CURRENT_BINARY_DIR}/next_version.cpp)
+    target_link_libraries(clip-next PRIVATE clip_app clip_warnings)
+    add_executable(clip-recorder-next ../../recorder/src/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/next_version.cpp)
+    target_link_libraries(clip-recorder-next PRIVATE clip_recorder_lib clip_warnings)
+
+    # These tests mostly wait, so they run beside those of the recorder.
+    add_executable(clip_takeover_tests takeover_main.cpp takeover_test.cpp ../../recorder/tests/running_clip.cpp)
+    target_include_directories(clip_takeover_tests PRIVATE ../../core/src ../../core/tests ../../recorder/tests)
+    target_link_libraries(clip_takeover_tests PRIVATE clip_app clip_warnings Qt6::Test Catch2::Catch2 SQLite::SQLite3 PkgConfig::XCB_KEYS)
+    target_compile_definitions(clip_takeover_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>"
+        CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_NEXT="$<TARGET_FILE:clip-next>" CLIP_NEXT_RECORDER="$<TARGET_FILE:clip-recorder-next>")
+    add_dependencies(clip_takeover_tests clip clip-recorder clip-offer clip-next clip-recorder-next)
+    catch_discover_tests(clip_takeover_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS recorder)
+endif()
 
 if(CLIP_PERFORMANCE_TESTS)
     add_executable(clip_app_performance_tests helpers.cpp main.cpp performance_test.cpp)

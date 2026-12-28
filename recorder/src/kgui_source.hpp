@@ -30,6 +30,8 @@ public:
     void readingBegins() override;
     void readingEnds() override;
     void catchUp() override;
+    static bool fitsQt(); // else Clip was built for another version of it
+    bool canName() const override { return m_isX11 || (m_programs && m_programs->isWorking()); }
 
 private:
     class OwnerWatch;
@@ -44,6 +46,7 @@ private:
     std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
     std::unique_ptr<X11Programs> m_x11Programs; // on X11
     X11Programs::Windows m_x11Windows; // of the last undelivered change
+    uint32_t m_x11ChangedAt = 0; // the first undelivered change, by the time of the X server
     std::unique_ptr<X11Mark> m_x11Mark; // on Wayland
     bool m_isMarkedOnX11 = false; // the last offer
     std::unique_ptr<ReadingTimes> m_readingTimes; // on Wayland
@@ -53,6 +56,7 @@ private:
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer
     QPointer<const QMimeData> m_offeredData; // on Wayland, where every content has an object of its own
+    quint64 m_x11Copies = 0; // of X11 programs, when the content was offered
     std::optional<quint64> m_x11Change; // m_changes at the last copy of an X11 program
 };
 
