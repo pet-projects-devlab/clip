@@ -22,6 +22,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         reader_test.cpp
         running_clip.cpp
         saving_test.cpp
+        self_check_test.cpp
         source_program_test.cpp
         wayland_test.cpp
         x11_reader_test.cpp
@@ -32,7 +33,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
     target_compile_definitions(clip_recorder_tests PRIVATE CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>"
         CLIP_GNOME_TESTS="${PROJECT_SOURCE_DIR}/gnome/tests"
         PLAYED_KWIN="$<TARGET_FILE:played-kwin>"
-        CLIP_PROGRAM="$<TARGET_FILE:clip>"
+        CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_VERSION="${PROJECT_VERSION}"
         CLIP_CMAKE="${CMAKE_COMMAND}" CLIP_BUILD="${CMAKE_BINARY_DIR}")
     add_dependencies(clip_recorder_tests clip clip-offer clip-recorder played-kwin)
     catch_discover_tests(clip_recorder_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS recorder)
