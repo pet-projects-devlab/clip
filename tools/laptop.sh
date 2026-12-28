@@ -186,8 +186,8 @@ receive() {                  # receive <work folder> <uploaded checkout>: lock t
   exec 9>>"$BASE/lock" 8>>"$work/lock"
   flock -sn 9 || { say "a run of an older version of this script is active"; return 76; }
   flock -n 8 || { say "another run of this checkout is active"; return 76; }
-  # What broken uploads left. A young one may belong to a run that is waiting.
-  find "$BASE/work" -maxdepth 1 -name '.upload-*' -mmin +60 -exec rm -rf {} +
+  # What broken uploads left. A younger one may belong to a run that goes on: all packages together can take hours.
+  find "$BASE/work" -maxdepth 1 -name '.upload-*' -mmin +1440 -exec rm -rf {} +
   # Compare by content and give changed files the laptop's time: unchanged files are not rebuilt,
   # and neither clock differences nor old file dates can hide an edit.
   rsync -rlpc --delete "$stage/" "$work/src/" || return 70

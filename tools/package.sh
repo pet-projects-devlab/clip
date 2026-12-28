@@ -53,6 +53,7 @@ project_version() { sed -n 's/^project(Clip VERSION \([0-9.]*\).*/\1/p' "$1/CMak
 
 step() {                     # step <options, image and command of podman run>: one container; 0, 1 failed check, 2 failed build, 70, 75, 76
   local rc
+  touch "$stage"             # runs of checkouts with an older laptop.sh remove uploads after an hour
   in_place "$when" "$@"; rc=$?
   when=later                 # the next one waits for a place
   case $rc in 0 | 1 | 2 | 70 | 75 | 76) return $rc ;; esac
