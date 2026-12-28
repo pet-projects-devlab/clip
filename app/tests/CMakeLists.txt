@@ -15,6 +15,7 @@ add_executable(clip_app_tests
     file_view_test.cpp
     file_watch.cpp
     filter_test.cpp
+    general_page_test.cpp
     gnome_extension_test.cpp
     helpers.cpp
     history_service_test.cpp
