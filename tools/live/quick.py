@@ -488,7 +488,7 @@ def taken():
     """9: a command of the user has the combination before Clip's first start."""
     check.quit_clip()
     for action in ('quick-paste', 'history'):
-        plasma('unregister', 'ss', 'clip', action)
+        plasma('unregister', 'ss', 'org.clip.Clip', action)
     (pathlib.Path(os.environ.get('XDG_CONFIG_HOME', check.HOME / '.config')) / 'clip' / 'clip.conf').unlink(missing_ok=True)
     mark = FOLDER / 'mark'
     mark.unlink(missing_ok=True)

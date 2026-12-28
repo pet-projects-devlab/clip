@@ -13,6 +13,7 @@
 #                         back, and is it recorded? OPTIONS for clip-offer, for example: xcb --mark secret
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
+#   x11                   Plasma: from the next login on a session on X11, and log in again
 #   login                 log out and in; what follows is a check of its own, such as "run gnome.py login"
 #   monitor               GNOME: from now on note every 10 s the memory of the Shell and how long it takes to answer
 #   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome.py; check.py, previews.py and sources.py lie beside them in the machine
@@ -57,7 +58,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here"/{check,previews,sources,quick}.py "$1"; do
+  for file in "$here"/{check,previews,sources,quick,paste}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -95,7 +96,7 @@ case $step in
 set -e
 sudo dnf install -y -q --setopt=install_weak_deps=False gcc-c++ cmake ninja-build pkgconf-pkg-config extra-cmake-modules qt6-qtbase-private-devel \
   'cmake(Qt6Svg)' 'cmake(KF6GuiAddons)' 'cmake(KF6WindowSystem)' 'cmake(KF6GlobalAccel)' 'cmake(LayerShellQt)' 'cmake(PlasmaWaylandProtocols)' \
-  'pkgconfig(sqlite3)' 'pkgconfig(xcb-keysyms)' 'pkgconfig(xcb-xfixes)' 'pkgconfig(xcb-xtest)' 'pkgconfig(wayland-client)' 2>&1 | tail -n 3
+  'pkgconfig(sqlite3)' 'pkgconfig(xcb-keysyms)' 'pkgconfig(xcb-xfixes)' 'pkgconfig(xcb-xtest)' 'pkgconfig(xcb-res)' 'pkgconfig(wayland-client)' 2>&1 | tail -n 3
 cd ~/clip-live/src
 cmake --preset release -B ~/clip-live/build -DCMAKE_INSTALL_PREFIX=/usr -DCLIP_PERFORMANCE_TESTS=OFF -DBUILD_TESTING=OFF -DCLIP_WERROR=OFF >/dev/null
 cmake --build ~/clip-live/build | tail -n 1
@@ -117,7 +118,8 @@ elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
-    libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 fcitx5 2>&1 | tail -n 3
+    libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
+    kate konsole dolphin firefox-esr libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput
@@ -131,6 +133,18 @@ END
     [ -n "$(echo 'pgrep -x gnome-shell' | in_machine)" ] || log_in_again ;;
   recording | programs | window | trouble) check "$step" "$@" ;;
   login) log_in_again ;;
+  x11)
+    in_machine <<'END' || exit
+command -v apt-get >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends plasma-session-x11 kwin-x11 2>&1 | tail -n 3
+session=$(basename "$(ls /usr/share/xsessions/plasma*.desktop 2>/dev/null | head -n 1)" .desktop)
+[ -n "$session" ] || { echo "FAILED there is no X11 session of Plasma"; exit 1; }
+files=$(sudo grep -rls '^Session=' /etc/sddm.conf /etc/sddm.conf.d /etc/plasmalogin.conf /etc/plasmalogin.conf.d)
+[ -n "$files" ] || { echo "FAILED no automatic login was found"; exit 1; }
+sudo sed -i "s/^Session=.*/Session=$session/" $files
+echo "the next login starts $session"
+END
+    log_in_again
+    { echo "$session"; echo '[ "$XDG_SESSION_TYPE" = x11 ] && echo "ok Plasma runs on X11" || { echo "FAILED the session is $XDG_SESSION_TYPE"; exit 1; }'; } | in_machine ;;
   monitor)
     { echo "$session"; echo 'sudo systemd-run -q --collect --unit=clip-live-monitor --uid="$(id -u)" --setenv=HOME="$HOME" \
   --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" --setenv=DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
