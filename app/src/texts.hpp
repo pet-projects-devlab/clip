@@ -262,6 +262,42 @@ inline constexpr Text historyPage{u"История и хранение", u"Histo
 inline constexpr Text historyPageHint{u"Сколько хранить и где лежат данные. Изменения применяются сразу.", u"How much to keep and where it is. Changes work at once."};
 inline constexpr Text settingsNotSaved{u"Настройки не удалось сохранить. Они действуют, пока Clip работает.",
                                        u"The settings could not be saved. They hold as long as Clip runs."};
+inline constexpr Text generalPage{u"Общие", u"General"};
+inline constexpr Text generalPageHint{u"Изменения применяются сразу.", u"Changes work at once."};
+inline constexpr Text startGroup{u"Запуск", u"Start"};
+inline constexpr Text startAtLogin{u"Запускать при входе в систему", u"Start when you log in"};
+inline constexpr Text noAutostartEntry{u"Clip установлен без записи для автозапуска.", u"Clip was installed without an autostart entry."};
+inline constexpr Text autostartFailed{u"Не удалось изменить автозапуск: %1", u"Autostart could not be changed: %1"};
+inline constexpr Text showTrayIcon{u"Показывать значок в области уведомлений", u"Show the icon in the system tray"};
+inline constexpr Text waysByHotkey{u"Без значка Clip открывается сочетанием %1 и из меню приложений.",
+                                   u"Without the icon Clip opens with %1 and from the application menu."};
+inline constexpr Text waysByQuickHotkey{u"Без значка сочетание %1 открывает быструю вставку, а меню приложений — окно Clip.",
+                                        u"Without the icon %1 opens quick paste, and the application menu Clip's window."};
+inline constexpr Text waysByMenu{u"Без значка Clip открывается из меню приложений.", u"Without the icon Clip opens from the application menu."};
+inline constexpr Text waysInWindow{u"Приостановить запись и завершить Clip можно в его окне.",
+                                   u"You can pause recording and quit Clip in its window."};
+inline constexpr Text iconOnGnome{u"В GNOME для значка нужно расширение AppIndicator. В Ubuntu оно уже есть.",
+                                  u"On GNOME the icon needs the extension AppIndicator. Ubuntu has it already."};
+inline constexpr Text pasteGroup{u"Вставка", u"Pasting"};
+inline constexpr Text afterChoosing{u"После выбора записи", u"After choosing an entry"};
+inline constexpr Text pasteAtOnce{u"Сразу вставлять", u"Paste at once"};
+inline constexpr Text pasteAtOnceHint{u"Если вставить не получится, Clip скопирует запись и назовёт клавиши для вставки.",
+                                      u"If pasting does not work, Clip copies the entry and names the keys to press."};
+inline constexpr Text onlyCopy{u"Только копировать", u"Only copy"};
+inline constexpr Text onlyCopyHint{u"Clip скопирует запись и назовёт клавиши для вставки.", u"Clip copies the entry and names the keys to press."};
+inline constexpr Text plainByDefault{u"Вставлять без оформления по умолчанию", u"Paste without formatting by default"};
+inline constexpr Text plainByDefaultHint{u"С Shift — наоборот.", u"With Shift it is the other way round."};
+inline constexpr Text factsGroup{u"Возможности на этом компьютере", u"What works on this computer"};
+inline constexpr Text recordingFactOn{u"Запись истории: работает.", u"Recording: works."};
+inline constexpr Text recordingFactPaused{u"Запись истории: приостановлена.", u"Recording: is paused."};
+inline constexpr Text recordingFactStarts{u"Запись истории: запускается.", u"Recording: is starting."};
+inline constexpr Text recordingFactFails{u"Запись истории: не работает: %1.", u"Recording: does not work: %1."};
+inline constexpr Text recordingFactUnsupported{u"Запись истории: на этом рабочем столе не поддерживается.",
+                                               u"Recording: is not supported on this desktop."};
+inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
+inline constexpr Text hotkeysFactNone{u"Горячие клавиши: не заданы.", u"Hotkeys: none is set."};
+inline constexpr Text hotkeysFactTaken{u"Горячие клавиши: занято %1.", u"Hotkeys: %1 is taken."};
+inline constexpr Text hotkeysFactUnsupported{u"Горячие клавиши: на этом рабочем столе недоступны.", u"Hotkeys: not available on this desktop."};
 inline constexpr Text ageAndSize{u"Срок и объём", u"Age and size"};
 inline constexpr Text keepEntries{u"Хранить записи", u"Keep entries"};
 inline constexpr Text keepEntriesHint{u"Закреплённые записи не удаляются никогда.", u"Pinned entries are never deleted."};

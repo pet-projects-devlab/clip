@@ -34,6 +34,8 @@ const QByteArray entry = "[Desktop Entry]\nType=Application\nName=Clip\nExec=/us
 
 // The page alone in a window.
 class GeneralTest : public RecordingWindow {
+    const QTemporaryDir m_folder; // before what uses it
+
 public:
     explicit GeneralTest(bool hasEntry = true)
     {
@@ -98,8 +100,6 @@ public:
     std::unique_ptr<Settings> values;
     std::unique_ptr<QWidget> host;
 
-private:
-    QTemporaryDir m_folder;
 };
 
 } // namespace

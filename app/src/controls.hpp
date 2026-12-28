@@ -3,6 +3,7 @@
 #include "icons.hpp"
 #include "theme.hpp"
 
+#include <QCheckBox>
 #include <QFrame>
 #include <QLabel>
 #include <QPointer>
@@ -65,6 +66,23 @@ private:
     QString m_key;
     double m_width = 0;
     bool m_isWaiting = false;
+};
+
+// On or off, at once. A check box, so that it is read aloud as one; the name has to be set.
+class Switch : public QCheckBox, public Themed {
+    Q_OBJECT
+public:
+    explicit Switch(const QString& name, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+    QSize sizeHint() const override { return {m_look.px(42), m_look.px(24)}; }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    bool hitButton(const QPoint& position) const override { return rect().contains(position); }
+
+private:
+    Look m_look;
 };
 
 // The picture of a key, for hints.
