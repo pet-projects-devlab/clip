@@ -1,0 +1,19 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_BUILD_TYPE=None \
+		-DBUILD_TESTING=ON \
+		-DCLIP_CORE_TESTS_ONLY=ON \
+		-DCLIP_GNOME_EXTENSION=OFF
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	ctest --test-dir obj-$(DEB_HOST_GNU_TYPE) -L core --no-tests=error --output-on-failure
+endif
+
+# For the failing checks: only the licence.
+override_dh_auto_install:

@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# Build and check the packages of Clip, each in containers of its own system on the laptop.
+#   tools/package.sh <system>[:<release>] ...   these systems, for example: debian leap:16.0; the names are in packaging/systems
+#   tools/package.sh all                        every system that belongs into the folder
+#   tools/package.sh --folder                   put the folder together that is handed over, from what was built from this commit
+#   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt can change?
+#   tools/package.sh --still-fits --played      the same with a package on Fedora that does not fit, to see that it is noticed
+#   tools/package.sh --exec <system>[:<release>] <command...>   any command in the bare image, as root and with network
+# Options before that: --as <version>     another version, for tests
+#                      --revision <n>     a package built again without a change of Clip: 2, 3 ...
+#                      --refresh          build the images of systems without releases anew; "all" does so on a committed state
+# Results lie on the laptop in ~/clip-test/dist/clip-<version>[-test]/ and stay there. "-test": from uncommitted changes, or
+# with --as; not to be handed over.
+# Each check prints "PASS: <scenario>" or "FAIL: <scenario>". Exit codes: 0 every check passed, 1 a check failed,
+# otherwise those of tools/remote-test.sh. Places, limits and PAUSE file are those of the test runs (tools/laptop.sh).
+#
+# When --still-fits reports that a package no longer fits:
+#   1. git checkout the tag of the release; tools/package.sh --refresh --revision <n+1> <system>
+#      If only Arch fails, build "arch" too; install.sh prefers its file there.
+#   2. tools/package.sh --folder is for a whole release; for one system put the new file into the folder, take out the old one,
+#      and renew SHA256SUMS.
+#   3. Tell the users of that system. If the build fails, it is a fault to repair in a change.
+set -uo pipefail
+SCRIPT=tools/package.sh
+. "$(dirname "$0")/laptop.sh" || exit 70
+
+MAINTAINER='Pet Projects <pet.projects@devlab.by>'
+PACKAGES='/packages/Пакеты для проверки'         # in the containers; 0.0.1/ and new/ hold one file each
+
+usage() { sed -n '2,/^set /{/^#/p}' "$0" >&2; exit 64; }
+
+# ----- on both computers
+
+table() { sed 's/#.*//; /^ *$/d' "$(dirname "$0")/../packaging/systems"; }
+
+find_system() {              # find_system <name> <release or nothing>: sets system, release, image, recipe, container, part, moves, words
+  local wanted=$2 line
+  while read -r system release image recipe container part moves words; do
+    [ "$release" != - ] || release=
+    [ "$system" = "$1" ] || continue
+    # Another release of the system uses the same line.
+    [ -z "$wanted" ] || [ "$release" = "$wanted" ] || ! table | grep -Eq "^$1 +$wanted " || continue
+    [ -z "$wanted" ] || { [ -n "$release" ] || return 1; release=$wanted; }
+    image=${image//@/$release} words=${words//@/$release}
+    return
+  done < <(table)
+  return 1
+}
+
+project_version() { sed -n 's/^project(Clip VERSION \([0-9.]*\).*/\1/p' "$1/CMakeLists.txt"; }
+
+# ----- on the laptop
+
+step() {                     # step <options, image and command of podman run>: one container; 0, 1 failed check, 2 failed build, 70, 75, 76
+  local rc
+  in_place "$when" "$@"; rc=$?
+  when=later                 # the next one waits for a place
+  case $rc in 0 | 1 | 2 | 70 | 75 | 76) return $rc ;; esac
+  say "the container failed or reached the limit of 30 minutes (code $rc)"; return 70
+}
+
+cache() {                    # the options that keep the downloads of the package manager
+  local folder
+  case $recipe/$container in
+    debian/*) folder=/var/cache/apt/archives ;;
+    rpm/fedora) folder=/var/cache/libdnf5 ;;
+    rpm/suse) folder=/var/cache/zypp/packages ;;
+    arch/*) folder=/var/cache/pacman/pkg ;;
+  esac
+  mkdir -p "$BASE/packages/$system" && printf '%s\n' -v "$BASE/packages/$system:$folder"
+}
+
+check_step() {               # check_step <step> <folder with 0.0.1 and new>: packaging/check.sh in the bare image, as root
+  local options
+  mapfile -t options < <(cache)
+  step --pull=missing -v "$work/src:/src:ro" -v "$2:/packages/Пакеты для проверки:ro" "${options[@]}" \
+    "$image" bash /src/packaging/check.sh "$recipe" "$1" "$PACKAGES"
+}
+
+package() {                  # package <system> <release>: build, check, put into the folder
+  local system release image recipe container part moves words work build_image rc old file on failed=
+  find_system "$1" "$2" || { say "no such system: $1 $2"; return 64; }
+  say "=== $system $release"
+  work=$BASE/work/$key-package-$system${release:+-$release}
+  receive "$work" "$stage" || return
+  [ -r "$work/src/packaging/$recipe/tools.sh" ] || { say "no recipe for $system"; return 64; }
+
+  # Nothing of an earlier build may be taken for the result of this one.
+  local record=$dist/.records/$folder/$system${release:+-$release}
+  if read -r old file 2>/dev/null < "$record"; then rm -f "${dist:?}/$folder/${file:?}"; fi
+  rm -rf "$record" "$work/out" "$work/build/packages"
+  mkdir -p "$work/out" "$BASE/ccache-packages" "$dist/$folder" "$dist/.records/$folder"
+
+  local containerfile=$work/src/packaging/containers/$container.Containerfile
+  build_image=localhost/clip-build-$system${release:+-$release}:$( (cat "$containerfile"; echo "$image") | sha256sum | cut -c1-12)
+  if [ -n "$refresh" ] && [ -z "$release" ]; then renew_image; else need_image "$build_image" "$containerfile" --build-arg "IMAGE=$image"; fi || return
+
+  step --pull=never --network=none --userns=keep-id --tmpfs /tmp:mode=1777 -v "$work/src:/src:ro" -v "$work/build:/build" \
+    -v "$work/out:/out" -v "$BASE/ccache-packages:/ccache" "$build_image" \
+    bash "/src/$SCRIPT" --build-inside "$recipe" "$version" "$revision" "$system" "$release"; rc=$?
+  [ $rc = 0 ] || { [ $rc != 1 ] || rc=2; say "the build for $system $release failed"; return $rc; }
+
+  local name=$system
+  for on in $system $([ "$system" != manjaro ] || echo arch); do
+    # The same package on the second system.
+    [ "$on" = "$system" ] || { find_system "$on" "" || return 64; say "--- the package of $name on $on"; }
+    for file in install record; do
+      check_step $file "$work/out"; rc=$?
+      case $rc in 0) ;; 1) failed=1 ;; *) return $rc ;; esac
+    done
+    [ "$on" = "$name" ] || { [ -z "$failed" ] && echo "PASS: One package for Manjaro and Arch" || echo "FAIL: One package for Manjaro and Arch"; }
+  done
+  [ -z "$failed" ] || { say "a check for $name failed; its package is not in the folder"; return 1; }
+
+  file=$(ls "$work/out/new")
+  cp "$work/out/new/$file" "$dist/$folder/$([ "$name" = arch ] && echo "${file/-x86_64/-arch}" || echo "$file")" || return 70
+  [ "$name" != arch ] || file=${file/-x86_64/-arch}
+  echo "$state $file" > "$record"
+  [[ $folder != *-test ]] || [ -n "$as" ] || echo "PASS: Uncommitted changes"
+  say "$dist/$folder/$file"
+}
+
+renew_image() {              # systems without releases move on
+  local before after
+  before=$(unlocked podman image inspect --format '{{.Id}}' "$build_image" 2>/dev/null)
+  [ -z "$before" ] || unlocked podman untag "$before" "$build_image" || return 70
+  need_image "$build_image" "$containerfile" --no-cache --build-arg "IMAGE=$image"; after=$?
+  if [ $after != 0 ]; then [ -z "$before" ] || unlocked podman tag "$before" "$build_image"; return $after; fi
+  # By its number, because nothing else may be removed.
+  [ -z "$before" ] || unlocked podman rmi "$before" >/dev/null
+}
+
+on_laptop() {                # on_laptop <checkout key> <uploaded tree> <state> <suffix> <as> <revision> <refresh> <action> <system:release...>
+  local key=$1 state=$3 suffix=$4 as=$5 revision=$6 refresh=$7 action=$8; stage=$2; shift 8
+  local cpus=2 place= when=first name=clip-run-$$ alone= version folder dist=$BASE/dist result=0 rc entry
+  trap 'rm -rf "$stage"' EXIT
+  caller=$(parent $$)
+  version=${as:-$(project_version "$stage")}
+  folder=clip-$version$suffix
+  mkdir -p "$dist/.records"
+  case $action in
+    folder) make_folder; return ;;
+    fits | played) still_fits; return ;;
+    exec) run_command "$@"; return ;;
+  esac
+  for entry; do
+    package "${entry%%:*}" "${entry#*:}"; rc=$?
+    [ $rc = 0 ] || [ $result != 0 ] || result=$rc
+    case $rc in 64 | 75 | 76) return $rc ;; esac
+  done
+  return $result
+}
+
+run_command() {              # run_command <system:release> <command...>
+  local system release image recipe container part moves words work options
+  find_system "${1%%:*}" "${1#*:}" || return 64
+  shift
+  work=$BASE/work/$key-package-exec
+  receive "$work" "$stage" || return
+  mapfile -t options < <(cache)
+  in_place first --pull=missing -v "$work/src:/src:ro" "${options[@]}" "$image" "$@"
+}
+
+fill() {                     # fill <file> <NAME=value...>: the text with every @NAME@ replaced; a value may have several lines
+  local text pair; text=$(cat "$1"); shift
+  for pair; do text=${text//"@${pair%%=*}@"/"${pair#*=}"}; done
+  if [[ $text =~ @[A-Z_]+@ ]]; then echo "not filled in: ${BASH_REMATCH[0]}" >&2; return 1; fi
+  printf '%s\n' "$text"
+}
+
+make_folder() { say "wrong call: not made yet"; return 64; }
+still_fits() { say "wrong call: not made yet"; return 64; }
+
+# ----- in the container that builds, as an ordinary user and without network
+
+build_inside() {             # build_inside <recipe> <version> <revision> <system> <release>
+  local recipe=$1 version=$2 revision=$3 system=$4 release=$5 now kind
+  local jobs; jobs=$(nproc_allowed)
+  export HOME=/build/home CCACHE_DIR=/ccache CCACHE_BASEDIR=/build/packages CCACHE_NOHASHDIR=1 CCACHE_MAXSIZE=5G
+  export CMAKE_CXX_COMPILER_LAUNCHER=ccache CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_BUILD_PARALLEL_LEVEL=$jobs LC_ALL=C.UTF-8
+  mkdir -p "$HOME"
+  # 0.0.1 is the earlier version of the checks. It also has another licence, which must appear in its package. It is the same
+  # code, so its tests are left out.
+  for kind in 0.0.1 new; do
+    [ $kind = new ] || local version=0.0.1 revision=1
+    ( build_one ) || { echo "the package of version $version could not be built" >&2; return 2; }
+    version=$2 revision=$3
+  done
+}
+
+build_one() {
+  local top=/build/packages/$kind source licence licence_text file values now
+  source=$top/clip-$version
+  mkdir -p "$top" /out/$kind && cp -r /src "$source" && cd "$top" || return
+  chmod -R u+w "$source"
+  sed -i "s/^project(Clip VERSION [0-9.]*/project(Clip VERSION $version/" "$source/CMakeLists.txt"
+  [ $kind = new ] || sed -i '1s/MIT/ISC/; s/^MIT License$/Licence that was changed for the check/' "$source/LICENSE"
+  # LICENSE: the short name, the text, and after a line "---" what is said about other parts.
+  licence=$(sed -n '1s/^SPDX-License-Identifier: //p' "$source/LICENSE")
+  licence_text=$(sed '1,2d; /^---$/,$d' "$source/LICENSE")
+  [ -n "$licence" ] && [ -n "$licence_text" ] || return
+  printf '%s\n' "$licence_text" > "$source/packaging/LICENSE"
+  values=("VERSION=$version" "REVISION=$revision" "LICENCE=$licence" "MAINTAINER=$MAINTAINER"
+    "COPYRIGHT=$(sed -n 's/^Copyright (c) //p' <<< "$licence_text")"
+    "LICENCE_PARAGRAPH=$(sed 's/^$/./; s/^/ /' <<< "$licence_text")")
+  case $recipe in
+    debian)
+      mkdir -p "$source/debian/source"
+      for file in control rules copyright; do
+        fill "$(ls "$source/packaging/debian/$file"*)" "${values[@]}" > "$source/debian/$file" || return
+      done
+      cp "$source/packaging/debian/source/format" "$source/debian/source/"
+      chmod +x "$source/debian/rules"
+      printf 'clip (%s-%s+%s%s) unstable; urgency=medium\n\n  * Clip %s.\n\n -- %s  %s\n' \
+        "$version" "$revision" "$system" "$release" "$version" "$MAINTAINER" "$(date -R)" > "$source/debian/changelog"
+      cd "$source" && DEB_BUILD_OPTIONS="parallel=$jobs noautodbgsym$([ $kind = new ] || echo " nocheck")" dpkg-buildpackage -us -uc -b &&
+        cp "$top"/clip_*.deb /out/$kind/ ;;
+    rpm)
+      # Fedora has its own mark for the release.
+      local dist=()
+      case $system in leap) dist=(--define "dist .leap$release") ;; tumbleweed) dist=(--define "dist .tw") ;; esac
+      mkdir -p SOURCES
+      tar -czf "SOURCES/clip-$version.tar.gz" "clip-$version" &&
+        fill "$source/packaging/rpm/clip.spec.in" "${values[@]}" "DATE=$(LC_ALL=C date '+%a %b %d %Y')" > clip.spec &&
+        RPM_BUILD_NCPUS=$jobs rpmbuild -bb $([ $kind = new ] || echo --nocheck) --define "_topdir $top" "${dist[@]}" clip.spec &&
+        cp RPMS/x86_64/clip-*.rpm /out/$kind/ ;;
+    arch)
+      tar -czf "clip-$version.tar.gz" "clip-$version" &&
+        fill "$source/packaging/arch/PKGBUILD.in" "${values[@]}" > PKGBUILD &&
+        PACKAGER=$MAINTAINER makepkg $([ $kind = new ] || echo --nocheck) && cp clip-*-x86_64.pkg.tar.zst /out/$kind/ ;;
+  esac && [ "$(ls /out/$kind | wc -l)" = 1 ]
+}
+
+case ${1-} in
+  --on-laptop) shift; on_laptop "$@"; exit ;;
+  --build-inside) shift; build_inside "$@"; exit ;;
+esac
+
+# ----- on the workstation
+
+as= revision=1 refresh= action= systems=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --as) [[ ${2-} =~ ^[0-9]+(\.[0-9]+)+$ ]] || usage; as=$2; shift 2 ;;
+    --revision) [[ ${2-} =~ ^[1-9][0-9]*$ ]] || usage; revision=$2; shift 2 ;;
+    --refresh) refresh=1; shift ;;
+    --folder) [ $# = 1 ] || usage; action=folder; shift ;;
+    --still-fits) action=fits; [ "${2-}" != --played ] || { action=played; shift; }; [ $# = 1 ] || usage; shift ;;
+    --exec) [ $# -ge 3 ] || usage; action=exec; shift; break ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+done
+[ -n "$action" ] || { [ $# -gt 0 ] || usage; action=build; }
+
+if [ $action = build ] && [ "$*" = all ]; then
+  while read -r name release _ _ _ part _; do
+    [ "$part" != folder ] || systems+=("$name:${release#-}")
+  done < <(table)
+elif [ $action = build ] || [ $action = exec ]; then
+  for entry; do
+    name=${entry%%:*} release=
+    [ "$name" = "$entry" ] || release=${entry#*:}
+    [[ $entry =~ ^[a-z]+(:[A-Za-z0-9.]+)?$ ]] && find_system "$name" "$release" || { echo "No such system: $entry" >&2; exit 64; }
+    if [ -n "${entry##*:*}" ] && [ -n "$release" ]; then   # no release named: each of the table
+      while read -r other each _; do [ "$other" != "$name" ] || systems+=("$name:$each"); done < <(table)
+    else
+      systems+=("$name:$release")
+    fi
+    [ $action != exec ] || { shift; systems=("${systems[0]}" "$@"); break; }
+  done
+fi
+
+find_laptop
+# What this is built from: the commit, and what differs from it.
+state=$(git rev-parse HEAD) suffix=
+if [ -n "$(git status --porcelain)" ]; then
+  suffix=-test
+  state+=-$( (git diff HEAD; git ls-files -oz --exclude-standard | xargs -0r cat) | sha256sum | cut -c1-12)
+elif [ "${*-}" = all ]; then
+  refresh=1
+fi
+[ -z "$as" ] || suffix=-test
+send_checkout "$state" "$suffix" "$as" "$revision" "$refresh" "$action" "${systems[@]}"

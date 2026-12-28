@@ -10,7 +10,7 @@ set -uo pipefail
 shift
 [ -e /run/.containerenv ] || { echo "The checks run only in a container." >&2; exit 64; }
 
-root=$(mktemp -d /tmp/check-XXXXXX) && cp -r tools "$root" && cd "$root" || exit 70
+root=$(mktemp -d /tmp/check-XXXXXX) && cp -r tools packaging CMakeLists.txt "$root" && cd "$root" || exit 70
 # The patience before a waiting run closes the door is minutes in real life.
 sed -i 's/^PATIENCE=[0-9]*/PATIENCE=2/' tools/laptop.sh
 mkdir bin
@@ -37,6 +37,8 @@ case $1 in
     seconds=${all##* } part=start
     case $all in
       *--alone) part=alone seconds=2 ;;
+      *--build-inside*) part=package seconds=2; mkdir -p "$HOME/clip-test/work/$key/out/new"; echo x > "$HOME/clip-test/work/$key/out/new/clip_new.deb" ;;
+      */packaging/check.sh*) part=check seconds=1 ;;
       *timing*) mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/debug" ;;
     esac
     [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
@@ -69,6 +71,12 @@ run() {                      # run <checkout> <what...>: start it in the backgro
   (bash "$stage/tools/remote-test.sh" --on-laptop "$key" "$stage" debug "$@" > "$HOME/$key.out" 2>&1; echo $? > "$HOME/$key.rc") 2>/dev/null &
   caller_of[$key]=$! started[$key]=$(start_time "$!")
 }
+run_packages() {             # run_packages <checkout> <system:release>: the same for tools/package.sh; its results are called <checkout>-package
+  local key=$1 stage; shift
+  stage=$(mktemp -d "$HOME/clip-test/work/.upload-XXXXXX"); cp -r "$root"/{tools,packaging,CMakeLists.txt} "$stage"
+  (bash "$stage/tools/package.sh" --on-laptop "$key" "$stage" state "" "" 1 "" build "$@" > "$HOME/$key-package.out" 2>&1
+    echo $? > "$HOME/$key-package.rc") 2>/dev/null &
+}
 declare -A caller_of started
 start_time() { [[ ${1-} =~ ^[0-9]+$ ]] && sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
 close_connection() {         # close_connection <checkout>: end the shell that stands for ssh, if it is still the noted one
@@ -92,7 +100,8 @@ order() {                    # order <line> <line> ...: the first time each appe
 
 checks=("three at once" "same checkout" "old script" "beside other projects" "with a Clip machine" "foreign clip container" "pause" "closed connection"
   "image build" "pause in an image build" "signals only its own"
-  "timing alone" "timing gets its turn" "machine starts in between")
+  "timing alone" "timing gets its turn" "machine starts in between"
+  "Laptop is paused or busy" "packages beside a test run")
 check() {
   case $1 in
     "three at once")         # 4 for a lone run, 3 for each of several; the fourth finds no place
@@ -151,6 +160,15 @@ check() {
         [ -n "$(sed -n '/^alone a/,$p' "$HOME/log" | grep '^start b')" ] ;;
     "machine starts in between")
       run a "timing 2"; seen "start a 4"; echo clip-kde-fedora > "$HOME/machines"; seen "alone a 3" && code a 0 ;;
+    "Laptop is paused or busy") # as for a test run: no package is built, and there is none in the folder
+      run a "plain 4"; run b "plain 4"; run c "plain 4"; seen "start a [34]" && seen "start b [34]" && seen "start c [34]" || return
+      run_packages d debian:13; code d-package 76 || return
+      touch "$HOME/clip-test/PAUSE"; run_packages e debian:13; code e-package 75 && never "package\|check" &&
+        [ -z "$(find "$HOME/clip-test/dist" -name '*.deb')" ] ;;
+    "packages beside a test run") # of the same checkout, too
+      run a "plain 6"; seen "start a 4" && run_packages a debian:13 && seen "package a-package-debian-13 3" &&
+        seen "check a-package-debian-13 [34]" && code a-package 0 && code a 0 &&
+        [ "$(find "$HOME/clip-test/dist" -name '*.deb' | wc -l)" = 1 ] ;;
     *) echo "No such check: $1" >&2; exit 64 ;;
   esac
 }
