@@ -17,6 +17,7 @@ namespace {
 constexpr std::size_t maxWaiting = 1'000;
 constexpr qint64 maxWaitingBytes = 256 * 1024 * 1024;
 constexpr int maxFailures = 3;
+constexpr std::size_t maxTaken = 50; // the clipboard can only have one of the last
 
 qint64 sizeOf(const NewEntry& entry)
 {
@@ -141,6 +142,7 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
         const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
         m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
     }
+    QList<quint64> lost;
     for (auto copy = m_waiting.begin(); copy != m_waiting.end();) {
         if ((m_isSaving && copy->id == m_savingId) || !isMeant(*copy)) {
             ++copy;
@@ -149,8 +151,11 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
         if (m_connection && copy->pid == m_pid)
             m_connection->send(Settled{copy->number});
         m_waitingBytes -= copy->size;
+        lost << copy->id;
         copy = m_waiting.erase(copy);
     }
+    for (const quint64 id : std::as_const(lost))
+        noteLost(id);
     m_forgotten << std::pair(range, nowMs);
     if (m_forgotten.size() > 20)
         m_forgotten.removeFirst();
@@ -211,6 +216,7 @@ void Recording::historyOpened(const Result<Opening>& opening)
     m_isOpening = false;
     m_replace.stop();
     m_isOpen = opening.ok();
+    std::erase_if(m_taken, [](const Taken& taken) { return taken.entry.has_value(); }); // in a new one the numbers begin again
     setTrouble(opening ? std::nullopt : std::optional(opening.error()));
     if (!opening && (opening.error() == StoreError::NewerVersion || opening.error() == StoreError::NotClipHistory))
         return; // copies would wait without hope
@@ -272,6 +278,7 @@ void Recording::connected()
             m_connection.release()->deleteLater(); // only one recorder can run, so that one has gone
         }
         m_connection = std::move(connection);
+        m_canAnswer = false; // until it has said its version
         connect(m_connection.get(), &Connection::received, this, [this](const Message& message) {
             take(message);
             emit received(message);
@@ -284,6 +291,8 @@ void Recording::connected()
 void Recording::disconnected()
 {
     m_connection.release()->deleteLater();
+    m_canAnswer = false;
+    answer([](const Question& question) { return !question.id; }, {});
     // What it was reading has not become a copy.
     const std::optional<Stage> reading = std::exchange(m_reading, {});
     if (m_present.paused)
@@ -334,6 +343,7 @@ void Recording::take(const Hello& hello)
     m_present.isLogin = false; // for the first recorder only
     // After an update the old one is still running. It hands over what it has and makes room.
     m_isOutdated = hello.version != protocolVersion;
+    m_canAnswer = !m_isOutdated;
     if (m_isOutdated || m_finish)
         m_connection->send(Finish{m_finish ? static_cast<qint32>(m_finish->remainingTime()) : 5'000});
 }
@@ -446,8 +456,13 @@ void Recording::take(const Copy& copy)
     m_lastNumber = copy.number;
     if (m_reading)
         m_present.isReported = true; // it is here, if perhaps without formatting
+    if (m_taken.size() == maxTaken)
+        m_taken.pop_front();
     const Identity identity = identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize);
     if (copy.onlyIfNew && m_lastTaken && m_lastTaken->isSameAs(identity)) {
+        const auto last = std::ranges::find(m_taken, m_lastTakenId, &Taken::id);
+        if (last != m_taken.end())
+            m_taken.push_back({m_pid, copy.number, last->id, last->entry});
         m_connection->send(Settled{copy.number});
         return;
     }
@@ -464,6 +479,8 @@ void Recording::take(const Copy& copy)
     }
     m_waiting.push_back({++m_lastId, m_pid, copy.number, isUnknown, copy.entry, sizeOf(copy.entry)});
     m_waitingBytes += m_waiting.back().size;
+    m_lastTakenId = m_lastId;
+    m_taken.push_back({m_pid, copy.number, m_lastId, {}});
     while (m_waiting.size() > maxWaiting || (m_waitingBytes > maxWaitingBytes && m_waiting.size() > 1))
         dropOldest();
     saveNext();
@@ -471,9 +488,69 @@ void Recording::take(const Copy& copy)
 
 void Recording::dropOldest()
 {
+    noteLost(m_waiting.front().id);
     settleFirst();
     ++m_report.lost;
     emit changed();
+}
+
+void Recording::presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer)
+{
+    if (state() != State::On || !m_connection || !m_canAnswer) {
+        answer({});
+        return;
+    }
+    const quint64 number = ++m_lastQuestion;
+    m_questions.push_back({number, context, std::move(answer), {}});
+    m_connection->send(AreYouCurrent{number});
+    QTimer::singleShot(m_settings.answerMs, this, [this, number] {
+        this->answer([number](const Question& question) { return question.number == number; }, {});
+    });
+}
+
+void Recording::take(const Current& current)
+{
+    const auto isMeant = [&](const Question& question) { return question.number == current.number; };
+    const auto question = std::ranges::find_if(m_questions, isMeant);
+    if (question == m_questions.end())
+        return; // too late
+    const auto copy = std::ranges::find_if(m_taken, [&](const Taken& taken) {
+        return current.copy != 0 && taken.pid == m_pid && taken.number == current.copy;
+    });
+    if (copy != m_taken.end() && !copy->entry)
+        question->id = copy->id; // answered when it is saved
+    else
+        answer(isMeant, copy == m_taken.end() ? std::nullopt : copy->entry);
+}
+
+void Recording::answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry)
+{
+    QList<Question> meant;
+    for (qsizetype i = 0; i < m_questions.size();) {
+        if (isMeant(m_questions[i]))
+            meant << m_questions.takeAt(i);
+        else
+            ++i;
+    }
+    for (const Question& question : std::as_const(meant)) { // which may ask something new
+        if (question.context)
+            question.answer(entry);
+    }
+}
+
+void Recording::noteSaved(quint64 id, qint64 entry)
+{
+    for (Taken& taken : m_taken) {
+        if (taken.id == id)
+            taken.entry = entry;
+    }
+    answer([id](const Question& question) { return question.id == id; }, entry);
+}
+
+void Recording::noteLost(quint64 id)
+{
+    std::erase_if(m_taken, [id](const Taken& taken) { return taken.id == id && !taken.entry; });
+    answer([id](const Question& question) { return question.id == id; }, {});
 }
 
 void Recording::settleFirst()
@@ -526,10 +603,12 @@ void Recording::saveNext()
         }
         const std::optional<Entry>& entry = newest.value();
         if (entry && identityOf(entry->formats, entry->files, entry->summary.imageSize)
-                         .isSameAs(identityOf(first.entry.formats, first.entry.files, first.entry.imageSize)))
+                         .isSameAs(identityOf(first.entry.formats, first.entry.files, first.entry.imageSize))) {
+            noteSaved(first.id, entry->summary.id);
             savingDone(first.id, StoreError::NothingToSave);
-        else
+        } else {
             save(first);
+        }
     });
 }
 
@@ -541,6 +620,7 @@ void Recording::save(const Waiting& copy)
 void Recording::savingForgotten()
 {
     m_isSaving = false;
+    noteLost(m_savingId);
     if (!m_waiting.empty() && m_waiting.front().id == m_savingId)
         settleFirst();
     forgetTrouble();
@@ -560,6 +640,10 @@ void Recording::savingDone(quint64 id, const Result<qint64>& result)
     // Too many others may have pushed it out meanwhile.
     const bool isWaiting = !m_waiting.empty() && m_waiting.front().id == id;
     if (result || result.error() == StoreError::NothingToSave) {
+        if (result)
+            noteSaved(id, result.value());
+        else
+            noteLost(id);
         setTrouble({});
         if (isWaiting)
             settleFirst();
@@ -582,6 +666,7 @@ void Recording::savingDone(quint64 id, const Result<qint64>& result)
         break;
     default:
         if (isWaiting && ++m_waiting.front().failures == maxFailures) {
+            noteLost(id);
             settleFirst();
             ++m_report.notSaved;
             emit changed();

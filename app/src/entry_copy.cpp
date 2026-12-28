@@ -1,5 +1,6 @@
 #include "entry_copy.hpp"
 #include "clipboard.hpp"
+#include "offered_entry.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -24,7 +25,9 @@ struct Question {
 };
 constexpr wl_callback_listener questionListener{Question::done};
 
-void confirm(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback)
+} // namespace
+
+void confirmCopy(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback)
 {
     auto* limit = new QTimer(context);
     limit->setSingleShot(true);
@@ -37,11 +40,9 @@ void confirm(QObject* context, const Desktop& desktop, const std::function<void(
     };
     QObject::connect(limit, &QTimer::timeout, limit, [finish] { finish(false); });
     limit->start(desktop.limitMs);
-    if (!desktop.ask([finish] { finish(QGuiApplication::clipboard()->ownsClipboard()); }))
+    if (!desktop.ask([finish] { finish(OfferedEntry::current() != nullptr); }))
         finish(false);
 }
-
-} // namespace
 
 bool askDesktop(std::function<void()> answered)
 {
@@ -76,7 +77,7 @@ void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context,
             return;
         }
         QGuiApplication::clipboard()->setMimeData(data.release());
-        confirm(context, desktop, [callback, entry](bool isThere) {
+        confirmCopy(context, desktop, [callback, entry](bool isThere) {
             callback({isThere ? CopyOutcome::Result::Copied : CopyOutcome::Result::Refused, {}, entry});
         });
     });

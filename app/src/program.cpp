@@ -1,4 +1,7 @@
 #include "program.hpp"
+#include "paste_kwin.hpp"
+#include "paste_x11.hpp"
+#include "plain_paste.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -16,6 +19,7 @@
 #include <QWindow>
 
 #include <cstdio>
+#include <utility>
 
 namespace clip::app {
 
@@ -26,6 +30,7 @@ const QString busPath = QStringLiteral("/org/clip/Clip");
 const QString busInterface = QStringLiteral("org.freedesktop.Application");
 const QString tokenName = QStringLiteral("activation-token");
 const QString quickAction = QStringLiteral("quick");
+const QString plainAction = QStringLiteral("paste-plain");
 const QString settingsAction = QStringLiteral("settings");
 
 void takeToken(const QString& token)
@@ -47,6 +52,8 @@ public slots:
     {
         if (name == quickAction)
             m_program->toggleQuick(platformData.value(tokenName).toString());
+        else if (name == plainAction)
+            m_program->pastePlain();
         else if (name == settingsAction)
             m_program->openSettings(platformData.value(tokenName).toString());
         else
@@ -75,6 +82,41 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_wording(language), m_settingsPath(settingsPath)
 {
     m_scheme.followDesktop();
+    const auto entries = [this] { return m_window->icons().entries(); };
+    if (KWindowSystem::isPlatformWayland())
+        m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, entries);
+    else if (KWindowSystem::isPlatformX11())
+        m_pasteDesktop = std::make_unique<PasteX11>(entries);
+    else
+        m_pasteDesktop = std::make_unique<NoPasteDesktop>();
+    m_paste = std::make_unique<Paste>(*m_pasteDesktop);
+    connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
+        std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
+    });
+    if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
+        m_paste->findReaderWith([](qint64) {}, [x11](const std::function<void(ReaderIs)>& answer) { x11->findReader(answer); });
+    } else if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
+        m_readers = std::make_unique<ReaderLookup>();
+        m_paste->findReaderWith([this](qint64 pid) { m_readers->prepare(pid); }, [this](const std::function<void(ReaderIs)>& answer) {
+            m_readers->find([answer](Reader reader) {
+                switch (reader.kind) {
+                case Reader::Kind::Target:
+                case Reader::Kind::KWin: answer(ReaderIs::Target); break; // it gives nothing to X11 while a Wayland window is active
+                case Reader::Kind::Other: answer(ReaderIs::Other); break;
+                case Reader::Kind::NotFound: answer(ReaderIs::Unknown); break;
+                }
+            });
+        });
+    }
+    connect(m_pasteDesktop.get(), &PasteDesktop::changed, this, [this] {
+        if (m_pasteDesktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalNoted, true))
+            std::fputs("clip: KWin does not let Clip paste\n", stderr);
+    });
+    connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
+    m_window->icons().prepare();
+    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
+    m_window->attach(*m_pasteDesktop, *m_paste);
+    m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
     new Activation(this);
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
@@ -106,6 +148,7 @@ ClipApp::~ClipApp()
     m_retention.reset();
     m_notification.reset();
     m_tray.reset();
+    m_plain.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -127,6 +170,7 @@ ClipApp::Start ClipApp::start(Show show)
             break;
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
+            m_pasteDesktop->releaseLeftKeys();
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
             m_retention = std::make_unique<Retention>(*m_service, m_recording.get(), *m_settings);
@@ -151,6 +195,8 @@ ClipApp::Start ClipApp::start(Show show)
                 m_window->showFresh();
             else if (show == Show::Quick)
                 m_quick->open();
+            else if (show == Show::PastePlain)
+                m_plain->start(); // nothing is known of the present copy, and that is said
             else if (show == Show::Settings)
                 openSettings();
             return Start::Running;
@@ -159,7 +205,10 @@ ClipApp::Start ClipApp::start(Show show)
             bus.unregisterObject(busPath);
             return Start::HandedOver;
         }
-        const QString action = show == Show::Quick ? quickAction : show == Show::Settings ? settingsAction : QString();
+        const QString action = show == Show::Quick ? quickAction
+            : show == Show::PastePlain             ? plainAction
+            : show == Show::Settings               ? settingsAction
+                                                   : QString();
         QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface,
                                                            action.isEmpty() ? QStringLiteral("Activate") : QStringLiteral("ActivateAction"));
         if (!action.isEmpty())
@@ -205,10 +254,18 @@ void ClipApp::toggleQuick(const QString& token)
     m_quick->toggle();
 }
 
+void ClipApp::pastePlain() { m_plain->start(); }
+
+void ClipApp::endPaste() { m_paste->end(); }
+
 void ClipApp::hotkeyPressed(Function function)
 {
     if (function == Function::Quick) {
         m_quick->toggle();
+        return;
+    }
+    if (function == Function::Plain) {
+        pastePlain();
         return;
     }
     m_window->showFresh();
@@ -233,12 +290,13 @@ void ClipApp::bringForward(QWidget& window)
 
 void ClipApp::quit()
 {
+    m_paste->end(); // no key stays down
     if (m_tray)
         m_tray->hide();
     if (m_settingsWindow)
         m_settingsWindow->close();
     m_window->close();
-    m_quick->close();
+    m_quick->dismiss();
     m_recording->finish(5'000);
 }
 
@@ -277,7 +335,10 @@ int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
     QObject::connect(&program, &ClipApp::finished, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
     // The end of the session. Deleted entries are erased at the next start.
     const handover::TerminationRequest termination;
-    QObject::connect(&termination, &handover::TerminationRequest::received, &program, [&program] { program.recording().finish(1'000); });
+    QObject::connect(&termination, &handover::TerminationRequest::received, &program, [&program] {
+        program.endPaste();
+        program.recording().finish(1'000);
+    });
     if (started)
         started(program);
     return QApplication::exec();

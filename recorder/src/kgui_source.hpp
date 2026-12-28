@@ -6,10 +6,12 @@
 #include "x11_program.hpp"
 
 #include <QObject>
+#include <QPointer>
 
 #include <memory>
 
 class KSystemClipboard;
+class QMimeData;
 
 namespace clip::recorder {
 
@@ -27,6 +29,7 @@ public:
     Content read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer deadline) override;
     void readingBegins() override;
     void readingEnds() override;
+    void catchUp() override;
 
 private:
     class OwnerWatch;
@@ -49,6 +52,7 @@ private:
     int m_undelivered = 0;
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer
+    QPointer<const QMimeData> m_offeredData; // on Wayland, where every content has an object of its own
     std::optional<quint64> m_x11Change; // m_changes at the last copy of an X11 program
 };
 

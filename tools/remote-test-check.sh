@@ -19,6 +19,7 @@ cat "$HOME/machines" 2>/dev/null
 exit 0
 S
 # "podman run" lasts as many seconds as the last word of its command says; "timing" in it asks for a second container.
+# A half of a full run asks for one too, and ends with the code in the file end-<checkout>-<build>, if there is one.
 cat > bin/podman <<'S'
 #!/usr/bin/env bash
 log() { echo "$*" >> "$HOME/log"; }
@@ -36,13 +37,18 @@ case $1 in
     seconds=${all##* } part=start
     case $all in
       *--alone) part=alone seconds=2 ;;
+      *--half)
+        [[ $all =~ --in-container\ ([a-z]+) ]]; part=${BASH_REMATCH[1]} seconds=2
+        ends=$(cat "$HOME/end-$key-$part" 2>/dev/null)
+        [ "${ends:-0}" -ge 125 ] || { mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/$part"; } ;;
+      *--full) seconds=2 ;;
       *timing*) mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/debug" ;;
     esac
     [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
     echo "$key" > "$HOME/running/$name"
     log "$part $key $cpus"
     for ((i = 0; i < seconds * 10; i++)); do [ -e "$HOME/running/$name" ] || exit 137; sleep 0.1; done
-    rm "$HOME/running/$name"; log "end $key" ;;
+    rm "$HOME/running/$name"; log "end $key"; exit "${ends:-0}" ;;
 esac
 S
 cat > bin/rsync <<'S'
@@ -91,7 +97,8 @@ order() {                    # order <line> <line> ...: the first time each appe
 
 checks=("three at once" "same checkout" "old script" "beside other projects" "with a Clip machine" "foreign clip container" "pause" "closed connection"
   "image build" "pause in an image build" "signals only its own"
-  "timing alone" "timing gets its turn" "machine starts in between")
+  "timing alone" "timing gets its turn" "machine starts in between"
+  "full run in two halves" "second half waits" "failed and cut halves" "pause in the second half")
 check() {
   case $1 in
     "three at once")         # 4 for a lone run, 3 for each of several; the fourth finds no place
@@ -150,6 +157,21 @@ check() {
         [ -n "$(sed -n '/^alone a/,$p' "$HOME/log" | grep '^start b')" ] ;;
     "machine starts in between")
       run a "timing 2"; seen "start a 4"; echo clip-kde-fedora > "$HOME/machines"; seen "alone a 3" && code a 0 ;;
+    "full run in two halves") # each with a container and a limit of its own; what runs alone follows once
+      run a --full; code a 0 && order "debug a 4" "release a 4" "alone a 4" && [ "$(grep -c "a 4" "$HOME/log")" = 3 ] &&
+        [ "$(ls "$HOME/clip-test/work/a/build/alone")" = $'debug\nrelease' ] ;;
+    "second half waits")     # two others fill what is left beside a machine; the run must not give up halfway
+      run a --full; seen "debug a 4" && run b "plain 5" && seen "start b 3" && run c "plain 5" && seen "start c 3" || return
+      echo clip-kde-fedora > "$HOME/machines"
+      code a 0 && order "debug a 4" "end [bc]" "release a 3" "alone a 3" ;;
+    "failed and cut halves") # release runs in any case; a cut half has no result, whatever the other says
+      echo 1 > "$HOME/end-a-debug"; echo 255 > "$HOME/end-b-debug"; echo 2 > "$HOME/end-c-debug"; echo 255 > "$HOME/end-c-release"
+      run a --full; run b --full; run c --full
+      code a 1 && code b 70 && code c 70 && seen "release a [34]" && seen "release b [34]" && seen "release c [34]" &&
+        seen "alone a 4" && seen "alone b 4" &&
+        grep -q "debug: 1, release: 0" "$HOME/a.out" && grep -q "debug: 70, release: 0" "$HOME/b.out" && grep -q "debug: 2, release: 70" "$HOME/c.out" ;;
+    "pause in the second half")
+      run a --full; seen "release a 4" && touch "$HOME/clip-test/PAUSE" && code a 75 && seen "stop a" && never "alone" ;;
     *) echo "No such check: $1" >&2; exit 64 ;;
   esac
 }

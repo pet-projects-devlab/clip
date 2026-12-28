@@ -1,5 +1,6 @@
 #include "desktop_fixture.hpp"
 #include "hotkeys.hpp"
+#include "paste_fixture.hpp"
 #include "program.hpp"
 #include "recording_window_fixture.hpp"
 
@@ -16,16 +17,6 @@ using namespace clip::test;
 namespace {
 
 const KWin::Options plasma{.hasShortcuts = true};
-
-// As the page of Plasma's settings does it. Plasma tells Clip.
-void setInPlasma(const QString& action, const QKeySequence& keys, const QString& component = "clip")
-{
-    QDBusMessage call = QDBusMessage::createMethodCall("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "setForeignShortcut");
-    call << QStringList{component, action, component, action} << QVariant::fromValue(QList<int>{keys.isEmpty() ? 0 : keys[0].toCombined()});
-    const QDBusMessage answer = QDBusConnection::sessionBus().call(call);
-    INFO(answer.errorMessage().toStdString());
-    REQUIRE(answer.type() == QDBusMessage::ReplyMessage);
-}
 
 QStringList ownersOf(const QKeySequence& keys)
 {
@@ -95,10 +86,19 @@ class PlayedHotkeys : public Hotkeys {
 public:
     explicit PlayedHotkeys(Kind kind) : m_kind(kind) {}
     Kind kind() const override { return m_kind; }
-    HotkeyState state(Function function) const override { return function == Function::Quick ? quick : history; }
+    HotkeyState state(Function function) const override
+    {
+        switch (function) {
+        case Function::Quick: return quick;
+        case Function::History: return history;
+        case Function::Plain: return plain;
+        }
+        return {};
+    }
 
     HotkeyState quick{defaultHotkey(Function::Quick), false, {}};
     HotkeyState history{defaultHotkey(Function::History), false, {}};
+    HotkeyState plain;
 
 private:
     const Kind m_kind;
@@ -195,7 +195,7 @@ TEST_CASE("Taken combination becomes free")
     clip.end();
     setInPlasma("other-action", {}, "other");
     clip.start();
-    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"clip"}; }));
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"org.clip.Clip"}; }));
     CHECK(opens(clip, desktop, "ctrl+alt+v"));
     clip.end();
     checkNoMessage(clip, defaultHotkey(Function::Quick));
@@ -251,11 +251,19 @@ TEST_CASE("Menu names the hotkeys")
         WindowWithHotkeys test(std::move(played));
         hotkeys.quick.works = QKeySequence("Meta+B");
         emit hotkeys.changed();
-        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Настройки…", "Завершить Clip"});
+        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Вставить без оформления: не задано", "Настройки…", "Завершить Clip"});
         // There is no systemsettings here.
         test.menu(0);
         CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
         CHECK(test.label("changeFailed") == u"Не удалось открыть настройки системы.");
+    }
+    SECTION("on X11")
+    {
+        WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::X11));
+        CHECK(test.menu(2).value(2) == u"Вставить без оформления: не задано");
+        CHECK(test.child("hotkeyHelp")->isVisible());
+        CHECK(test.label("hotkeyHelp")
+              == u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду clip --paste-plain.");
     }
     SECTION("on GNOME")
     {
@@ -411,6 +419,74 @@ TEST_CASE("Hotkey removed in the system settings")
     checkNoMessage(clip, {});
 }
 
+TEST_CASE("Hotkey for pasting without formatting")
+{
+    Desktop desktop(true, plasma);
+    const QKeySequence keys("Meta+Shift+V");
+    {
+        const QTemporaryDir config;
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        WindowWithHotkeys test(makePlasmaHotkeys(Wording(Language::Russian)));
+        qunsetenv("XDG_CONFIG_HOME");
+        REQUIRE(eventually([&] { return !test.hotkeys->state(Function::History).works.isEmpty(); }));
+        CHECK(test.menu().value(2) == u"Вставить без оформления: не задано");
+        CHECK(test.hotkeys->state(Function::Plain) == HotkeyState());
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+        setInPlasma("paste-plain", keys);
+        CHECK(eventually([&] { return test.hotkeys->state(Function::Plain).works == keys; }));
+        CHECK(test.menu().value(2) == u"Вставить без оформления: Meta+Shift+V");
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+    }
+    // Plasma keeps it for the real one.
+    PastingClip test(desktop, {});
+    PasteTarget target(desktop);
+    const Offering offer({"--text", "bold words", "--html", "<b>bold words</b>"});
+    desktop.press({"meta+shift+v"});
+    CHECK(target.gets("bold words"));
+    CHECK(target.count("<b>bold words</b>") == 0);
+    CHECK(eventually([&] { return target.keys().contains("up 37"); }));
+    QTest::qWait(1'200);
+    CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("Combinations of an earlier build")
+{
+    Desktop desktop(true, plasma);
+    {
+        OtherProgram earlier(thisProgram(), {"--plasma-hotkey", "clip", "Ctrl+Alt+V"});
+        earlier.waitForOutput();
+        REQUIRE(earlier.output() == "has Ctrl+Alt+V\n");
+    }
+    QuickClip clip(desktop, {"alpha"});
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"org.clip.Clip"}; }));
+    CHECK(opens(clip, desktop, "ctrl+alt+v"));
+    clip.end();
+    checkNoMessage(clip, defaultHotkey(Function::Quick));
+}
+
+TEST_CASE("Combination given away under an earlier build")
+{
+    // Clip's own note that the combination works is one about the earlier name.
+    Desktop desktop(true, plasma);
+    QuickClip clip(desktop, {"alpha"});
+    REQUIRE(opens(clip, desktop, "ctrl+alt+v"));
+    killProcess(clip.clips().value(0), SIGTERM); // after a crash the combinations would stay its own
+    REQUIRE(clip.haveEnded(5'000));
+    REQUIRE(KGlobalAccel::cleanComponent("org.clip.Clip"));
+    {
+        OtherProgram earlier(thisProgram(), {"--plasma-hotkey", "clip", "Meta+F5"});
+        earlier.waitForOutput();
+    }
+    OtherProgram owner(thisProgram(), {"--plasma-hotkey", "other", "Ctrl+Alt+V"});
+    owner.waitForOutput();
+    REQUIRE(owner.output() == "has Ctrl+Alt+V\n");
+    clip.start();
+    QTest::qWait(500);
+    CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+    CHECK(ownersOf(defaultHotkey(Function::Quick)) == QStringList{"other"});
+    CHECK(opens(clip, desktop, "ctrl+alt+h"));
+}
+
 TEST_CASE("Start does not wait for Plasma's hotkeys")
 {
     // On X11, because without KWin there is no service, and Clip has to run before it.
@@ -420,8 +496,8 @@ TEST_CASE("Start does not wait for Plasma's hotkeys")
     qunsetenv("XDG_CURRENT_DESKTOP");
     REQUIRE_FALSE(QDBusConnection::sessionBus().interface()->isServiceRegistered("org.kde.kglobalaccel").value());
     const KWin later(plasma);
-    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"clip"}; }, 10'000));
-    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"clip"}; })); // a moment later
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"org.clip.Clip"}; }, 10'000));
+    CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"org.clip.Clip"}; })); // a moment later
 }
 
 TEST_CASE("What a combination in Plasma means")

@@ -111,6 +111,11 @@ std::optional<Parsed> parsed(const QByteArray& content, const QByteArrayList& na
             result.entry.icon = text();
         } else if (key == "StartupWMClass") {
             result.entry.windowClass = text();
+        } else if (key == "Categories") {
+            for (const QString& category : text().split(u';')) {
+                if (const QString name = category.trimmed(); !name.isEmpty())
+                    result.entry.categories << name;
+            }
         } else if (key == "NoDisplay") {
             result.entry.isHidden = value == "true";
         } else if (key == "Hidden") {
