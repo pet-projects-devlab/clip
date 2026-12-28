@@ -7,6 +7,7 @@
 #include "recording_window_fixture.hpp"
 
 #include <QDir>
+#include <QTemporaryDir>
 
 using namespace clip;
 using namespace clip::app;
@@ -56,25 +57,75 @@ public:
     std::unique_ptr<TroubleNotification> notification; // goes before the window
 };
 
-// The files of the extension, as an installation puts them there.
-class InstalledFiles {
+// A copy of the extension in a data folder.
+class ExtensionFiles {
 public:
-    InstalledFiles()
+    explicit ExtensionFiles(const QString& dataFolder, const QByteArray& metadata = {})
+        : m_folder(dataFolder + "/gnome-shell/extensions/clip@devlab.by")
     {
         REQUIRE(QDir().mkpath(m_folder));
+        write(metadata);
+    }
+    ~ExtensionFiles() { QDir(m_folder).removeRecursively(); }
+    void write(const QByteArray& metadata) const
+    {
         QFile file(m_folder + "/metadata.json");
         REQUIRE(file.open(QIODevice::WriteOnly));
+        REQUIRE(file.write(metadata) == metadata.size());
     }
-    ~InstalledFiles() { QDir(m_folder).removeRecursively(); }
+    QByteArray metadata() const
+    {
+        QFile file(m_folder + "/metadata.json");
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    }
+    const QString& folder() const { return m_folder; }
 
 private:
-    const QString m_folder = qEnvironmentVariable("XDG_DATA_HOME") + "/gnome-shell/extensions/clip@devlab.by";
+    const QString m_folder;
 };
+
+const QByteArray without52 = R"({"shell-version": ["48", "50", "51"]})";
+const QByteArray with52 = R"({"shell-version": ["51", "52"]})";
+
+// Data folders of the user and of the system, empty at first.
+class DataFolders {
+public:
+    DataFolders()
+    {
+        REQUIRE(QDir().mkpath(user()));
+        REQUIRE(QDir().mkpath(system()));
+        useUser(user());
+        qputenv("XDG_DATA_DIRS", (system() + ":/usr/local/share:/usr/share").toUtf8());
+    }
+    ~DataFolders()
+    {
+        qputenv("XDG_DATA_HOME", m_userBefore);
+        qputenv("HOME", m_homeBefore);
+        if (m_systemBefore.isNull())
+            qunsetenv("XDG_DATA_DIRS");
+        else
+            qputenv("XDG_DATA_DIRS", m_systemBefore);
+    }
+    QString root() const { return m_root.path(); }
+    QString user() const { return root() + "/user"; }
+    QString system() const { return root() + "/system"; }
+    void useUser(const QString& folder) const { qputenv("XDG_DATA_HOME", folder.toUtf8()); }
+    void useHome(const QString& folder) const { qputenv("HOME", folder.toUtf8()); }
+
+private:
+    const QTemporaryDir m_root;
+    const QByteArray m_userBefore = qgetenv("XDG_DATA_HOME");
+    const QByteArray m_homeBefore = qgetenv("HOME");
+    const QByteArray m_systemBefore = qgetenv("XDG_DATA_DIRS");
+};
+
+constexpr int severalPolls = 700; // longer than silence and hold together
 
 } // namespace
 
 TEST_CASE("Each reason is named with its remedy")
 {
+    const DataFolders folders;
     GnomeTest test;
     test.start();
     const auto isNamed = [&](const char* name, const State& state, const QString& reason, const QString& remedy, bool hasButton = false) {
@@ -93,12 +144,12 @@ TEST_CASE("Each reason is named with its remedy")
     test.gnome.info = {};
     isNamed("missing", waiting, "нет расширения", "Установите Clip заново");
     {
-        const InstalledFiles files;
+        const ExtensionFiles files(folders.system());
         isNamed("new to GNOME", waiting, "нужен новый вход", "Выйдите из системы и войдите снова");
     }
     test.gnome.set(PlayedGnome::OutOfDate, true);
     test.gnome.version = "52.1";
-    isNamed("version", waiting, "GNOME 52 не поддерживается", "История сохранена, запись продолжится после обновления Clip");
+    isNamed("version", waiting, "GNOME 52 не поддерживается", "История сохранена. Запись, горячие клавиши и вставка заработают после обновления Clip.");
     test.gnome.set(PlayedGnome::Inactive, true);
     test.gnome.areAllOn = false;
     isNamed("all off", waiting, "все расширения выключены", "Включите их в программе «Расширения»");
@@ -109,7 +160,107 @@ TEST_CASE("Each reason is named with its remedy")
     isNamed("error", waiting, "ошибка расширения", "войдите снова. TypeError: <b>x</b> is null" + QString(170, u'z'));
     test.gnome.set(PlayedGnome::Active, true);
     isNamed("older one still running", otherVersion, "нужен новый вход", "Clip обновлён. Выйдите из системы и войдите снова");
+    {
+        const ExtensionFiles own(folders.user()), installed(folders.system());
+        isNamed("own copy", otherVersion, "лишняя копия расширения", "Удалите эту папку, выйдите из системы и войдите снова");
+    }
     CHECK(test.gnome.turnedOn.isEmpty()); // nothing without being asked
+}
+
+TEST_CASE("Supporting Clip installed but no new login yet")
+{
+    const DataFolders folders;
+    const ExtensionFiles installed(folders.system(), without52);
+    GnomeTest test;
+    test.gnome.set(PlayedGnome::OutOfDate, true);
+    test.gnome.version = "52.1";
+    SECTION("a finished GNOME") {}
+    SECTION("a beta of GNOME") { test.gnome.version = "52.beta"; }
+    SECTION("the user's data folder is a link to the system's") // so there is nothing to delete
+    {
+        const QString link = folders.root() + "/link";
+        REQUIRE(QFile::link(folders.system(), link));
+        folders.useUser(link);
+    }
+    test.start();
+    test.send(waiting);
+    REQUIRE(test.says("Запись не работает: GNOME 52 не поддерживается"));
+    for (const char* unreadable : {"", "{", "[]", "{}", R"({"shell-version": "52"})", R"({"shell-version": [52, null]})"}) {
+        INFO(unreadable);
+        installed.write(unreadable);
+        QTest::qWait(200);
+        CHECK(test.label("recordingState") == u"Запись не работает: GNOME 52 не поддерживается");
+    }
+    installed.write(with52);
+    CHECK(test.says("Запись не работает: нужен новый вход"));
+    CHECK(test.label("extension") == u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.");
+}
+
+TEST_CASE("Own copy causes trouble")
+{
+    const DataFolders folders;
+    const ExtensionFiles own(folders.user(), without52), installed(folders.system(), with52);
+    QString shown = own.folder();
+    State state = waiting;
+    GnomeTest test;
+    SECTION("its list lacks this GNOME")
+    {
+        test.gnome.set(PlayedGnome::OutOfDate, true);
+        test.gnome.version = "52.1";
+    }
+    SECTION("it has an error") { test.gnome.set(PlayedGnome::Error, true, "TypeError"); }
+    SECTION("it cannot record with this Clip") { state = otherVersion; }
+    SECTION("it is active, but it does not come") {}
+    SECTION("the data folder is reached through a link in the home folder")
+    {
+        REQUIRE(QFile::link(folders.user(), folders.root() + "/link"));
+        folders.useUser(folders.root() + "/link");
+        folders.useHome(folders.root());
+        shown = "~/link/gnome-shell/extensions/clip@devlab.by";
+        state = otherVersion;
+    }
+    test.start();
+    test.send(state);
+    REQUIRE(test.says("Запись не работает: лишняя копия расширения"));
+    CHECK(test.label("extension") == "GNOME использует отдельную копию расширения Clip из папки " + shown
+              + ", а не установленную вместе с Clip. Удалите эту папку, выйдите из системы и войдите снова.");
+    QStringList seen;
+    QObject::connect(test.recording.get(), &Recording::changed, test.window.get(), [&] { seen << test.label("recordingState"); });
+    QTest::qWait(severalPolls);
+    CHECK(seen.isEmpty()); // the message stays
+    CHECK(own.metadata() == without52);
+}
+
+TEST_CASE("Own copy that works")
+{
+    const DataFolders folders;
+    const ExtensionFiles own(folders.user(), without52), installed(folders.system(), with52);
+    GnomeTest test;
+    test.start();
+    test.send(recordingAgain);
+    QTest::qWait(severalPolls);
+    CHECK(test.says("Запись включена"));
+    CHECK_FALSE(test.isNoticeShown());
+    CHECK(test.notifications.told.isEmpty());
+    // The recorder's own trouble does not come from the copy.
+    test.send(State{RecorderState::NotWorking, QStringLiteral("no-connection")});
+    CHECK(test.says("Запись не работает: ошибка расширения"));
+}
+
+TEST_CASE("Neither copy names this GNOME")
+{
+    const DataFolders folders;
+    const ExtensionFiles own(folders.user(), without52);
+    std::optional<ExtensionFiles> installed;
+    GnomeTest test;
+    test.gnome.set(PlayedGnome::OutOfDate, true);
+    test.gnome.version = "52.1";
+    SECTION("both") { installed.emplace(folders.system(), without52); }
+    SECTION("only the user's, which names it by now") { own.write(with52); }
+    test.start();
+    test.send(waiting);
+    REQUIRE(test.says("Запись не работает: GNOME 52 не поддерживается"));
+    CHECK_FALSE(test.label("extension").contains("Удалите"));
 }
 
 TEST_CASE("Odd answers of GNOME Shell")
@@ -269,6 +420,13 @@ TEST_CASE("Notices of the extension fit into the smallest window")
     };
     check(waiting);
     check(otherVersion);
+    {
+        const DataFolders folders;
+        const QString longest = folders.root() + '/' + QString(200, u'W');
+        folders.useUser(longest);
+        const ExtensionFiles own(longest), installed(folders.system());
+        check(otherVersion);
+    }
     test.gnome.set(PlayedGnome::Inactive, false);
     check(waiting);
     test.gnome.areAllOn = false;
