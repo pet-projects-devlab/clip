@@ -7,6 +7,7 @@
 #include "session_notes.hpp"
 
 #include <QLocalServer>
+#include <QPointer>
 #include <QTimer>
 
 #include <array>
@@ -26,6 +27,7 @@ public:
         bool isSessionStart = false; // on a desktop that puts back what the last session had on the clipboard
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
+        int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
         GnomeExtension::Times extension;
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -86,6 +88,10 @@ public:
     std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
     void turnOnExtension() { m_extension.turnOn(); }
 
+    // The entry that is on the clipboard now, if another program has copied it, it is saved and nobody has copied since;
+    // else none, also in doubt. Answers within a second, perhaps at once, and not if the context has gone.
+    void presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer);
+
 signals:
     void changed(); // anything of the above
     void saved();
@@ -113,6 +119,20 @@ private:
         int failures = 0;
     };
 
+    // A copy of a recorder, and what has become of it.
+    struct Taken {
+        qint64 pid = 0;
+        quint64 number = 0;
+        quint64 id = 0; // here
+        std::optional<qint64> entry; // once it is saved
+    };
+    struct Question {
+        quint64 number = 0;
+        QPointer<QObject> context;
+        std::function<void(std::optional<qint64>)> answer;
+        std::optional<quint64> id; // of the copy, which is not saved yet
+    };
+
     static Identity identityOf(const QList<Format>& formats, const QList<FileDetails>& files, const std::optional<QSize>& imageSize);
 
     void historyOpened(const Result<Opening>& opening);
@@ -132,6 +152,7 @@ private:
     void take(const handover::Copy& copy);
     void take(const handover::Problem& problem);
     void take(const handover::Goodbye& goodbye);
+    void take(const handover::Current& current);
     template <class T>
     void take(const T&) {} // means nothing here
 
@@ -141,6 +162,9 @@ private:
     void forgetTrouble();
     void savingDone(quint64 id, const Result<qint64>& result);
     void settleFirst();
+    void noteSaved(quint64 id, qint64 entry);
+    void noteLost(quint64 id);
+    void answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry);
     void dropOldest();
     void setTrouble(std::optional<StoreError> trouble);
 
@@ -159,6 +183,7 @@ private:
     bool m_isGivenUp = false;
     bool m_isUnsupported = false;
     bool m_isOutdated = false; // it has another version
+    bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
@@ -170,6 +195,10 @@ private:
     qint64 m_waitingBytes = 0;
     quint64 m_lastId = 0;
     std::optional<Identity> m_lastTaken;
+    quint64 m_lastTakenId = 0;
+    std::deque<Taken> m_taken; // the last ones
+    QList<Question> m_questions;
+    quint64 m_lastQuestion = 0;
     qint64 m_lastTakenMs = 0; // when it was copied
     bool m_isLastTakenPicture = false;
     QList<std::pair<HistoryStore::Range, qint64>> m_forgotten; // times that were cleared, and when

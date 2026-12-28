@@ -13,6 +13,7 @@
 #include <QSocketNotifier>
 #include <QTimer>
 
+#include <wayland-client.h>
 #include <xcb/xcb.h>
 
 #include <algorithm>
@@ -483,6 +484,15 @@ private:
     bool m_isShown = false;
 };
 
+// Returns when the compositor has everything that was sent so far. Other events wait: they are Qt's.
+void waitForCompositor()
+{
+    wl_display* const display = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display();
+    wl_event_queue* const queue = wl_display_create_queue(display);
+    wl_display_roundtrip_queue(display, queue);
+    wl_event_queue_destroy(queue);
+}
+
 int offerOnWayland(const Options& options)
 {
     KSystemClipboard* clipboard = KSystemClipboard::instance();
@@ -493,6 +503,7 @@ int offerOnWayland(const Options& options)
         if (options.loop)
             QObject::connect(data, &SlowData::asked, qApp, offer, Qt::QueuedConnection);
         clipboard->setMimeData(data, mode);
+        waitForCompositor(); // else somebody who reads "offered" can still be earlier there
         say("offered");
     };
     QObject::connect(clipboard, &KSystemClipboard::changed, qApp, [&](QClipboard::Mode changed) {

@@ -19,12 +19,14 @@ namespace clip::app {
 namespace {
 
 const QString serviceName = QStringLiteral("org.kde.kglobalaccel");
-const QString component = QStringLiteral("clip"); // the name of Clip in Plasma's settings
+const QString component = QStringLiteral("org.clip.Clip"); // the settings look up its icon by this name
+const QString earlierComponent = QStringLiteral("clip");
 
 class PlasmaHotkeys : public Hotkeys {
 public:
     explicit PlasmaHotkeys(const Wording& wording)
-        : m_parts{Part{Function::Quick, QStringLiteral("hotkeys/quick")}, Part{Function::History, QStringLiteral("hotkeys/history")}},
+        : m_parts{Part{Function::Quick, QStringLiteral("hotkeys/quick")}, Part{Function::History, QStringLiteral("hotkeys/history")},
+                  Part{Function::Plain, {}}},
           m_watcher(serviceName, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForRegistration),
           m_settings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/clip/clip.conf"), QSettings::IniFormat)
     {
@@ -36,6 +38,7 @@ public:
         };
         prepare(m_parts[0], QStringLiteral("quick-paste"), text::quickPaste);
         prepare(m_parts[1], QStringLiteral("history"), text::wholeHistory);
+        prepare(m_parts[2], QStringLiteral("paste-plain"), text::pastePlain);
 
         // KGlobalAccel waits for the service at every call, so it is not touched before the service has answered.
         connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { ask(); });
@@ -50,12 +53,12 @@ public:
     }
 
     Kind kind() const override { return Kind::Plasma; }
-    HotkeyState state(Function function) const override { return m_parts[function == Function::Quick ? 0 : 1].state; }
+    HotkeyState state(Function function) const override { return m_parts[static_cast<std::size_t>(function)].state; }
 
 private:
     struct Part {
         Function function;
-        QString key; // in the settings
+        QString key; // in the settings; empty if nothing is remembered
         QAction action{};
         HotkeyState state{};
     };
@@ -81,6 +84,13 @@ private:
         m_isRegistered = true;
         m_askAgain.stop();
         KGlobalAccel* plasma = KGlobalAccel::self();
+        // Else its combinations would count as those of another program. What Clip has noted is about them.
+        if (KGlobalAccel::cleanComponent(earlierComponent)) {
+            for (const Part& part : m_parts) {
+                if (!part.key.isEmpty())
+                    m_settings.remove(part.key);
+            }
+        }
         connect(plasma, &KGlobalAccel::globalShortcutActiveChanged, this, [this](QAction* action, bool isActive) {
             for (const Part& part : m_parts) {
                 if (action == &part.action && isActive)
@@ -105,6 +115,12 @@ private:
     {
         KGlobalAccel* plasma = KGlobalAccel::self();
         const QKeySequence wanted = defaultHotkey(part.function);
+        if (wanted.isEmpty()) { // whatever the user has set
+            plasma->setDefaultShortcut(&part.action, {});
+            plasma->setShortcut(&part.action, {});
+            part.state = {plasma->shortcut(&part.action).value(0), false, {}};
+            return;
+        }
         const HotkeyNote before = noteOf(part);
         const auto owner = [&]() -> std::optional<QString> {
             for (const KGlobalShortcutInfo& other : KGlobalAccel::globalShortcutsByKey(wanted)) {
@@ -146,10 +162,12 @@ private:
     }
     void note(const Part& part, HotkeyNote note)
     {
+        if (part.key.isEmpty())
+            return;
         m_settings.setValue(part.key, note == HotkeyNote::Works ? QStringLiteral("works") : QStringLiteral("taken"));
     }
 
-    std::array<Part, 2> m_parts;
+    std::array<Part, 3> m_parts; // in the order of Function
     QDBusServiceWatcher m_watcher;
     QSettings m_settings;
     QTimer m_askAgain;

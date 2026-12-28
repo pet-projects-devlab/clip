@@ -2,7 +2,7 @@
 # Build and test this checkout in the Debian 13 container on the laptop.
 #   tools/remote-test.sh "<test name>" ["<another>" ...]   build with sanitizers, run exactly these tests
 #   tools/remote-test.sh --release "<test name>" ...       the same in the optimised build
-#   tools/remote-test.sh --full                            build and run every test in both builds
+#   tools/remote-test.sh --full                            build and run every test in both builds, each in a container of its own
 #   tools/remote-test.sh --exec <command...>               any command in the container (in /src, read-only)
 #   tools/remote-test.sh --shell <name> "<test name>" ...  tests of the GNOME extension in the image of another system,
 #   tools/remote-test.sh --shell <name> --full | --exec <command...>   without a build; <name>: ubuntu2604 or fedora45
@@ -44,12 +44,26 @@ on_laptop() {                # on_laptop <checkout key> <uploaded tree> <variant
 
   tag=$(sha256sum "$work/src/$RECIPE" | cut -c1-12)
   need_image "$IMAGE:$tag" "$work/src/$RECIPE" || return
-  container $when "$@"; rc=$?
-  # Tests that need the laptop for themselves: the first container has listed them, unless a build failed.
-  if [ -d "$work/build/alone" ] && [ $rc -le 2 ]; then
-    container alone --alone; when=$?
-    [ $when -le 2 ] || return $when
-    [ $rc != 0 ] || rc=$when
+
+  # Both builds together would not fit into the time limit of one container.
+  local half code result=
+  if [ "$variant $1" = "debug --full" ]; then
+    rc=0
+    for half in debug release; do
+      variant=$half; container $when --half; code=$?; when=later
+      case $code in 75 | 76) return $code ;; esac
+      result+="${result:+, }$half: $code"
+      [ $code -le $rc ] || rc=$code        # the worst: 70 no result, 2 build failed, 1 tests failed
+    done
+    say "$result"
+  else
+    container $when "$@"; rc=$?
+  fi
+  # Tests that need the laptop for themselves: the containers before have listed them, unless a build failed.
+  if [ -d "$work/build/alone" ] && { [ $rc -le 2 ] || [ -n "$result" ]; }; then
+    container alone --alone; code=$?
+    case $code in 75 | 76) return $code ;; esac
+    [ $code -le $rc ] || rc=$code
   fi
   return $rc
 }
@@ -68,7 +82,7 @@ in_container() {             # in_container <variant> <what...>
   exec dbus-run-session -- xvfb-run -a bash "$0" --in-session "$@"
 }
 
-in_session() {               # in_session <variant> --full | --alone | <test name...>
+in_session() {               # in_session <variant> --half | --alone | <test name...>; --half: every test of this build
   local variant=$1 rc=0 list; shift
   if [ "$1" = --alone ]; then
     for list in /build/alone/*; do
@@ -77,11 +91,9 @@ in_session() {               # in_session <variant> --full | --alone | <test nam
     done
     return $rc
   fi
-  [ "$1" = --full ] || { build_and_test "$variant" "$@"; return; }
-  for variant in debug release; do
-    echo "=== $variant"
-    build_and_test $variant || { rc=$?; echo "=== $variant FAILED" >&2; }
-  done
+  [ "$1" = --half ] || { build_and_test "$variant" "$@"; return; }
+  echo "=== $variant"
+  build_and_test "$variant" || { rc=$?; echo "=== $variant FAILED" >&2; }
   return $rc
 }
 

@@ -87,6 +87,16 @@ TEST_CASE("Name from the desktop entry")
     CHECK(entries.find("a-helper", "")->isHidden);
 }
 
+TEST_CASE("Categories of a desktop entry")
+{
+    const Applications applications;
+    applications.add("system/terminal.desktop", "Name=T\nCategories=Qt; System;TerminalEmulator;;\n");
+    applications.add("system/none.desktop", "Name=N\n");
+    const DesktopEntries entries = applications.read();
+    CHECK(entries.find("terminal", "")->categories == QStringList{"Qt", "System", "TerminalEmulator"});
+    CHECK(entries.find("none", "")->categories.isEmpty());
+}
+
 TEST_CASE("Odd desktop entries")
 {
     const Applications applications;

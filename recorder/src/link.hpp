@@ -29,14 +29,17 @@ public:
     void setState(const handover::State& state);
     void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) override;
     void readSoFar(const NewEntry& entry) override;
-    void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
+    quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
     void problem(handover::ProblemKind kind) override;
+    void answerCurrent(quint64 question, quint64 copy);
 
 signals:
     // clip has answered for the first time.
     void welcomed(const clip::handover::Welcome& known);
     // Nothing more is to be read, or it is again. Take it at once, in this object's thread.
     void pauseChanged(bool on);
+    // clip wants to know which copy is on the clipboard now.
+    void currentAsked(quint64 question);
     void finished();
 
 private:
@@ -51,7 +54,7 @@ private:
     void endWhenDone();
     void end();
     std::unique_lock<std::mutex> lockUnlessGivenUp();
-    void keep(const NewEntry& entry, bool onlyIfNew); // under the lock
+    quint64 keep(const NewEntry& entry, bool onlyIfNew); // its number; under the lock
     void count(handover::ProblemKind kind, int number); // under the lock
 
     // Of the link's thread.

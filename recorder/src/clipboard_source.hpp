@@ -28,6 +28,7 @@ struct Change {
     int changes = 1; // since the last report
     bool refill = false; // the desktop put back what a closed program had copied
     bool present = false; // it was there already, and the desktop only tells it anew; no copy
+    bool emptied = false; // the program has closed, and nothing is there any more; no copy, and nothing else counts
     std::optional<Program> program = {}; // that copied it
     QStringList possible = {}; // beside `program`, from sources that fill it in themselves
     std::function<FoundProgram()> findProgram = {}; // may wait a moment; empty if `program` says it already
@@ -56,6 +57,9 @@ public:
     // all that time.
     virtual void readingBegins() {}
     virtual void readingEnds() {}
+
+    // Returns when every change until now has arrived in this process. What is left of it waits in the event loop.
+    virtual void catchUp() {}
 
     // May also be called while a call of the above is running.
     void setListener(std::function<void(const Change&)> listener) { m_listener = std::move(listener); }

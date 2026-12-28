@@ -17,14 +17,15 @@ public:
         limits << deadline.remainingTime();
     }
     void readSoFar(const NewEntry& entry) override { soFar = entry; }
-    void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
+    quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
     {
         results << result;
         if (!entry)
-            return;
+            return 0;
         entries << *entry;
         onlyIfNew << isOnlyIfNew;
         REQUIRE(store->add(*entry));
+        return static_cast<quint64>(entries.size());
     }
     void problem(handover::ProblemKind kind) override { problems << kind; }
 
@@ -73,6 +74,17 @@ public:
         content = answers;
         reportChange(change);
     }
+    // As when the program that has copied closes.
+    void empty()
+    {
+        content.clear();
+        reportChange({.emptied = true});
+    }
+    void catchUp() override
+    {
+        if (whileCatchingUp)
+            std::exchange(whileCatchingUp, {})();
+    }
 
     recorder::Offer offer() override
     {
@@ -96,10 +108,20 @@ public:
     recorder::Outcome offerOutcome = recorder::Outcome::Complete;
     QByteArrayList requests;
     std::function<void()> whileReading;
+    std::function<void()> whileCatchingUp;
 };
 
 class MadeReading : public ReadingNotes {
 public:
+    // The number of the copy that is on the clipboard, 0 for none.
+    quint64 present()
+    {
+        std::optional<quint64> answer;
+        reader.askCurrent([&](quint64 copy) { answer = copy; });
+        REQUIRE(eventually([&] { return answer.has_value(); }));
+        return *answer;
+    }
+
     MadeClipboard clipboard;
     recorder::Reader reader{clipboard, *this};
 };

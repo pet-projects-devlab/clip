@@ -9,10 +9,14 @@
 
 namespace clip::app {
 
-// What can be opened from any program by a key combination.
-enum class Function { Quick, History };
+// What can be called from any program by a key combination.
+enum class Function {
+    Quick,
+    History,
+    Plain // paste without formatting; has no combination until the user sets one
+};
 
-QKeySequence defaultHotkey(Function function);
+QKeySequence defaultHotkey(Function function); // empty if it has none
 
 struct HotkeyState {
     QKeySequence works; // empty: none

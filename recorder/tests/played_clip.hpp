@@ -99,6 +99,15 @@ public:
     bool isReady = false;
     int goodbyes = 0;
 
+    // The number of the copy that is on the clipboard, 0 for none.
+    quint64 present()
+    {
+        m_current.reset();
+        connection->send(handover::AreYouCurrent{++m_questions});
+        REQUIRE(eventually([&] { return m_current && m_current->number == m_questions; }));
+        return m_current->copy;
+    }
+
 private:
     void take(const handover::Hello& hello)
     {
@@ -133,6 +142,7 @@ private:
         problems[problem.kind] += static_cast<int>(problem.count);
         m_welcome.isReported = true;
     }
+    void take(const handover::Current& current) { m_current = current; }
     void take(const handover::Ping&) { connection->send(handover::Pong{}); }
     void take(const handover::Goodbye& goodbye)
     {
@@ -153,6 +163,8 @@ private:
     qint64 m_pid = 0;
     QList<quint64> m_numbers;
     QList<quint64> m_unsettled;
+    quint64 m_questions = 0;
+    std::optional<handover::Current> m_current;
 };
 
 } // namespace clip::test
