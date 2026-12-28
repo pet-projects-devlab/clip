@@ -1,6 +1,7 @@
 #include "kgui_source.hpp"
 #include "format_names.hpp"
 #include "process.hpp"
+#include "wayland_access.hpp"
 
 #include <KSystemClipboard>
 
@@ -30,12 +31,7 @@ constexpr qint64 silenceOnWayland = 900;
 constexpr qint64 silenceOnX11 = 4'500;
 constexpr int presentMs = 300;
 
-// Nothing if Clip was built for a Qt in which this interface was another one.
-wl_display* waylandConnection()
-{
-    const auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    return wayland && handover::timeFor("connection", 1) != 0 ? wayland->display() : nullptr;
-}
+using handover::waylandConnection;
 
 // Tells one connection from the next. After a crash of KWin Qt connects again, perhaps at the same address in memory.
 quint64 socketOf(wl_display* display)

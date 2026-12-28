@@ -1,11 +1,14 @@
 #include "process.hpp"
 #include "program.hpp"
+#include "self_check.hpp"
 
 #include <QApplication>
 
 int main(int argc, char** argv)
 {
     clip::handover::switchOffCrashDumps();
+    if (const auto result = clip::app::selfCheck(argc, argv))
+        return *result;
     const QApplication app(argc, argv);
     using Show = clip::app::ClipApp::Show;
     const QStringList arguments = QApplication::arguments();
