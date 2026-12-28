@@ -32,7 +32,8 @@ public:
             return;
         }
         QMetaObject::invokeMethod(this, [this, answer = std::move(answer)] {
-            std::exchange(beforeActive, {})();
+            if (beforeActive)
+                std::exchange(beforeActive, {})();
             answer(active());
         }, Qt::QueuedConnection);
     }

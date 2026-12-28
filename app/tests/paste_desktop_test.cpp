@@ -647,6 +647,7 @@ TEST_CASE("Enter pastes from the small window")
         test.choose(target, {key});
         CHECK(target.gets(content));
         CHECK(target.becomesActive());
+        QTest::qWait(300); // the same content in other formats comes a little later
     }
     target.forget();
     test.clip.command();

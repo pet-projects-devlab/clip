@@ -1260,7 +1260,6 @@ TEST_CASE("Program below is asked for when the window opens")
     test.quick->pasteWith(played.desktop, played.paste);
     played.desktop.beforeActive = [&] { played.desktop.below = PlayedPasteDesktop::target("new"); };
     test.quick->open();
-    test.quick->toggle(); // the hotkey once more, before the desktop has answered
     test.show();
     CHECK(test.said("quickEnter") == u"вставить");
     test.hit(Qt::Key_Return);
@@ -1272,6 +1271,18 @@ TEST_CASE("Program below is asked for when the window opens")
         test.quick->dismiss(); // as when Clip quits
         QTest::qWait(100);
         CHECK_FALSE(test.quick->isVisible());
+    }
+    SECTION("called again before the answer")
+    {
+        for (const int times : {2, 3}) {
+            INFO(times);
+            for (int i = 0; i < times; ++i) {
+                played.desktop.beforeActive = [] {};
+                test.quick->toggle();
+            }
+            QTest::qWait(100);
+            CHECK(test.quick->isVisible() == (times % 2 == 1)); // an even number ends as it began
+        }
     }
 }
 

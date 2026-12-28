@@ -321,6 +321,33 @@ TEST_CASE("Which copy is on the clipboard")
             CHECK(reading.present() == row.expected);
         }
     }
+    SECTION("a refill is read only for a question")
+    {
+        MadeReading reading;
+        reading.clipboard.copy(text);
+        for (int i = 0; i < 2; ++i) { // the program that offers the refill can close, too
+            reading.clipboard.empty();
+            reading.clipboard.requests.clear();
+            reading.clipboard.copy(refill);
+            QTest::qWait(20);
+            CHECK(reading.clipboard.requests.isEmpty());
+        }
+        CHECK(reading.present() == 1);
+        CHECK(reading.clipboard.requests == QByteArrayList{"text/plain"});
+        CHECK(reading.present() == 1);
+        CHECK(reading.clipboard.requests.size() == 1); // once is enough
+        CHECK(reading.entries.size() == 1);
+    }
+    SECTION("another copy while a refill is compared")
+    {
+        MadeReading reading;
+        reading.clipboard.copy(text);
+        reading.clipboard.empty();
+        reading.clipboard.copy(refill);
+        reading.clipboard.whileReading = [&] { reading.clipboard.copy(other); };
+        CHECK(reading.present() == 2);
+        CHECK(reading.entries.size() == 2);
+    }
     SECTION("a program that copies in a loop")
     {
         MadeReading reading;
