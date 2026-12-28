@@ -297,6 +297,25 @@ TEST_CASE("Tray icon shows the state")
     shows(TrayLook::Recording, "Запись включена"); // formatting that was left out is no trouble
 }
 
+TEST_CASE("Tray and window name the end of the pause")
+{
+    PlayedTray desktop;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const Tray tray(*test.recording, Wording(Language::Russian));
+    REQUIRE(desktop.hasIcon());
+    test.recording->pauseFor(std::chrono::hours(1));
+    const QString words = "Запись приостановлена до " + Wording(Language::Russian).time(*test.recording->pausedUntil());
+    CHECK(eventually([&] { return desktop.toolTip() == "Clip · " + words; }));
+    CHECK(desktop.menu().value(0).text == words);
+    CHECK(test.says(words));
+    CHECK(test.buttonName() == u"Возобновить запись");
+    test.recording->pauseFor({});
+    CHECK(eventually([&] { return desktop.toolTip() == u"Clip · Запись приостановлена"; }));
+    CHECK(test.says("Запись приостановлена"));
+}
+
 TEST_CASE("Tray names the trouble with the extension")
 {
     PlayedTray desktop;

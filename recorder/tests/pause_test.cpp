@@ -1,9 +1,47 @@
 #include "recording_fixture.hpp"
+#include "recording_text.hpp"
 #include "retention.hpp"
+
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace clip;
 using namespace clip::handover;
 using namespace clip::test;
+
+namespace {
+
+constexpr qint64 minute = 60'000;
+
+// Recording with clocks that the test sets.
+class ClockedRecording : public ClipRecording {
+public:
+    ClockedRecording() : ClipRecording(Later)
+    {
+        settings.awakeMs = [this] { return awake; };
+        settings.wallMs = [this] { return wall; };
+        settings.pauseCheckMs = 50;
+        start();
+    }
+    // The time goes on, and it has been looked at.
+    void pass(qint64 ms)
+    {
+        awake += ms;
+        wall += ms;
+        QTest::qWait(200);
+    }
+    // In minutes from now, -1 without an end.
+    qint64 left() const
+    {
+        const std::optional<QDateTime> end = recording->pausedUntil();
+        return end ? (end->toMSecsSinceEpoch() - wall) / minute : -1;
+    }
+    QString endFile() const { return qEnvironmentVariable("XDG_RUNTIME_DIR") + "/clip/paused-until"; }
+
+    qint64 awake = 5'000'000;
+    qint64 wall = QDateTime(QDate(2026, 12, 27), QTime(23, 58)).toMSecsSinceEpoch();
+};
+
+} // namespace
 
 TEST_CASE("Content kept out stays out")
 {
@@ -110,6 +148,148 @@ TEST_CASE("Pause ends with the session")
     const Offering next({"--text", "next"});
     CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
     qunsetenv("XDG_SESSION_ID");
+}
+
+TEST_CASE("Pause ends by itself")
+{
+    ClockedRecording clip;
+    const app::Wording russian(app::Language::Russian), english(app::Language::English);
+    clip.recording->pauseFor(std::chrono::minutes(5));
+    CHECK(clip.left() == 5);
+    CHECK(app::recordingText(*clip.recording, russian) == u"Запись приостановлена до 00:03"); // of the next day
+    CHECK(app::recordingText(*clip.recording, english) == "Recording is paused until " + english.time(*clip.recording->pausedUntil()));
+    auto offer = std::make_unique<Offering>(QStringList{"--text", "private"});
+    clip.pass(5 * minute - 1);
+    CHECK(clip.recording->isPaused());
+    clip.pass(1);
+    CHECK_FALSE(clip.recording->isPaused());
+    CHECK_FALSE(clip.recording->pausedUntil());
+    CHECK(app::recordingText(*clip.recording, russian) == u"Запись включена");
+    QTest::qWait(300);
+    CHECK(offer->requests().isEmpty());
+    SECTION("the same recorder") {}
+    SECTION("both run again")
+    {
+        clip.stop();
+        clip.start();
+        QTest::qWait(300);
+        CHECK(offer->requests().isEmpty());
+    }
+    offer = std::make_unique<Offering>(QStringList{"--text", "next"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+}
+
+TEST_CASE("Timed pause over clock changes and restarts")
+{
+    ClockedRecording clip;
+    CHECK(app::Recording::Settings().pauseCheckMs <= 5'000);
+    clip.recording->pauseFor(std::chrono::hours(1));
+    SECTION("the clock is set, and Clip is killed")
+    {
+        int changes = 0;
+        QObject::connect(clip.recording.get(), &app::Recording::changed, clip.recording.get(), [&] { ++changes; });
+        clip.wall += 180 * minute;
+        CHECK(eventually([&] { return changes > 0; })); // the end is another time of the day now
+        CHECK(clip.left() == 60);
+        clip.stop();
+        clip.pass(20 * minute);
+        clip.start();
+        CHECK(clip.recording->isPaused());
+        CHECK(clip.left() == 40);
+        clip.pass(40 * minute - 1);
+        CHECK(clip.recording->isPaused());
+        clip.pass(1);
+        CHECK_FALSE(clip.recording->isPaused());
+    }
+    SECTION("the computer sleeps")
+    {
+        clip.pass(120 * minute);
+        CHECK_FALSE(clip.recording->isPaused());
+    }
+    SECTION("it ends while Clip is away")
+    {
+        auto offer = std::make_unique<Offering>(QStringList{"--text", "private"});
+        QTest::qWait(300);
+        clip.stop();
+        clip.pass(60 * minute);
+        clip.start();
+        CHECK_FALSE(clip.recording->isPaused());
+        CHECK_FALSE(QFile::exists(clip.endFile()));
+        QTest::qWait(300);
+        CHECK(offer->requests().isEmpty());
+        offer = std::make_unique<Offering>(QStringList{"--text", "next"});
+        CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+    }
+    SECTION("it ends while Clip is quitting")
+    {
+        Offering offer({"--text", "private"});
+        QTest::qWait(300);
+        clip.recording->finish(3'000);
+        clip.pass(60 * minute);
+        CHECK(offer.requests().isEmpty());
+        clip.stop();
+        clip.start();
+        CHECK_FALSE(clip.recording->isPaused());
+        QTest::qWait(300);
+        CHECK(offer.requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+    }
+    SECTION("the user is earlier, and pauses again")
+    {
+        clip.recording->setPaused(false);
+        CHECK_FALSE(QFile::exists(clip.endFile()));
+        clip.recording->setPaused(true);
+        clip.pass(60 * minute);
+        CHECK(clip.recording->isPaused());
+        CHECK(clip.left() == -1);
+    }
+}
+
+TEST_CASE("End of the pause cannot be read")
+{
+    ClockedRecording clip;
+    clip.recording->pauseFor(std::chrono::minutes(5));
+    clip.stop();
+    const QByteArray content = GENERATE("nothing", "", "\n", "soon\n", "5000000", "-1\n", "5000001 or so\n", "91400001\n");
+    INFO(content.toStdString());
+    REQUIRE(QFile::exists(clip.endFile()));
+    REQUIRE(QFile::remove(clip.endFile()));
+    if (content != "nothing") {
+        QFile file(clip.endFile());
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write(content);
+    }
+    clip.start();
+    CHECK(clip.recording->isPaused());
+    CHECK(clip.left() == -1);
+    clip.pass(2 * 24 * 60 * minute);
+    CHECK(clip.recording->isPaused());
+    clip.recording->setPaused(false);
+    CHECK_FALSE(clip.recording->isPaused());
+}
+
+TEST_CASE("Pause is changed")
+{
+    ClockedRecording clip;
+    clip.recording->pauseFor(std::chrono::minutes(5));
+    clip.recording->pauseFor(std::chrono::hours(1));
+    CHECK(clip.left() == 60);
+    clip.pass(5 * minute);
+    CHECK(clip.recording->isPaused());
+    CHECK(clip.left() == 55);
+    clip.recording->pauseFor({});
+    CHECK(clip.left() == -1);
+    CHECK(app::recordingText(*clip.recording, app::Wording(app::Language::Russian)) == u"Запись приостановлена");
+    clip.pass(60 * minute);
+    CHECK(clip.recording->isPaused());
+    clip.stop();
+    clip.start();
+    CHECK(clip.recording->isPaused());
+    CHECK(clip.left() == -1);
+    clip.recording->pauseFor(std::chrono::minutes(5)); // and the other way
+    CHECK(clip.left() == 5);
+    clip.pass(5 * minute);
+    CHECK_FALSE(clip.recording->isPaused());
 }
 
 TEST_CASE("Recorder of another version is replaced")
