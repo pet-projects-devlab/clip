@@ -145,7 +145,7 @@ Button* HistoryPage::choiceButton(const char* name, const Text& title, Limit lim
 {
     auto* button = new Button(Button::Kind::Normal, QString::fromLatin1(name));
     button->setTrailingSymbol(Icon::Chevron);
-    button->setWidth(210);
+    button->setWidth(220); // so that all of them are equally wide
     button->setAccessibleDescription(m_wording(title));
     connect(button, &Button::clicked, this, [=, this] { openChoices(button, limit); });
     m_choices << std::pair(button, limit);
