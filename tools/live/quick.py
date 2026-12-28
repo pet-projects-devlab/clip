@@ -276,10 +276,11 @@ def closing():
     keys().press('leftmeta', 'pageup')  # as large as the screen, so that the click hits it
     before = Offer('wayland', '--text', 'stays on the clipboard')  # goes from the clipboard with its program
     ways = {'Esc': lambda: keys().press('esc'), 'a click beside it': lambda: sources.pointer().click(0.03, 0.5), 'the hotkey': lambda: keys().press(*QUICK)}
-    for way, close in ways.items():
+    for number, (way, close) in enumerate(ways.items(), 1):
         keys().press(*QUICK)
         came = wait(is_open, 3)
         time.sleep(0.3)
+        picture(f'quick-opening-{number}')  # the same each time: no entry in the taskbar
         close()
         gone = wait(lambda: not small(), 2)
         say(f'closed by {way}', came and gone and wait(program.is_active, 3), f'opened {came}, closed {gone}, {active_window()[0]!r} is active')
