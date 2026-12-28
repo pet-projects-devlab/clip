@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPointer>
+#include <QShortcut>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -135,6 +136,7 @@ int hotkeyField(const QString& free)
     });
     field->setKeys(QKeySequence("Ctrl+Alt+V"));
     QLineEdit text;
+    QObject::connect(new QShortcut(QKeySequence(Qt::Key_Escape), &window), &QShortcut::activated, qApp, [&] { say("the window has Esc"); });
     layout.addWidget(field);
     layout.addWidget(&text);
     QObject::connect(&text, &QLineEdit::textChanged, qApp, [&](const QString& now) { say("text " + now); });

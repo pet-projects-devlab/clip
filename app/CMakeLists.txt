@@ -31,6 +31,7 @@ add_library(clip_app STATIC
     src/entry_delegate.cpp
     src/entry_list.cpp
     src/history_service.cpp
+    src/hotkey_field.cpp
     src/hotkey_rules.cpp
     src/hotkeys.cpp
     src/hotkeys_plasma.cpp
@@ -66,6 +67,7 @@ add_library(clip_app STATIC
     src/settings.cpp
     src/settings_window.cpp
     src/theme.cpp
+    src/shortcut_hold.cpp
     src/tray.cpp
     src/wording.cpp
 )
@@ -73,6 +75,7 @@ target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
     PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::XCB_KEYS clip_warnings)
 clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/plasma-window-management.xml)
+clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/keyboard-shortcuts-inhibit-unstable-v1.xml)
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)

@@ -117,8 +117,15 @@ public:
         REQUIRE(QTest::qWaitForWindowActive(&window));
         field->setFocus();
     }
-    void down(int key, Qt::KeyboardModifiers held = {}) { QTest::keyPress(QApplication::focusWidget(), Qt::Key(key), held); }
-    void up(int key, Qt::KeyboardModifiers held = {}) { QTest::keyRelease(QApplication::focusWidget(), Qt::Key(key), held); }
+    // Not by QTest, which presses and releases the modifiers as well.
+    void down(int key, Qt::KeyboardModifiers held = {}, quint32 place = 0) { send(QEvent::KeyPress, key, held, place); }
+    void up(int key, Qt::KeyboardModifiers held = {}, quint32 place = 0) { send(QEvent::KeyRelease, key, held, place); }
+    void send(QEvent::Type type, int key, Qt::KeyboardModifiers held, quint32 place)
+    {
+        REQUIRE(QApplication::focusWidget());
+        QKeyEvent event(type, key, held, place, 0, 0);
+        QApplication::sendEvent(QApplication::focusWidget(), &event);
+    }
     void repeat(int key, Qt::KeyboardModifiers held = {})
     {
         for (const auto type : {QEvent::KeyRelease, QEvent::KeyPress}) {
@@ -181,7 +188,7 @@ TEST_CASE("Entering is given up")
         CHECK(test.said() == QStringList{"ended Ctrl+Alt+V"});
         test.checkShortcutsAct();
     }
-    test.press({"space", "down:ctrl"});
+    test.press({"space", "down:ctrl", "wait:100"});
     REQUIRE(test.says("shows Ctrl+…"));
     {
         Field above(test.desktop, "org.example.above");
@@ -218,20 +225,24 @@ TEST_CASE("Combination entered with the Russian layout")
     const bool isWayland = GENERATE(true, false);
     INFO((isWayland ? "KWin" : "X11"));
     Entering test(isWayland, "ru,us");
-    const auto setKeymap = [&](const QString& layouts) {
-        if (!isWayland)
-            REQUIRE(QProcess::execute("setxkbmap", {"-layout", layouts}) == 0);
-        QTest::qWait(isWayland ? 0 : 300);
+    const auto setKeymap = [](const QString& layouts) {
+        REQUIRE(QProcess::execute("setxkbmap", {"-layout", layouts}) == 0);
+        QTest::qWait(300);
     };
-    test.press({"space", "down:meta"});
-    setKeymap("ru,us"); // while entering, with a key held
-    test.press({"v", "comma", "grave", "slash", "up:meta"});
+    if (isWayland) {
+        test.press({"space", "down:meta", "v", "comma", "grave", "slash", "up:meta"}); // KWin lets all keys go when clip-keys ends
+    } else {
+        test.press({"space", "down:meta"});
+        setKeymap("ru,us"); // while entering, with a key held
+        test.press({"v", "comma", "grave", "slash", "up:meta"});
+    }
     CHECK(test.said() == QStringList{"chosen Win+V", "chosen Win+,", "chosen Win+`", "chosen Win+/"});
     test.press({"alt+v", "ctrl+v", "ctrl+shift+v", "altgr+v", "meta+f5", "meta+5"});
-    CHECK(test.said() == QStringList{"refused Alt+V", "refused Ctrl+V", "refused Ctrl+Shift+V", "refused V", "chosen Win+F5", "chosen Win+5"});
+    CHECK(test.said() == QStringList{"refused Alt+V", "refused Ctrl+V", "refused Ctrl+Shift+V", "refused Alt+V", "chosen Win+F5", "chosen Win+5"});
     test.press({"esc", "tab", "v"});
     CHECK(test.said() == QStringList{"ended Ctrl+Alt+V", "text м"});
-    setKeymap("us");
+    if (!isWayland)
+        setKeymap("us");
 }
 
 TEST_CASE("Space that began entering is still held")
@@ -256,29 +267,31 @@ TEST_CASE("Keys shown while entering")
     CHECK(test.field->accessibleName() == QString("Быстрая вставка: ") + waiting);
 
     // Both Ctrl keys, by their places.
-    const auto ctrl = [&](QEvent::Type type, quint32 place) {
-        QKeyEvent event(type, Qt::Key_Control, {}, place, 0, 0);
-        QApplication::sendEvent(test.field, &event);
-    };
-    ctrl(QEvent::KeyPress, 37);
-    ctrl(QEvent::KeyPress, 105);
+    test.down(Qt::Key_Control, {}, 37);
+    test.down(Qt::Key_Control, {}, 105);
     test.down(Qt::Key_Meta);
     CHECK(test.field->text() == "Win+Ctrl+…");
-    ctrl(QEvent::KeyRelease, 37);
+    test.up(Qt::Key_Control, {}, 37);
     CHECK(test.field->text() == "Win+Ctrl+…");
-    ctrl(QEvent::KeyRelease, 105);
+    test.up(Qt::Key_Control, {}, 105);
     CHECK(test.field->text() == "Win+…");
     test.up(Qt::Key_Meta);
     CHECK(test.field->text() == waiting);
     // Alt with Shift is called Meta by the keymap.
     test.down(Qt::Key_Shift);
-    QKeyEvent alt(QEvent::KeyPress, Qt::Key_Meta, Qt::ShiftModifier, 64, 0, 0);
-    QApplication::sendEvent(test.field, &alt);
+    test.down(Qt::Key_Meta, Qt::ShiftModifier, 64);
     CHECK(test.field->text() == "Alt+Shift+…");
-    QKeyEvent altUp(QEvent::KeyRelease, Qt::Key_Meta, Qt::ShiftModifier, 64, 0, 0);
-    QApplication::sendEvent(test.field, &altUp);
+    test.up(Qt::Key_Meta, Qt::ShiftModifier, 64);
     test.up(Qt::Key_Shift);
     CHECK(test.take().isEmpty());
+
+    // Where the right Alt is AltGr.
+    test.down(Qt::Key_AltGr);
+    CHECK(test.field->text() == waiting);
+    test.tap(Qt::Key_V);
+    CHECK(test.take() == QStringList{"refused V"});
+    CHECK(test.reason == Refusal::WrongKey);
+    test.up(Qt::Key_AltGr);
 
     // Refused: the reason can be read aloud, and it goes on.
     test.down(Qt::Key_Control);
@@ -353,7 +366,7 @@ TEST_CASE("Ways to give up entering inside the window")
     CHECK(test.field->text() == "Ctrl+Alt+V");
 
     test.field->setFocus();
-    test.tap(Qt::Key_Escape); // now it is the window's again
+    test.down(Qt::Key_Escape); // now it is the window's again
     CHECK_FALSE(test.window.isVisible());
 }
 

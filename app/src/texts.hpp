@@ -32,6 +32,8 @@ inline constexpr Text hotkeyTaken{
 inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
                                    u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
 inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
+inline constexpr Text hotkeyNotSet{u"Не задано", u"Not set"};
+inline constexpr Text hotkeyPress{u"Нажмите сочетание…", u"Press the keys…"};
 inline constexpr Text hotkeyNeedsModifier{u"Добавьте Win или Ctrl+Alt: без них клавиша нужна программам.",
                                           u"Add Win or Ctrl+Alt: programs need the key without them."};
 inline constexpr Text hotkeyUsedByPrograms{u"%1 используют сами программы. Добавьте Win.", u"Programs use %1 themselves. Add Win."};
