@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -159,6 +160,14 @@ public:
     static Result<Opened> open(const QString& path);
     // Does the same after an operation has reported Damaged. Destroy the store first.
     static Result<Opened> replaceDamaged(const QString& path);
+
+
+    // Puts an empty history in the place of this one, also of a damaged one. No store may be open on it here. If it fails,
+    // the history is as before. The old file, and damaged ones that were kept, only get other names: overwrite() them.
+    static Result<Opened> startEmpty(const QString& path);
+    static QStringList replacedFiles(const QString& path);
+    // Overwrites a replaced file and removes it; from any thread. Asked to stop, it ends with Interrupted, and the file stays.
+    static Result<void> overwrite(const QString& file, std::stop_token stop = {});
 
     ~HistoryStore();
 

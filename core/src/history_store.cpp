@@ -32,9 +32,6 @@ StoreError systemError()
     }
 }
 
-namespace {
-
-// Creates a folder and those above it if they are missing, all for the user alone.
 void createFolder(const QString& folder)
 {
     if (QFileInfo::exists(folder))
@@ -43,6 +40,8 @@ void createFolder(const QString& folder)
     if (::mkdir(QFile::encodeName(folder).constData(), 0700) != 0 && errno != EEXIST)
         throw systemError();
 }
+
+namespace {
 
 // Creates the folder and an empty file if they are missing. An existing file is not opened here: closing it
 // would drop the locks of a store that this process already has open on it.
@@ -59,8 +58,8 @@ void createFile(const QString& path)
         throw systemError();
 }
 
-// Refuses files that are not ours or too new, without changing anything in them.
-// Returns whether the history still has to be created.
+} // namespace
+
 bool checkOwner(const QString& path, std::size_t knownVersion)
 {
     // `immutable` keeps SQLite from creating files beside a foreign database. With a write-ahead log the
@@ -78,6 +77,8 @@ bool checkOwner(const QString& path, std::size_t knownVersion)
         throw StoreError::NewerVersion;
     return false;
 }
+
+namespace {
 
 void restrictMode(const QString& path, mode_t mode)
 {
@@ -301,6 +302,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path)
 Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const SchemaSteps& steps)
 {
     try {
+        Private::finishReplacement(path);
         return Opened{openFile(path, steps), std::nullopt};
     } catch (const SqliteError& error) {
         if (storeError(error) != StoreError::Damaged)
@@ -315,6 +317,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
 Result<HistoryStore::Opened> HistoryStore::replaceDamaged(const QString& path)
 {
     try {
+        Private::removeUnfinishedCopy(path); // beside a missing history it would mean something else
         const QString damagedFile = putAside(path);
         return Opened{openFile(path, schemaSteps()), damagedFile};
     } catch (const SqliteError& error) {

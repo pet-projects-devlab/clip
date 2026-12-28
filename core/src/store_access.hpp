@@ -74,6 +74,15 @@ enum class RewriteStep { Copied, Checked, Synced, LeavingLog, LogLeft, Closed, R
 // Moments of erasing in pieces that the tests look at.
 enum class EraseStep { Begun, BeforeCommit, Committed, Vacuumed, WrittenBack };
 
+// Moments of the replacement by an empty history that the tests look at.
+enum class ReplacementStep { NewMade, LogLeft, OldMoved, LogMoved, KeptMoved, NewInPlace };
+
+// Creates a folder and those above it if they are missing, all for the user alone.
+void createFolder(const QString& folder);
+// Refuses files that are not ours or too new, without changing anything in them.
+// Returns whether the history still has to be created.
+bool checkOwner(const QString& path, std::size_t knownVersion);
+
 struct HistoryStore::Private {
     Private(const QString& path, std::size_t version) : path(path), version(version) {}
 
@@ -162,6 +171,11 @@ struct HistoryStore::Private {
     void checkCopy(const QString& copy, const std::stop_token& stop);
     void exchange(const QString& copy, qint64 othersBefore);
     static void removeUnfinishedCopy(const QString& path);
+
+    static void replaceByEmpty(const QString& path);
+    // Goes on with a replacement in whose middle Clip has ended. From the renaming of the old history on there is no way back.
+    static void finishReplacement(const QString& path);
+    static std::function<void(ReplacementStep)> onReplacementStep; // for tests
     void reached(RewriteStep step)
     {
         if (onRewriteStep)
@@ -200,6 +214,10 @@ public:
     static void onRewriteStep(HistoryStore& store, std::function<void(RewriteStep)> action)
     {
         store.d->onRewriteStep = std::move(action);
+    }
+    static void onReplacementStep(std::function<void(ReplacementStep)> action)
+    {
+        HistoryStore::Private::onReplacementStep = std::move(action);
     }
     static void onEraseStep(HistoryStore& store, std::function<void(EraseStep)> action)
     {
