@@ -392,7 +392,7 @@ TEST_CASE("Menu of the tray icon")
             all << (item.isSeparator ? "-" : item.text);
         return all;
     };
-    CHECK(texts() == QStringList{"Запись включена", "Открыть Clip", "Приостановить запись", "-", "Завершить Clip"});
+    CHECK(texts() == QStringList{"Запись включена", "Открыть Clip", "Приостановить запись", "-", "Настройки…", "Завершить Clip"});
     window.close();
     desktop.choose("Открыть Clip");
     CHECK(eventually([&] { return window.isVisible() && window.isActiveWindow(); }));
@@ -400,9 +400,12 @@ TEST_CASE("Menu of the tray icon")
     const auto* button = window.findChild<QPushButton*>("pauseRecording");
     desktop.choose("Приостановить запись");
     CHECK(eventually([&] { return clip.recording().isPaused() && button->accessibleName() == u"Возобновить запись"; }));
-    CHECK(eventually([&] { return texts() == QStringList{"Запись приостановлена", "Открыть Clip", "Возобновить запись", "-", "Завершить Clip"}; }));
+    CHECK(eventually([&] { return texts() == QStringList{"Запись приостановлена", "Открыть Clip", "Возобновить запись", "-", "Настройки…", "Завершить Clip"}; }));
     desktop.choose("Возобновить запись");
     CHECK(eventually([&] { return !clip.recording().isPaused() && button->accessibleName() == u"Приостановить запись"; }));
+
+    desktop.choose("Настройки…");
+    CHECK(eventually([&] { return clip.program->settingsWindow() && clip.program->settingsWindow()->isActiveWindow(); }));
 
     const QString item = desktop.items().last();
     desktop.choose("Завершить Clip");
