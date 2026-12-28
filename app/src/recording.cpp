@@ -28,6 +28,11 @@ qint64 sizeOf(const NewEntry& entry)
     return size;
 }
 
+bool isIn(const HistoryStore::Range& range, qint64 ms, EntryType type)
+{
+    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || type == EntryType::Image);
+}
+
 // Names of notes.
 const QString pausedNote = QStringLiteral("paused");
 const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what was copied during a pause, or in the last session
@@ -116,6 +121,40 @@ void Recording::setPaused(bool on)
     if (m_connection)
         m_connection->send(Pause{on});
     emit changed();
+}
+
+void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
+{
+    const auto isMeant = [&](const Waiting& copy) {
+        return isIn(range, copy.entry.copiedAtMs, identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize).type);
+    };
+    if (m_isSaving) {
+        const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
+        m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
+    }
+    for (auto copy = m_waiting.begin(); copy != m_waiting.end();) {
+        if ((m_isSaving && copy->id == m_savingId) || !isMeant(*copy)) {
+            ++copy;
+            continue;
+        }
+        if (m_connection && copy->pid == m_pid)
+            m_connection->send(Settled{copy->number});
+        m_waitingBytes -= copy->size;
+        copy = m_waiting.erase(copy);
+    }
+    m_forgotten << std::pair(range, nowMs);
+    if (m_forgotten.size() > 20)
+        m_forgotten.removeFirst();
+
+    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_lastTaken->type)) {
+        m_notes.set(keptOutNote, true);
+        m_present.keptOut = true;
+    }
+    // Nothing is left that could show whether the reason is gone; the next copy will.
+    if (m_isOpen && m_waiting.empty() && m_trouble != StoreError::Damaged)
+        setTrouble({});
+    emit changed();
+    endWhenDone();
 }
 
 void Recording::finish(int ms)
@@ -393,6 +432,14 @@ void Recording::take(const Copy& copy)
     }
     const bool isUnknown = copy.onlyIfNew && !m_lastTaken; // the history has to say
     m_lastTaken = identity;
+    m_lastTakenMs = copy.entry.copiedAtMs;
+    if (std::ranges::any_of(m_forgotten, [&](const auto& cleared) {
+            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, identity.type);
+        })) {
+        m_notes.set(keptOutNote, true);
+        m_connection->send(Settled{copy.number});
+        return;
+    }
     m_waiting.push_back({++m_lastId, m_pid, copy.number, isUnknown, copy.entry, sizeOf(copy.entry)});
     m_waitingBytes += m_waiting.back().size;
     while (m_waiting.size() > maxWaiting || (m_waitingBytes > maxWaitingBytes && m_waiting.size() > 1))
@@ -439,12 +486,18 @@ void Recording::saveNext()
         return;
     }
     m_isSaving = true;
+    m_isForgotten = false;
     const Waiting& first = m_waiting.front();
+    m_savingId = first.id;
     if (!first.onlyIfNew) {
         save(first);
         return;
     }
     m_service.newest(this, [this, first](const Result<std::optional<Entry>>& newest) {
+        if (m_isForgotten) {
+            savingForgotten();
+            return;
+        }
         if (!newest) {
             savingDone(first.id, newest.error());
             return;
@@ -463,8 +516,23 @@ void Recording::save(const Waiting& copy)
     m_service.add(copy.entry, this, [this, id = copy.id](const Result<qint64>& result) { savingDone(id, result); });
 }
 
+void Recording::savingForgotten()
+{
+    m_isSaving = false;
+    if (!m_waiting.empty() && m_waiting.front().id == m_savingId)
+        settleFirst();
+    saveNext();
+}
+
 void Recording::savingDone(quint64 id, const Result<qint64>& result)
 {
+    // Had it been saved, the clearing would have found it.
+    if (m_isForgotten && !result && result.error() != StoreError::NothingToSave) {
+        if (result.error() == StoreError::Damaged)
+            setTrouble(StoreError::Damaged);
+        savingForgotten();
+        return;
+    }
     m_isSaving = false;
     // Too many others may have pushed it out meanwhile.
     const bool isWaiting = !m_waiting.empty() && m_waiting.front().id == id;

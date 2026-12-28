@@ -57,6 +57,11 @@ public:
     void startNewHistory();
     void windowClosed();
 
+    // Drops the copies of this time that are not saved yet, also those that are still on their way, and keeps the content of
+    // the clipboard out if it belongs to them. What is being saved at this moment comes before everything the history is
+    // asked for from now on.
+    void forget(const HistoryStore::Range& range, qint64 nowMs);
+
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
 
@@ -129,6 +134,7 @@ private:
 
     void saveNext();
     void save(const Waiting& copy);
+    void savingForgotten();
     void savingDone(quint64 id, const Result<qint64>& result);
     void settleFirst();
     void dropOldest();
@@ -160,9 +166,13 @@ private:
     qint64 m_waitingBytes = 0;
     quint64 m_lastId = 0;
     std::optional<Identity> m_lastTaken;
+    qint64 m_lastTakenMs = 0; // when it was copied
+    QList<std::pair<HistoryStore::Range, qint64>> m_forgotten; // times that were cleared, and when
     bool m_isOpen = false;
     bool m_isOpening = false; // asked for from here
     bool m_isSaving = false; // the first one
+    quint64 m_savingId = 0;
+    bool m_isForgotten = false; // it was cleared meanwhile
     QTimer m_again;
     QTimer m_replace; // the damaged history
 

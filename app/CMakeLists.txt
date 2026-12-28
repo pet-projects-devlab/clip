@@ -30,6 +30,7 @@ add_library(clip_app STATIC
     src/program_icons.cpp
     src/recording.cpp
     src/recording_text.cpp
+    src/retention.cpp
     src/row_contents.cpp
     src/session_notes.cpp
     src/settings.cpp
