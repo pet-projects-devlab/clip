@@ -28,6 +28,7 @@ public:
         int screens = 1;
         QSize size = {1024, 768}; // of each screen
         QByteArray layouts = "us"; // the first one is active
+        bool isStrict = false; // then it refuses its own protocols to programs without a desktop file, as in Plasma
     };
 
     KWin() : KWin(Options()) {}
@@ -129,7 +130,10 @@ private:
         REQUIRE(keyboard.open(QIODevice::WriteOnly));
         keyboard.write("[Layout]\nUse=true\nLayoutList=" + m_options.layouts + '\n');
         keyboard.close();
-        environment.insert("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"); // no desktop file names the programs of the tests
+        if (m_options.isStrict)
+            environment.remove("KWIN_WAYLAND_NO_PERMISSION_CHECKS");
+        else
+            environment.insert("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"); // no desktop file names the programs of the tests
         environment.remove("DISPLAY");
         m_process.setProcessEnvironment(environment);
         m_process.setProcessChannelMode(QProcess::MergedChannels);

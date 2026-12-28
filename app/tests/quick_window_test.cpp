@@ -4,6 +4,7 @@
 #include "made_up_copies.hpp"
 #include "pictures.hpp"
 #include "played_gnome.hpp"
+#include "played_paste.hpp"
 
 #include <QClipboard>
 #include <QMouseEvent>
@@ -679,9 +680,92 @@ TEST_CASE("Entry is chosen by each way")
     CHECK(found.value("text/html") == "<b>entry 6</b>");
 }
 
+TEST_CASE("Small window says what Enter does")
+{
+    struct Case { std::optional<Target> below; PasteDesktop::Access access; bool pastes; };
+    Target ownCommand = PlayedPasteDesktop::target("xterm");
+    ownCommand.canPaste = false;
+    PlayedPaste played;
+    QuickTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    const bool isRussian = test.language == Language::Russian;
+    test.scheme.set(isRussian ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    const QString copies = isRussian ? "копировать" : "copy", pastes = isRussian ? "вставить" : "paste";
+    test.show();
+    CHECK(test.said("quickEnter") == copies); // nobody can paste
+    test.quick->close();
+    test.quick->pasteWith(played.desktop, played.paste);
+    using Access = PasteDesktop::Access;
+    for (const Case& c : {Case{PlayedPasteDesktop::target(), Access::Ready, true}, Case{std::nullopt, Access::Ready, false},
+                          Case{ownCommand, Access::Ready, false}, Case{PlayedPasteDesktop::target(), Access::Refused, false},
+                          Case{PlayedPasteDesktop::target(), Access::None, false}, Case{PlayedPasteDesktop::target(), Access::Ready, true}}) {
+        played.desktop.below = c.below;
+        played.desktop.where = c.access;
+        test.show();
+        CHECK(test.said("quickEnter") == (c.pastes ? pastes : copies));
+        keepPicture(test, QString(c.pastes ? "enter-pastes-" : "enter-copies-") + (isRussian ? "light" : "dark"));
+        test.quick->close();
+    }
+}
+
+TEST_CASE("Late request withdraws the notification")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    test.hit(Qt::Key_Return);
+    REQUIRE(eventually([&] { return notifications.told.size() == 1; })); // the program below does not ask
+    CHECK(notifications.told.first().title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(played.desktop.sent == QStringList{"Редактор"});
+    CHECK(notifications.withdrawn.isEmpty());
+    SECTION("the program asks after all")
+    {
+        CHECK(pasted().value("text/plain") == "text 5");
+        CHECK(eventually([&] { return notifications.withdrawn == QList<uint>{1}; }));
+    }
+    SECTION("something else has been told since")
+    {
+        played.desktop.below.reset();
+        test.show();
+        test.hit(Qt::Key_Return);
+        REQUIRE(eventually([&] { return notifications.told.size() == 2; }));
+        CHECK(pasted().value("text/plain") == "text 5");
+        QTest::qWait(100);
+        CHECK(notifications.withdrawn.isEmpty());
+    }
+}
+
+TEST_CASE("Withdrawn before the answer")
+{
+    PlayedNotifications notifications;
+    CopyNotification notification;
+    notification.withdraw(); // there is none
+    notification.show("one");
+    notification.withdraw(); // its number is not known yet
+    notification.show("two");
+    REQUIRE(eventually([&] { return notifications.told.size() == 2 && !notifications.withdrawn.isEmpty(); }));
+    QTest::qWait(100);
+    CHECK(notifications.withdrawn == QList<uint>{1});
+    notification.withdraw();
+    notification.withdraw();
+    CHECK(eventually([&] { return notifications.withdrawn == QList<uint>{1, 2}; }));
+    notification.show("three");
+    REQUIRE(eventually([&] { return notifications.told.size() == 3; }));
+    CHECK(notifications.told.last().replaced == 0);
+    CHECK(notifications.withdrawn.size() == 2);
+}
+
 TEST_CASE("Copied and told")
 {
     PlayedNotifications notifications;
+    PlayedPaste played; // without a program below
     QuickTest test;
     const NewEntry copy = formattedCopy("Договор", "<b>Договор</b>\xff\xfe end");
     prepare(test.file, [&](HistoryStore& store) {
@@ -689,6 +773,7 @@ TEST_CASE("Copied and told")
         REQUIRE(store.add(copy));
     });
     test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
     test.connectRecorder();
     test.show();
     const QStringList before = test.quickTitles();
@@ -709,6 +794,7 @@ TEST_CASE("Copied and told")
     CHECK(told.hints.value("urgency").toInt() == 0);
     CHECK(told.hints.value("desktop-entry").toString() == u"org.clip.Clip");
     CHECK(told.replaced == 0);
+    CHECK(played.desktop.sent.isEmpty());
 
     // The next one takes its place.
     test.show();

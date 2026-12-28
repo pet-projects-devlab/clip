@@ -1,8 +1,11 @@
 #include "paste_fixture.hpp"
 #include "pictures.hpp"
+#include "played_paste.hpp"
+#include "quick_fixture.hpp"
 
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QClipboard>
 #include <QElapsedTimer>
 
 #include <csignal>
@@ -579,3 +582,100 @@ TEST_CASE("Note about keys on another display")
 }
 
 #include "paste_desktop_test.moc"
+
+TEST_CASE("Enter pastes from the small window")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    QStringList texts; // so many that a row is in the middle of the window
+    for (int i = 1; i <= 8; ++i)
+        texts << QStringLiteral("text %1").arg(i);
+    PastingClip test(desktop, texts);
+    const QByteArray html = "<b>bold words</b>";
+    {
+        const Offering offer({"--text", "bold words", "--html", html});
+        REQUIRE(eventually([&] { return test.clip.titles().size() == 9; }));
+    }
+    PasteTarget target(desktop);
+    for (const auto& [key, content] : {std::pair("enter", html), std::pair("shift+enter", QByteArray("bold words")),
+                                       std::pair("alt+2", QByteArray("text 8"))}) {
+        INFO(key);
+        target.forget();
+        test.choose(target, {key});
+        CHECK(target.gets(content));
+        CHECK(target.becomesActive());
+    }
+    target.forget();
+    test.clip.command();
+    REQUIRE(target.becomesActive(false));
+    const QList<Seen> windows = test.clip.windows();
+    REQUIRE(windows.size() == 1);
+    const QPoint middle = windows.first().frame.center();
+    desktop.press({QStringLiteral("click:%1,%2").arg(middle.x()).arg(middle.y())});
+    REQUIRE(eventually([&] { return !target.pasted().isEmpty(); }));
+    CHECK(target.becomesActive());
+    CHECK(target.pasted().size() == 1);
+    CHECK(std::ranges::count_if(texts, [&](const QString& text) { return target.count(text.toUtf8()) == 1; }) == 1);
+    CHECK(test.clip.windows().isEmpty());
+    QTest::qWait(1'200);
+    CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("KWin refuses access")
+{
+    SECTION("the real one")
+    {
+        Desktop desktop(true, {.isStrict = true});
+        PastingClip test(desktop, {});
+        QByteArray errors;
+        CHECK(eventually([&] { return (errors = test.errors()).contains("clip: KWin does not let Clip paste"); }, 10'000));
+        CHECK(errors.count("does not let Clip paste") == 1);
+    }
+    SECTION("what the windows say")
+    {
+        PlayedNotifications notifications;
+        PlayedPaste played;
+        played.desktop.below = played.desktop.before = PlayedPasteDesktop::target();
+        played.desktop.where = app::PasteDesktop::Access::Pending;
+        QuickTest test;
+        test.language = GENERATE(app::Language::Russian, app::Language::English);
+        const bool isRussian = test.language == app::Language::Russian;
+        prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("alpha"))); });
+        test.begin();
+        test.quick->pasteWith(played.desktop, played.paste);
+        test.window->attach(played.desktop, played.paste);
+        test.window->showFresh();
+        REQUIRE(test.settled());
+        auto* notice = test.child<QLabel>("pasteRefused");
+        CHECK_FALSE(notice->isVisible()); // it is not known yet
+        played.desktop.where = app::PasteDesktop::Access::Refused;
+        played.desktop.tellChange();
+        CHECK(notice->isVisible());
+        CHECK(notice->text() == (isRussian ? u"Рабочий стол не даёт Clip вставлять записи. Clip копирует их, вставляйте сочетанием Ctrl+V."
+                                           : u"The desktop does not let Clip paste. Clip copies the entries; press Ctrl+V to paste them."));
+        test.window->resize(test.window->minimumSizeHint());
+        QTest::qWait(100);
+        CHECK(notice->height() >= notice->heightForWidth(notice->width()));
+        test.window->grab().save(isRussian ? "paste-refused-ru.png" : "paste-refused-en.png");
+        const bool isDismissed = GENERATE(true, false);
+        if (isDismissed) {
+            test.click("pasteRefusedDismiss");
+            CHECK_FALSE(notice->isVisible());
+        }
+        test.window->close();
+        test.window->showFresh();
+        REQUIRE(test.settled());
+        played.desktop.tellChange();
+        CHECK_FALSE(notice->isVisible());
+        test.window->close();
+
+        test.show();
+        CHECK(test.said("quickEnter") == (isRussian ? u"копировать" : u"copy"));
+        test.hit(Qt::Key_Return);
+        REQUIRE(eventually([&] { return notifications.told.size() == 1; }));
+        CHECK(notifications.told.first().title == (isRussian ? u"Скопировано. Нажмите Ctrl+V" : u"Copied. Press Ctrl+V"));
+        CHECK(QApplication::clipboard()->text() == u"alpha");
+        CHECK(played.desktop.sent.isEmpty());
+    }
+}
