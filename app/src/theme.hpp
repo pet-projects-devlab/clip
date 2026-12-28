@@ -6,8 +6,11 @@
 #include <QFont>
 #include <QObject>
 #include <QPalette>
+#include <QSize>
 
 #include <span>
+
+class QWidget;
 
 namespace clip::app {
 
@@ -59,6 +62,11 @@ private:
 
 // For the parts that Qt draws: scroll bars, menus, tool tips and the border between list and preview.
 QString styleSheetOf(const Look& look);
+
+// The smallest size of a window that wants this one in the mockups, if there is so much room on the screen.
+QSize leastWindowSize(const Look& look, double width, double height, QSize room);
+// For what is in the window: without its title bar and the panels of the desktop.
+QSize roomFor(const QWidget& window);
 
 // How the windows look: what the user has chosen, else what the desktop asks for.
 class AppearanceSource : public QObject {

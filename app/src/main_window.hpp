@@ -118,6 +118,9 @@ private:
     QWidget* buildMiddle();
     QWidget* buildStatus();
     void updateLook();
+    void showLook(); // everything but the place in the list, which it takes away
+    void setLeastSizes();
+    void setStartingSize();
 
     void inputChanged(int delayMs);
     void clearInput();
@@ -254,6 +257,7 @@ private:
         std::function<void()> again;
     };
     std::map<Reading, ReadFailure> m_readFailures; // the first one is shown
+    bool m_wasShown = false;   // until then the size follows that of the text
     bool m_isOutdated = true;  // the list belongs to an earlier input
     bool m_isListAsked = false;  // its first page is on its way
     bool m_isListFailed = false; // there is an input, but no result for it

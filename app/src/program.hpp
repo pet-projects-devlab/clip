@@ -76,6 +76,7 @@ private:
     bool isForNext(Show show); // it opens there, because this Clip is just ending
     void openFromTray();
     void applyGeneral(); // the settings of that page
+    void applyAppearance();
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);

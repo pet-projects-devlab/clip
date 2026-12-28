@@ -26,6 +26,7 @@ public:
 
     void setLook(const Look& look);
     void setStyle(const RowStyle& style);
+    void set(const Look& look, const RowStyle& style); // both, with the rows laid out only once
     void setIcons(ProgramIcons& icons) { m_icons = &icons; }
     // Alt+1 to Alt+0 stand on so many rows from this one on. With 0 none are drawn, but their place stays free.
     void setKeyRows(int first, int count);

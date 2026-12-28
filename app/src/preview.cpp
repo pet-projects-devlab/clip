@@ -59,9 +59,8 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
       m_showInFolder(new Button(Button::Kind::Normal, QStringLiteral("showFile")))
 {
     auto* rows = new QVBoxLayout(this);
-    rows->setContentsMargins(m_look.px(20), m_look.px(16), m_look.px(20), m_look.px(16));
-    rows->setSpacing(m_look.px(12));
-    rows->addStrut(m_look.px(364)); // the four buttons for files need two rows then
+    setMeasures(rows, {20, 16, 20, 16}, 12);
+    setLeastSize(this, 404, 0); // the four buttons for files need two rows then
 
     // A long name must not make the pane wider.
     for (Label* label : {m_title, m_details, m_note}) {
@@ -71,8 +70,7 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
         label->setSizePolicy(policy);
     }
     auto* heading = new QVBoxLayout(m_heading);
-    heading->setContentsMargins(0, 0, 0, 0);
-    heading->setSpacing(m_look.px(4));
+    setMeasures(heading, {}, 4);
     heading->addWidget(m_title);
     heading->addWidget(m_details);
     m_pin->setSymbol(Icon::Pin);
@@ -86,9 +84,9 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     });
     connect(m_delete, &Button::clicked, this, &PreviewPane::deleteWanted);
     auto* top = new QHBoxLayout;
-    top->setSpacing(m_look.px(4));
+    setMeasures(top, {}, 4);
     top->addWidget(m_programIcon, 0, Qt::AlignTop);
-    top->addSpacing(m_look.px(4));
+    top->addWidget(new Gap(0)); // so the spacing comes twice
     top->addWidget(m_heading, 1);
     top->addWidget(m_fileHeading, 1);
     top->addWidget(m_pin, 0, Qt::AlignTop);
@@ -126,7 +124,8 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     connect(m_copyPath, &Button::clicked, this, &PreviewPane::copyPathWanted);
     connect(m_open, &Button::clicked, this, &PreviewPane::openWanted);
     connect(m_showInFolder, &Button::clicked, this, &PreviewPane::showInFolderWanted);
-    auto* buttons = new FlowLayout(m_look.px(10));
+    auto* buttons = new FlowLayout(0);
+    setMeasures(buttons, {}, 10);
     for (Button* button : {m_copy, m_copyPlain, m_save, m_copyPath, m_open, m_showInFolder})
         buttons->addWidget(button);
     rows->addLayout(buttons);
@@ -138,9 +137,7 @@ QWidget* PreviewPane::buildPictureDetails()
 {
     auto* details = new QWidget;
     auto* columns = new QGridLayout(details);
-    columns->setContentsMargins(0, 0, 0, 0);
-    columns->setHorizontalSpacing(m_look.px(12));
-    columns->setVerticalSpacing(m_look.px(2));
+    setMeasures(columns, {}, 12, 2);
     int column = 0;
     const auto add = [&](const Text& meaning, const char* name) {
         auto* label = new Label({}, 13, &Colours::mute);
@@ -157,7 +154,7 @@ QWidget* PreviewPane::buildPictureDetails()
     m_data = add(text::labelData, "pictureData");
     m_program = add(text::labelProgram, "pictureProgram");
     auto* program = new QHBoxLayout;
-    program->setSpacing(m_look.px(6));
+    setMeasures(program, {}, 6);
     columns->removeWidget(m_program);
     program->addWidget(m_pictureProgramIcon);
     program->addWidget(m_program, 1);

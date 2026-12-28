@@ -33,7 +33,7 @@ bool openPlasmaHotkeys()
 MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
-      m_look(scheme.isDark(), QApplication::font()),
+      m_look(scheme.look()),
       m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
@@ -95,21 +95,17 @@ MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const 
     connect(&m_service, &HistoryService::entriesHidden, this, &MainWindow::entriesHidden);
 
     updateLook();
-    resize(m_look.px(1150), m_look.px(750));
 }
 
 QWidget* MainWindow::buildTop()
 {
     auto* top = new QWidget;
     auto* rows = new QVBoxLayout(top);
-    rows->setContentsMargins(m_look.px(16), m_look.px(14), m_look.px(16), m_look.px(12));
-    rows->setSpacing(m_look.px(12));
+    setMeasures(rows, {16, 14, 16, 12}, 12);
 
     auto* field = new FieldFrame;
-    field->setMinimumHeight(m_look.px(38));
+    setLeastSize(field, 0, 38);
     auto* columns = new QHBoxLayout(field);
-    columns->setContentsMargins(m_look.px(14), 2, m_look.px(6), 2);
-    columns->setSpacing(m_look.px(10));
     m_search = new QLineEdit;
     m_search->setObjectName(QStringLiteral("search"));
     m_search->setFrame(false);
@@ -129,11 +125,12 @@ QWidget* MainWindow::buildTop()
     columns->addWidget(m_count);
     columns->addWidget(m_clearSearch);
     // Without the button the count stands at the edge.
-    const auto setCountMargin = [this, columns] {
-        columns->setContentsMargins(m_look.px(14), 2, m_look.px(m_clearSearch->isHidden() ? 14 : 6), 2);
+    const auto setCountMargin = [this, field, columns] {
+        setMeasures(columns, {14, 2, m_clearSearch->isHidden() ? 14.0 : 6.0, 2}, 10);
+        applyLook(field, m_look);
     };
     auto* line = new QHBoxLayout;
-    line->setSpacing(m_look.px(8));
+    setMeasures(line, {}, 8);
     line->addWidget(field, 1);
     m_pause = new Button(Button::Kind::Normal, QStringLiteral("pauseRecording"));
     connect(m_pause, &Button::clicked, this, [this] { m_recording->setPaused(!m_recording->isPaused()); });
@@ -176,7 +173,7 @@ QWidget* MainWindow::buildMiddle()
     m_view->setObjectName(QStringLiteral("list"));
     m_view->setModel(m_list);
     m_view->setItemDelegate(m_delegate);
-    m_view->setMinimumWidth(m_look.px(300));
+    setLeastSize(m_view, 300, 0);
     m_view->installEventFilter(this);
     connect(m_view, &EntryView::moreNeeded, this, &MainWindow::loadMore);
     connect(m_view, &EntryView::rested, this, &MainWindow::showRowContents);
@@ -211,11 +208,10 @@ QWidget* MainWindow::buildMiddle()
     });
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({m_look.px(540), m_look.px(610)});
 
     auto* messagePage = new QWidget;
     auto* rows = new QVBoxLayout(messagePage);
-    rows->setSpacing(m_look.px(16));
+    setMeasures(rows, {9, 9, 9, 9}, 16);
     m_message = new Label(QStringLiteral("message"), 16, &Colours::ink, QFont::DemiBold);
     m_message->setAlignment(Qt::AlignCenter);
     m_message->setWordWrap(true);
@@ -241,27 +237,24 @@ QWidget* MainWindow::buildMiddle()
 QWidget* MainWindow::buildStatus()
 {
     auto* bar = new Area(&Colours::side);
-    bar->setMinimumHeight(m_look.px(34));
+    setLeastSize(bar, 0, 34);
     auto* columns = new QHBoxLayout(bar);
-    columns->setContentsMargins(m_look.px(16), m_look.px(4), m_look.px(16), m_look.px(4));
-    columns->setSpacing(m_look.px(6));
+    setMeasures(columns, {16, 4, 16, 4}, 6);
     m_recordingState = new Label(QStringLiteral("recordingState"), 13, &Colours::ink);
     m_recordingState->hide();
     columns->addWidget(m_recordingState);
-    columns->addSpacing(m_look.px(10));
+    columns->addWidget(new Gap(4));
     m_status = new Label(QStringLiteral("status"), 13, &Colours::mute);
     columns->addWidget(m_status);
     columns->addStretch();
     m_hints = new QWidget;
     columns->addWidget(m_hints);
     columns = new QHBoxLayout(m_hints);
-    columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(m_look.px(6));
+    setMeasures(columns, {}, 6);
     const auto hint = [&](const QStringList& keys, const Text& meaning) {
         auto* part = new QWidget;
         auto* row = new QHBoxLayout(part);
-        row->setContentsMargins(0, 0, m_look.px(6), 0);
-        row->setSpacing(m_look.px(6));
+        setMeasures(row, {0, 0, 6, 0}, 6);
         for (const QString& key : keys)
             row->addWidget(new KeyCap(key));
         auto* label = new Label({}, 13, &Colours::mute);
@@ -280,10 +273,50 @@ QWidget* MainWindow::buildStatus()
     return bar;
 }
 
+// What the user looks at stays: the first row in view, and the selected one if it can be seen.
 void MainWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
-    setMinimumSize(m_look.px(800), m_look.px(500));
+    const Place before = place();
+    const auto areaOf = [this](int row) { return row < 0 ? QRect() : m_view->visualRect(m_list->index(row)); };
+    const int offset = areaOf(m_list->rowOf(before.id)).top();
+    const QRect view = m_view->viewport()->rect(), chosen = areaOf(m_view->currentIndex().row());
+    const auto isSeen = [&](const QRect& area) { return area.bottom() >= 0 && area.top() < m_view->viewport()->height(); };
+    const auto isWhole = [&](const QRect& area) { return area.top() >= 0 && area.bottom() < m_view->viewport()->height(); };
+    const bool wasSeen = !chosen.isEmpty() && isSeen(chosen), wasWhole = wasSeen && isWhole(chosen) && !view.isEmpty();
+
+    showLook();
+    if (m_list->rowCount() > 0) {
+        m_view->doItemsLayout();
+        QScrollBar* bar = m_view->verticalScrollBar();
+        if (before.isTop) {
+            bar->setValue(bar->minimum());
+        } else if (const QRect now = areaOf(m_list->rowOf(before.id)); !now.isEmpty()) {
+            bar->setValue(bar->value() + now.top() - std::max(offset, 1 - now.height()));
+        }
+        if (const QRect now = areaOf(m_view->currentIndex().row()); (wasSeen && !isSeen(now)) || (wasWhole && !isWhole(now)))
+            m_view->scrollTo(m_view->currentIndex());
+    }
+    if (isUpToDate()) { // the text of the preview has the colours in it
+        m_isPreviewOutdated = true;
+        updatePreview();
+    }
+    fitStatus();
+}
+
+void MainWindow::setLeastSizes() { setMinimumSize(leastWindowSize(m_look, 800, 500, roomFor(*this))); }
+
+void MainWindow::setStartingSize()
+{
+    resize(m_look.px(1150), m_look.px(750));
+    m_splitter->setSizes({m_look.px(540), m_look.px(610)});
+}
+
+void MainWindow::showLook()
+{
+    m_look = m_scheme.look();
+    setLeastSizes();
+    if (!m_wasShown)
+        setStartingSize();
     // Not of this window only: menus and dialogs need it too, and below a style sheet nothing is inherited.
     QApplication::setPalette(paletteOf(m_look.colours()));
     setFont(m_look.font(15));
@@ -291,14 +324,11 @@ void MainWindow::updateLook()
     QPalette ofList = QApplication::palette();
     ofList.setColor(QPalette::Base, m_look.colours().win);
     m_view->viewport()->setPalette(ofList);
-    m_delegate->setLook(m_look);
     applyLook(this, m_look);
+    const Appearance& chosen = m_scheme.chosen();
+    m_list->setHasDetails(chosen.hasRowDetails);
+    m_delegate->set(m_look, {.density = chosen.density, .hasDetails = chosen.hasRowDetails});
     m_icons.refresh(); // the theme of the icons may have changed with the colours
-    if (isUpToDate()) { // the text of the preview has the colours in it
-        m_isPreviewOutdated = true;
-        updatePreview();
-    }
-    fitStatus();
 }
 
 void MainWindow::attach(Recording& recording)
@@ -1583,6 +1613,10 @@ bool MainWindow::event(QEvent* event)
     const bool isHandled = QWidget::event(event);
     if (event->type() == QEvent::DevicePixelRatioChange && m_large.id != 0)
         updatePreview(); // the picture is needed in another size
+    if (event->type() == QEvent::Show || event->type() == QEvent::DevicePixelRatioChange) {
+        m_wasShown = true;
+        setLeastSizes(); // there may be another title bar or another screen
+    }
     return isHandled;
 }
 

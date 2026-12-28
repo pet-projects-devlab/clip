@@ -248,6 +248,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_pasteDesktop->releaseLeftKeys();
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
+            applyAppearance(); // before anything is shown
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::applyAppearance);
             m_retention = std::make_unique<Retention>(*m_service, m_recording.get(), *m_settings);
             m_window->attach(*m_retention);
             if (m_settings->damagedFile())
@@ -382,6 +384,11 @@ void ClipApp::hotkeyPressed(Function function)
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+void ClipApp::applyAppearance()
+{
+    m_scheme.choose(m_settings->appearance());
 }
 
 void ClipApp::applyGeneral()

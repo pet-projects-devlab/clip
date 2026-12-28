@@ -12,7 +12,7 @@ namespace clip::app {
 
 SettingsWindow::SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, AppearanceSource& scheme, const Wording& wording,
                                const Clock& clock)
-    : m_sources(sources), m_retention(retention), m_icons(icons), m_scheme(scheme), m_wording(wording), m_clock(clock), m_look(scheme.isDark(), QApplication::font())
+    : m_sources(sources), m_retention(retention), m_icons(icons), m_scheme(scheme), m_wording(wording), m_clock(clock), m_look(scheme.look())
 {
     setObjectName(QStringLiteral("settings"));
     setWindowTitle(m_wording(text::settingsTitle));
@@ -117,7 +117,7 @@ void SettingsWindow::showPage(SettingsPage page)
 
 void SettingsWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
+    m_look = m_scheme.look();
     setMinimumSize(m_look.px(760), m_look.px(480));
     setFont(m_look.font(15));
     setPalette(paletteOf(m_look.colours()));

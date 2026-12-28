@@ -32,6 +32,17 @@ void setMeasures(QLayout* layout, QMarginsF margins, double spacing, double vert
 // The least size in the same way; 0: none.
 void setLeastSize(QWidget* widget, double width, double height);
 
+// Room in a row, beside the spacing of its layout on both sides.
+class Gap : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit Gap(double width, QWidget* parent = nullptr);
+    void setLook(const Look& look) override { setFixedWidth(look.px(m_width)); }
+
+private:
+    const double m_width;
+};
+
 // All buttons of the window: the main one, ordinary ones, filter chips and those with only an icon.
 class Button : public QPushButton, public Themed {
     Q_OBJECT

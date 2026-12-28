@@ -84,7 +84,7 @@ QStringList wordsIn(const QWidget& root)
 {
     QStringList result;
     for (const QWidget* widget : root.findChildren<QWidget*>()) {
-        if (widget->isHidden())
+        if (!widget->isVisibleTo(&root))
             continue;
         const auto* label = qobject_cast<const QLabel*>(widget);
         const auto* button = qobject_cast<const QAbstractButton*>(widget);
@@ -519,8 +519,9 @@ TEST_CASE("Appearance changes while something is on its way")
         test.window->showFresh();
         REQUIRE(test.settled());
         CHECK(eventually(isReady));
-        CHECK(test.search()->font().pixelSize() == 18);
-        CHECK(test.child("previewTitle")->font().pixelSize() == 19);
+        const Look large(false, QApplication::font(), TextSize::Large);
+        CHECK(test.search()->font().pixelSize() == large.font(15).pixelSize());
+        CHECK(test.child("previewTitle")->font().pixelSize() == large.font(16).pixelSize());
     }
 }
 
@@ -627,4 +628,24 @@ TEST_CASE("Changed window equals a new one")
             CHECK(these[i].picture == right[i].picture);
         }
     }
+}
+
+TEST_CASE("Smallest window fits on the screen")
+{
+    const auto least = [](TextSize size, QSize room) { return leastWindowSize(Look(false, QApplication::font(), size), 800, 500, room); };
+    QFont font = QApplication::font();
+    const auto restore = qScopeGuard([before = font] { QApplication::setFont(before); });
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    CHECK(least(TextSize::Normal, {1'920, 1'000}) == QSize(800, 500));
+    CHECK(least(TextSize::Large, {1'920, 1'000}) == QSize(960, 600));
+    CHECK(least(TextSize::Large, {900, 490}) == QSize(900, 490));
+
+    WindowTest test;
+    test.create();
+    const QSize room = test.window->screen()->availableGeometry().size();
+    CHECK(test.window->minimumWidth() <= room.width());
+    CHECK(test.window->minimumHeight() < room.height()); // there is a title bar
+    test.scheme.choose({.textSize = TextSize::Large});
+    CHECK(test.window->minimumSize() == QSize(960, 600));
 }

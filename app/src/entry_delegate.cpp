@@ -30,8 +30,13 @@ QSizeF EntryDelegate::pictureSize() const
 
 void EntryDelegate::setStyle(const RowStyle& style)
 {
+    set(m_look, style);
+}
+
+void EntryDelegate::set(const Look& look, const RowStyle& style)
+{
     m_style = style;
-    setLook(m_look);
+    setLook(look);
 }
 
 void EntryDelegate::setKeyRows(int first, int count)

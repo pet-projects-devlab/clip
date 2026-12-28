@@ -33,13 +33,11 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
 
 void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed)
 {
-    const Look look(false, QApplication::font());
     Row& row = m_rows[kind];
     row.widget = new Area(isWarning ? &Colours::laterbg : &Colours::accbg);
     row.widget->hide();
     auto* columns = new QHBoxLayout(row.widget);
-    columns->setContentsMargins(look.px(16), look.px(6), look.px(16), look.px(6));
-    columns->setSpacing(look.px(12));
+    setMeasures(columns, {16, 6, 16, 6}, 12);
     if (isWarning)
         columns->addWidget(new Symbol(Icon::Warning, &Colours::later));
     row.message = new Label(name, 14, isWarning ? &Colours::later : &Colours::ink);

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QGridLayout>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QPainter>
 
 namespace clip::app {
@@ -71,6 +72,11 @@ void applyLook(QWidget* root, const Look& look)
         if (auto* themed = dynamic_cast<Themed*>(widget.data()))
             themed->setLook(look);
     }
+}
+
+Gap::Gap(double width, QWidget* parent) : QWidget(parent), m_width(width)
+{
+    setLook(startingLook());
 }
 
 Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(parent), m_kind(kind), m_look(startingLook())
@@ -474,6 +480,8 @@ void FieldFrame::setField(QWidget* field)
 void FieldFrame::setLook(const Look& look)
 {
     m_look = look;
+    if (auto* line = qobject_cast<QLineEdit*>(m_field)) // that of the window does not reach it
+        line->setFont(look.font(15));
     update();
 }
 

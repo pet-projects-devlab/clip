@@ -35,7 +35,7 @@ int visibleRows(int screenHeight, int rowHeight, int others)
 
 QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                          FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings)
-    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.isDark(), QApplication::font()),
+    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.look()),
       m_icons(icons), m_contents(service, pictures, files), m_list(new EntryList(wording, clock, EntryList::Order::Quick, entries, this)),
       m_delegate(new EntryDelegate(m_look, this)), m_place(*this)
 {
@@ -172,7 +172,7 @@ QWidget* QuickWindow::buildBottom()
 
 void QuickWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
+    m_look = m_scheme.look();
     const Colours& colours = m_look.colours();
     setFont(m_look.font(15));
     setStyleSheet(QStringLiteral(R"(
