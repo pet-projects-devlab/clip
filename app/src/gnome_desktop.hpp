@@ -62,17 +62,24 @@ public:
     // whether that was done.
     void show(const QString& title, bool isCentred, std::function<void(bool)> answered);
 
+    // The window that is active now; none if the extension does not answer in this time.
+    void askActive(int timeoutMs, std::function<void(std::optional<ShellWindow>)> answered);
+
     // While pressed() is being sent: the window that was active then.
     const std::optional<ShellWindow>& pressedOver() const { return m_pressedOver; }
 
     // What the extension calls.
     Q_SCRIPTABLE uint Hello(uint number, const QString& version);
     Q_SCRIPTABLE void Pressed(const QString& word, const clip::app::ShellWindow& active);
+    Q_SCRIPTABLE void Active(const clip::app::ShellWindow& window) { emit windowActive(window); }
+    Q_SCRIPTABLE void Gone(qulonglong number) { emit windowGone(number); }
 
 signals:
     void connected();
     void disconnected();
     void pressed(const QString& word); // a combination
+    void windowActive(const clip::app::ShellWindow& window); // number 0: no ordinary one
+    void windowGone(quint64 number); // closed or minimised; one that has been active or asked for
 
 private slots:
     void connectionEnded(); // one of them

@@ -38,6 +38,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="HasAction"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Timeline"><arg type="as" direction="out"/></method>
   <method name="Told"><arg type="as" direction="out"/></method>
   <method name="ClipboardText"><arg type="s" direction="out"/></method>
 </interface></node>`;
@@ -71,7 +72,19 @@ export default class ClipTestHelper extends Extension {
         global.display.connect('accelerator-activated', (_display, action) => {
             if (this._taken.has(action))
                 ++this._takenPresses;
+            else
+                this._note('hotkey');
         });
+        // What a paste is made of, each with the window that has the keyboard at that moment.
+        this._timeline = [];
+        global.display.connect('notify::focus-window', () => this._note('focus'));
+        const {activate} = Meta.Window.prototype;
+        const helper = this;
+        Meta.Window.prototype.activate = function (...values) {
+            if (isClips())
+                helper._note(`activate ${this.get_id()}`);
+            return activate.apply(this, values);
+        };
         this._notifications = [];
         Main.messageTray.connect('source-added', (_tray, source) =>
             source.connect('notification-added', (_source, each) => this._notifications.push(each)));
@@ -116,6 +129,11 @@ export default class ClipTestHelper extends Extension {
             const keyboard = create.call(seat, type);
             if (isClips()) {
                 ++this._keyboards;
+                const press = keyboard.notify_key;
+                keyboard.notify_key = (time, code, state) => {
+                    this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
+                    press.call(keyboard, time, code, state);
+                };
                 const dispose = keyboard.run_dispose;
                 keyboard.run_dispose = () => {
                     --this._keyboards;
@@ -257,6 +275,15 @@ export default class ClipTestHelper extends Extension {
         const source = Object.values(manager.inputSources).find(each => each.id === name);
         source?.activate(false);
         return source !== undefined && manager.currentSource === source;
+    }
+    _note(what) {
+        const window = global.display.focus_window;
+        const ms = GLib.get_monotonic_time() / 1000 % 1e6;
+        this._timeline.push(`${ms.toFixed(1)} ${what} in ${window?.get_id() ?? 0} (${window?.get_title() ?? ''})`);
+    }
+    // Since the last call.
+    Timeline() {
+        return this._timeline.splice(0);
     }
     Told() {
         return this._told;

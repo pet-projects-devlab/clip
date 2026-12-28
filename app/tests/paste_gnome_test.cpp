@@ -30,7 +30,11 @@ public:
         tell("Hello", {uint{1}, "played"});
     }
     ~PlayedShell() { end(); }
-    void end() { QDBusConnection::disconnectFromPeer("played-shell"); }
+    void end()
+    {
+        QDBusConnection::disconnectFromPeer("played-shell");
+        m_connection = QDBusConnection("none"); // else it would stay open
+    }
 
     void tell(const QString& method, const QVariantList& values)
     {
@@ -272,7 +276,12 @@ TEST_CASE("Answers of the extension")
         test.shell->asked.clear();
         test.send(3'000, keys);
         REQUIRE(test.isAsked({QStringLiteral("paste 7 ") + word}));
+        test.answers.clear();
+        test.shell->answer("sent");
+        REQUIRE(test.endsAs(Result::Done));
     }
+    test.send();
+    REQUIRE(eventually([&] { return test.shell->asked.size() == 2; }));
     test.desktop->cancel();
     REQUIRE(eventually([&] { return test.shell->asked.contains("cancel"); }));
 

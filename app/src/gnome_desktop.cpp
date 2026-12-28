@@ -159,6 +159,14 @@ void GnomeDesktop::show(const QString& title, bool isCentred, std::function<void
     });
 }
 
+void GnomeDesktop::askActive(int timeoutMs, std::function<void(std::optional<ShellWindow>)> answered)
+{
+    call(QStringLiteral("ActiveWindow"), {}, timeoutMs, [answered = std::move(answered)](const QDBusMessage& reply) {
+        const bool isAnswer = reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty();
+        answered(isAnswer ? std::optional(qdbus_cast<ShellWindow>(reply.arguments().constFirst())) : std::nullopt);
+    });
+}
+
 void GnomeDesktop::call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered)
 {
     QDBusMessage message = QDBusMessage::createMethodCall({}, QStringLiteral("/org/clip/Desktop"), QStringLiteral("org.clip.Desktop1"), method);

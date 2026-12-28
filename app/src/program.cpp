@@ -1,5 +1,6 @@
 #include "program.hpp"
 #include "gnome_desktop.hpp"
+#include "paste_gnome.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
 #include "plain_paste.hpp"
@@ -96,7 +97,9 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
         m_window->bringWith([this] { return bringOnGnome(*m_window, false); });
     }
     const auto entries = [this] { return m_window->icons().entries(); };
-    if (KWindowSystem::isPlatformWayland())
+    if (m_gnome)
+        m_pasteDesktop = std::make_unique<PasteGnome>(*m_gnome, entries);
+    else if (KWindowSystem::isPlatformWayland())
         m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, entries);
     else if (KWindowSystem::isPlatformX11())
         m_pasteDesktop = std::make_unique<PasteX11>(entries);
@@ -108,7 +111,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     });
     if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
         m_paste->findReaderWith([](qint64) {}, [x11](const std::function<void(ReaderIs)>& answer) { x11->findReader(answer); });
-    } else if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
+    } else if (!m_gnome && m_pasteDesktop->access() != PasteDesktop::Access::None) {
         m_readers = std::make_unique<ReaderLookup>();
         m_paste->findReaderWith([this](qint64 pid) { m_readers->prepare(pid); }, [this](const std::function<void(ReaderIs)>& answer) {
             m_readers->find([answer](Reader reader) {
