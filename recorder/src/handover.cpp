@@ -178,12 +178,12 @@ void put(QDataStream& out, const Rules& m)
     out << static_cast<quint32>(m.excluded.size());
     for (const QString& id : m.excluded)
         out << id;
-    out << m.maxBytes << m.areRefillsRead;
+    out << m.maxBytes << m.areRefillsRead << m.login;
 }
 void take(QDataStream& in, Rules& m)
 {
     takeList(in, [&] { in >> m.excluded.emplace_back(); });
-    in >> m.maxBytes >> m.areRefillsRead;
+    in >> m.maxBytes >> m.areRefillsRead >> m.login;
 }
 void put(QDataStream& out, const Naming& m) { out << m.isWorking; }
 void take(QDataStream& in, Naming& m) { in >> m.isWorking; }

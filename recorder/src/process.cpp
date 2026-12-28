@@ -40,6 +40,13 @@ void noteRequest([[maybe_unused]] const QByteArray& name)
 #endif
 }
 
+void noteKeptOut(const QByteArray& login, bool on)
+{
+    QFile note(QFileInfo(socketPath()).path() + u'/' + QLatin1StringView(keptOutNote));
+    if (on ? !note.open(QIODevice::WriteOnly) || note.write(login) < 0 : note.exists() && !note.remove())
+        std::fputs("clip-recorder: a note could not be changed\n", stderr);
+}
+
 void forbidRefills()
 {
     QFile note(QFileInfo(socketPath()).path() + u'/' + QLatin1StringView(refillNote));

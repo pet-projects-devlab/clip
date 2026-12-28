@@ -46,6 +46,8 @@ struct Offer {
 struct Content {
     Outcome outcome = Outcome::Complete;
     QByteArray data; // only if Complete
+    // Another program has copied meanwhile, and the data may be of that one. The change has been reported, or is about to be.
+    bool mayBeNext = false;
 };
 
 // The clipboard of a desktop. Everything about it is judged by these outcomes, never by times.

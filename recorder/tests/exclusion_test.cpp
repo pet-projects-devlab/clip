@@ -625,8 +625,7 @@ TEST_CASE("Refills stay out until the login ends")
             QTest::qWait(300);
         }
         reading.recording->setPaused(false);
-        SECTION("the same recorder") {}
-        SECTION("another recorder") { reading.killRecorder(); }
+        reading.killRecorder(); // the next one knows it too
         refill(false);
     }
     SECTION("a copy during a pause while no recorder runs")

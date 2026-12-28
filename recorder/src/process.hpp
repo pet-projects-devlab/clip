@@ -21,6 +21,11 @@ inline constexpr char refillNote[] = "refills-readable";
 // Takes it away for the rest of the login. From any thread.
 void forbidRefills();
 
+// Another one: the clipboard may still hold what must stay out. It holds the identity of the login and nothing else. clip
+// makes it; the recorder does while clip is away, so that the next start knows it if both end before clip comes back.
+inline constexpr char keptOutNote[] = "kept-out";
+void noteKeptOut(const QByteArray& login, bool on);
+
 // What waits in memory must not reach the disk. 1 instead of 0, because with 0 the content would still go to a crash
 // handler that reads from a pipe.
 void switchOffCrashDumps();

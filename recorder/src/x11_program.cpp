@@ -67,7 +67,7 @@ void X11Programs::watch()
     xcb_connection_t* const x = xcb_connect(nullptr, nullptr);
     m_stop = ::eventfd(0, EFD_CLOEXEC);
     if (xcb_connection_has_error(x) != 0 || m_stop < 0) {
-        std::fputs("clip-recorder: the active windows cannot be followed\n", stderr);
+        forgetAll();
         xcb_disconnect(x);
         return;
     }
@@ -108,8 +108,18 @@ void X11Programs::watch()
             if (xcb_connection_has_error(x) != 0 || (::poll(waits, 2, -1) < 0 && errno != EINTR) || waits[1].revents != 0)
                 break;
         }
+        if (waits[1].revents == 0)
+            forgetAll();
         xcb_disconnect(x);
     });
+}
+
+// Nobody would say any more when the last window ends. The windows of the moment of a copy still count.
+void X11Programs::forgetAll()
+{
+    std::fputs("clip-recorder: the active windows cannot be followed\n", stderr);
+    const std::scoped_lock lock(m_mutex);
+    m_noted.clear();
 }
 
 // Empty also if the window has gone: a reply without an error pointer swallows the error.
@@ -145,7 +155,9 @@ uint32_t X11Programs::noteActive(uint32_t time)
     if (handover::timeFor("windows", 0) != 0) // for checks in real sessions
         std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(window.desktopFile), qUtf8Printable(window.windowClass));
     const std::scoped_lock lock(m_mutex);
-    if (!m_noted.isEmpty())
+    if (time == 0)
+        m_noted.clear(); // when the one before ended is not known, and a wrong time could count for weeks
+    else if (!m_noted.isEmpty())
         m_noted.last().end = time;
     m_noted << Noted{.window = window, .end = {}};
     forgetBefore(time);
@@ -183,11 +195,13 @@ FoundProgram X11Programs::find(const Windows& windows)
     FoundProgram found;
     const auto add = [&](const WindowReport& window) {
         const auto [kind, program] = m_kinds.of(window);
-        if (kind != Kind::Program)
+        if (kind != Kind::Program && kind != Kind::Nameless)
             return std::optional<Program>();
-        if (!found.possible.contains(program.id))
-            found.possible << program.id;
-        return std::optional(program);
+        for (const QString& name : QStringList{program.id} + namesOf(window)) {
+            if (!name.isEmpty() && !found.possible.contains(name, Qt::CaseInsensitive))
+                found.possible << name;
+        }
+        return kind == Kind::Program ? std::optional(program) : std::nullopt;
     };
     add(windows.owner);
     for (const WindowReport& window : windows.before)

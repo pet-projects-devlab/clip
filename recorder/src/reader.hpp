@@ -10,6 +10,7 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <vector>
 
 namespace clip::recorder {
 
@@ -84,6 +85,12 @@ private:
     bool hasExclusions();
     // Whether one of these programs is excluded. Then refills are not read any more in this login.
     bool isExcluded(const FoundProgram& found);
+    void keepRefillsOut(); // for the rest of the login; under m_rulesMutex
+    // A copy that is over without having been read. Klipper can have kept it, so its program counts too.
+    void skip(const Change& change);
+    void judgeSkipped();
+    // Whether the copy that came during this reading must not be read.
+    bool isNextKeptOut();
     // What the password mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
     bool isSameText(const QList<QByteArray>& names);
@@ -100,7 +107,9 @@ private:
     std::optional<handover::Rules> m_rules; // under it
     // Klipper does not keep every copy, so what it puts back can be an earlier one, and it does not tell whose.
     std::atomic<bool> m_areRefillsRead = false;
+    bool m_areRefillsOver = false; // under it; no rules can bring them back
     std::atomic<int> m_additions = 0; // to the list
+    std::vector<Change> m_skipped; // not judged yet
     bool m_hasBegun = false;
     struct Early {
         Change change;

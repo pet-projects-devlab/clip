@@ -311,7 +311,7 @@ private:
         const auto [kind, program] = m_kinds->of(window);
         {
             const std::scoped_lock lock(m_shared->mutex);
-            m_shared->programs.add(time, kind, program);
+            m_shared->programs.add(time, kind, program, namesOf(window));
             m_shared->hasReported = true;
         }
         if (setWorking(true))

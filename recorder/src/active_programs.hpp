@@ -24,7 +24,8 @@ public:
     };
 
     // The times never go back.
-    void add(Time time, Kind kind, const Program& program = {});
+    // `names` are those that the window gives itself, for what is excluded. They are never told, stored or logged.
+    void add(Time time, Kind kind, const Program& program = {}, const QStringList& names = {});
     // Of a copy that was made between these two moments. Everything reported before the second one is there.
     // `why` gets the rule that decided, in words for developers.
     FoundProgram find(Time from, Time to, const char** why = nullptr) const;
@@ -35,6 +36,7 @@ private:
         Time time;
         Kind kind;
         Program program; // only of Kind::Program
+        QStringList names;
     };
 
     std::deque<Report> m_reports;
@@ -48,6 +50,9 @@ struct WindowReport {
     bool isDesktop = false;
     bool isWindow = true; // false: none is active
 };
+
+// What the window says that its program is. The desktop entry found by it can have another id, as with an AppImage.
+QStringList namesOf(const WindowReport& window);
 
 std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& window, const DesktopEntries& entries);
 

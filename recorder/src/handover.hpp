@@ -131,6 +131,7 @@ struct Rules {
     qint64 maxBytes = 64 * 1024 * 1024; // of one copy
     // Whether what Klipper puts back may ever be read. Not once a copy of an excluded program may be among it.
     bool areRefillsRead = false;
+    QByteArray login = {}; // what notes of this login contain
     bool operator==(const Rules&) const = default;
 };
 

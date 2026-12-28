@@ -87,8 +87,10 @@ private:
     };
     // Whether its program was excluded meanwhile, or that cannot be told; under the lock.
     bool isKeptOutNow() const;
+    void noteWhileAway(bool isKeptOut); // for the next start; under the lock
     std::optional<Current> m_current;
     QStringList m_excluded;
+    std::optional<QByteArray> m_login; // as clip has told it
     bool m_hasGivenUp = false;
     bool m_isClipAway = true;
     handover::Welcome m_known;

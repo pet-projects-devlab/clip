@@ -55,9 +55,10 @@ export default class ClipExtension extends Extension {
         const app = this._tracker.focus_app;
         if (!app)
             return null;
+        const windowNames = [...new Set(app.get_windows().map(window => window.get_wm_class()))].slice(0, 10);
         if (!app.is_window_backed())
-            return {id: app.get_id(), name: app.get_name(), windowClass: null};
-        return {id: '', name: '', windowClass: app.get_windows()[0]?.get_wm_class() ?? ''};
+            return {id: app.get_id(), name: app.get_name(), windowClass: null, windowNames};
+        return {id: '', name: '', windowClass: windowNames[0] ?? '', windowNames};
     }
 
     _transfer(format, stream, cancellable, done) {

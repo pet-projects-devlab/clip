@@ -14,11 +14,10 @@ public:
     bool has(const QString& name) const;
     // The same, but in doubt it is not there.
     bool hasForSure(const QString& name) const;
-
-private:
-    // Empty if it is not known.
+    // What they hold. Empty if it is not known.
     QByteArray login() const;
 
+private:
     QDBusConnection m_bus;
 };
 

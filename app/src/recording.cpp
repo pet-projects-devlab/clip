@@ -51,7 +51,6 @@ bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture, const std::
 
 // Names of notes.
 const QString pausedNote = QStringLiteral("paused");
-const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what must stay out
 const QString startedNote = QStringLiteral("started");
 
 constexpr qint64 longestPauseMs = 24 * 3'600'000;
@@ -139,7 +138,7 @@ void Recording::start()
     const QString path = socketPath();
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     m_present.paused = m_notes.has(pausedNote);
-    m_present.keptOut = m_present.paused || m_notes.has(keptOutNote);
+    m_present.keptOut = m_present.paused || m_notes.has(QLatin1StringView(handover::keptOutNote));
     if (m_present.keptOut)
         noteKeptOut(true);
     if (m_present.paused) {
@@ -151,6 +150,8 @@ void Recording::start()
     if (isFirst)
         m_notes.set(QLatin1StringView(refillNote), true);
     m_notes.set(startedNote, true);
+    if (m_present.paused)
+        forbidRefills(); // Klipper keeps what is copied while nobody watches
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
         qWarning("clip: no socket for the recorder: %s", qPrintable(m_server.errorString()));
@@ -237,6 +238,8 @@ void Recording::setPaused(bool on)
 void Recording::switchPause(bool on)
 {
     noteKeptOut(true); // first, so that no moment is without one of them
+    if (on && !m_connection)
+        forbidRefills(); // else the recorder does it at the first copy
     m_notes.set(pausedNote, on);
     m_present = {};
     m_present.paused = on;
@@ -249,7 +252,7 @@ void Recording::switchPause(bool on)
 void Recording::noteKeptOut(bool on)
 {
     if (std::exchange(m_isKeptOutNoted, on) != on)
-        m_notes.set(keptOutNote, on);
+        m_notes.set(QLatin1StringView(handover::keptOutNote), on);
 }
 
 void Recording::setRules(const Rules& rules)
@@ -268,6 +271,7 @@ void Recording::sendRules()
 {
     Rules rules = m_rules;
     rules.areRefillsRead = m_notes.hasForSure(QLatin1StringView(refillNote));
+    rules.login = m_notes.login();
     m_connection->send(rules);
 }
 
@@ -433,11 +437,13 @@ void Recording::disconnected()
     answer([](const Question& question) { return !question.id; }, {});
     // What it was reading has not become a copy.
     const std::optional<Stage> reading = std::exchange(m_reading, {});
-    if (m_present.paused)
+    if (m_present.paused) {
         m_present.keptOut = true;
-    else if (reading == Stage::Mark) { // it may be a password, or from an excluded program
+        forbidRefills(); // nobody sees what is copied until the next one is there
+    } else if (reading == Stage::Mark) { // it may be a password, or from an excluded program
         m_present.keptOut = true;
         noteKeptOut(true);
+        forbidRefills();
     } else if (reading)
         tryFailed();
     if (m_finish)

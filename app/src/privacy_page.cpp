@@ -112,6 +112,10 @@ PrivacyPage::PrivacyPage(PrivacyPageState& state, Retention& retention, Recordin
     }
     m_programs = new QVBoxLayout;
     m_rows->addLayout(m_programs);
+    m_entriesFailed = new Label(QStringLiteral("entriesFailed"), 14, &Colours::later);
+    m_entriesFailed->setWordWrap(true);
+    m_entriesFailed->hide();
+    m_rows->addWidget(m_entriesFailed);
     m_add = new Button(Button::Kind::Normal, QStringLiteral("addProgram"));
     m_add->setSymbol(Icon::Plus);
     m_add->setLabel(m_wording(text::addProgram));
@@ -129,6 +133,7 @@ PrivacyPage::PrivacyPage(PrivacyPageState& state, Retention& retention, Recordin
             askCounts();
     });
     connect(&m_retention, &Retention::changed, this, &PrivacyPage::wantCounts);
+    connect(&m_retention, &Retention::changed, this, &PrivacyPage::showTrouble);
     const auto showSettings = [this] {
         m_notSaved->setVisible(m_retention.settings().isSaveFailing());
         showRows();
@@ -409,8 +414,11 @@ void PrivacyPage::exclude(const Exclusion& exclusion)
 
 void PrivacyPage::askAboutEntries(const Exclusion& exclusion)
 {
+    m_isDeleting = false;
     // The numbers of this moment.
     m_retention.service().programCounts(this, [this, exclusion](const Result<QList<HistoryStore::ProgramCount>>& counts) {
+        m_countingTrouble = counts ? std::nullopt : std::optional(counts.error());
+        showTrouble();
         if (!counts)
             return;
         QStringList ids = exclusion.ids; // also of copies that still wait
@@ -465,11 +473,20 @@ void PrivacyPage::openQuestion(const Exclusion& exclusion, const QStringList& id
     connect(dialog, &QDialog::accepted, this, [this, ids] {
         HistoryStore::Range range;
         range.programIds = ids;
+        m_isDeleting = true;
         m_retention.clear(range);
     });
     applyLook(dialog, m_look);
     keep->setFocus();
     dialog->open();
+}
+
+void PrivacyPage::showTrouble()
+{
+    const std::optional<StoreError> trouble = m_countingTrouble ? m_countingTrouble : m_isDeleting ? m_retention.clearingTrouble() : std::nullopt;
+    if (trouble)
+        m_entriesFailed->setText(m_wording(m_countingTrouble ? text::readFailed : text::clearingFailed, m_wording(reasonOf(*trouble))));
+    m_entriesFailed->setVisible(trouble.has_value());
 }
 
 void PrivacyPage::wantCounts()

@@ -56,6 +56,7 @@ private:
     quint64 m_changes = 0;
     quint64 m_offered = 0; // m_changes at the last offer
     QPointer<const QMimeData> m_offeredData; // on Wayland, where every content has an object of its own
+    quint64 m_x11Copies = 0; // of X11 programs, when the content was offered
     std::optional<quint64> m_x11Change; // m_changes at the last copy of an X11 program
 };
 

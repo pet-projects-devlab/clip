@@ -134,6 +134,9 @@ void Link::disconnected()
     {
         const std::scoped_lock lock(m_mutex);
         m_isClipAway = true;
+        // clip may have ended before it could take this in.
+        if (m_lastDone ? m_lastDone->result == ReadingResult::KeptOut : m_lastReading && m_lastReading->stage == Stage::Mark)
+            noteWhileAway(true);
     }
     m_connection.release()->deleteLater(); // it is just telling us
     if (m_wasWelcomed && !m_finish && !m_isOver)
@@ -147,6 +150,7 @@ void Link::take(const Message& message)
         m_hasRules = true;
         emit rulesChanged(*rules); // first, so that a reading that begins now has them, or is marked below
         const std::scoped_lock lock(m_mutex);
+        m_login = rules->login;
         if (std::exchange(m_excluded, rules->excluded) != rules->excluded && m_current)
             m_current->areRulesNew = true;
     } else if (const auto* welcome = std::get_if<Welcome>(&message)) {
@@ -264,6 +268,7 @@ void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTi
         m_current = Current{deadline, usedMemory(), isPresent, isPresent && m_known.isReported && m_known.fingerprint == fingerprint, {}, {}, false, {}};
     m_lastReading = Reading{fingerprint, stage, isPresent};
     m_lastDone.reset();
+    noteWhileAway(stage == Stage::Mark); // it may be a password, or from an excluded program
     QMetaObject::invokeMethod(this, [this, reading = *m_lastReading] { send(reading); }, Qt::QueuedConnection);
 }
 
@@ -289,6 +294,12 @@ bool Link::isKeptOutNow() const
         || std::ranges::any_of(*m_current->programs, [&](const QString& id) { return m_excluded.contains(id, Qt::CaseInsensitive); });
 }
 
+void Link::noteWhileAway(bool isKeptOut)
+{
+    if (m_isClipAway && m_login)
+        noteKeptOut(*m_login, isKeptOut);
+}
+
 Link::Ended Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     const auto lock = lockUnlessGivenUp();
@@ -301,6 +312,7 @@ Link::Ended Link::readingEnds(ReadingResult result, const std::optional<NewEntry
     // The copy goes first: if this process ends in between, the content is read once more, which does no harm.
     const quint64 number = entry && !isKeptOut ? keep(*entry, onlyIfNew) : 0;
     m_lastDone = ReadingDone{isKeptOut ? ReadingResult::KeptOut : result};
+    noteWhileAway(m_lastDone->result == ReadingResult::KeptOut);
     QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
     return {number, isKeptOut};
 }

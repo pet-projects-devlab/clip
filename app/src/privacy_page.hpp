@@ -67,6 +67,7 @@ private:
     void openQuestion(const Exclusion& exclusion, const QStringList& ids, qint64 entries, qint64 pinned);
     void wantCounts();
     void askCounts();
+    void showTrouble(); // of deleting the entries of a program
 
     PrivacyPageState& m_state;
     Retention& m_retention;
@@ -80,6 +81,9 @@ private:
     Label* m_notSaved;
     QBoxLayout* m_programs;          // holds the next one
     QWidget* m_programList = nullptr; // with all rows
+    Label* m_entriesFailed;
+    std::optional<StoreError> m_countingTrouble; // when a program was excluded
+    bool m_isDeleting = false; // from here, so its trouble belongs here too
     Button* m_add;
     Label* m_pauseState = nullptr;
     Button* m_resume = nullptr;

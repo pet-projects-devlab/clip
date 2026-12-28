@@ -32,11 +32,13 @@ TEST_CASE("File details that do not arrive")
     const auto isOver = std::make_shared<std::atomic<bool>>(false);
     MadeClipboard clipboard;
     ReadingNotes notes;
-    const Reader reader(clipboard, notes, {}, [isOver](const QByteArray& uri) {
+    Reader reader(clipboard, notes, {}, [isOver](const QByteArray& uri) {
         while (uri.endsWith("dead") && !*isOver)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         return FileDetails{uri, false, 5, 7};
     });
+    reader.setRules({});
+    reader.begin({});
     QElapsedTimer clock;
     clock.start();
     clipboard.copy({{"text/uri-list", "file:///a\r\nfile:///net/dead\r\n"}});

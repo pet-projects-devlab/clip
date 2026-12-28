@@ -363,6 +363,7 @@ Offer KguiSource::offer()
     Offer offer;
     for (const QString& name : formats)
         offer.names << name.toUtf8();
+    m_x11Copies = m_x11Mark ? m_x11Mark->copies() : 0;
     if (m_x11Mark && m_x11Change == m_changes && !offer.names.contains(passwordMark)) {
         const X11Mark::State mark = m_x11Mark->state();
         if (mark == X11Mark::State::NoAnswer)
@@ -383,7 +384,8 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
     if (m_isMarkedOnX11 && name == passwordMark)
         return m_x11Mark->read(maxBytes, deadline);
     const QMimeData* mimeData = m_clipboard->mimeData(QClipboard::Clipboard);
-    if (!mimeData)
+    // Newer versions of KGuiAddons tell a change a moment later than they have it.
+    if (!mimeData || (!m_isX11 && mimeData != m_offeredData.data()))
         return {Outcome::Gone, {}};
     QElapsedTimer clock;
     clock.start();
@@ -392,19 +394,30 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
         const bool isSilent = clock.elapsed() >= (m_isX11 ? silenceOnX11 : silenceOnWayland);
         return {isSilent ? Outcome::NoAnswer : hasChanged() ? Outcome::Gone : Outcome::Empty, {}};
     }
+    bool mayBeNext = false;
     if (m_isX11 && hasChanged()) {
         // X11 asks whoever has the clipboard at that moment, so this may already be the next program's content. An
-        // ordinary one is only recorded twice, which the history joins, but a password must not be used.
+        // ordinary one is only recorded twice, which the history joins, but a password must not be used. Whether that
+        // program is excluded is for the reader to say.
         const QMimeData* next = m_clipboard->mimeData(QClipboard::Clipboard);
         const QStringList names = next ? next->formats() : QStringList();
         if (names.isEmpty() || names.contains(QLatin1StringView(passwordMark)))
             return {Outcome::Gone, {}};
+        mayBeNext = true;
+    }
+    if (m_x11Mark && m_x11Change == m_offered && m_x11Mark->copies() != m_x11Copies) {
+        // The same through KWin, which tells of that copy a little later.
+        if (wl_display* const display = waylandConnection())
+            wl_display_roundtrip(display);
+        if (!hasChanged())
+            return {Outcome::Gone, {}};
+        mayBeNext = true;
     }
     if (m_x11Mark && !m_isMarkedOnX11 && m_x11Mark->hasNewCopy() && m_x11Mark->state() != X11Mark::State::None)
         return {Outcome::Gone, {}}; // the same through KWin, which asks whoever has the clipboard of the X11 programs
     if (data.size() > maxBytes)
         return {Outcome::TooLarge, {}};
-    return {Outcome::Complete, std::move(data)};
+    return {Outcome::Complete, std::move(data), mayBeNext};
 }
 
 } // namespace clip::recorder

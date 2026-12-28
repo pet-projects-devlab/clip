@@ -34,7 +34,7 @@ public:
     // of the X server; without it only the windows of now count.
     Windows look(uint32_t owner, std::optional<uint32_t> changedAt = {});
     // Another window is the active one since this time of the X server. What it is has to be known when it has closed.
-    uint32_t noteActive(uint32_t time); // that window
+    uint32_t noteActive(uint32_t time); // that window; 0: from now on, and nothing is known of before
     qsizetype noted() const
     {
         const std::scoped_lock lock(m_mutex);
@@ -51,6 +51,7 @@ private:
 
     uint32_t activeWindow() const;
     void forgetBefore(uint32_t time); // under the lock
+    void forgetAll();
     WindowReport windowOf(uint32_t window) const;
     QByteArray property(uint32_t window, uint32_t name) const;
 

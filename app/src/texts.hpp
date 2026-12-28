@@ -220,10 +220,10 @@ inline constexpr Text cannotOpen{u"Не удалось открыть истор
 inline constexpr Text copyNotInHistory{u"Этой копии нет в истории, вставить без оформления нельзя",
                                        u"This copy is not in the history, so it cannot be pasted without formatting"};
 inline constexpr Text refillUnread{
-    u"Программа, из которой скопировано, закрыта. Содержимое вернула Plasma, и Clip его не читает: оно может быть из исключённой программы. "
-    u"Скопируйте ещё раз или выберите запись в Clip",
-    u"The program that copied this has closed. Plasma has put the content back, and Clip does not read it: it may be from an excluded program. "
-    u"Copy it again, or choose the entry in Clip"};
+    u"Программа, из которой скопировано, закрыта. Содержимое вернула Plasma, и Clip его не читает: оно может быть из исключённой программы "
+    u"или скопировано во время паузы. Скопируйте ещё раз или выберите запись в Clip",
+    u"The program that copied this has closed. Plasma has put the content back, and Clip does not read it: it may be from an excluded program "
+    u"or copied during a pause. Copy it again, or choose the entry in Clip"};
 inline constexpr Text noPlainText{u"В этой записи нет простого текста", u"This entry has no plain text"};
 inline constexpr Text readFailed{u"Не удалось прочитать историю: %1.", u"The history could not be read: %1."};
 inline constexpr Text copyFailed{u"Не удалось скопировать: %1", u"Could not copy: %1"};

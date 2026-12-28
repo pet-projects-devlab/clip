@@ -162,6 +162,7 @@ private:
         problems[problem.kind] += static_cast<int>(problem.count);
         m_welcome.isReported = true;
     }
+    void take(const handover::Naming&) {}
     void take(const handover::Current& current) { m_current = current; }
     void take(const handover::Ping&) { connection->send(handover::Pong{}); }
     void take(const handover::Goodbye& goodbye)
