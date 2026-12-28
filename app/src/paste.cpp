@@ -8,7 +8,41 @@ namespace {
 
 constexpr qint64 pipeSize = 4'096; // so much always fits, so handing it over never waits
 
+QString nameOf(PasteKeys keys)
+{
+    switch (keys) {
+    case PasteKeys::CtrlV: return QStringLiteral("Ctrl+V");
+    case PasteKeys::CtrlShiftV: return QStringLiteral("Ctrl+Shift+V");
+    case PasteKeys::CtrlShiftInsert: return QStringLiteral("Ctrl+Shift+Insert");
+    }
+    return {};
+}
+
 } // namespace
+
+QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wording& wording)
+{
+    switch (outcome) {
+    case Outcome::Arrived: return {};
+    case Outcome::KeyTaken: return wording(text::pasteKeyTaken, nameOf(keys));
+    case Outcome::ClipboardLost: return wording(text::clipboardLost);
+    case Outcome::NotTaken:
+        if (type == EntryType::Image)
+            return wording(text::picturesNotTaken);
+        if (type == EntryType::Files)
+            return wording(text::filesNotTaken);
+        break;
+    case Outcome::NotSent: break;
+    }
+    return wording(text::copiedPress, nameOf(keys));
+}
+
+QString copiedWords(const std::optional<Target>& target, const Wording& wording)
+{
+    if (target && !target->canPaste)
+        return wording(text::copiedOwnCommand);
+    return wording(text::copiedPress, nameOf(target ? target->keys : PasteKeys::CtrlV));
+}
 
 Paste::Paste(PasteDesktop& desktop, const PasteTimings& timings, QObject* parent) : QObject(parent), m_desktop(desktop), m_timings(timings)
 {

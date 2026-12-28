@@ -3,6 +3,7 @@
 #include "hotkeys.hpp"
 #include "main_window.hpp"
 #include "notification.hpp"
+#include "paste.hpp"
 #include "plasma_windows.hpp"
 #include "quick_window.hpp"
 #include "recording.hpp"
@@ -42,6 +43,7 @@ public:
     void activate(const QString& token);
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
+    void endPaste(); // before Clip ends
 
 signals:
     void finished();
@@ -52,6 +54,9 @@ private:
     bool isWindowVisible() const; // one of them
 
     SchemeSource m_scheme; // follows the desktop
+    PlasmaWindows m_plasmaWindows;
+    std::unique_ptr<PasteDesktop> m_pasteDesktop;
+    std::unique_ptr<Paste> m_paste; // the windows use it
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
@@ -60,7 +65,6 @@ private:
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
     std::unique_ptr<Hotkeys> m_hotkeys;
-    PlasmaWindows m_plasmaWindows;
     bool m_isRunning = false;
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paste_desktop.hpp"
+#include "wording.hpp"
 
 #include "clip/history_store.hpp"
 
@@ -13,6 +14,11 @@ enum class Outcome {
     ClipboardLost,
     NotTaken // the keys were pressed, and the target has not asked for the data
 };
+
+// What the user is to know of it; empty if the entry has arrived.
+QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wording& wording);
+// When the entry is only copied for this window.
+QString copiedWords(const std::optional<Target>& target, const Wording& wording);
 
 struct PasteRequest {
     Target target;

@@ -4,6 +4,7 @@
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "notification.hpp"
+#include "paste.hpp"
 #include "quick_place.hpp"
 #include "row_contents.hpp"
 
@@ -37,6 +38,9 @@ public:
     // It lists at most so many entries.
     QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                 FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings);
+
+    // From now on a choice is pasted into the program that was active when the window opened. Both must live longer.
+    void pasteWith(PasteDesktop& desktop, Paste& paste);
 
     // Always begins anew, unless it is open already.
     void open();
@@ -83,6 +87,8 @@ private:
     void choose(int row, bool plain);
     void copied(quint64 choice, const CopyOutcome& outcome);
     void closeIfDone();
+    void closeForPaste();
+    void pasteFinished(Outcome outcome);
 
     void opened(const Result<Opening>& opening);
     void inputChanged();
@@ -124,6 +130,12 @@ private:
     quint64 m_opening = 0;    // the same for the times it was opened
     bool m_isCopied = false;  // it is on the clipboard, and nobody has been told yet
     std::set<quint32> m_pressed; // the keys that have been pressed in the window and not released yet
+    PasteDesktop* m_desktop = nullptr;
+    Paste* m_paste = nullptr;
+    std::optional<Target> m_target; // the program below, since the window was opened
+    quint64 m_pasting = 0;          // the choice that is being pasted, 0: none
+    bool m_isPasteGoingOn = false;  // although the window closes
+    QString m_closingWords;         // for the user, when it closes after copying
     CopyNotification m_notification;
     QList<Action> m_waiting; // keys for the list that is on its way
     QString m_words;         // that the list was asked for with

@@ -15,16 +15,19 @@
 
 namespace clip::app {
 
-// A window that an entry can be pasted into. Its title is never asked for.
+enum class PasteKeys { CtrlV, CtrlShiftV, CtrlShiftInsert };
+
+// A window of another program. Its title is never asked for.
 struct Target {
     QByteArray window; // how the desktop names it
     QString program;   // the id of its desktop entry
     QString windowClass;
     QString name; // for the user
     qint64 pid = 0;
+    PasteKeys keys = PasteKeys::CtrlV;
+    bool canPaste = true; // else it has no keys that Clip could press
 };
 
-enum class PasteKeys { CtrlV, CtrlShiftV, CtrlShiftInsert };
 enum class PasteKey { Ctrl, Shift, V, Insert }; // places on the keyboard, whatever the layout is
 inline size_t qHash(PasteKey key, size_t seed = 0) { return ::qHash(static_cast<int>(key), seed); }
 
@@ -48,7 +51,7 @@ struct Check {
 
 struct PasteTimings {
     int gapMs = handover::timeFor("paste-gap", 20); // from one key event to the next
-    int settleMs = 30;                              // between the two checks
+    int settleMs = handover::timeFor("paste-settle", 30);                              // between the two checks
     int limitMs = handover::timeFor("paste-limit", 1'000); // of each step
     int againMs = 50;                               // until something is asked again
     int choiceMs = 3'000;                           // from the choice; no keys later than that
@@ -85,6 +88,19 @@ public:
 
 signals:
     void changed(); // windows, keys or access
+};
+
+// Where Clip can only copy.
+class NoPasteDesktop : public PasteDesktop {
+    Q_OBJECT
+public:
+    Access access() const override { return Access::None; }
+    std::optional<Target> active() const override { return std::nullopt; }
+    std::optional<Target> lastUsed() const override { return std::nullopt; }
+    void activate(const Target&) override {}
+    void askReleased(std::function<void(bool)> answer) override { answer(false); }
+    void send(const Target&, PasteKeys, QDeadlineTimer, std::function<void(Sent)> done) override { done({}); }
+    void cancel() override {}
 };
 
 // Where Clip checks and presses by itself: KWin and X11.

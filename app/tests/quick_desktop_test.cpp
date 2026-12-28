@@ -5,6 +5,8 @@
 #include <QGuiApplication>
 #include <QScreen>
 
+#include <string_view>
+
 using namespace clip;
 using namespace clip::test;
 
@@ -31,7 +33,8 @@ TEST_CASE("Opens over the active program")
     desktop.press({"enter"});
     REQUIRE(clip.isOpen(false));
     REQUIRE(field.becomesActive());
-    desktop.press({"ctrl+v"});
+    if (!isWayland) // there Clip pastes by itself
+        desktop.press({"ctrl+v"});
     CHECK(field.gets("beta"));
     CHECK(clip.has({"gamma", "alpha", "beta"})); // not recorded again
 }
@@ -115,9 +118,11 @@ TEST_CASE("Keyboard returns to the program")
         desktop.press({key});
         REQUIRE(field.becomesActive());
         CHECK(clip.windows().isEmpty());
+        if (isWayland && key == std::string_view("enter"))
+            REQUIRE(field.gets("xbeta")); // Clip has pasted it
         desktop.press({"x"});
     }
-    CHECK(field.gets("xx"));
+    CHECK(field.gets(isWayland ? "xbetax" : "xx"));
     CHECK(field.enters() == 0);
     // Tab: the main window comes instead, with the keyboard, also when the command came with a token that is no longer good.
     clip.environment.insert("XDG_ACTIVATION_TOKEN", "from-long-ago");

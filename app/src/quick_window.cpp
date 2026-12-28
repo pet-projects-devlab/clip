@@ -1,5 +1,6 @@
 #include "quick_window.hpp"
 #include "entry_copy.hpp"
+#include "offered_entry.hpp"
 #include "program_icons.hpp"
 
 #include <QApplication>
@@ -254,10 +255,19 @@ void QuickWindow::paintEvent(QPaintEvent* event)
     painter.drawPath(shape);
 }
 
+void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
+{
+    m_desktop = &desktop;
+    m_paste = &paste;
+    connect(m_paste, &Paste::closeWindow, this, &QuickWindow::closeForPaste);
+    connect(m_paste, &Paste::finished, this, &QuickWindow::pasteFinished);
+}
+
 void QuickWindow::open()
 {
     if (!isVisible()) {
         ++m_opening;
+        m_target = m_desktop ? m_desktop->active() : std::nullopt; // before this window takes its place
         m_icons.refresh();
         m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
         m_waiting.clear();
@@ -286,17 +296,27 @@ void QuickWindow::open()
 
 void QuickWindow::toggle()
 {
-    if (isVisible())
-        closeByItself();
-    else
+    if (!isVisible()) {
         open();
+        return;
+    }
+    if (m_isBusy && m_pasting == m_choice && m_pasting != 0) { // the user does not want it any more
+        m_paste->end();
+        m_pasting = 0;
+    }
+    closeByItself();
 }
 
 // Not by the user's Esc. A choice whose list has not come yet cannot be carried out any more, and the user has to know.
 void QuickWindow::closeByItself()
 {
     const bool isChoiceLost = !m_waiting.isEmpty() && m_waiting.last().kind >= Action::ChooseSelected;
+    if (m_isBusy && m_pasting != 0) {
+        m_paste->windowClosed();
+        m_isPasteGoingOn = true;
+    }
     close();
+    m_isPasteGoingOn = false;
     if (isChoiceLost)
         m_notification.show(m_wording(text::copyFailed, m_wording(text::reasonClosed)));
 }
@@ -317,8 +337,12 @@ bool QuickWindow::event(QEvent* event)
 void QuickWindow::closeEvent(QCloseEvent* event)
 {
     if (isVisible()) {
-        if (std::exchange(m_isCopied, false))
-            m_notification.show(m_wording(text::copiedNowPaste));
+        if (m_isBusy && m_pasting != 0 && !m_isPasteGoingOn) { // by Esc, for example
+            m_paste->end();
+            m_pasting = 0;
+        }
+        if (std::exchange(m_isCopied, false) && !m_isPasteGoingOn)
+            m_notification.show(m_closingWords);
         m_service.drop(this);
         m_isListAsked = m_areNewsAsked = m_isReopening = m_isSlow = m_isBusy = false;
         m_isOutdated = true;
@@ -565,8 +589,32 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
 // A key that is still held would go on typing into the program below.
 void QuickWindow::closeIfDone()
 {
-    if (m_isCopied && m_pressed.empty())
+    if (m_isCopied && m_pasting == 0 && m_pressed.empty())
         close();
+}
+
+void QuickWindow::closeForPaste()
+{
+    if (m_pasting == 0 || m_pasting != m_choice || !isVisible())
+        return;
+    m_isPasteGoingOn = true;
+    close();
+    m_isPasteGoingOn = false;
+}
+
+void QuickWindow::pasteFinished(Outcome outcome)
+{
+    if (m_pasting == 0)
+        return; // it was begun by somebody else
+    const bool isStillOpen = isVisible() && m_isBusy && m_pasting == m_choice;
+    m_pasting = 0;
+    const QString words = pasteWords(outcome, m_paste->request().type, m_paste->request().keys, m_wording);
+    if (isStillOpen) {
+        m_closingWords = words;
+        closeIfDone();
+    } else if (!words.isEmpty()) {
+        m_notification.show(words);
+    }
 }
 
 // After a failure nothing is on its way, although the history may open by itself later.
@@ -653,16 +701,34 @@ void QuickWindow::choose(int row, bool plain)
     m_failure->hide();
     select(row);
     updateKeys();
-    const qint64 id = m_list->at(row).id;
+    const EntrySummary& entry = m_list->at(row);
+    const qint64 id = entry.id;
+    ++m_choice;
+    m_closingWords = copiedWords(m_target, m_wording);
+    if (m_paste && m_target && m_target->canPaste) {
+        m_pasting = m_choice;
+        m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
+    }
     emit chosen(id, plain);
-    copyEntry(m_service, id, plain, this, [this, choice = ++m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });
+    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });
 }
 
 void QuickWindow::copied(quint64 choice, const CopyOutcome& outcome)
 {
     const bool isCopied = outcome.result == CopyOutcome::Result::Copied;
+    if (m_pasting != 0 && m_pasting == choice) {
+        if (isCopied) {
+            if (const OfferedEntry* entry = OfferedEntry::current())
+                connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested);
+            m_isCopied = m_isBusy;
+            m_paste->copied();
+            return;
+        }
+        m_paste->end();
+        m_pasting = 0;
+    }
     if (!m_isBusy || choice != m_choice) { // the window has been closed since
-        m_notification.show(isCopied ? m_wording(text::copiedNowPaste) : copyFailure(outcome, m_wording));
+        m_notification.show(isCopied ? m_closingWords : copyFailure(outcome, m_wording));
         return;
     }
     if (isCopied) {

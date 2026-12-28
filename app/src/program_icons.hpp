@@ -26,6 +26,10 @@ public:
     void draw(QPainter& painter, const QRectF& area, const Program& program, const QColor& neutral);
     QIcon iconOf(const Program& program, int size, qreal scale, const QColor& neutral);
 
+    // Null until they have been read; prepare() begins it without waiting for the first icon.
+    const recorder::DesktopEntries* entries() const { return m_entries ? &*m_entries : nullptr; }
+    void prepare();
+
     // To be called when the window opens: what has been installed or removed since counts from then on.
     void refresh();
 

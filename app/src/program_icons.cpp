@@ -104,6 +104,12 @@ void ProgramIcons::readEntries()
     });
 }
 
+void ProgramIcons::prepare()
+{
+    if (!m_entries)
+        readEntries();
+}
+
 void ProgramIcons::refresh()
 {
     const QString theme = QIcon::themeName();

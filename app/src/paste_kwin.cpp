@@ -1,0 +1,146 @@
+#include "paste_kwin.hpp"
+#include "offered_entry.hpp"
+
+#include <QCoreApplication>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+
+#include <linux/input-event-codes.h>
+
+#include <array>
+
+namespace clip::app {
+
+namespace {
+
+quint32 codeOf(PasteKey key)
+{
+    switch (key) {
+    case PasteKey::Ctrl: return KEY_LEFTCTRL;
+    case PasteKey::Shift: return KEY_RIGHTSHIFT; // left Ctrl with left Shift often switches the layout
+    case PasteKey::V: return KEY_V;
+    case PasteKey::Insert: return KEY_INSERT;
+    }
+    return 0;
+}
+
+QKeyCombination combinationOf(PasteKeys keys)
+{
+    switch (keys) {
+    case PasteKeys::CtrlV: return Qt::CTRL | Qt::Key_V;
+    case PasteKeys::CtrlShiftV: return Qt::CTRL | Qt::SHIFT | Qt::Key_V;
+    case PasteKeys::CtrlShiftInsert: return Qt::CTRL | Qt::SHIFT | Qt::Key_Insert;
+    }
+    return {};
+}
+
+} // namespace
+
+PasteKWin::PasteKWin(PlasmaWindows& windows, Entries entries) : m_windows(windows), m_entries(std::move(entries))
+{
+    connect(&m_windows, &PlasmaWindows::changed, this, [this] {
+        noteLastUsed();
+        emit changed();
+    });
+    noteLastUsed();
+}
+
+PasteKWin::~PasteKWin() { cancel(); }
+
+PasteDesktop::Access PasteKWin::access() const
+{
+    switch (m_windows.access()) {
+    case PlasmaWindows::Access::Pending: return Access::Pending;
+    case PlasmaWindows::Access::Ready: return m_entries() ? Access::Ready : Access::Pending;
+    case PlasmaWindows::Access::Refused: return Access::Refused;
+    case PlasmaWindows::Access::None: break;
+    }
+    return Access::None;
+}
+
+std::optional<Target> PasteKWin::targetOf(const PlasmaWindows::Window& window) const
+{
+    if (access() != Access::Ready || window.pid == QCoreApplication::applicationPid())
+        return std::nullopt;
+    const PasteRule rule = ruleFor(window.appId, {}, window.isSkippedByTaskbar, *m_entries());
+    if (rule.kind == PasteRule::Kind::Refused)
+        return std::nullopt;
+    return Target{window.id, window.appId, {}, rule.name, window.pid, rule.keys, rule.canPaste()};
+}
+
+std::optional<Target> PasteKWin::active() const
+{
+    const auto window = m_windows.active();
+    return window ? targetOf(*window) : std::nullopt;
+}
+
+void PasteKWin::noteLastUsed()
+{
+    if (const auto target = active())
+        m_lastUsed = target->window;
+}
+
+std::optional<Target> PasteKWin::lastUsed() const
+{
+    const auto window = m_windows.find(m_lastUsed);
+    return window && !window->isMinimised ? targetOf(*window) : std::nullopt;
+}
+
+void PasteKWin::activate(const Target& target) { m_windows.activate(target.window); }
+
+void PasteKWin::askReleased(std::function<void(bool)> answer)
+{
+    m_windows.askModifiers([answer = std::move(answer)](const QSet<PlasmaWindows::Modifier>& down) { answer(down.isEmpty()); });
+}
+
+// A key that Clip sends would call the global shortcut, too. KGlobalAccel's own function waits for the answer.
+void PasteKWin::askTaken(PasteKeys keys, std::function<void(bool)> answer)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"), QStringLiteral("/kglobalaccel"),
+                                                       QStringLiteral("org.kde.KGlobalAccel"), QStringLiteral("globalShortcutsByKey"));
+    call.setAutoStartService(false);
+    QDBusArgument sequence; // as KGlobalAccel writes a key sequence: always four numbers
+    sequence.beginStructure();
+    sequence.beginArray(QMetaType::fromType<int>());
+    for (const int key : std::array{combinationOf(keys).toCombined(), 0, 0, 0})
+        sequence << key;
+    sequence.endArray();
+    sequence.endStructure();
+    QDBusArgument equal;
+    equal.beginStructure();
+    equal << 0;
+    equal.endStructure();
+    call << QVariant::fromValue(sequence) << QVariant::fromValue(equal);
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, answer = std::move(answer)] {
+        watcher->deleteLater();
+        bool isTaken = false;
+        if (const QDBusMessage reply = watcher->reply(); reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            const auto shortcuts = reply.arguments().constFirst().value<QDBusArgument>();
+            if (shortcuts.currentType() == QDBusArgument::ArrayType) {
+                shortcuts.beginArray();
+                isTaken = !shortcuts.atEnd();
+            }
+        }
+        answer(isTaken); // without the service there are no global shortcuts
+    });
+}
+
+void PasteKWin::check(const Target& target, const QSet<PasteKey>& own, std::function<void(Check)> answer)
+{
+    m_windows.askModifiers([this, target, own, answer = std::move(answer)](QSet<PlasmaWindows::Modifier> down) {
+        if (own.contains(PasteKey::Ctrl))
+            down.remove(PlasmaWindows::Modifier::Ctrl);
+        if (own.contains(PasteKey::Shift))
+            down.remove(PlasmaWindows::Modifier::Shift);
+        const auto window = m_windows.active();
+        answer({window && window->id == target.window, OfferedEntry::current() != nullptr, !down.isEmpty()});
+    });
+}
+
+void PasteKWin::press(PasteKey key) { m_windows.setKey(codeOf(key), true); }
+void PasteKWin::release(PasteKey key) { m_windows.setKey(codeOf(key), false); }
+
+} // namespace clip::app

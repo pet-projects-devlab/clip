@@ -1,4 +1,5 @@
 #include "program.hpp"
+#include "paste_kwin.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -64,6 +65,13 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_wording(language)
 {
     m_scheme.followDesktop();
+    if (KWindowSystem::isPlatformWayland())
+        m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, [this] { return m_window->icons().entries(); });
+    else
+        m_pasteDesktop = std::make_unique<NoPasteDesktop>();
+    m_paste = std::make_unique<Paste>(*m_pasteDesktop);
+    m_window->icons().prepare();
+    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     new Activation(this);
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
@@ -164,6 +172,8 @@ void ClipApp::toggleQuick(const QString& token)
     m_quick->toggle();
 }
 
+void ClipApp::endPaste() { m_paste->end(); }
+
 void ClipApp::hotkeyPressed(Function function)
 {
     if (function == Function::Quick) {
@@ -187,6 +197,7 @@ void ClipApp::openFromTray()
 
 void ClipApp::quit()
 {
+    m_paste->end(); // no key stays down
     if (m_tray)
         m_tray->hide();
     m_window->close();
@@ -229,7 +240,10 @@ int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started)
     QObject::connect(&program, &ClipApp::finished, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
     // The end of the session. Deleted entries are erased at the next start.
     const handover::TerminationRequest termination;
-    QObject::connect(&termination, &handover::TerminationRequest::received, &program, [&program] { program.recording().finish(1'000); });
+    QObject::connect(&termination, &handover::TerminationRequest::received, &program, [&program] {
+        program.endPaste();
+        program.recording().finish(1'000);
+    });
     if (started)
         started(program);
     return QApplication::exec();
