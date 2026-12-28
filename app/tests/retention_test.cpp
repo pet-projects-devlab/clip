@@ -1,7 +1,11 @@
+#include "file_fixture.hpp"
 #include "made_up_copies.hpp"
-#include "service_fixture.hpp"
+#include "recording_window_fixture.hpp"
+#include "retention.hpp"
 
+#include <QDateTime>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -323,4 +327,232 @@ TEST_CASE("History that cannot be emptied stays open")
     service.count({}, &service, [&](const Result<Counts>& counts) { total = valueOf(counts).total; });
     CHECK(eventually([&] { return total == 3; }));
     other.finish();
+}
+
+namespace {
+
+constexpr qint64 day = 24 * 60 * minute;
+
+// Everything but the window, with clocks that the test sets. A check comes every 40 ms.
+class Retained {
+public:
+    explicit Retained(const std::function<void(HistoryStore&)>& fill, const KeepRules& rules = {})
+    {
+        qputenv("XDG_RUNTIME_DIR", folder.path().toUtf8());
+        prepare(file, fill);
+        service = std::make_unique<HistoryService>(file.path());
+        service->setErasePace(50, 60'000, 100);
+        Recording::Settings recorder;
+        recorder.recorder = QStringLiteral("/nonexistent");
+        recorder.adoptMs = 60'000;
+        recording = std::make_unique<Recording>(*service, [] { return false; }, recorder);
+        settings = std::make_unique<Settings>(settingsPath());
+        if (rules != KeepRules())
+            settings->setKeepRules(rules);
+        Retention::Times times;
+        times.wallMs = [this] { return wall; };
+        times.awakeMs = [this] { return awake; };
+        times.bytes = [this] { return bytes; };
+        times.everyMs = 40;
+        retention = std::make_unique<Retention>(*service, recording.get(), *settings, times);
+        service->open(service.get(), {});
+        REQUIRE(eventually([&] { return retention->overview().has_value(); }));
+    }
+    QString settingsPath() const { return folder.path() + "/config/clip.conf"; }
+    // Time goes by, awake or asleep, and at least one check follows.
+    void pass(qint64 ms)
+    {
+        wall += ms;
+        awake += ms;
+        QTest::qWait(130);
+    }
+    QStringList titles()
+    {
+        QStringList result;
+        std::binary_semaphore done(0);
+        service->occupy([&](HistoryStore* store) {
+            result = test::titles(listed(*store));
+            done.release();
+        });
+        done.acquire();
+        return result;
+    }
+
+    QTemporaryDir folder;
+    HistoryFile file;
+    qint64 wall = QDateTime::currentMSecsSinceEpoch();
+    qint64 awake = 1'000'000;
+    qint64 bytes = 1'000;
+    std::unique_ptr<HistoryService> service;
+    std::unique_ptr<Recording> recording;
+    std::unique_ptr<Settings> settings;
+    std::unique_ptr<Retention> retention;
+};
+
+const qint64 startedAt = QDateTime::currentMSecsSinceEpoch();
+
+std::function<void(HistoryStore&)> entriesOfDays(const QList<int>& days)
+{
+    return [=](HistoryStore& store) {
+        for (const int age : days)
+            REQUIRE(store.add(textCopy(QStringLiteral("%1 days").arg(age), startedAt - age * day - minute)));
+    };
+}
+
+} // namespace
+
+TEST_CASE("Nothing goes by default")
+{
+    Retained test(entriesOfDays({3'650, 400, 100, 0}));
+    for (int i = 0; i < 5; ++i)
+        test.pass(day);
+    CHECK(test.titles().size() == 4);
+    CHECK_FALSE(test.retention->largeSize());
+}
+
+TEST_CASE("Clock that jumps ahead")
+{
+    Retained test(entriesOfDays({31, 20, 1}), {.days = 30});
+    test.pass(10 * minute);
+    const QStringList kept{"1 days", "20 days"};
+    REQUIRE(test.titles() == kept);
+
+    test.wall += 730 * day;
+    for (int i = 0; i < 3; ++i) {
+        test.pass(10 * minute);
+        CHECK(test.titles() == kept);
+    }
+    test.wall -= 730 * day;
+    for (int i = 0; i < 9; ++i)
+        test.pass(10 * minute);
+    CHECK(test.titles() == kept);
+
+    // The rules hold again.
+    test.pass(11 * day);
+    CHECK(test.titles() == QStringList{"1 days"});
+}
+
+TEST_CASE("Other limits hold while those of age rest")
+{
+    Retained test(entriesOfDays({20, 10, 1}), {.days = 30, .entries = 2});
+    test.wall += 730 * day;
+    test.pass(10 * minute);
+    CHECK(test.titles() == QStringList{"1 days", "10 days"});
+    // The user has seen the number and agreed.
+    test.wall -= 730 * day;
+    test.pass(10 * minute);
+    test.retention->setKeepRules({.days = 5});
+    CHECK(eventually([&] { return test.titles() == QStringList{"1 days"}; }));
+}
+
+TEST_CASE("Computer was asleep")
+{
+    Retained test(entriesOfDays({0}), {.days = 1});
+    test.pass(10 * minute);
+    REQUIRE(test.titles().size() == 1);
+    test.pass(3 * day);
+    CHECK(test.titles().isEmpty());
+}
+
+TEST_CASE("Times of the checks")
+{
+    const Retention::Times times;
+    CHECK(times.everyMs == 600'000);
+    CHECK(times.restMs == 3'600'000);
+}
+
+TEST_CASE("Erasing cannot write")
+{
+    Retained test(entriesOfDays({3, 2, 1}));
+    test.service->failErasing(StoreError::DiskFull);
+    test.retention->clear({});
+    REQUIRE(eventually([&] { return test.retention->erasingTrouble() == StoreError::DiskFull; }));
+    CHECK(test.titles().isEmpty());
+    CHECK(test.retention->overview()->waiting.entries == 3);
+    QTest::qWait(300);
+    CHECK(test.retention->erasingTrouble() == StoreError::DiskFull);
+
+    test.service->failErasing({});
+    CHECK(eventually([&] { return test.retention->overview()->waiting.entries == 0; }));
+    CHECK_FALSE(test.retention->erasingTrouble());
+    CHECK_FALSE(test.file.allBytes().contains("2 days"));
+}
+
+TEST_CASE("Clearing that fails can be started again")
+{
+    Retained test(entriesOfDays({3, 2, 1}));
+    test.service->failNext(StoreError::DiskFull);
+    test.retention->clear({});
+    REQUIRE(eventually([&] { return test.retention->clearingTrouble() == StoreError::DiskFull; }));
+    CHECK(test.titles().size() == 3);
+    test.retention->clear({});
+    CHECK_FALSE(test.retention->clearingTrouble());
+    CHECK(eventually([&] { return test.titles().isEmpty(); }));
+}
+
+TEST_CASE("Overwriting goes on after a restart")
+{
+    const HistoryFile file;
+    prepare(file, entriesOfDays({1}));
+    const QString old = file.path() + ".erasing-1";
+    {
+        QFile left(old);
+        REQUIRE(left.open(QIODevice::WriteOnly));
+        REQUIRE(left.write(QByteArray(20'000'000, 'x')) > 0);
+    }
+    const QTemporaryDir folder;
+    HistoryService service(file.path());
+    Recording recording(service, [] { return false; }, {.recorder = "/nonexistent", .adoptMs = 60'000});
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(service, &recording, settings);
+    service.open(&service, {});
+    CHECK(eventually([&] { return !QFileInfo::exists(old) && !retention.isOverwriting(); }));
+}
+
+TEST_CASE("Copies that arrive after the clearing of their time")
+{
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const QTemporaryDir folder;
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(*test.service, test.recording.get(), settings);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    HistoryStore::Range lastHour;
+    lastHour.fromMs = now - 60 * minute;
+
+    SECTION("late")
+    {
+        lastHour.toMs = now;
+        retention.clear(lastHour);
+        test.copy(textCopy("before", now - 1'000));
+        test.copy(textCopy("long ago", now - 90 * minute));
+        test.copy(textCopy("after", now + 60'000));
+        REQUIRE(eventually([&] { return test.titles().size() == 2; }));
+        CHECK(test.titles() == QStringList{"after", "long ago"});
+    }
+    SECTION("while the history is asked whether it is new")
+    {
+        Occupied busy(*test.service);
+        test.recorder->send(handover::Copy{1, true, textCopy("before", now - 1'000)});
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 1; }));
+        retention.clear(lastHour);
+        busy.release();
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 0; }));
+        QTest::qWait(300);
+        CHECK(test.titles().isEmpty());
+    }
+    SECTION("only pictures")
+    {
+        lastHour.picturesOnly = true;
+        Occupied busy(*test.service);
+        test.copy(textCopy("text", now - 1'000));
+        test.copy(pictureCopy("pixels", QSize(3, 2), "image/png", now - 1'000));
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 2; }));
+        retention.clear(lastHour);
+        CHECK(test.recording->waitingCopies() == 1);
+        busy.release();
+        CHECK(eventually([&] { return test.titles() == QStringList{"text"}; }));
+    }
+    CHECK(test.recording->report() == Recording::Report());
 }
