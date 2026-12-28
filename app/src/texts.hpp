@@ -255,6 +255,11 @@ inline constexpr Text resumeRecording{u"Возобновить запись", u"
 inline constexpr Text menu{u"Меню", u"Menu"};
 inline constexpr Text openClip{u"Открыть Clip", u"Open Clip"};
 inline constexpr Text trayNotRecorded{u"Не записано копий: %1", u"Copies not recorded: %1"};
+inline constexpr Text settingsMore{u"Настройки…", u"Settings…"};
+inline constexpr Text settingsTitle{u"Clip — настройки", u"Clip settings"};
+inline constexpr Text historyPage{u"История и хранение", u"History and storage"};
+inline constexpr Text settingsSetAside{u"Файл настроек был повреждён. Он сохранён как %1, действуют обычные настройки.",
+                                       u"The settings file was damaged. It is kept as %1; the defaults are in use."};
 inline constexpr Text quit{u"Завершить Clip", u"Quit Clip"};
 inline constexpr Text notRecorded{u"Не записано копий: %1 (%2).", u"Copies not recorded: %1 (%2)."};
 inline constexpr Text tooLarge{u"слишком большие: %1", u"too large: %1"};

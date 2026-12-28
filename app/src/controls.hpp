@@ -26,13 +26,15 @@ void applyLook(QWidget* root, const Look& look);
 class Button : public QPushButton, public Themed {
     Q_OBJECT
 public:
-    enum class Kind { Main, Normal, Chip, IconOnly };
+    // Warning: what cannot be undone. Item: in the list of pages at the side.
+    enum class Kind { Main, Normal, Chip, IconOnly, Warning, Item };
 
     Button(Kind kind, const QString& name, QWidget* parent = nullptr);
 
     void setLabel(const QString& label);
     void setSymbol(Icon symbol) { m_symbol = symbol; }
     void setTrailingSymbol(Icon symbol) { m_trailing = symbol; }
+    void setWidth(double width) { m_width = width; } // at least; then the label stands at the left and the trailing symbol at the right
     void setKey(const QString& key) { m_key = key; } // the key that does the same
 
     // It does nothing for a moment and looks like that, but keeps the keyboard focus, which a disabled one would lose.
@@ -60,6 +62,7 @@ private:
     std::optional<Icon> m_symbol;
     std::optional<Icon> m_trailing;
     QString m_key;
+    double m_width = 0;
     bool m_isWaiting = false;
 };
 

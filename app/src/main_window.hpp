@@ -66,6 +66,7 @@ public:
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     void openHistory();
+    void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
     // The same, but in any case with this search and without filters.
@@ -84,6 +85,7 @@ public:
 signals:
     void closed();
     void quitWanted();
+    void settingsWanted();
 
 protected:
     bool event(QEvent* event) override;

@@ -392,6 +392,10 @@ void MainWindow::openMenu()
         }
         menu->addSeparator();
     }
+    QAction* settings = menu->addAction(m_wording(text::settingsMore));
+    settings->setObjectName(QStringLiteral("settings"));
+    settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
+    connect(settings, &QAction::triggered, this, &MainWindow::settingsWanted, Qt::QueuedConnection); // after the menu has gone
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
@@ -400,6 +404,11 @@ void MainWindow::openMenu()
 void MainWindow::openHistory()
 {
     m_service.open(this, {}); // the answer comes by the signal, like that of an opening nobody here has asked for
+}
+
+void MainWindow::showSettingsSetAside(const QString& keptFile)
+{
+    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile));
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -1264,6 +1273,10 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     case Qt::Key_F:
         m_search->setFocus();
         m_search->selectAll();
+        return true;
+    case Qt::Key_Comma:
+        if (!event->isAutoRepeat())
+            emit settingsWanted();
         return true;
     case Qt::Key_P:
         if (!event->isAutoRepeat())
