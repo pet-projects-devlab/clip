@@ -556,3 +556,77 @@ TEST_CASE("Copies that arrive after the clearing of their time")
     }
     CHECK(test.recording->report() == Recording::Report());
 }
+
+namespace {
+
+constexpr qint64 gigabyte = 1'000'000'000;
+
+// The window with the checks; the size of the history is handed in.
+class LargeTest : public RecordingWindow {
+public:
+    explicit LargeTest(const QString& settingsPath, qint64 size) : bytes(size)
+    {
+        beforeOpening = [this, settingsPath, before = beforeOpening](HistoryService& service) {
+            before(service);
+            values = std::make_unique<Settings>(settingsPath);
+            Retention::Times times;
+            times.bytes = [this] { return bytes; };
+            times.everyMs = 40;
+            retention = std::make_unique<Retention>(service, recording.get(), *values, times);
+            window->attach(*retention);
+        };
+    }
+    ~LargeTest() { retention.reset(); }
+    bool isTold() const { return child("historyLarge")->isVisible(); }
+
+    qint64 bytes;
+    std::unique_ptr<Settings> values;
+    std::unique_ptr<Retention> retention;
+};
+
+} // namespace
+
+TEST_CASE("Large history is mentioned once")
+{
+    const QTemporaryDir folder;
+    const QString path = folder.path() + "/clip.conf";
+    {
+        LargeTest test(path, gigabyte - 1);
+        test.open();
+        QTest::qWait(200);
+        CHECK_FALSE(test.isTold());
+        test.bytes = gigabyte;
+        CHECK(eventually([&] { return test.isTold(); }));
+        CHECK(test.label("historyLarge") == u"История занимает 1 ГБ. Можно ограничить её размер или срок хранения.");
+        QSignalSpy wanted(test.window.get(), &MainWindow::settingsWanted);
+        test.click("historyLargeButton");
+        CHECK(wanted.size() == 1);
+        test.click("historyLargeDismiss");
+        QTest::qWait(200);
+        CHECK_FALSE(test.isTold());
+    }
+    {
+        LargeTest test(path, 2 * gigabyte - 1);
+        test.open();
+        QTest::qWait(200);
+        CHECK_FALSE(test.isTold());
+        // Said while nobody can see it, it does not count as said.
+        test.window->hide();
+        test.bytes = 2 * gigabyte;
+        QTest::qWait(200);
+        CHECK(test.values->sizeTold() == gigabyte);
+        test.window->showFresh();
+        CHECK(eventually([&] { return test.isTold(); }));
+        CHECK(test.values->sizeTold() == 2 * gigabyte);
+    }
+}
+
+TEST_CASE("No mention with a size limit")
+{
+    const QTemporaryDir folder;
+    LargeTest test(folder.path() + "/clip.conf", 3 * gigabyte);
+    Settings(folder.path() + "/clip.conf").setKeepRules({.bytes = 5 * gigabyte});
+    test.open();
+    QTest::qWait(300);
+    CHECK_FALSE(test.isTold());
+}

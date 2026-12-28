@@ -1,6 +1,7 @@
 #include "recording_window_fixture.hpp"
 
 #include <QScrollBar>
+#include <QTextEdit>
 
 using namespace clip;
 using namespace clip::app;
@@ -254,4 +255,80 @@ TEST_CASE("window performance during a large copy")
     REQUIRE(eventually([&] { return test.list().rowCount() == 61; }, 30'000));
     std::printf("copy of 60 MB: longest pause of the window %lld ms\n", static_cast<long long>(meter.longestMs()));
     CHECK(meter.longestMs() <= 1'000);
+}
+
+TEST_CASE("Open list follows")
+{
+    RecordingWindow test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 1; i <= 60; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1").arg(i), yesterday)));
+    });
+    QString kept = "entry 30";
+    QStringList goes{"entry 32", "entry 5"};
+    test.open();
+    SECTION("the selected entry is in view") { test.select("entry 30"); }
+    SECTION("the user has scrolled far below it")
+    {
+        test.select("entry 58");
+        kept = "entry 58";
+        goes = {"entry 59", "entry 5"};
+        test.view()->verticalScrollBar()->setValue(test.view()->verticalScrollBar()->maximum() / 2);
+    }
+    SECTION("a search and a filter are set")
+    {
+        test.searchFor("entry 3"); // 3, 30 to 39
+        test.click("chipText");
+        REQUIRE(test.settled());
+        test.select("entry 30");
+    }
+    QTest::qWait(150);
+    const auto before = places(test);
+    REQUIRE(before.size() > 5);
+    std::atomic<int> hidden = 0;
+    test.service->occupy([&hidden, goes](HistoryStore* store) {
+        QList<HistoryStore::EntryAt> chosen;
+        for (const EntrySummary& entry : listed(*store)) {
+            if (goes.contains(entry.title))
+                chosen << HistoryStore::EntryAt{entry.id, entry.position};
+        }
+        hidden = store->hide(chosen, HistoryStore::Reason::Limit).ok() ? static_cast<int>(chosen.size()) : -1;
+    });
+    REQUIRE(eventually([&] { return hidden != 0; }));
+    REQUIRE(hidden == 2);
+    QElapsedTimer clock;
+    clock.start();
+    emit test.service->entriesHidden();
+    CHECK(eventually([&] { return !test.titles().contains(goes.first()) && test.settled(); }, 2'000));
+    CHECK(clock.elapsed() < 2'000);
+    CHECK_FALSE(test.titles().contains(goes.last()));
+    CHECK(test.selected() == kept);
+    CHECK(eventually([&] { return test.label("status").startsWith("58 "); }));
+    // What is in view has not moved, but for the rows on one side of the one that has gone.
+    const auto after = places(test);
+    int moved = 0;
+    for (auto [title, top] : before.asKeyValueRange())
+        moved += after.contains(title) && after[title] != top;
+    CHECK((moved == 0 || before.contains(goes.first()) || before.contains(goes.last())));
+    if (before.contains(kept) && after.contains(kept))
+        CHECK(std::abs(after[kept] - before[kept]) <= test.view()->visualRect(test.view()->currentIndex()).height());
+}
+
+TEST_CASE("Selected entry is deleted")
+{
+    RecordingWindow test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 1; i <= 10; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1").arg(i), yesterday - (i == 5 ? 86'400'000 * 100LL : 0))));
+    });
+    test.open();
+    test.select("entry 5");
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    HistoryStore::Range old;
+    old.toMs = yesterday - 1;
+    test.service->clear(old, test.window.get(), {});
+    CHECK(eventually([&] { return !test.titles().contains("entry 5") && test.settled(); }, 2'000));
+    CHECK((test.selected() == u"entry 4" || test.selected() == u"entry 6"));
+    CHECK(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    CHECK(test.child<QTextEdit>("previewText")->toPlainText() == test.selected());
 }

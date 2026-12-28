@@ -26,6 +26,7 @@ public:
             before(service);
             values = std::make_unique<Settings>(settingsPath());
             retention = std::make_unique<Retention>(service, recording.get(), *values, times);
+            window->attach(*retention);
         };
     }
     ~SettingsTest()
@@ -364,4 +365,223 @@ TEST_CASE("Page that is built anew")
     // Forgotten when the window is closed.
     test.page->close();
     CHECK_FALSE(test.retention->clearingTrouble());
+}
+
+TEST_CASE("Everything is deleted")
+{
+    SettingsTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("secret one", now)));
+        REQUIRE(store.setPinned(valueOf(store.add(textCopy("secret two", now))), true));
+        REQUIRE(store.add(textCopy("secret three", now)));
+    });
+    for (const char* name : {"history.damaged-20261201-100000.db", "history.damaged-20261202-100000.db"}) {
+        QFile kept(test.file.folder() + '/' + name);
+        REQUIRE(kept.open(QIODevice::WriteOnly));
+        REQUIRE(kept.write("secret and damaged") > 0);
+    }
+    test.open();
+    test.connectRecorder();
+    test.press(Qt::Key_Delete); // can still be undone when the history goes
+    REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+    test.openSettings();
+    test.part<QPushButton>("deleteAll")->click();
+    CHECK(test.question().startsWith("Удалить всю историю, вместе с закреплёнными записями?"));
+    CHECK(test.question().contains("Btrfs"));
+    CHECK(test.dialog()->findChild<QLabel*>("keptFiles")->text() == u"Сохранённые повреждённые файлы истории тоже будут удалены: 2.");
+    CHECK(QApplication::focusWidget() == test.dialog()->findChild<QWidget*>("cancel"));
+    test.answer("cancel");
+    CHECK(test.stored().size() == 2);
+
+    test.part<QPushButton>("deleteAll")->click();
+    test.question();
+    test.answer("delete");
+    CHECK(eventually([&] { return test.settled() && test.list().rowCount() == 0 && test.label("message") == u"История пуста"; }));
+    CHECK_FALSE(test.child("undoOffer")->isVisible());
+    CHECK(eventually([&] { return !test.retention->isOverwriting() && HistoryStore::replacedFiles(test.file.path()).isEmpty(); }));
+    CHECK_FALSE(test.file.allBytes().contains("secret"));
+    CHECK(test.file.names().filter("damaged").isEmpty());
+    CHECK(test.file.names().filter("erasing").isEmpty());
+    test.copy("afterwards");
+    CHECK(eventually([&] { return test.titles() == QStringList{"afterwards"}; }));
+    CHECK(test.said("deletingFailed").isEmpty());
+}
+
+TEST_CASE("Deleting everything that fails is told")
+{
+    SettingsTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("kept", now))); });
+    OtherProcess other(test.file.path(), "BEGIN; SELECT count(*) FROM entry");
+    test.open();
+    other.begin();
+    test.openSettings();
+    test.part<QPushButton>("deleteAll")->click();
+    test.question();
+    test.answer("delete");
+    CHECK(eventually([&] { return test.said("deletingFailed") == u"Не удалось удалить историю: история занята другой программой"; }, 10'000));
+    CHECK(eventually([&] { return test.titles() == QStringList{"kept"}; }));
+    other.finish();
+    CHECK(eventually([&] { return test.part("deleteAll")->isEnabled(); }));
+}
+
+TEST_CASE("Settings when the history cannot be opened")
+{
+    SettingsTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (int i = 0; i < 30; ++i)
+            REQUIRE(store.add(textCopy(QString("entry %1 ").arg(i) + QString(20'000, u'x'), now)));
+    });
+    SECTION("because it belongs to a newer Clip")
+    {
+        Database(test.file.path(), SQLITE_OPEN_READWRITE).exec("PRAGMA user_version = 99");
+        test.create();
+        test.openSettings();
+        CHECK(eventually([&] { return test.said("size") == u"История создана более новой версией Clip. Обновите Clip."; }));
+        CHECK_FALSE(test.part("deleteAll")->isEnabled());
+    }
+    SECTION("because it is damaged")
+    {
+        test.open();
+        std::atomic<bool> isForgotten = false;
+        test.service->occupy([&](HistoryStore* store) {
+            StoreAccess::database(*store).exec("PRAGMA shrink_memory");
+            isForgotten = true;
+        });
+        REQUIRE(eventually([&] { return isForgotten.load(); }));
+        overwrite(test.file.path(), 4'096, QByteArray(bytesOf(test.file.path()).size() - 4'096, '\xff'));
+        test.openSettings();
+        CHECK(eventually([&] { return test.said("size") == u"История повреждена."; }));
+        CHECK(test.part("deleteAll")->isEnabled());
+    }
+    CHECK_FALSE(test.part("clearPart")->isEnabled());
+    test.choose("keepEntries", "30 дней");
+    CHECK(eventually([&] { return test.values->keepRules().days == 30; }));
+}
+
+TEST_CASE("Settings with the keyboard alone")
+{
+    SettingsTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("old", now - 100 * day)));
+        REQUIRE(store.add(textCopy("new", now)));
+    });
+    test.open();
+    test.openSettings();
+    REQUIRE(eventually([&] { return test.part("deleteAll")->isEnabled(); }));
+    // Everything once around, in the order seen.
+    QStringList order;
+    int lastTop = -1;
+    for (int i = 0; i < 20; ++i) {
+        QWidget* focused = QApplication::focusWidget();
+        REQUIRE(focused);
+        if (order.contains(focused->objectName()))
+            break;
+        order << focused->objectName();
+        INFO(focused->objectName().toStdString());
+        CHECK_FALSE((focused->accessibleName().isEmpty() && qobject_cast<QPushButton*>(focused)->text().isEmpty()));
+        const int top = focused->mapTo(test.page.get(), QPoint()).y();
+        if (order.size() > 2)
+            CHECK(top > lastTop);
+        lastTop = top;
+        const auto* ring = test.page->findChild<FocusRing*>();
+        CHECK(ring->isVisible());
+        CHECK(ring->geometry().contains(QRect(focused->mapTo(test.page.get(), QPoint()), focused->size())));
+        test.press(Qt::Key_Tab);
+    }
+    CHECK(order == QStringList{"historyItem", "keepEntries", "keepPictures", "maxEntries", "maxSize", "clearPart", "deleteAll"});
+
+    const auto goTo = [&](const char* name) {
+        for (int i = 0; i < 20 && QApplication::focusWidget()->objectName() != QLatin1StringView(name); ++i)
+            test.press(Qt::Key_Tab);
+        REQUIRE(QApplication::focusWidget()->objectName() == QLatin1StringView(name));
+    };
+    goTo("maxEntries");
+    test.press(Qt::Key_Space);
+    REQUIRE(eventually([] { return QApplication::activePopupWidget() != nullptr; }));
+    QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_End);
+    QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Return);
+    REQUIRE(eventually([&] { return test.values->keepRules().entries == 1'000; }));
+
+    goTo("clearPart");
+    test.press(Qt::Key_Return);
+    test.question();
+    CHECK(QApplication::focusWidget()->objectName() == u"cancel");
+    test.press(Qt::Key_Escape); // the question first
+    REQUIRE(eventually([&] { return !test.dialog() && test.page->isActiveWindow(); }));
+    CHECK(test.page->isVisible());
+    test.press(Qt::Key_Return);
+    test.question();
+    goTo("olderThan30Days");
+    test.press(Qt::Key_Space);
+    REQUIRE(eventually([&] { return test.dialog()->findChild<QWidget*>("delete")->isEnabled(); }));
+    goTo("delete");
+    test.press(Qt::Key_Return);
+    CHECK(eventually([&] { return test.stored() == QStringList{"new"}; }));
+    REQUIRE(eventually([&] { return test.page->isActiveWindow(); }));
+    test.press(Qt::Key_Escape);
+    CHECK_FALSE(test.page->isVisible());
+}
+
+TEST_CASE("Settings in both languages and themes")
+{
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    const int textSize = GENERATE(15, 30);
+    QFont font = before;
+    font.setPixelSize(textSize);
+    QApplication::setFont(font);
+    SettingsTest test;
+    test.language = GENERATE(Language::Russian, Language::English);
+    const bool isDark = GENERATE(false, true);
+    test.scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.setPinned(valueOf(store.add(textCopy("pinned", now))), true));
+        REQUIRE(store.add(textCopy("a", now)));
+    });
+    test.open();
+    test.service->failErasing(StoreError::DiskFull);
+    test.service->setErasePace(20, 60'000, 60'000);
+    test.openSettings();
+    test.page->resize(test.page->minimumSize());
+    // With all lines that can appear.
+    test.retention->setKeepRules({.bytes = 1'000'000});
+    test.retention->clear({});
+    REQUIRE(eventually([&] { return !test.said("erasingTrouble").isEmpty(); }));
+    test.service->failNext(StoreError::DiskFull);
+    test.retention->clear({});
+    REQUIRE(eventually([&] { return !test.said("clearingFailed").isEmpty(); }));
+    QTest::qWait(100);
+
+    const auto check = [](QWidget* window) {
+        for (QWidget* widget : window->findChildren<QWidget*>()) {
+            const auto* label = qobject_cast<QLabel*>(widget);
+            const auto* button = qobject_cast<Button*>(widget);
+            if (!widget->isVisible() || (!label && !button))
+                continue;
+            INFO(widget->objectName().toStdString() << " " << (label ? label->text() : button->text()).toStdString());
+            if (label && label->wordWrap()) {
+                CHECK(label->height() >= label->heightForWidth(label->width()));
+                for (const QString& word : label->text().split(' '))
+                    CHECK(label->fontMetrics().horizontalAdvance(word) <= label->width());
+            } else {
+                CHECK(widget->width() >= widget->sizeHint().width());
+                CHECK(widget->height() >= widget->sizeHint().height());
+            }
+            if (button)
+                CHECK(button->isWholeLabelShown());
+            const QWidget* parent = widget->parentWidget();
+            CHECK(parent->rect().contains(widget->geometry()));
+        }
+    };
+    check(test.page.get());
+    const auto* page = test.page->findChild<QScrollArea*>("page");
+    CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
+    const QColor back = test.page->grab().toImage().pixelColor(test.page->width() - 5, 5);
+    CHECK(back == coloursOf(isDark).win);
+    for (const char* button : {"clearPart", "deleteAll"}) {
+        test.part<QPushButton>(button)->click();
+        test.question();
+        check(test.dialog());
+        test.answer("cancel");
+    }
 }
