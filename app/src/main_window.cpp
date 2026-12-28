@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 #include "clipboard.hpp"
 #include "entry_copy.hpp"
+#include "offered_entry.hpp"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -19,6 +20,8 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
+
+#include <utility>
 
 namespace clip::app {
 
@@ -192,7 +195,7 @@ QWidget* MainWindow::buildMiddle()
     m_splitter->addWidget(m_preview);
     m_preview->findChild<PreviewView*>()->installEventFilter(this); // it would keep Ctrl+C for itself
     m_preview->findChild<FileList*>()->installEventFilter(this);
-    connect(m_preview, &PreviewPane::copyWanted, this, &MainWindow::copy);
+    connect(m_preview, &PreviewPane::copyWanted, this, [this](bool plain) { copy({.plain = plain}); });
     connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
     connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
     connect(m_preview, &PreviewPane::saveWanted, this, &MainWindow::savePicture);
@@ -255,17 +258,25 @@ QWidget* MainWindow::buildStatus()
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(m_look.px(6));
     const auto hint = [&](const QStringList& keys, const Text& meaning) {
+        auto* part = new QWidget;
+        auto* row = new QHBoxLayout(part);
+        row->setContentsMargins(0, 0, m_look.px(6), 0);
+        row->setSpacing(m_look.px(6));
         for (const QString& key : keys)
-            columns->addWidget(new KeyCap(key));
+            row->addWidget(new KeyCap(key));
         auto* label = new Label({}, 13, &Colours::mute);
         label->setText(m_wording(meaning));
-        columns->addWidget(label);
-        columns->addSpacing(m_look.px(6));
+        row->addWidget(label);
+        columns->addWidget(part);
+        m_hintParts.prepend(part);
+        return label;
     };
     hint({QStringLiteral("↑"), QStringLiteral("↓")}, text::keysSelect);
-    hint({QStringLiteral("Enter")}, text::keyCopy);
+    m_enter = hint({QStringLiteral("Enter")}, text::keyCopy);
+    m_enter->setObjectName(QStringLiteral("enterHint"));
     hint({QStringLiteral("Esc")}, text::keyClear);
     hint({QStringLiteral("Del")}, text::keyDelete);
+    m_hintParts.removeOne(m_enter->parentWidget()); // goes with all of them
     return bar;
 }
 
@@ -301,6 +312,9 @@ void MainWindow::attach(Recording& recording)
         else if (kind == Notices::Kind::CopiedTooOften)
             recording.dismissLoop();
     });
+    connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
+        m_isQtDismissed = m_isQtDismissed || kind == Notices::Kind::OtherQt;
+    });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
     showRecording();
@@ -315,6 +329,52 @@ void MainWindow::attach(Hotkeys& hotkeys)
             hotkeys.dismissReport();
     });
     showHotkeys();
+}
+
+void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
+{
+    m_desktop = &desktop;
+    m_paste = &paste;
+    connect(&desktop, &PasteDesktop::changed, this, &MainWindow::showPasting);
+    connect(&paste, &Paste::closeWindow, this, &MainWindow::closeForPaste);
+    connect(&paste, &Paste::finished, this, &MainWindow::pasteFinished);
+    connect(&paste, &Paste::takenOver, this, [this] {
+        if (m_pasting == Pasting::Choosing && m_paste->run() == m_pasteRun)
+            dropPaste();
+    });
+    connect(&paste, &Paste::takenLate, this, [this] {
+        if (std::exchange(m_isLastNotTaken, false) && m_paste->run() == m_pasteRun)
+            m_notification.withdraw();
+    });
+    connect(&m_held, &HeldKeys::released, this, &MainWindow::closeIfDone);
+    showPasting();
+}
+
+// What was used last and can be pasted into.
+std::optional<Target> MainWindow::target() const
+{
+    auto last = m_desktop ? m_desktop->lastUsed() : std::nullopt;
+    return last && last->canPaste ? last : std::nullopt;
+}
+
+void MainWindow::showHint()
+{
+    const auto into = target();
+    const QString hint = into ? m_wording(text::keyPasteInto, into->name) : m_wording(text::keyCopy);
+    if (hint == m_enter->text())
+        return;
+    m_preview->setEnterCopies(!into);
+    m_enter->setText(hint);
+    fitStatus();
+}
+
+void MainWindow::showPasting()
+{
+    if (!m_desktop || !isVisible())
+        return;
+    showHint();
+    if (m_desktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalTold, true))
+        m_notices->show(Notices::Kind::PasteRefused, m_wording(text::pasteRefused));
 }
 
 void MainWindow::showHotkeys()
@@ -345,6 +405,14 @@ void MainWindow::attach(Retention& retention)
         if (kind == Notices::Kind::HistoryLarge)
             retention.dismissLargeSize();
     });
+}
+
+void MainWindow::showUpdate(bool isWaiting)
+{
+    if (isWaiting)
+        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+    else
+        m_notices->hide(Notices::Kind::Updated);
 }
 
 void MainWindow::showLargeSize()
@@ -391,6 +459,10 @@ void MainWindow::showRecording()
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
+    if (m_recording->doesNotFitQt() && !m_isQtDismissed)
+        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt));
+    else
+        m_notices->hide(Notices::Kind::OtherQt);
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
@@ -407,7 +479,10 @@ void MainWindow::openMenu()
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     if (m_hotkeys) {
-        for (const Function function : {Function::Quick, Function::History}) {
+        QList<Function> functions{Function::Quick, Function::History};
+        if (m_hotkeys->kind() != Hotkeys::Kind::None)
+            functions << Function::Plain; // elsewhere Clip cannot paste
+        for (const Function function : std::as_const(functions)) {
             connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
                     openHotkeySettings();
@@ -527,11 +602,13 @@ void MainWindow::showFresh()
         clearInput();
         inputChanged(0); // reads the list again also if nothing had been set
         m_search->setFocus();
+        showHint();
     }
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
     raise();
     activateWindow();
+    showPasting();
     showLargeSize();
 }
 
@@ -737,7 +814,7 @@ void MainWindow::hold(const Place& place)
 
 void MainWindow::takePage(const ListPage& page, bool isFirst)
 {
-    const std::optional<bool> waitingCopy = m_waitingCopy;
+    const std::optional<Choice> waitingCopy = m_waitingCopy;
     const int scrolled = m_view->verticalScrollBar()->value();
     const auto isGone = [&](const EntrySummary& entry) {
         const QList<EntrySummary>& group = entry.pinned ? page.pinned : page.others;
@@ -1044,12 +1121,12 @@ void MainWindow::acted(const FileDetails& file, FileActions::Outcome outcome)
         m_contents.checkAgain(); // the preview shall say so too
 }
 
-void MainWindow::copy(bool plain)
+void MainWindow::copy(const Choice& choice)
 {
-    if (m_state == State::Failed)
+    if (m_state == State::Failed || isPastingHere())
         return;
     if (m_isOutdated) {
-        m_waitingCopy = plain;
+        m_waitingCopy = choice;
         if (m_searchDelay.isActive())
             startSearch();
         else if (m_isListFailed)
@@ -1060,24 +1137,105 @@ void MainWindow::copy(bool plain)
     const EntrySummary* entry = selected();
     if (!entry)
         return;
-    copyEntry(m_service, entry->id, plain, this, [this](const CopyOutcome& outcome) {
-        if (outcome.result == CopyOutcome::Result::NotRead) {
-            reportFailure(text::copyFailed, outcome.error);
-            return;
-        }
-        if (outcome.result != CopyOutcome::Result::Copied) {
-            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
-            return;
-        }
-        m_notices->hide(Notices::Kind::ChangeFailed);
-        // As far as it is known already; copying does not wait for a disk.
-        const EntrySummary& summary = outcome.entry;
-        const RowFiles* files = summary.type == EntryType::Files ? m_contents.files(summary) : nullptr;
-        const int missing = files ? files->count(FileState::NotFound) : 0;
-        showSaid(missing == 0               ? QString()
-                     : summary.fileCount == 1 ? m_wording(text::copiedNotFound)
-                                              : m_wording(text::copiedSomeNotFound, m_wording.number(missing)));
+    ++m_choice;
+    m_isLastNotTaken = false;
+    m_pasting = Pasting::No;
+    if (m_paste)
+        m_paste->takeOver(); // the one before must not paste this entry
+    // Another window may have taken the keyboard while the list was on its way.
+    if (const auto into = choice.pastes && isActiveWindow() ? target() : std::nullopt) {
+        m_pasting = Pasting::Choosing;
+        m_isCopied = false;
+        m_pasteRun = m_paste->begin({*into, entry->type, into->keys}, [this] { return m_held.isEmpty(); });
+    }
+    ++m_copying;
+    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(number, outcome);
     });
+}
+
+void MainWindow::copied(quint64 number, const CopyOutcome& outcome)
+{
+    const bool isPasting = isPastingHere() && number == m_choice;
+    if (outcome.result != CopyOutcome::Result::Copied) {
+        if (isPasting) {
+            m_paste->end();
+            m_pasting = Pasting::No;
+        }
+        if (outcome.result == CopyOutcome::Result::NotRead)
+            reportFailure(text::copyFailed, outcome.error);
+        else
+            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
+        return;
+    }
+    m_notices->hide(Notices::Kind::ChangeFailed);
+    if (isPasting) {
+        m_isCopied = true;
+        if (const OfferedEntry* entry = OfferedEntry::current())
+            connect(entry, &OfferedEntry::asked, m_paste, &Paste::requested, Qt::DirectConnection);
+        if (m_pasting == Pasting::Choosing)
+            m_paste->copied();
+        else
+            closeIfDone();
+        return;
+    }
+    // As far as it is known already; copying does not wait for a disk.
+    const EntrySummary& summary = outcome.entry;
+    const RowFiles* files = summary.type == EntryType::Files ? m_contents.files(summary) : nullptr;
+    const int missing = files ? files->count(FileState::NotFound) : 0;
+    showSaid(missing == 0               ? QString()
+                 : summary.fileCount == 1 ? m_wording(text::copiedNotFound)
+                                          : m_wording(text::copiedSomeNotFound, m_wording.number(missing)));
+}
+
+void MainWindow::closeForPaste()
+{
+    if (m_pasting != Pasting::Choosing || m_paste->run() != m_pasteRun)
+        return;
+    if (!isActiveWindow() || m_desktop->active()) { // the desktop may know it earlier
+        dropPaste();
+        return;
+    }
+    m_pasting = Pasting::Sent;
+    close();
+}
+
+void MainWindow::pasteFinished(Outcome outcome)
+{
+    m_isLastNotTaken = false;
+    if (m_pasting == Pasting::No || m_paste->run() != m_pasteRun)
+        return; // it was begun by somebody else
+    const QString words = pasteWords(outcome, m_paste->request().type, m_paste->request().keys, m_wording);
+    if (m_pasting == Pasting::Choosing) {
+        m_pasting = Pasting::Ending;
+        m_closingWords = words;
+        closeIfDone();
+        return;
+    }
+    m_pasting = Pasting::No;
+    if (!words.isEmpty()) {
+        m_notification.show(words);
+        m_isLastNotTaken = outcome == Outcome::NotTaken;
+    }
+}
+
+void MainWindow::dropPaste()
+{
+    m_paste->end();
+    m_pasting = Pasting::No;
+    if (m_isCopied) // else it is said when it is
+        showSaid();
+}
+
+// A key that is still held would go on typing into the program below.
+void MainWindow::closeIfDone()
+{
+    if (m_pasting != Pasting::Ending || !m_isCopied || !m_held.isEmpty())
+        return;
+    m_pasting = Pasting::No;
+    close();
+    m_notification.show(m_closingWords);
 }
 
 void MainWindow::showSaid(const QString& words)
@@ -1276,6 +1434,8 @@ void MainWindow::select(int row)
 
 bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 {
+    if (isPastingHere())
+        return true;
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     const bool isInSearchText = origin == m_search, isInFiles = qobject_cast<FileList*>(origin);
     if (modifiers == Qt::NoModifier) {
@@ -1286,7 +1446,7 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Return:
         case Qt::Key_Enter:
             if (!event->isAutoRepeat())
-                copy(false);
+                copy({.pastes = true});
             return true;
         case Qt::Key_Delete:
             if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
@@ -1315,7 +1475,7 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     }
     if (modifiers == Qt::ShiftModifier && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         if (!event->isAutoRepeat())
-            copy(true);
+            copy({.plain = true, .pastes = true});
         return true;
     }
     if (modifiers != Qt::ControlModifier)
@@ -1339,7 +1499,7 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         if (m_preview->copySelection())
             showSaid();
         else if (!event->isAutoRepeat())
-            copy(false);
+            copy({});
         return true;
     case Qt::Key_Z:
         if (m_offer.deletions.isEmpty() && m_offer.unconfirmed == 0)
@@ -1360,8 +1520,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 
 void MainWindow::fitStatus()
 {
-    const int needed = m_recordingState->sizeHint().width() + m_status->sizeHint().width() + m_hints->sizeHint().width();
-    m_hints->setVisible(needed + m_look.px(70) <= width());
+    const int room = width() - m_look.px(70) - m_recordingState->sizeHint().width() - m_status->sizeHint().width();
+    const auto fits = [&] {
+        m_hints->layout()->invalidate();
+        return m_hints->sizeHint().width() <= room;
+    };
+    m_enter->parentWidget()->updateGeometry(); // else its size from before the last text counts
+    for (QWidget* part : std::as_const(m_hintParts))
+        part->show();
+    for (QWidget* part : std::as_const(m_hintParts)) {
+        if (fits())
+            break;
+        part->hide();
+    }
+    m_hints->setVisible(fits());
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event)
@@ -1381,13 +1553,22 @@ bool MainWindow::event(QEvent* event)
 void MainWindow::changeEvent(QEvent* event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::ActivationChange && isActiveWindow())
+    if (event->type() != QEvent::ActivationChange)
+        return;
+    if (isActiveWindow())
         m_contents.checkAgain(); // much may have happened to the files meanwhile
+    else if (isPastingHere()) // the user has gone to another window: Clip does not take the keyboard from it
+        dropPaste();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_waitingCopy.reset();
+    if (isPastingHere()) { // by the user
+        m_paste->end();
+        m_pasting = Pasting::No;
+    }
+    m_notices->hide(Notices::Kind::PasteRefused); // once is enough
     endOffer();
     m_actions.cancel();
     m_preview->setWaiting(false);

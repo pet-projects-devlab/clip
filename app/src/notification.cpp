@@ -8,6 +8,8 @@
 #include <QEvent>
 #include <QWidget>
 
+#include <utility>
+
 namespace clip::app {
 
 namespace {
@@ -26,11 +28,30 @@ void CopyNotification::show(const QString& words)
                         {QStringLiteral("urgency"), QVariant::fromValue(uchar{0})}}
          << 3'000;
     auto* answer = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer, number = ++m_number] {
         answer->deleteLater();
-        if (const QDBusPendingReply<uint> id = *answer; !id.isError())
+        const QDBusPendingReply<uint> id = *answer;
+        if (id.isError())
+            return;
+        if (number > m_withdrawnTo)
             m_id = id.value();
+        else
+            close(id.value());
     });
+}
+
+void CopyNotification::withdraw()
+{
+    m_withdrawnTo = m_number;
+    if (m_id != 0)
+        close(std::exchange(m_id, 0));
+}
+
+void CopyNotification::close(uint id)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(serviceName, servicePath, serviceName, QStringLiteral("CloseNotification"));
+    call << id;
+    m_bus.asyncCall(call);
 }
 
 TroubleNotification::TroubleNotification(Recording& recording, QWidget& window, const Wording& wording, const QDBusConnection& bus, int afterMs)

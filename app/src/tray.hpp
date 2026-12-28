@@ -43,6 +43,8 @@ private:
     bool m_isOver = false;
     QMenu m_menu;
     QAction* m_state;
+    QAction* m_open;
+    QAction* m_package; // in the menu when another one is needed
     QAction* m_pause;
     std::optional<TrayLook> m_look;
     std::unique_ptr<QSystemTrayIcon> m_icon; // not before there is a tray: Qt looks for one only once

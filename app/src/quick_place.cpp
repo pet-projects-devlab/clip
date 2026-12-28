@@ -1,4 +1,5 @@
 #include "quick_place.hpp"
+#include "held_keys.hpp"
 
 #include <KWindowInfo>
 #include <KX11Extras>
@@ -10,11 +11,7 @@
 #include <QWidget>
 #include <QWindow>
 
-#include <xcb/xcb.h>
-
 #include <algorithm>
-#include <cstdlib>
-#include <memory>
 
 namespace clip::app {
 
@@ -101,13 +98,7 @@ void QuickPlace::show()
 
 bool QuickPlace::isStillDown(quint32 scanCode) const
 {
-    const auto* x11 = m_kind == Kind::X11 ? qGuiApp->nativeInterface<QNativeInterface::QX11Application>() : nullptr;
-    if (!x11 || scanCode > 255)
-        return false;
-    xcb_connection_t* connection = x11->connection();
-    const std::unique_ptr<xcb_query_keymap_reply_t, decltype(&std::free)> keys(
-        xcb_query_keymap_reply(connection, xcb_query_keymap(connection), nullptr), &std::free);
-    return keys && (keys->keys[scanCode / 8] >> (scanCode % 8) & 1) != 0;
+    return m_kind == Kind::X11 && isKeyDownOnX11(scanCode);
 }
 
 } // namespace clip::app

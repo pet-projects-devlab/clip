@@ -7,7 +7,8 @@ include(GNUInstallDirs)
 set(CMAKE_AUTOMOC ON)
 
 # The messages between clip and clip-recorder, used by both.
-add_library(clip_handover STATIC src/handover.cpp src/process.cpp src/process.hpp)
+configure_file(src/version.cpp.in version.cpp @ONLY)
+add_library(clip_handover STATIC src/handover.cpp src/process.cpp src/process.hpp ${CMAKE_CURRENT_BINARY_DIR}/version.cpp)
 target_include_directories(clip_handover PUBLIC src)
 target_link_libraries(clip_handover PUBLIC clip::core Qt6::Core Qt6::Network PRIVATE clip_warnings)
 
@@ -41,7 +42,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
     target_compile_definitions(clip_handover PRIVATE CLIP_TEST_TIMES)
     # Offers clipboard contents of every kind, also bad ones, for the tests. Never installed.
     add_executable(clip-offer dev/clip_offer.cpp)
-    target_link_libraries(clip-offer PRIVATE Qt6::Gui KF6::GuiAddons PkgConfig::XCB clip_warnings)
+    target_link_libraries(clip-offer PRIVATE Qt6::Gui KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB clip_warnings)
     # A KWin that the tests can stop. Never installed.
     add_executable(played-kwin dev/played_kwin.cpp)
     target_link_libraries(played-kwin PRIVATE Qt6::Core Qt6::DBus clip_warnings)

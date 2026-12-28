@@ -4,9 +4,11 @@
 #include "handover.hpp"
 #include "history_service.hpp"
 #include "process.hpp"
+#include "program_files.hpp"
 #include "session_notes.hpp"
 
 #include <QLocalServer>
+#include <QPointer>
 #include <QTimer>
 
 #include <array>
@@ -22,10 +24,13 @@ class Recording : public QObject {
 public:
     struct Settings {
         QString recorder;           // the program; empty means the one beside this program
+        const ProgramFiles* files = nullptr; // knows the recorder of this version, also after an update
         QString platform;           // for it; empty means the one of this session
         bool isSessionStart = false; // on a desktop that puts back what the last session had on the clipboard
-        int adoptMs = 1'000;        // for a recorder that is still running
+        bool isAfterUpdate = false; // then the recorder of the earlier version has ended already
+        int adoptMs = handover::timeFor("adopt", 1'000);        // for a recorder that is still running
         int saveAgainMs = 5'000;
+        int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
         GnomeExtension::Times extension;
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -67,6 +72,10 @@ public:
 
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
+    // The same before another version takes over: what must not get into the history stays out there too.
+    void handOver(int ms);
+    // Whether a copy is being read or waits. A history that cannot be used without another version is no reason to wait.
+    bool isAtWork() const;
 
     // Starting: GNOME's extension is not there yet, or not during a locked screen.
     enum class State { On, Paused, Starting, NotWorking, Unsupported };
@@ -78,6 +87,8 @@ public:
     void dismissReport(); // all but the loop
     void dismissLoop();
     int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
+    // The recorder works, but the system has another Qt than the one that Clip was built for.
+    bool doesNotFitQt() const { return m_doesNotFitQt; }
     qint64 recorderPid() const { return m_connection ? m_pid : 0; }
     // It has ended too often, and is not started any more.
     bool isRecorderGivenUp() const { return m_isGivenUp; }
@@ -85,6 +96,10 @@ public:
     // On GNOME: why the extension does not work.
     std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
     void turnOnExtension() { m_extension.turnOn(); }
+
+    // The entry that is on the clipboard now, if another program has copied it, it is saved and nobody has copied since;
+    // else none, also in doubt. Answers within a second, perhaps at once, and not if the context has gone.
+    void presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer);
 
 signals:
     void changed(); // anything of the above
@@ -113,6 +128,20 @@ private:
         int failures = 0;
     };
 
+    // A copy of a recorder, and what has become of it.
+    struct Taken {
+        qint64 pid = 0;
+        quint64 number = 0;
+        quint64 id = 0; // here
+        std::optional<qint64> entry; // once it is saved
+    };
+    struct Question {
+        quint64 number = 0;
+        QPointer<QObject> context;
+        std::function<void(std::optional<qint64>)> answer;
+        std::optional<quint64> id; // of the copy, which is not saved yet
+    };
+
     static Identity identityOf(const QList<Format>& formats, const QList<FileDetails>& files, const std::optional<QSize>& imageSize);
 
     void historyOpened(const Result<Opening>& opening);
@@ -121,6 +150,7 @@ private:
     void disconnected();
     void recorderCrashed();
     void endWhenDone();
+    void noteForNext();
 
     void tryFailed();
 
@@ -132,6 +162,7 @@ private:
     void take(const handover::Copy& copy);
     void take(const handover::Problem& problem);
     void take(const handover::Goodbye& goodbye);
+    void take(const handover::Current& current);
     template <class T>
     void take(const T&) {} // means nothing here
 
@@ -141,6 +172,9 @@ private:
     void forgetTrouble();
     void savingDone(quint64 id, const Result<qint64>& result);
     void settleFirst();
+    void noteSaved(quint64 id, qint64 entry);
+    void noteLost(quint64 id);
+    void answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry);
     void dropOldest();
     void setTrouble(std::optional<StoreError> trouble);
 
@@ -157,8 +191,13 @@ private:
     QTimer m_noHello;
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
+    bool m_isAfterUpdate = false;
     bool m_isUnsupported = false;
+    bool m_doesNotFitQt = false;
+    QDeadlineTimer m_quiet{0}; // more copies may follow the last one
     bool m_isOutdated = false; // it has another version
+    bool m_isForeign = false;  // even another file
+    bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
@@ -170,6 +209,10 @@ private:
     qint64 m_waitingBytes = 0;
     quint64 m_lastId = 0;
     std::optional<Identity> m_lastTaken;
+    quint64 m_lastTakenId = 0;
+    std::deque<Taken> m_taken; // the last ones
+    QList<Question> m_questions;
+    quint64 m_lastQuestion = 0;
     qint64 m_lastTakenMs = 0; // when it was copied
     bool m_isLastTakenPicture = false;
     QList<std::pair<HistoryStore::Range, qint64>> m_forgotten; // times that were cleared, and when
@@ -183,6 +226,7 @@ private:
 
     std::optional<QDeadlineTimer> m_finish;
     bool m_isOver = false;
+    bool m_isHandingOver = false;
 
     std::optional<StoreError> m_trouble;
     Report m_report;

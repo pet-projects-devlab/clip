@@ -108,7 +108,7 @@ void Link::startClip()
 {
     if (!m_restarts.allows())
         return; // the copies wait here for a clip that somebody else starts
-    QProcess::startDetached(QCoreApplication::applicationDirPath() + QStringLiteral("/clip"), {QStringLiteral("--background")});
+    QProcess::startDetached(programFolder() + QStringLiteral("/clip"), {QStringLiteral("--background")});
     m_startClip.start(5'000); // unless it connects before
 }
 
@@ -162,6 +162,8 @@ void Link::take(const Message& message)
         emit pauseChanged(pause->on || m_finish);
     } else if (const auto* finish = std::get_if<Finish>(&message)) {
         this->finish(finish->milliseconds);
+    } else if (const auto* question = std::get_if<AreYouCurrent>(&message)) {
+        emit currentAsked(question->number);
     } else if (std::holds_alternative<Goodbye>(message)) {
         end();
     } else if (std::holds_alternative<Ping>(message)) {
@@ -241,15 +243,21 @@ void Link::readSoFar(const NewEntry& entry)
         m_current->soFar = entry;
 }
 
-void Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
+quint64 Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     const auto lock = lockUnlessGivenUp();
     m_current.reset();
     // The copy goes first: if this process ends in between, the content is read once more, which does no harm.
-    if (entry)
-        keep(*entry, onlyIfNew);
+    const quint64 number = entry ? keep(*entry, onlyIfNew) : 0;
     m_lastDone = ReadingDone{result};
     QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
+    return number;
+}
+
+void Link::answerCurrent(quint64 question, quint64 copy)
+{
+    const auto lock = lockUnlessGivenUp();
+    QMetaObject::invokeMethod(this, [this, answer = handover::Current{question, copy}] { send(answer); }, Qt::QueuedConnection);
 }
 
 void Link::problem(ProblemKind kind)
@@ -259,7 +267,7 @@ void Link::problem(ProblemKind kind)
         count(kind, 1);
 }
 
-void Link::keep(const NewEntry& entry, bool onlyIfNew)
+quint64 Link::keep(const NewEntry& entry, bool onlyIfNew)
 {
     const Copy copy{++m_lastNumber, onlyIfNew, entry};
     // While clip is there it has them too, keeps the same limit and counts what it drops.
@@ -267,6 +275,7 @@ void Link::keep(const NewEntry& entry, bool onlyIfNew)
     if (dropped > 0 && m_isClipAway)
         count(ProblemKind::Lost, dropped);
     QMetaObject::invokeMethod(this, [this, copy] { send(copy); }, Qt::QueuedConnection);
+    return copy.number;
 }
 
 void Link::count(ProblemKind kind, int number)

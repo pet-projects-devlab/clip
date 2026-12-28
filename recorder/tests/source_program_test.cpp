@@ -288,6 +288,7 @@ TEST_CASE("Built for another version of Qt")
     ClipRecording reading;
     qunsetenv("CLIP_TEST_TIMES");
     const qint64 recorder = reading.recording->recorderPid();
+    CHECK(reading.recording->doesNotFitQt());
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
     offer.copy();
@@ -353,7 +354,7 @@ TEST_CASE("Titles stay out")
     QByteArray messages, said;
     const auto listen = [&] {
         messages += monitor.readAllStandardOutput();
-        said += clip.process.readAllStandardError() + clip.process.readAllStandardOutput();
+        said += clip.errors() + clip.process.readAllStandardOutput();
     };
     Offering offer(window("org.example.one", "text") + QStringList{"--window-title", title});
     kwin.activate("org.example.one");

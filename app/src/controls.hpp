@@ -36,7 +36,8 @@ public:
     void setSymbol(Icon symbol) { m_symbol = symbol; }
     void setTrailingSymbol(Icon symbol) { m_trailing = symbol; }
     void setWidth(double width) { m_width = width; } // at least; then the label stands at the left and the trailing symbol at the right
-    void setKey(const QString& key) { m_key = key; } // the key that does the same
+    void setKey(const QString& key); // that does the same
+    const QString& key() const { return m_key; }
 
     // It does nothing for a moment and looks like that, but keeps the keyboard focus, which a disabled one would lose.
     void setWaiting(bool waiting);

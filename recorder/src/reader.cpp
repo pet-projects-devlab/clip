@@ -3,6 +3,7 @@
 #include "process.hpp"
 
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QImageReader>
 #include <QStringDecoder>
@@ -40,6 +41,8 @@ QByteArray fingerprintOf(const QList<QByteArray>& names)
     }
     return hash.result();
 }
+
+QByteArray hashOf(const QByteArray& text) { return QCryptographicHash::hash(text, QCryptographicHash::Sha256); }
 
 // The positions of the formats to take, -1 if there is none.
 struct Choice {
@@ -177,8 +180,70 @@ void Reader::setPaused(bool on)
     }
 }
 
+void Reader::askCurrent(std::function<void(quint64)> answer)
+{
+    m_questions.push_back(std::move(answer));
+    answerQuestions();
+}
+
+void Reader::answerLater()
+{
+    if (!m_questions.empty())
+        QMetaObject::invokeMethod(this, &Reader::answerQuestions, Qt::QueuedConnection);
+}
+
+void Reader::answerQuestions()
+{
+    // A reading that runs or waits ends with a call of answerLater().
+    if (m_isAnswering || m_isReading || m_waiting || m_questions.empty())
+        return;
+    const std::size_t asked = m_questions.size(); // others may come now, and for them it would be too early
+    m_isAnswering = true;
+    m_source.catchUp();
+    QCoreApplication::processEvents(); // hands the changes to this object
+    m_isAnswering = false;
+    if (m_isReading || m_waiting)
+        return;
+    compareRefill();
+    if (m_waiting) {
+        QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+        return;
+    }
+    for (std::size_t i = 0; i < asked; ++i) {
+        const auto answer = std::move(m_questions.front());
+        m_questions.pop_front();
+        answer(m_current);
+    }
+    answerLater();
+}
+
+// A refill is kept out unread. But the function that pastes the present copy has to know whether it is the copy from before.
+void Reader::compareRefill()
+{
+    if (m_refilled == 0)
+        return;
+    m_isReading = true; // a change that comes now waits
+    m_source.readingBegins();
+    const bool isSame = isSameText(m_refillNames);
+    m_source.readingEnds();
+    m_isReading = false;
+    if (const quint64 refilled = std::exchange(m_refilled, 0); isSame)
+        m_current = refilled; // 0 after a change
+}
+
 void Reader::takeChange(const Change& change)
 {
+    ++m_changes;
+    const quint64 refilled = std::exchange(m_refilled, 0);
+    const quint64 before = std::max(std::exchange(m_current, 0), refilled); // one of them is 0
+    if (change.emptied) {
+        if (before != 0) // else it may be told twice
+            m_beforeEmptied = before;
+        return;
+    }
+    // Only a refill right after it can bring the copy back.
+    if (m_isPaused || m_waiting || change.changes != 1)
+        m_beforeEmptied = 0;
     if (m_isPaused) {
         m_hasFailed = false;
         return;
@@ -187,6 +252,7 @@ void Reader::takeChange(const Change& change)
     if (isInLoop && m_wasReadInLoop && (m_isReading || m_sinceReading.elapsed() < m_limits.quietMs)) {
         // The reading has caused it, and the next one would cause another.
         m_hasFailed = false;
+        m_beforeEmptied = 0;
         m_loopEnd.start(m_limits.loopEndMs);
         return;
     }
@@ -206,8 +272,11 @@ void Reader::takeWaiting()
         m_waiting.reset();
         m_hasFailed = false;
     }
-    if (!m_waiting || m_isReading || m_loopQuiet.isActive())
+    if (!m_waiting || m_isReading || m_loopQuiet.isActive()) {
+        if (!m_waiting)
+            answerLater();
         return;
+    }
     const Waiting next = *std::exchange(m_waiting, {});
     const Welcome known = m_known;
     readNow(next.change, next.copiedAt, next.change.present ? &known : nullptr);
@@ -217,6 +286,7 @@ void Reader::readNow(const Change& change, const QDateTime& copiedAt, const Welc
 {
     m_wasReadInLoop = m_isLoop;
     m_isReading = true;
+    m_changesBefore = m_changes;
     m_source.readingBegins();
     read(change, copiedAt, known);
     m_source.readingEnds();
@@ -224,6 +294,8 @@ void Reader::readNow(const Change& change, const QDateTime& copiedAt, const Welc
     m_sinceReading.start();
     if (m_waiting)
         QMetaObject::invokeMethod(this, &Reader::takeWaiting, Qt::QueuedConnection);
+    else
+        answerLater();
 }
 
 bool Reader::isLoop(const Change& change)
@@ -258,16 +330,30 @@ bool Reader::isFromLastSession(const Change& change, bool isPresent)
     return login && (isPresent || (!login->hasExpired() && change.changes == 1));
 }
 
+// Whether the desktop has put back the copy that was read last. Its own history does not keep every copy, and then an
+// earlier one comes.
+bool Reader::isSameText(const QList<QByteArray>& names)
+{
+    const qsizetype position = choiceFrom(names).plainText;
+    if (m_plainSize < 0 || position < 0)
+        return false;
+    const Content text = m_source.read(names[position], m_plainSize, QDeadlineTimer(1'000));
+    return text.outcome == Outcome::Complete && text.data.size() == m_plainSize && hashOf(text.data) == m_plainText;
+}
+
 void Reader::end(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     m_known.keptOut = result == ReadingResult::KeptOut;
     m_known.tries = result == ReadingResult::Failed ? 2 : 0; // not again
-    m_listener.readingEnds(result, entry, onlyIfNew);
+    const quint64 number = m_listener.readingEnds(result, entry, onlyIfNew);
+    if (m_changes == m_changesBefore)
+        m_current = number;
 }
 
 void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome* known)
 {
     const bool onlyIfNew = known != nullptr;
+    const quint64 beforeEmptied = std::exchange(m_beforeEmptied, 0);
     const Offer offer = m_source.offer();
     if (!offer.names.isEmpty() && isFromLastSession(change, onlyIfNew)) {
         m_hasFailed = false;
@@ -281,6 +367,10 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
+        if (change.changes == 1 && m_changes == m_changesBefore) {
+            m_refilled = beforeEmptied;
+            m_refillNames = offer.names;
+        }
         return;
     }
     m_hasFailed = false;
@@ -308,6 +398,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         return;
     }
     m_listener.readingBegins(fingerprint, Stage::Content, deadline, onlyIfNew);
+    m_plainSize = -1;
 
     std::map<qsizetype, QByteArray> taken; // by position, so in the offered order
     QByteArray madeText; // from the HTML
@@ -364,8 +455,11 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         hasPlainText = false;
         isBlankOffered = true;
     }
-    if (hasPlainText)
+    if (hasPlainText) {
+        m_plainText = hashOf(taken[choice.plainText]);
+        m_plainSize = taken[choice.plainText].size();
         m_listener.readSoFar(soFar());
+    }
     if (take(choice.files)) {
         const QByteArrayList addresses =
             addressesIn(taken[choice.files], kindOf(names[choice.files]) == "x-special/gnome-copied-files");

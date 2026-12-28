@@ -2,6 +2,7 @@
 #include "kgui_source.hpp"
 #include "link.hpp"
 #include "process.hpp"
+#include "wayland_access.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -17,6 +18,13 @@ using namespace clip;
 int main(int argc, char** argv)
 {
     handover::switchOffCrashDumps();
+    handover::setProcessName("clip-recorder");
+    if (handover::hasArgument(argc, argv, "--version")) {
+        std::printf("clip-recorder %s\n", handover::version);
+        return 0;
+    }
+    if (handover::hasArgument(argc, argv, "--check"))
+        return handover::checkQt("clip-recorder", argc, argv);
     const QGuiApplication app(argc, argv);
     QGuiApplication::setQuitOnLastWindowClosed(false);
 
@@ -50,7 +58,8 @@ int main(int argc, char** argv)
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
         if (recorder::KguiSource::isSupported()) {
             source = std::make_unique<recorder::KguiSource>();
-            link.setState({handover::RecorderState::Recording, {}});
+            const bool fits = !QGuiApplication::platformName().startsWith(u"wayland") || handover::waylandConnection();
+            link.setState({handover::RecorderState::Recording, fits ? QString() : QString(handover::otherQt)});
         } else if (recorder::ExtensionSource::isSupported()) {
             auto made = std::make_unique<recorder::ExtensionSource>();
             extension = made.get();
@@ -89,6 +98,12 @@ int main(int argc, char** argv)
             extension->afterWaitingReports(goOn);
         else
             goOn();
+    }, Qt::QueuedConnection);
+    QObject::connect(&link, &recorder::Link::currentAsked, &app, [&](quint64 question) {
+        if (reader)
+            reader->askCurrent([&link, question](quint64 copy) { link.answerCurrent(question, copy); });
+        else
+            link.answerCurrent(question, 0);
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
     const handover::TerminationRequest termination;

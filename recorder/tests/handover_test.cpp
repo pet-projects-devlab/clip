@@ -76,7 +76,9 @@ TEST_CASE("Hand-over messages survive the way")
                                   Finish{5'000},
                                   Ping{},
                                   Pong{},
-                                  Goodbye{Farewell::GaveUp}};
+                                  Goodbye{Farewell::GaveUp},
+                                  AreYouCurrent{11},
+                                  Current{11, 7}};
     Ends ends;
     for (const Message& message : messages) {
         ends.near->send(message);

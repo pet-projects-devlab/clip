@@ -20,8 +20,8 @@ public:
     virtual void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) = 0;
     // What would be recorded if nothing more came.
     virtual void readSoFar(const NewEntry& entry) = 0;
-    // `entry` exists if something was taken.
-    virtual void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) = 0;
+    // `entry` exists if something was taken. Returns the number of the copy that it has become, else 0.
+    virtual quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) = 0;
     virtual void problem(handover::ProblemKind kind) = 0;
 };
 
@@ -50,6 +50,10 @@ public:
     void begin(const handover::Welcome& known);
     void setPaused(bool on); // from any thread
 
+    // Tells the number of the copy that is on the clipboard now; 0 if it is none, or if that is not certain. While
+    // something is read the answer comes after it.
+    void askCurrent(std::function<void(quint64)> answer);
+
 private:
     void takeChange(const Change& change);
     void takeWaiting();
@@ -60,8 +64,12 @@ private:
     // Whether the desktop has put it back at the login. True at most once.
     bool isFromLastSession(const Change& change, bool isPresent);
     bool isLoop(const Change& change);
+    void compareRefill();
     // What the mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
+    bool isSameText(const QList<QByteArray>& names);
+    void answerQuestions();
+    void answerLater(); // if somebody waits
     QList<FileDetails> detailsOf(const QByteArrayList& addresses) const;
 
     ClipboardSource& m_source;
@@ -87,6 +95,17 @@ private:
         QDateTime copiedAt;
     };
     std::optional<Waiting> m_waiting; // came while another content was read
+
+    quint64 m_current = 0; // the copy that is on the clipboard
+    quint64 m_refilled = 0; // the one that the desktop has probably put back; compared only when somebody asks
+    QList<QByteArray> m_refillNames;
+    QByteArray m_plainText; // of the copy read last, as a hash
+    qsizetype m_plainSize = -1; // -1: it has none
+    quint64 m_beforeEmptied = 0; // the one before the last change, if that has emptied the clipboard
+    quint64 m_changes = 0;
+    quint64 m_changesBefore = 0; // the present or last reading
+    std::deque<std::function<void(quint64)>> m_questions;
+    bool m_isAnswering = false;
 };
 
 } // namespace clip::recorder

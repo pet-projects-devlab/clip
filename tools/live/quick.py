@@ -246,6 +246,8 @@ def choose(rounds='10'):
             if returned:
                 back.append(took)
             held = clipboard()
+            time.sleep(0.5)  # Enter pastes, too
+            program.expected += f'{word} нижняя строка'
             program.type('z')
             good = came and typed and returned and held == f'{word} нижняя строка'
             arrived += good
@@ -257,6 +259,8 @@ def choose(rounds='10'):
             wait(lambda: is_typed('wort12'), 3)
             keys().hold('enter', 2)
             wait(program.is_active, 2)
+            time.sleep(0.5)
+            program.expected += 'wort12 верхняя строка'
         text = program.text()
         say(f'{name}: nothing but its own letters' + (', Enter was held once' if name == names[0] else ''), text == program.expected,
             f'{text!r}, expected {program.expected!r}')
@@ -301,17 +305,17 @@ def wheel(steps):
 
 
 def paste():
-    """2: the user presses Ctrl+V."""
+    """2: Enter pastes."""
     program = Program('editor')
     keys().press(*QUICK)
     keys().type('wort20')
     wait(lambda: is_typed('wort20'), 3)
     keys().press('enter')
     wait(program.is_active, 3)
-    picture('quick-notification')
-    keys().press('leftctrl', 'v')
+    time.sleep(0.5)
+    picture('quick-pasted')
     text = program.text()
-    say('Ctrl+V pastes the entry', text == 'start wort20 верхняя строка', repr(text))
+    say('Enter pastes the entry', text == 'start wort20 верхняя строка', repr(text))
     program.close()
 
 
@@ -447,7 +451,7 @@ def plasma(method, signature, *arguments):
     return output('busctl', '--user', 'call', 'org.kde.kglobalaccel', '/kglobalaccel', 'org.kde.KGlobalAccel', method, signature, *arguments)
 
 
-def combination(action, code=None, component='clip'):
+def combination(action, code=None, component='org.clip.Clip'):
     """Sets it as the settings page does, or says what is set now. 0 removes it."""
     names = ('4', component, action, component, action)
     if code is None:
@@ -488,7 +492,7 @@ def taken():
     """9: a command of the user has the combination before Clip's first start."""
     check.quit_clip()
     for action in ('quick-paste', 'history'):
-        plasma('unregister', 'ss', 'clip', action)
+        plasma('unregister', 'ss', 'org.clip.Clip', action)
     (pathlib.Path(os.environ.get('XDG_CONFIG_HOME', check.HOME / '.config')) / 'clip' / 'clip.conf').unlink(missing_ok=True)
     mark = FOLDER / 'mark'
     mark.unlink(missing_ok=True)

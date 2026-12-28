@@ -306,6 +306,54 @@ TEST_CASE("Tray icon shows the state")
     shows(TrayLook::Recording, "Запись включена"); // formatting that was left out is no trouble
 }
 
+TEST_CASE("Another Qt is told")
+{
+    PlayedTray desktop;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const Tray tray(*test.recording, Wording(Language::Russian));
+    REQUIRE(desktop.hasIcon());
+    REQUIRE(eventually([&] { return desktop.toolTip() == "Clip · Запись включена"; }));
+    const auto count = desktop.menu().size();
+    CHECK_FALSE(test.child("otherQt")->isVisible());
+    test.recorder->send(State{RecorderState::Recording, "other-qt"});
+    REQUIRE(eventually([&] { return test.child("otherQt")->isVisible(); }));
+    CHECK(test.label("otherQt")
+          == u"Система обновила библиотеку Qt, и этот пакет Clip к ней не подходит. Запись работает, но названия программ и вставка "
+             "в программы не действуют. Установите новый пакет Clip.");
+    CHECK(eventually([&] { return desktop.toolTip() == "Clip · Запись включена\nНужен новый пакет Clip"; }));
+    const auto menu = desktop.menu();
+    CHECK(menu.size() == count + 1);
+    CHECK(menu.value(0).text == u"Запись включена");
+    CHECK(menu.value(1).text == u"Нужен новый пакет Clip");
+    CHECK_FALSE(menu.value(1).isEnabled);
+    CHECK(lookOf(desktop.picture(22)) == TrayLook::Recording);
+    test.copy("copied");
+    CHECK(eventually([&] { return test.titles().value(0) == u"copied"; }));
+}
+
+TEST_CASE("Message about Qt is dismissed")
+{
+    PlayedTray desktop;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const Tray tray(*test.recording, Wording(Language::Russian));
+    REQUIRE(desktop.hasIcon());
+    test.recorder->send(State{RecorderState::Recording, "other-qt"});
+    REQUIRE(eventually([&] { return test.child("otherQt")->isVisible(); }));
+    test.click("otherQtDismiss");
+    CHECK_FALSE(test.child("otherQt")->isVisible());
+    test.recorder.reset(); // as after a crash
+    test.received.clear();
+    test.connectRecorder();
+    test.recorder->send(State{RecorderState::Recording, "other-qt"});
+    QTest::qWait(300);
+    CHECK_FALSE(test.child("otherQt")->isVisible());
+    CHECK(desktop.menu().value(1).text == u"Нужен новый пакет Clip");
+}
+
 TEST_CASE("Tray names the trouble with the extension")
 {
     PlayedTray desktop;

@@ -31,11 +31,14 @@ inline constexpr Text hotkeyTaken{
     u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
 inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
                                    u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
+inline constexpr Text plainByHand{u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду %1.",
+                                  u"You can paste without formatting by a key of your own: add the command %1 in the keyboard settings."};
 inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
 inline constexpr Text notSet{u"не задано", u"not set"};
 inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
 inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
+inline constexpr Text pastePlain{u"Вставить без оформления", u"Paste without formatting"};
 inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
 inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
@@ -118,7 +121,16 @@ inline constexpr Text pin{u"Закрепить", u"Pin"};
 inline constexpr Text unpin{u"Открепить", u"Unpin"};
 inline constexpr Text remove{u"Удалить", u"Delete"};
 inline constexpr Text copied{u"Скопировано", u"Copied"};
-inline constexpr Text copiedNowPaste{u"Скопировано. Нажмите Ctrl+V", u"Copied. Press Ctrl+V"};
+inline constexpr Text copiedPress{u"Скопировано. Нажмите %1", u"Copied. Press %1"};
+inline constexpr Text copiedOwnCommand{u"Скопировано. Вставьте командой самой программы", u"Copied. Paste with the program's own command"};
+inline constexpr Text picturesNotTaken{u"Скопировано. Похоже, программа не принимает картинки", u"Copied. The program does not seem to take pictures"};
+inline constexpr Text filesNotTaken{u"Скопировано. Похоже, программа не принимает файлы", u"Copied. The program does not seem to take files"};
+inline constexpr Text pasteKeyTaken{u"Скопировано. Clip не может вставить: сочетание %1 занято в системе",
+                                    u"Copied. Clip cannot paste: %1 is taken by a global shortcut"};
+inline constexpr Text clipboardLost{u"Не вставлено: буфер обмена изменила другая программа",
+                                    u"Not pasted: another program has changed the clipboard"};
+inline constexpr Text pasteRefused{u"Рабочий стол не даёт Clip вставлять записи. Clip копирует их, вставляйте сочетанием Ctrl+V.",
+                                   u"The desktop does not let Clip paste. Clip copies the entries; press Ctrl+V to paste them."};
 inline constexpr Text entryDeleted{u"Запись удалена", u"Entry deleted"};
 inline constexpr Text entriesDeleted{u"Удалено записей: %1", u"Entries deleted: %1"};
 inline constexpr Text undo{u"Отменить", u"Undo"};
@@ -205,6 +217,8 @@ inline constexpr Text historyBusy{u"История занята другой п�
 inline constexpr Text diskFull{u"На диске нет места.", u"The disk is full."};
 inline constexpr Text cannotOpen{u"Не удалось открыть историю.", u"The history could not be opened."};
 
+inline constexpr Text copyNotInHistory{u"Этой копии нет в истории, вставить без оформления нельзя",
+                                       u"This copy is not in the history, so it cannot be pasted without formatting"};
 inline constexpr Text noPlainText{u"В этой записи нет простого текста", u"This entry has no plain text"};
 inline constexpr Text readFailed{u"Не удалось прочитать историю: %1.", u"The history could not be read: %1."};
 inline constexpr Text copyFailed{u"Не удалось скопировать: %1", u"Could not copy: %1"};
@@ -248,6 +262,13 @@ inline constexpr Text gnomeVersion{u"Clip пока не поддерживает
                                    u"Clip does not support GNOME %1 yet. Your history is safe; recording goes on after an update of Clip."};
 inline constexpr Text extensionError{u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова. %1",
                                      u"Clip's extension stopped because of an error. Log out and log in again. %1"};
+inline constexpr Text newVersionWaits{u"Clip обновлён. Новая версия запустится, когда вы закроете это окно.",
+                                      u"Clip was updated. The new version starts when you close this window."};
+inline constexpr Text otherQt{u"Система обновила библиотеку Qt, и этот пакет Clip к ней не подходит. Запись работает, но названия программ и "
+                               u"вставка в программы не действуют. Установите новый пакет Clip.",
+                              u"Your system has updated the Qt library, and this package of Clip does not fit it. Recording works, but "
+                               u"program names and pasting into programs do not. Install a new package of Clip."};
+inline constexpr Text newPackageNeeded{u"Нужен новый пакет Clip", u"A new package of Clip is needed"};
 inline constexpr Text clipUpdated{u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.",
                                   u"Clip was updated. Log out and log in again so that recording goes on."};
 inline constexpr Text notRecording{u"Clip не записывает скопированное", u"Clip is not recording"};
@@ -363,6 +384,8 @@ inline constexpr Text copiedTooOften{u"Одна из программ менял
 
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
+inline constexpr Text keyPaste{u"вставить", u"paste"};
+inline constexpr Text keyPasteInto{u"вставить в «%1»", u"paste into “%1”"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
 inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
 inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};

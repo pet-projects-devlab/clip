@@ -2,6 +2,7 @@
 
 #include "clip/history_store.hpp"
 
+#include <QLatin1StringView>
 #include <QLocalSocket>
 #include <QObject>
 
@@ -13,7 +14,7 @@ namespace clip::handover {
 
 // Of the messages. A later version must still read Copy as it is here, because after an update a recorder that is
 // still running hands over what it has.
-inline constexpr quint32 protocolVersion = 1;
+inline constexpr quint32 protocolVersion = 2;
 inline constexpr quint32 maxFrame = 80 * 1024 * 1024;
 
 enum class Stage : quint8 { Mark = 1, Content };
@@ -31,6 +32,9 @@ struct Hello {
     qint64 pid = 0;
     bool operator==(const Hello&) const = default;
 };
+// The reason of a recorder that works, but without names of programs, because Clip was built for another Qt.
+inline constexpr QLatin1StringView otherQt{"other-qt"};
+
 struct State {
     RecorderState state = RecorderState::Recording;
     QString reason; // a code, empty if there is nothing more to say
@@ -82,6 +86,18 @@ struct Finish { // read no more, hand over what waits, then end
     bool operator==(const Finish&) const = default;
 };
 
+struct AreYouCurrent { // which copy is on the clipboard now?
+    quint64 number = 0; // of the question
+    bool operator==(const AreYouCurrent&) const = default;
+};
+
+// From the recorder, behind every copy from before.
+struct Current {
+    quint64 number = 0; // of the question
+    quint64 copy = 0;   // 0: none that clip has got, or it is not certain
+    bool operator==(const Current&) const = default;
+};
+
 // From both.
 struct Ping {
     bool operator==(const Ping&) const = default;
@@ -95,7 +111,8 @@ struct Goodbye { // the end is intended
 };
 
 // The place of a type here is its number on the wire, so new ones go to the end.
-using Message = std::variant<Hello, Welcome, State, Reading, ReadingDone, Copy, Settled, Problem, Pause, Finish, Ping, Pong, Goodbye>;
+using Message = std::variant<Hello, Welcome, State, Reading, ReadingDone, Copy, Settled, Problem, Pause, Finish, Ping, Pong, Goodbye,
+                             AreYouCurrent, Current>;
 
 // The bytes on the wire: the length of the rest, the type, the fields.
 QByteArray frameOf(const Message& message);
