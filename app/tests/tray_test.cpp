@@ -134,6 +134,15 @@ public:
         return eventually([&] { return !items().isEmpty(); });
     }
 
+    // Whether the newest icon still answers.
+    bool isIconThere()
+    {
+        QDBusMessage call = QDBusMessage::createMethodCall(items().last(), "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get");
+        call << "org.kde.StatusNotifierItem" << "Status";
+        const QDBusPendingCallWatcher answer(QDBusConnection::sessionBus().asyncCall(call));
+        REQUIRE(eventually([&] { return answer.isFinished(); }));
+        return !answer.isError();
+    }
     QVariant property(const QString& name)
     {
         return ask(items().last(), "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", {"org.kde.StatusNotifierItem", name})
@@ -454,6 +463,72 @@ TEST_CASE("Tray appears later and comes back")
         desktop.reset();
         QTest::qWait(100);
     }
+}
+
+TEST_CASE("Tray icon is switched off and on")
+{
+    std::optional<PlayedTray> desktop(std::in_place);
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    Tray tray(*test.recording, Wording(Language::Russian));
+    const QSignalSpy opened(&tray, &Tray::openWanted);
+    REQUIRE(desktop->hasIcon());
+    CHECK(desktop->menu().size() > 3); // the panel has it open
+
+    tray.setWanted(false);
+    CHECK(eventually([&] { return !desktop->isIconThere(); }, 1'000));
+    desktop->hostAppears();
+    QTest::qWait(300);
+    CHECK(desktop->items().size() == 1);
+    desktop.reset();
+    desktop.emplace(); // the panel starts anew
+    test.recording->setPaused(true);
+    QTest::qWait(300);
+    CHECK(desktop->items().isEmpty());
+
+    tray.setWanted(true);
+    REQUIRE(desktop->hasIcon());
+    QTest::qWait(300);
+    CHECK(desktop->items().size() == 1);
+    CHECK(lookOf(desktop->picture(22)) == TrayLook::Paused);
+    CHECK(desktop->toolTip() == u"Clip · Запись приостановлена");
+    desktop->click("Activate");
+    CHECK(opened.size() == 1);
+    desktop->choose("Возобновить запись");
+    CHECK(eventually([&] { return !test.recording->isPaused(); }));
+
+    // Quickly, while the answers of the desktop are on their way.
+    tray.setWanted(false);
+    REQUIRE(eventually([&] { return !desktop->isIconThere(); }, 1'000));
+    for (const bool on : {true, false, true, false, true})
+        tray.setWanted(on);
+    REQUIRE(eventually([&] { return desktop->items().size() == 2; }));
+    QTest::qWait(300);
+    CHECK(desktop->items().size() == 2);
+    CHECK(desktop->isIconThere());
+    for (const bool on : {false, true, false})
+        tray.setWanted(on);
+    QTest::qWait(300);
+    CHECK_FALSE(desktop->isIconThere());
+
+    const Tray unwanted(*test.recording, Wording(Language::Russian), false);
+    QTest::qWait(300);
+    CHECK_FALSE(desktop->isIconThere());
+}
+
+TEST_CASE("Tray icon follows the settings of the program")
+{
+    PlayedTray desktop;
+    const RunningClip clip;
+    REQUIRE(desktop.hasIcon());
+    Settings& settings = clip.program->retention().settings();
+    settings.setGeneral({.hasTray = false});
+    CHECK(eventually([&] { return !desktop.isIconThere(); }, 1'000));
+    CHECK(clip.window().isVisible());
+
+    settings.setGeneral({});
+    CHECK(eventually([&] { return desktop.isIconThere(); }));
 }
 
 TEST_CASE("Desktop without a tray")
