@@ -30,6 +30,8 @@ public:
     void readingBegins() override;
     void readingEnds() override;
     void catchUp() override;
+    static bool fitsQt(); // else Clip was built for another version of it
+    bool canName() const override { return m_isX11 || (m_programs && m_programs->isWorking()); }
 
 private:
     class OwnerWatch;

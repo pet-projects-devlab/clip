@@ -34,6 +34,7 @@ public:
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
+        int namesMissingMs = 10'000; // until the user is told that programs cannot be named
         int pauseCheckMs = 5'000; // at most between two looks at the clock while a pause has an end
         std::function<qint64()> awakeMs = &app::awakeMs;
         std::function<qint64()> wallMs = &QDateTime::currentMSecsSinceEpoch; // the time of day
@@ -95,6 +96,11 @@ public:
     void dismissReport(); // all but the loop
     void dismissLoop();
     int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
+    // The recorder works, but the system has another Qt than the one that Clip was built for.
+    bool doesNotFitQt() const { return m_doesNotFitQt; }
+    // Whether the recorder can tell which program a copy comes from. Neither is true while that is not certain.
+    bool areNamesWorking() const { return m_areNamesWorking; }
+    bool areNamesMissing() const { return m_areNamesMissing; } // for a while already
     qint64 recorderPid() const { return m_connection ? m_pid : 0; }
     // It has ended too often, and is not started any more.
     bool isRecorderGivenUp() const { return m_isGivenUp; }
@@ -177,6 +183,7 @@ private:
     void take(const handover::Problem& problem);
     void take(const handover::Goodbye& goodbye);
     void take(const handover::Current& current);
+    void take(const handover::Naming& naming);
     template <class T>
     void take(const T&) {} // means nothing here
 
@@ -237,6 +244,10 @@ private:
     QTimer m_again;
     QTimer m_replace; // the damaged history
 
+    bool m_doesNotFitQt = false;
+    QTimer m_namesMissing; // runs while they are missing and it is not said yet
+    bool m_areNamesWorking = false;
+    bool m_areNamesMissing = false;
     std::optional<qint64> m_pauseEnd; // by awakeMs()
     QDateTime m_shownPauseEnd;
     QTimer m_pauseCheck;

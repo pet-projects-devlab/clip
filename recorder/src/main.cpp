@@ -58,6 +58,12 @@ int main(int argc, char** argv)
     if (source) {
         reader = std::make_unique<recorder::Reader>(*source, link, limits);
         forLink = reader.get();
+        // Asked anew each time in the link's thread, so that the last answer is the present one.
+        const auto tellNaming = [&] {
+            QMetaObject::invokeMethod(&link, [&] { link.setNaming(source->canName()); }, Qt::QueuedConnection);
+        };
+        source->setNamingListener(tellNaming);
+        tellNaming();
     }
     QObject::connect(&link, &recorder::Link::rulesChanged, &link, [&](const handover::Rules& rules) {
         if (recorder::Reader* const current = forLink)
@@ -74,7 +80,7 @@ int main(int argc, char** argv)
             QObject::connect(extension, &recorder::ExtensionSource::stateChanged, &app,
                              [&link](const handover::State& state) { link.setState(state); });
         } else {
-            link.setState({handover::RecorderState::Recording, {}});
+            link.setState({handover::RecorderState::Recording, recorder::KguiSource::fitsQt() ? QString() : QString(handover::otherQt)});
         }
         isPaused = isPaused || known.paused;
         if (isPaused)
@@ -113,6 +119,8 @@ int main(int argc, char** argv)
     QObject::connect(&linkThread, &QThread::started, &link, &recorder::Link::start);
     linkThread.start();
     const int result = QGuiApplication::exec();
+    if (source)
+        source->setNamingListener({}); // the link goes first
     linkThread.quit();
     linkThread.wait();
     return result;

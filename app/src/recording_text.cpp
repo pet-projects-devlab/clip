@@ -27,6 +27,13 @@ QString troubleText(const Recording& recording, const Wording& wording)
 
 } // namespace
 
+QString namelessText(const Recording& recording, const Wording& wording)
+{
+    if (recording.doesNotFitQt())
+        return wording(text::exclusionsNeedPackage);
+    return recording.areNamesMissing() ? wording(text::programsNameless) + u' ' + wording(text::logInAgain) : QString();
+}
+
 QString recordingText(const Recording& recording, const Wording& wording)
 {
     switch (recording.state()) {

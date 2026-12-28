@@ -113,6 +113,12 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_replace.setSingleShot(true);
     m_replace.setInterval(m_settings.replaceMs);
     connect(&m_replace, &QTimer::timeout, this, &Recording::startNewHistory);
+    m_namesMissing.setSingleShot(true);
+    m_namesMissing.setInterval(m_settings.namesMissingMs);
+    connect(&m_namesMissing, &QTimer::timeout, this, [this] {
+        m_areNamesMissing = true;
+        emit changed();
+    });
     m_pauseCheck.setSingleShot(true);
     m_pauseCheck.setTimerType(Qt::PreciseTimer);
     connect(&m_pauseCheck, &QTimer::timeout, this, &Recording::checkPause);
@@ -422,6 +428,8 @@ void Recording::disconnected()
 {
     m_connection.release()->deleteLater();
     m_canAnswer = false;
+    m_namesMissing.stop();
+    m_areNamesWorking = m_areNamesMissing = false;
     answer([](const Question& question) { return !question.id; }, {});
     // What it was reading has not become a copy.
     const std::optional<Stage> reading = std::exchange(m_reading, {});
@@ -489,8 +497,25 @@ void Recording::take(const Goodbye& goodbye)
 void Recording::take(const handover::State& state)
 {
     m_extension.setCode(state.state == RecorderState::NotWorking ? state.reason : QString());
-    if (std::exchange(m_isUnsupported, state.state == RecorderState::Unsupported) != m_isUnsupported)
+    const bool isUnsupported = state.state == RecorderState::Unsupported;
+    const bool doesNotFitQt = state.state == RecorderState::Recording && state.reason == handover::otherQt;
+    if (isUnsupported == m_isUnsupported && doesNotFitQt == m_doesNotFitQt)
+        return;
+    m_isUnsupported = isUnsupported;
+    m_doesNotFitQt = doesNotFitQt;
+    emit changed();
+}
+
+void Recording::take(const Naming& naming)
+{
+    m_areNamesWorking = naming.isWorking;
+    if (naming.isWorking) {
+        m_namesMissing.stop();
+        m_areNamesMissing = false;
         emit changed();
+    } else if (!m_areNamesMissing && !m_namesMissing.isActive()) {
+        m_namesMissing.start();
+    }
 }
 
 void Recording::take(const Reading& reading)

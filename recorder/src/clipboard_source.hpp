@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <mutex>
 #include <optional>
 
 namespace clip::recorder {
@@ -64,6 +65,15 @@ public:
     // Returns when every change until now has arrived in this process. What is left of it waits in the event loop.
     virtual void catchUp() {}
 
+    // Whether the desktop tells which program has copied. May be called from any thread.
+    virtual bool canName() const { return true; }
+    // Called at each change of that, in any thread, until it is replaced.
+    void setNamingListener(std::function<void()> listener)
+    {
+        const std::scoped_lock lock(m_namingMutex);
+        m_namingListener = std::move(listener);
+    }
+
     // May also be called while a call of the above is running.
     void setListener(std::function<void(const Change&)> listener) { m_listener = std::move(listener); }
 
@@ -74,8 +84,17 @@ protected:
             m_listener(change);
     }
 
+    void reportNaming()
+    {
+        const std::scoped_lock lock(m_namingMutex);
+        if (m_namingListener)
+            m_namingListener();
+    }
+
 private:
     std::function<void(const Change&)> m_listener;
+    std::mutex m_namingMutex;
+    std::function<void()> m_namingListener; // under it
 };
 
 } // namespace clip::recorder

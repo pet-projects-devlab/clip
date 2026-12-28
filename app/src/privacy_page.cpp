@@ -102,6 +102,14 @@ PrivacyPage::PrivacyPage(PrivacyPageState& state, Retention& retention, Recordin
     m_rows->addSpacing(m_look.px(16));
     addHeading(text::excludedPrograms, 15, QFont::DemiBold, &Colours::ink);
     addHeading(text::excludedProgramsHint, 13, QFont::Normal, &Colours::mute);
+    if (m_recording) {
+        auto* box = new WarningBox(m_look);
+        m_nameless = box->add(QStringLiteral("nameless"), {});
+        m_namelessBox = box;
+        m_rows->addWidget(box);
+        connect(m_recording, &Recording::changed, this, &PrivacyPage::showNaming);
+        showNaming();
+    }
     m_programs = new QVBoxLayout;
     m_rows->addLayout(m_programs);
     m_add = new Button(Button::Kind::Normal, QStringLiteral("addProgram"));
@@ -201,6 +209,13 @@ void PrivacyPage::addPause()
     m_rows->addWidget(buttons);
     connect(m_recording, &Recording::changed, this, &PrivacyPage::showPause);
     showPause();
+}
+
+void PrivacyPage::showNaming()
+{
+    const QString words = namelessText(*m_recording, m_wording);
+    m_nameless->setText(words);
+    m_namelessBox->setVisible(!words.isEmpty());
 }
 
 void PrivacyPage::showPause()

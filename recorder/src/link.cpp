@@ -209,6 +209,8 @@ void Link::sendEverything()
 {
     std::deque<Copy> copies;
     std::map<ProblemKind, quint32> problems;
+    if (m_naming)
+        send(Naming{*m_naming});
     {
         const std::scoped_lock lock(m_mutex);
         m_isClipAway = false;
@@ -245,6 +247,14 @@ void Link::setState(const State& state)
     const auto lock = lockUnlessGivenUp();
     m_state = state;
     QMetaObject::invokeMethod(this, [this, state] { send(state); }, Qt::QueuedConnection);
+}
+
+void Link::setNaming(bool isWorking)
+{
+    if (m_naming == isWorking)
+        return;
+    m_naming = isWorking;
+    send(Naming{isWorking});
 }
 
 void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTimer deadline, bool isPresent)

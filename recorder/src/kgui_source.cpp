@@ -239,7 +239,7 @@ KguiSource::KguiSource(QObject* parent)
             m_readingTimes = std::make_unique<ReadingTimes>(display);
             KWinPrograms::Times times;
             times.firstReportMs = handover::timeFor("firstreport", times.firstReportMs);
-            m_programs = std::make_unique<KWinPrograms>(compositorOf(display), times);
+            m_programs = std::make_unique<KWinPrograms>(compositorOf(display), times, [this](bool) { reportNaming(); });
         } else {
             std::fprintf(stderr, "clip-recorder: copies get no program name: built for another version of Qt\n");
         }
@@ -271,6 +271,11 @@ KguiSource::KguiSource(QObject* parent)
 }
 
 KguiSource::~KguiSource() = default;
+
+bool KguiSource::fitsQt()
+{
+    return !QGuiApplication::platformName().startsWith(u"wayland") || waylandConnection();
+}
 
 bool KguiSource::isSupported()
 {

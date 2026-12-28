@@ -401,7 +401,11 @@ void MainWindow::attach(Retention& retention)
     connect(m_notices, &Notices::dismissed, &retention, [&retention](Notices::Kind kind) {
         if (kind == Notices::Kind::HistoryLarge)
             retention.dismissLargeSize();
+        else if (kind == Notices::Kind::ProgramsNameless)
+            retention.settings().setNamelessTold(true);
     });
+    connect(&retention.settings(), &Settings::changed, this, &MainWindow::showNameless);
+    showNameless();
 }
 
 void MainWindow::showLargeSize()
@@ -415,6 +419,21 @@ void MainWindow::showLargeSize()
                     {m_wording(text::setUp), {}, [this] { emit settingsWanted(); }});
     if (isVisible() && !isMinimized())
         m_retention->largeSizeSeen();
+}
+
+// That exclusions do nothing now.
+void MainWindow::showNameless()
+{
+    if (!m_retention || !m_recording)
+        return;
+    Settings& settings = m_retention->settings();
+    if (m_recording->areNamesWorking())
+        settings.setNamelessTold(false);
+    const bool isExcluding = !settings.exclusions().isEmpty();
+    if (isExcluding && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
+        m_notices->show(Notices::Kind::ProgramsNameless, namelessText(*m_recording, m_wording));
+    else
+        m_notices->hide(Notices::Kind::ProgramsNameless);
 }
 
 void MainWindow::showRecording()
@@ -448,6 +467,7 @@ void MainWindow::showRecording()
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
+    showNameless();
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
@@ -493,7 +513,8 @@ void MainWindow::openHistory()
 
 void MainWindow::showSettingsSetAside(const QString& keptFile)
 {
-    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile));
+    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost), 0,
+                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
 }
 
 void MainWindow::opened(const Result<Opening>& opening)

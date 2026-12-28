@@ -292,6 +292,14 @@ inline constexpr Text excludedPrograms{u"Не записывать из прог
 inline constexpr Text excludedProgramsHint{
     u"Clip смотрит, окно какой программы было активно при копировании. Копия из открытого окна исключённой программы не записывается.",
     u"Clip looks at which program's window was active when something was copied. A copy from the open window of an excluded program is not recorded."};
+inline constexpr Text programsNameless{
+    u"Clip не видит, из какой программы скопировано. Исключённые программы сейчас записываются, кроме помеченных паролей.",
+    u"Clip cannot see which program a copy comes from. Excluded programs are being recorded now, except for marked passwords."};
+inline constexpr Text logInAgain{u"Выйдите из системы и войдите снова.", u"Log out and log in again."};
+inline constexpr Text exclusionsNeedPackage{u"Исключения программ сейчас не действуют: установите новый пакет Clip.",
+                                            u"Excluded programs are not recognised now: install a new package of Clip."};
+inline constexpr Text ownExclusionsLost{u"Ваш список исключённых программ потерян, добавьте программы ещё раз.",
+                                        u"Your list of excluded programs is lost; please add the programs again."};
 inline constexpr Text addedAutomatically{u"добавлено автоматически", u"added automatically"};
 inline constexpr Text addedByYou{u"добавлено вами", u"added by you"};
 inline constexpr Text entriesOfProgram{u"Записей в истории: %1", u"Entries in the history: %1"};

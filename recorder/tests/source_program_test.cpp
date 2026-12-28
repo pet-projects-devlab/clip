@@ -161,8 +161,10 @@ TEST_CASE("Recorder says whether it can name programs")
         KWin kwin;
         ClipRecording reading;
         CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));
+        reading.namings.clear();
         kwin.replace();
         CHECK(eventually([&] { return reading.namings.contains(false) && reading.namings.last(); }, 20'000));
+        REQUIRE(eventually([&] { return reading.recording->recorderPid() > 0; }));
         reading.namings.clear();
         reading.killRecorder();
         CHECK(eventually([&] { return !reading.namings.isEmpty() && reading.namings.last(); }));

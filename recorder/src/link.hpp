@@ -33,6 +33,7 @@ public:
     Ended readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
     void problem(handover::ProblemKind kind) override;
     void answerCurrent(quint64 question, const PresentCopy& present);
+    void setNaming(bool isWorking); // whether programs can be named. Only in this object's thread
 
 signals:
     // What is not to be read. Comes before the next one and at every change. Take it at once, in this object's thread.
@@ -65,6 +66,7 @@ private:
     bool m_isWelcomed = false;
     bool m_hasRules = false; // from this clip; an older one has none, and does not know everything that is said since then
     bool m_wasWelcomed = false;
+    std::optional<bool> m_naming;
     bool m_isOver = false; // the end is intended
     std::optional<QDeadlineTimer> m_finish;
     QTimer m_reconnect;

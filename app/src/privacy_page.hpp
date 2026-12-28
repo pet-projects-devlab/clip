@@ -58,6 +58,7 @@ private:
     void arrangeFocus();
     QWidget* widgetOf(const Row& row);
     void showPause();
+    void showNaming();
     void remove(const Exclusion& exclusion, qsizetype place);
     void putBack(const Exclusion& exclusion);
     void chooseProgram();
@@ -74,6 +75,8 @@ private:
     const Wording m_wording;
     Look m_look;
     QBoxLayout* m_rows;
+    QWidget* m_namelessBox = nullptr;
+    Label* m_nameless = nullptr;
     Label* m_notSaved;
     QBoxLayout* m_programs;          // holds the next one
     QWidget* m_programList = nullptr; // with all rows

@@ -30,6 +30,7 @@ const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
 const QString maxCopyKey = QStringLiteral("history/maxCopyMegabytes");
 const QString removedManagersKey = QStringLiteral("privacy/removedManagers");
 const QString programsKey = QStringLiteral("privacy/programs");
+const QString namelessToldKey = QStringLiteral("privacy/namelessTold");
 const QString nameKey = QStringLiteral("name");
 const QString idsKey = QStringLiteral("ids");
 
@@ -105,6 +106,7 @@ void Settings::read()
             m_maxCopyBytes = number(file, maxCopyKey, mostCopyMegabytes).value_or(mostCopyMegabytes) * copyMegabyte;
             m_removedManagers = file.value(removedManagersKey).toStringList();
             m_programs = programsIn(file);
+            m_isNamelessTold = file.value(namelessToldKey).toBool();
             return;
         }
     }
@@ -171,6 +173,14 @@ void Settings::change()
     emit changed();
 }
 
+void Settings::setNamelessTold(bool on)
+{
+    if (on == m_isNamelessTold)
+        return;
+    m_isNamelessTold = on;
+    save();
+}
+
 void Settings::setSizeTold(qint64 bytes)
 {
     if (bytes == m_sizeTold && !m_isSaveFailing)
@@ -209,6 +219,10 @@ void Settings::save()
         file.remove(removedManagersKey);
     else
         file.setValue(removedManagersKey, m_removedManagers);
+    if (m_isNamelessTold)
+        file.setValue(namelessToldKey, true);
+    else
+        file.remove(namelessToldKey);
     file.remove(programsKey); // also what a longer list has left
     if (!m_programs.isEmpty()) {
         file.beginWriteArray(programsKey, static_cast<int>(m_programs.size()));

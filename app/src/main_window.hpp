@@ -121,6 +121,7 @@ private:
     void copySaved();
     void entriesHidden(); // by a limit or a clearing
     void showLargeSize();
+    void showNameless();
     void askForNews();
     void takeNews(const News& news);
     void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more

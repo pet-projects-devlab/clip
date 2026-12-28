@@ -583,9 +583,8 @@ TEST_CASE("Privacy page in both languages and themes")
     REQUIRE(eventually([&] { return test.button("delete:", notes.id) != nullptr; }));
     test.press("remove:", "enpass");
     test.part<QPushButton>("moreLimits")->click();
-    test.recording->pauseFor(std::chrono::hours(1));
     test.say(false);
-    CHECK_FALSE(test.told().first().isEmpty());
+    CHECK(test.told().size() == 2);
 
     const auto save = [&](QWidget* widget, const char* name) { // for people to look at
         if (const QString folder = qEnvironmentVariable("CLIP_TEST_PICTURES"); !folder.isEmpty() && font.pixelSize() == 15)
@@ -593,8 +592,11 @@ TEST_CASE("Privacy page in both languages and themes")
     };
     checkLook(test.page.get());
     const auto* page = test.page->findChild<QScrollArea*>("page");
-    save(page->widget(), "privacy-page");
     save(test.window.get(), "programs-nameless");
+    test.recording->pauseFor(std::chrono::hours(1));
+    QTest::qWait(50);
+    checkLook(test.page.get());
+    save(page->widget(), "privacy-page");
     CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
     CHECK(page->viewport()->grab().toImage().pixelColor(5, 5) == coloursOf(isDark).win);
     test.part<QPushButton>("addProgram")->click();

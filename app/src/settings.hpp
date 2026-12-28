@@ -37,6 +37,10 @@ public:
     qint64 maxCopyBytes() const { return m_maxCopyBytes; }
     void setMaxCopyBytes(qint64 bytes);
 
+    // Whether the user has dismissed the message that programs cannot be named, since they last could.
+    bool isNamelessTold() const { return m_isNamelessTold; }
+    void setNamelessTold(bool on);
+
     // The size of the history that the user has been told last; 0 if none.
     qint64 sizeTold() const { return m_sizeTold; }
     void setSizeTold(qint64 bytes);
@@ -61,6 +65,7 @@ private:
     QStringList m_removedManagers; // their keys, also those of a later version
     QList<Exclusion> m_programs;   // the user's own
     qint64 m_maxCopyBytes = 0;     // read() sets it
+    bool m_isNamelessTold = false;
     bool m_isSaveFailing = false;
     std::optional<QString> m_damagedFile;
 };
