@@ -303,7 +303,7 @@ TEST_CASE("Program run by Mono")
     QProcess monitor;
     monitor.start("dbus-monitor", {"--session"});
     RunningClip clip;
-    const MonoProgram mono;
+    const MonoProgram mono("Ledger"); // KeePass is excluded from the start
     Offering offer(mono.options(window(windowClass, "text") + QStringList{"--window-title", "another"}), mono.path());
     kwin.activate(windowClass);
     offer.copy();
@@ -316,7 +316,7 @@ TEST_CASE("Program run by Mono")
     monitor.waitForFinished();
     {
         Database db(clip.history(), SQLITE_OPEN_READWRITE);
-        CHECK(db.number("SELECT count(*) FROM program WHERE app_id = 'KeePass' AND name = 'KeePass'") == 1);
+        CHECK(db.number("SELECT count(*) FROM program WHERE app_id = 'Ledger' AND name = 'Ledger'") == 1);
     }
     for (const QByteArray& hidden : {windowClass, QByteArray(MonoProgram::password)}) {
         CHECK_FALSE(said.contains(hidden));

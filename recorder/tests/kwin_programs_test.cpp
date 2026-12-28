@@ -100,7 +100,7 @@ TEST_CASE("Reports from others are refused")
 
     QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "stranger");
     QDBusMessage call = QDBusMessage::createMethodCall(kwin.receiver(), "/org/clip/ActiveWindow", "org.clip.ActiveWindow", "Report");
-    call << "window" << "evil" << "" << "false" << "false";
+    call << "window" << "evil" << "" << "false" << "false" << "0" << "false";
     CHECK(other.call(call).errorName() == u"org.freedesktop.DBus.Error.AccessDenied");
     QDBusConnection::disconnectFromBus("stranger");
     CHECK(test.find().program == kate);

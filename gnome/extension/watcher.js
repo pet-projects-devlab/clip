@@ -26,8 +26,9 @@ function textFrom(value) {
 
 export class Watcher {
     // `shell` has mimetypes(), isMemory(source), now() in microseconds, log(text), and app(): the active program as
-    // {id, name, windowClass, windowNames}, windowClass null if the program has a desktop entry; or null. windowNames are
-    // what its windows call themselves: the entry can have another id, as with an AppImage. They go to recentIds only.
+    // {id, name, windowClass, windowNames}, windowClass null if the program has a desktop entry, empty if it has no name of
+    // its own; or null. windowNames are what its windows call themselves and what their processes run: the entry can have
+    // another id, as with an AppImage. They go to recentIds only.
     constructor(shell) {
         this._shell = shell;
         this._active = null; // {id, name, ids}
@@ -73,7 +74,7 @@ export class Watcher {
             const before = this._active;
             this._active = null; // unless the next line succeeds
             const active = this._program();
-            if (before && before.id !== active?.id)
+            if (before && before.ids.join('\0') !== active?.ids.join('\0'))
                 this._recent.push(...before.ids.map(id => ({id, until: now})));
             this._active = active;
             this._recent = this._recent.filter(({until}) => now - until <= RECENT);
@@ -135,8 +136,8 @@ export class Watcher {
         if (!app)
             return null;
         const id = textFrom(app.windowClass ?? app.id?.replace(/\.desktop$/, ''));
-        const ids = new Set([id, ...(app.windowNames ?? []).map(textFrom).filter(name => name)]);
-        return id ? {id, name: textFrom(app.windowClass ?? app.name), ids: [...ids]} : null;
+        const ids = new Set([id, ...(app.windowNames ?? []).map(textFrom)].filter(name => name));
+        return ids.size > 0 ? {id, name: textFrom(app.windowClass ?? app.name), ids: [...ids]} : null;
     }
 
     _report() {

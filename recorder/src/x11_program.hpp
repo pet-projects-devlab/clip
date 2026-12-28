@@ -2,6 +2,8 @@
 
 #include "active_programs.hpp"
 
+#include <QHash>
+
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -10,6 +12,9 @@
 struct xcb_connection_t;
 
 namespace clip::recorder {
+
+// The process of a window as the X server knows it, 0 for one on another computer.
+qint64 processOf(xcb_connection_t* x, uint32_t window);
 
 // Names the program that has the clipboard of an X11 session, if its window is the active one. Both are known there, so
 // a program without a window is never taken for another one.
@@ -52,16 +57,18 @@ private:
     uint32_t activeWindow() const;
     void forgetBefore(uint32_t time); // under the lock
     void forgetAll();
-    WindowReport windowOf(uint32_t window) const;
+    WindowReport windowOf(uint32_t window);
     QByteArray property(uint32_t window, uint32_t name) const;
 
     xcb_connection_t* const m_x;
     WindowKinds m_kinds;
     mutable std::mutex m_mutex;
     QList<Noted> m_noted; // under it; of the last seconds, in their order
+    QHash<uint32_t, QString> m_titles; // under it; classes that were the title of the window, by its number
     int m_stop = -1; // written to at the end of the thread
     std::thread m_thread;
     uint32_t m_activeWindow;
+    uint32_t m_title;
     uint32_t m_desktopFile;
     uint32_t m_gtkId;
     uint32_t m_state;

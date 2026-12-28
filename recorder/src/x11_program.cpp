@@ -1,6 +1,7 @@
 #include "x11_program.hpp"
 #include "process.hpp"
 
+#include <xcb/res.h>
 #include <xcb/xcb.h>
 
 #include <cerrno>
@@ -20,6 +21,7 @@ namespace {
 constexpr uint32_t maxNumbers = 1'024; // of a property, in units of 4 bytes
 constexpr int32_t beforeCopyMs = 500; // a program may close its window while it copies
 constexpr int32_t keptMs = 15'000;
+constexpr qsizetype maxTitles = 1'000;
 
 // The times of the server start again after 49 days.
 int32_t msBetween(uint32_t from, uint32_t to)
@@ -44,8 +46,22 @@ QList<uint32_t> numbersIn(const QByteArray& data)
 
 } // namespace
 
+qint64 processOf(xcb_connection_t* x, uint32_t window)
+{
+    const xcb_res_client_id_spec_t wanted{window, XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID};
+    const std::unique_ptr<xcb_res_query_client_ids_reply_t, decltype(&std::free)> reply(
+        xcb_res_query_client_ids_reply(x, xcb_res_query_client_ids(x, 1, &wanted), nullptr), &std::free);
+    if (!reply)
+        return 0;
+    for (auto one = xcb_res_query_client_ids_ids_iterator(reply.get()); one.rem > 0; xcb_res_client_id_value_next(&one)) {
+        if (xcb_res_client_id_value_value_length(one.data) > 0)
+            return *xcb_res_client_id_value_value(one.data);
+    }
+    return 0;
+}
+
 X11Programs::X11Programs(xcb_connection_t* x)
-    : m_x(x), m_activeWindow(atom(x, "_NET_ACTIVE_WINDOW")), m_desktopFile(atom(x, "_KDE_NET_WM_DESKTOP_FILE")),
+    : m_x(x), m_activeWindow(atom(x, "_NET_ACTIVE_WINDOW")), m_title(atom(x, "_NET_WM_NAME")), m_desktopFile(atom(x, "_KDE_NET_WM_DESKTOP_FILE")),
       m_gtkId(atom(x, "_GTK_APPLICATION_ID")), m_state(atom(x, "_NET_WM_STATE")), m_skipTaskbar(atom(x, "_NET_WM_STATE_SKIP_TASKBAR")),
       m_type(atom(x, "_NET_WM_WINDOW_TYPE")), m_desktopType(atom(x, "_NET_WM_WINDOW_TYPE_DESKTOP"))
 {
@@ -132,15 +148,30 @@ QByteArray X11Programs::property(uint32_t window, uint32_t name) const
     return {static_cast<const char*>(xcb_get_property_value(reply.get())), xcb_get_property_value_length(reply.get())};
 }
 
-WindowReport X11Programs::windowOf(uint32_t window) const
+WindowReport X11Programs::windowOf(uint32_t window)
 {
     QByteArray id = property(window, m_desktopFile);
     if (id.isEmpty())
         id = property(window, m_gtkId);
-    return {.desktopFile = QString::fromUtf8(id),
-            .windowClass = QString::fromUtf8(property(window, XCB_ATOM_WM_CLASS).split('\0').value(1)),
-            .isHiddenFromTaskbar = numbersIn(property(window, m_state)).contains(m_skipTaskbar),
-            .isDesktop = numbersIn(property(window, m_type)).contains(m_desktopType)};
+    WindowReport report{.desktopFile = QString::fromUtf8(id),
+                        .windowClass = QString::fromUtf8(property(window, XCB_ATOM_WM_CLASS).split('\0').value(1)),
+                        .isHiddenFromTaskbar = numbersIn(property(window, m_state)).contains(m_skipTaskbar),
+                        .isDesktop = numbersIn(property(window, m_type)).contains(m_desktopType),
+                        .process = runningProgram(processOf(m_x, window))};
+    if (report.windowClass.isEmpty())
+        return report;
+    const auto isClass = [&](uint32_t title) {
+        return QString::fromUtf8(property(window, title)).compare(report.windowClass, Qt::CaseInsensitive) == 0;
+    };
+    const bool isTitle = isClass(m_title) || isClass(XCB_ATOM_WM_NAME);
+    const std::scoped_lock lock(m_mutex);
+    if (isTitle) { // remembered, because titles change
+        if (m_titles.size() >= maxTitles)
+            m_titles.clear();
+        m_titles.insert(window, report.windowClass);
+    }
+    report.isNamedAfterTitle = m_titles.value(window) == report.windowClass;
+    return report;
 }
 
 uint32_t X11Programs::activeWindow() const
@@ -153,7 +184,7 @@ uint32_t X11Programs::noteActive(uint32_t time)
     const uint32_t active = activeWindow();
     const WindowReport window = active == XCB_NONE ? WindowReport{.isWindow = false} : windowOf(active);
     if (handover::timeFor("windows", 0) != 0) // for checks in real sessions
-        std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(window.desktopFile), qUtf8Printable(window.windowClass));
+        std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(window.desktopFile), qUtf8Printable(namesOf(window).join(u' ')));
     const std::scoped_lock lock(m_mutex);
     if (time == 0)
         m_noted.clear(); // when the one before ended is not known, and a wrong time could count for weeks

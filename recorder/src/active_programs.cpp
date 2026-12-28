@@ -35,6 +35,18 @@ bool isOfPlasma(const QString& name)
         || std::ranges::any_of(beginnings, [&](const char16_t* beginning) { return id.startsWith(QStringView(beginning)); });
 }
 
+// With what may be shown as the program: no title, and of Mono's programs only the program file.
+WindowReport withoutTitle(const WindowReport& window, const DesktopEntries& entries)
+{
+    if (!window.process.isRunByMono && (!window.isNamedAfterTitle || entries.find(window.desktopFile, window.windowClass)))
+        return window;
+    WindowReport result = window;
+    if (window.desktopFile.compare(window.windowClass, Qt::CaseInsensitive) == 0)
+        result.desktopFile.clear();
+    result.windowClass = window.process.isRunByMono ? window.process.name : QString();
+    return result;
+}
+
 } // namespace
 
 void ActivePrograms::add(Time time, Kind kind, const Program& program, const QStringList& names)
@@ -100,16 +112,18 @@ QStringList namesOf(const WindowReport& window)
 {
     QStringList names;
     // The id as it is too: "com.bitwarden.desktop" is the whole name of a program.
-    for (const QString& name : {idIn(window.desktopFile), window.desktopFile, window.windowClass}) {
+    for (const QString& name : {idIn(window.desktopFile), window.desktopFile, window.process.isRunByMono ? QString() : window.windowClass,
+                                window.process.name}) {
         if (!name.isEmpty() && !name.contains(u'/') && !names.contains(name, Qt::CaseInsensitive))
             names << name;
     }
     return names;
 }
 
-std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& window, const DesktopEntries& entries)
+std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& reported, const DesktopEntries& entries)
 {
     using Kind = ActivePrograms::Kind;
+    const WindowReport window = withoutTitle(reported, entries);
     if (!window.isWindow)
         return {Kind::None, {}};
     if (window.isDesktop || isOfPlasma(window.desktopFile) || isOfPlasma(window.windowClass))

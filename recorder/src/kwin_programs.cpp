@@ -1,5 +1,6 @@
 #include "kwin_programs.hpp"
 #include "process.hpp"
+#include "x11_program.hpp"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -16,7 +17,12 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <mutex>
+
+#include <xcb/xcb.h>
 
 namespace clip::recorder {
 
@@ -38,22 +44,32 @@ ActivePrograms::Time now()
     return std::chrono::steady_clock::now();
 }
 
-// It tells nothing but the program: no title, no process. A window can become that of another program while it is active,
-// as LibreOffice's start window does.
+// It tells nothing but the program and its process: of the title only whether the class is or was the same. A window can
+// become that of another program while it is active, as LibreOffice's start window does.
 QByteArray scriptFor(const QString& receiver)
 {
-    return QStringLiteral(R"(function report(w) {
+    return QStringLiteral(R"(const titles = new Map(); // window: its class, if that was its title
+function isTitled(w) {
+    const id = String(w.internalId), name = String(w.resourceClass).toLowerCase();
+    if (name && name === String(w.caption).replace(/ <\d+>$/, "").toLowerCase()) titles.set(id, name);
+    return titles.get(id) === name;
+}
+function report(w) {
     callDBus("%1", "%2", "%3", "Report",
         w ? "window" : "none", w ? String(w.desktopFileName) : "", w ? String(w.resourceClass) : "",
-        w ? String(w.skipTaskbar) : "false", w ? String(w.desktopWindow) : "false");
+        w ? String(w.skipTaskbar) : "false", w ? String(w.desktopWindow) : "false",
+        w ? String(w.pid) : "0", w ? String(isTitled(w)) : "false");
 }
 function watch(w) {
     const again = () => { if (w === workspace.activeWindow) report(w); };
+    let isKnown = isTitled(w);
+    w.captionChanged.connect(() => { if (!isKnown && isTitled(w)) { isKnown = true; again(); } });
     [w.desktopFileNameChanged, w.windowClassChanged, w.skipTaskbarChanged].forEach(change => { if (change) change.connect(again); });
 }
 workspace.windowActivated.connect(report);
 report(workspace.activeWindow);
 workspace.windowAdded.connect(watch);
+workspace.windowRemoved.connect(w => titles.delete(String(w.internalId)));
 workspace.windowList().forEach(watch);
 )").arg(receiver, reportPath, reportInterface).toUtf8();
 }
@@ -177,23 +193,65 @@ public:
             bus.send(message.createErrorReply(QDBusError::AccessDenied, QStringLiteral("Only KWin may call this.")));
             return true;
         }
-        if (message.interface() != reportInterface || message.member() != u"Report" || message.signature() != u"sssss")
+        if (message.interface() != reportInterface || message.member() != u"Report" || message.signature() != u"sssssss")
             return false;
         const QVariantList values = message.arguments();
         const auto text = [&](int i) {
             const QString value = values.at(i).toString();
             return value.size() > longestText ? QString() : value;
         };
+        WindowReport window{.desktopFile = text(1), .windowClass = text(2), .isHiddenFromTaskbar = text(3) == u"true",
+                            .isDesktop = text(4) == u"true", .isWindow = text(0) == u"window", .isNamedAfterTitle = text(6) == u"true"};
+        if (window.isWindow) {
+            const qint64 pid = text(5).toLongLong();
+            window.process = runningProgram(pid > 0 ? pid : processOnX11(window.windowClass));
+        }
         if (m_isTellingWindows)
-            std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(text(1)), qUtf8Printable(text(2)));
-        take(time, {.desktopFile = text(1), .windowClass = text(2), .isHiddenFromTaskbar = text(3) == u"true",
-                    .isDesktop = text(4) == u"true", .isWindow = text(0) == u"window"});
+            std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(window.desktopFile), qUtf8Printable(namesOf(window).join(u' ')));
+        take(time, window);
         if (message.isReplyRequired())
             bus.send(message.createReply());
         return true;
     }
 
 private:
+    // KWin knows the process of an X11 window only if the window names it. Its X server always does.
+    qint64 processOnX11(const QString& windowClass)
+    {
+        if (windowClass.isEmpty())
+            return 0;
+        if (!m_x || xcb_connection_has_error(m_x.get()) != 0)
+            m_x.reset(xcb_connect(nullptr, nullptr));
+        xcb_connection_t* const x = m_x.get();
+        if (xcb_connection_has_error(x) != 0)
+            return 0;
+        const uint32_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
+        const auto property = [x](uint32_t window, uint32_t name) {
+            const std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply(
+                xcb_get_property_reply(x, xcb_get_property(x, 0, window, name, XCB_ATOM_ANY, 0, 1'024), nullptr), &std::free);
+            return reply ? QByteArray(static_cast<const char*>(xcb_get_property_value(reply.get())), xcb_get_property_value_length(reply.get()))
+                         : QByteArray();
+        };
+        const auto windowsIn = [&](QByteArrayView name) {
+            const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> atom(
+                xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, static_cast<uint16_t>(name.size()), name.data()), nullptr), &std::free);
+            const QByteArray data = atom ? property(root, atom->atom) : QByteArray();
+            QList<uint32_t> windows(data.size() / 4);
+            if (!windows.isEmpty())
+                std::memcpy(windows.data(), data.constData(), static_cast<std::size_t>(windows.size()) * 4);
+            return windows;
+        };
+        // KWin's own change of the active window may still be on its way, so the class decides.
+        QList<uint32_t> windows = windowsIn("_NET_CLIENT_LIST"); // the newest one is the last
+        windows += windowsIn("_NET_ACTIVE_WINDOW");
+        for (auto window = windows.crbegin(); window != windows.crend(); ++window) {
+            const QString its = QString::fromUtf8(property(*window, XCB_ATOM_WM_CLASS).split('\0').value(1));
+            if (its.compare(windowClass, Qt::CaseInsensitive) == 0)
+                return processOf(x, *window);
+        }
+        return 0;
+    }
+
     static QDBusMessage busCall(const QString& method, const QString& name)
     {
         QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
@@ -336,6 +394,7 @@ private:
     const bool m_isTelling = handover::timeFor("sources", 0) != 0; // for checks in real sessions
     const bool m_isTellingWindows = handover::timeFor("windows", 0) != 0;
     std::optional<WindowKinds> m_kinds; // read in the thread
+    std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> m_x{nullptr, &xcb_disconnect}; // of the X11 programs under KWin
     QString m_owner; // of KWin's name
     bool m_isOurs = false; // it is the KWin of this session
     int m_life = 0; // counts the owners
