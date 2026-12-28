@@ -58,7 +58,8 @@ int main(int argc, char** argv)
     QObject::connect(&link, &recorder::Link::welcomed, &app, [&](const handover::Welcome& known) {
         if (recorder::KguiSource::isSupported()) {
             source = std::make_unique<recorder::KguiSource>();
-            link.setState({handover::RecorderState::Recording, {}});
+            const bool fits = !QGuiApplication::platformName().startsWith(u"wayland") || handover::waylandConnection();
+            link.setState({handover::RecorderState::Recording, fits ? QString() : QString(handover::otherQt)});
         } else if (recorder::ExtensionSource::isSupported()) {
             auto made = std::make_unique<recorder::ExtensionSource>();
             extension = made.get();

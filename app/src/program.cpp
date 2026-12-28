@@ -192,6 +192,10 @@ void ClipApp::watchForUpdate()
         m_recording->handOver(30'000);
     });
     // While the signals are sent the windows are still visible.
+    connect(&m_files, &ProgramFiles::changed, this, [this] {
+        if (m_files.isRemoved())
+            quit();
+    });
     connect(m_window.get(), &MainWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
     connect(m_quick.get(), &QuickWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
 }

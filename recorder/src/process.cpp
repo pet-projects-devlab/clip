@@ -49,6 +49,8 @@ void switchOffCrashDumps()
 
 void setProcessName(const char* name) { ::prctl(PR_SET_NAME, name); }
 
+QString programFolder() { return QFile::symLinkTarget(QStringLiteral("/proc/self/exe")).section(u'/', 0, -2); }
+
 bool RestartLimit::allows()
 {
     while (!m_recent.empty() && m_recent.front().hasExpired())

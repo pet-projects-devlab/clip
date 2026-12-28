@@ -202,6 +202,7 @@ private:
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
     bool m_isRefusalTold = false;
+    bool m_isQtDismissed = false; // until the next start
     enum class Pasting {
         No,
         Choosing, // the window is open, and nothing else can be done in it

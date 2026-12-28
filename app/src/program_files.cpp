@@ -74,6 +74,15 @@ QString ProgramFiles::ownRecorder() const
     return QStringLiteral("/proc/%1/fd/%2").arg(::getpid()).arg(m_recorderFile);
 }
 
+bool ProgramFiles::isForeignRecorder(qint64 pid) const
+{
+    const QString file = QStringLiteral("/proc/%1/exe").arg(pid);
+    if (!QFile::symLinkTarget(file).endsWith(QStringLiteral(" (deleted)")))
+        return false;
+    const Found running = identity(file);
+    return m_ownRecorder ? running && !running->isSameFile(*m_ownRecorder) : !m_now.isReplaced;
+}
+
 void ProgramFiles::look()
 {
     const qint64 now = m_times.now();

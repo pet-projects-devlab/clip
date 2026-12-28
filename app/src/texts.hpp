@@ -264,6 +264,11 @@ inline constexpr Text extensionError{u"Расширение Clip останов�
                                      u"Clip's extension stopped because of an error. Log out and log in again. %1"};
 inline constexpr Text newVersionWaits{u"Clip обновлён. Новая версия запустится, когда вы закроете это окно.",
                                       u"Clip was updated. The new version starts when you close this window."};
+inline constexpr Text otherQt{u"Система обновила библиотеку Qt, и этот пакет Clip к ней не подходит. Запись работает, но названия программ и "
+                               u"вставка в программы не действуют. Установите новый пакет Clip.",
+                              u"Your system has updated the Qt library, and this package of Clip does not fit it. Recording works, but "
+                               u"program names and pasting into programs do not. Install a new package of Clip."};
+inline constexpr Text newPackageNeeded{u"Нужен новый пакет Clip", u"A new package of Clip is needed"};
 inline constexpr Text clipUpdated{u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.",
                                   u"Clip was updated. Log out and log in again so that recording goes on."};
 inline constexpr Text notRecording{u"Clip не записывает скопированное", u"Clip is not recording"};

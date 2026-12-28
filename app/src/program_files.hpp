@@ -50,6 +50,8 @@ public:
     QString program() const { return m_paths.program; }
     // What starts the recorder of this version, whether its file still has its name or not.
     QString ownRecorder() const;
+    // Whether this process runs a recorder of another version, the file of which has been replaced or removed.
+    bool isForeignRecorder(qint64 pid) const;
     // Another number each time that a look has found other files, never 0.
     quint64 state() const { return m_state; }
 

@@ -2,6 +2,7 @@
 
 #include "clip/history_store.hpp"
 
+#include <QLatin1StringView>
 #include <QLocalSocket>
 #include <QObject>
 
@@ -31,6 +32,9 @@ struct Hello {
     qint64 pid = 0;
     bool operator==(const Hello&) const = default;
 };
+// The reason of a recorder that works, but without names of programs, because Clip was built for another Qt.
+inline constexpr QLatin1StringView otherQt{"other-qt"};
+
 struct State {
     RecorderState state = RecorderState::Recording;
     QString reason; // a code, empty if there is nothing more to say

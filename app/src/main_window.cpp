@@ -312,6 +312,9 @@ void MainWindow::attach(Recording& recording)
         else if (kind == Notices::Kind::CopiedTooOften)
             recording.dismissLoop();
     });
+    connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
+        m_isQtDismissed = m_isQtDismissed || kind == Notices::Kind::OtherQt;
+    });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
     showRecording();
@@ -456,6 +459,10 @@ void MainWindow::showRecording()
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
+    if (m_recording->doesNotFitQt() && !m_isQtDismissed)
+        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt));
+    else
+        m_notices->hide(Notices::Kind::OtherQt);
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);

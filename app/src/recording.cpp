@@ -343,8 +343,8 @@ void Recording::disconnected()
         tryFailed();
     if (m_finish)
         endWhenDone();
-    else if (m_farewell == Farewell::GaveUp)
-        startRecorder();
+    else if (m_farewell == Farewell::GaveUp || (m_farewell && m_isForeign))
+        startRecorder(); // which is that of this version
     else if (!m_farewell || m_isOutdated)
         recorderCrashed();
     else if (!m_isUnsupported)
@@ -382,7 +382,8 @@ void Recording::take(const Hello& hello)
     m_connection->send(m_present);
     m_present.isLogin = false; // for the first recorder only
     // After an update the old one is still running. It hands over what it has and makes room.
-    m_isOutdated = hello.version != protocolVersion;
+    m_isForeign = m_settings.files && m_settings.files->isForeignRecorder(hello.pid);
+    m_isOutdated = m_isForeign || hello.version != protocolVersion;
     m_canAnswer = !m_isOutdated;
     if (m_isOutdated || m_finish)
         m_connection->send(Finish{m_finish ? static_cast<qint32>(m_finish->remainingTime()) : 5'000});
@@ -396,8 +397,13 @@ void Recording::take(const Goodbye& goodbye)
 void Recording::take(const handover::State& state)
 {
     m_extension.setCode(state.state == RecorderState::NotWorking ? state.reason : QString());
-    if (std::exchange(m_isUnsupported, state.state == RecorderState::Unsupported) != m_isUnsupported)
-        emit changed();
+    const bool isUnsupported = state.state == RecorderState::Unsupported;
+    const bool doesNotFitQt = state.state == RecorderState::Recording && state.reason == handover::otherQt;
+    if (isUnsupported == m_isUnsupported && doesNotFitQt == m_doesNotFitQt)
+        return;
+    m_isUnsupported = isUnsupported;
+    m_doesNotFitQt = doesNotFitQt;
+    emit changed();
 }
 
 void Recording::take(const Reading& reading)
