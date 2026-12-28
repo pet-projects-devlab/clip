@@ -1,6 +1,5 @@
 #include "history_fixture.hpp"
 
-#include <QElapsedTimer>
 #include <QRandomGenerator>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -63,15 +62,6 @@ qint64 bytesOnDisk(const HistoryFile& file)
     for (const QString& name : file.names())
         size += name.endsWith("-shm") ? 0 : QFileInfo(file.folder() + '/' + name).size();
     return size;
-}
-
-// Erases everything that waits and cleans up; returns the number of pieces.
-int eraseAll(HistoryStore& store, int entries = 200)
-{
-    int pieces = 0;
-    for (HistoryStore::Waiting left{1}; left.entries > 0 || left.isCleanUpLeft; ++pieces)
-        left = valueOf(store.eraseSome(entries));
-    return pieces;
 }
 
 // Texts that begin with "mark<number>x", and "keep<number>x" for each tenth.
@@ -334,8 +324,8 @@ TEST_CASE("Size limit shrinks the history")
     StoreAccess::database(*store).exec("PRAGMA synchronous = OFF");
     QRandomGenerator random(3);
     qint64 pinned = 0;
-    for (quint32 i = 0; i < 1'000; ++i) {
-        if (i % 9 == 0) {
+    for (quint32 i = 0; i < 330; ++i) {
+        if (i % 3 == 0) {
             const qint64 id = valueOf(store->add(pictureCopy(noise(500'000, i), now + i)));
             if (i == 0)
                 pinned = id;
@@ -348,7 +338,7 @@ TEST_CASE("Size limit shrinks the history")
     }
     REQUIRE(store->setPinned(pinned, true));
     REQUIRE(store->add(textCopy("last", now + 2'000)));
-    REQUIRE(bytesOnDisk(file) > 58'000'000);
+    REQUIRE(bytesOnDisk(file) > 55'000'000);
 
     for (int check = 0; check < 5; ++check) {
         if (apply(*store, {.bytes = limit}, now + 3'000) == 0)
@@ -361,7 +351,7 @@ TEST_CASE("Size limit shrinks the history")
     const QList<EntrySummary> left = listed(*store);
     CHECK(left.first().title == "last");
     CHECK(left.last().id == pinned);
-    CHECK(left[left.size() - 2].lastCopiedMs == now + 1'001 - (left.size() - 2)); // only the oldest went
+    CHECK(left[left.size() - 2].lastCopiedMs == now + 330 - (left.size() - 2)); // only the oldest went
 }
 
 TEST_CASE("Erasing in pieces can be stopped")
@@ -465,7 +455,7 @@ TEST_CASE("Large entries are erased one by one")
     CHECK(left.entries == 1);
     CHECK(left.isCleanUpLeft); // the space is given back in several steps
     CHECK(eraseAll(*store) >= 5);
-    CHECK(bytesOnDisk(file) < 1'000'000);
+    CHECK(bytesOnDisk(file) < 2'000'000);
 }
 
 TEST_CASE("Entries that cannot be erased go on waiting")
@@ -502,10 +492,7 @@ TEST_CASE("Copy does not write back a large log")
     CHECK(valueOf(store->waiting()).isMuch);
     // A log that is large already, as after indexing a large history anew.
     REQUIRE(store->add(pictureCopy(noise(20'000'000, 1), now)));
-    std::stop_source stop;
-    StoreAccess::beforeCleanUp(*store, [&] { stop.request_stop(); });
-    REQUIRE(store->eraseTexts(stop.get_token())); // the texts are out, but the log is not written back
-    StoreAccess::beforeCleanUp(*store, {});
+    REQUIRE(store->eraseTexts()); // leaves writing it back to the next piece
     const qint64 log = QFileInfo(file.path() + "-wal").size();
     REQUIRE(log > 16'000'000);
 

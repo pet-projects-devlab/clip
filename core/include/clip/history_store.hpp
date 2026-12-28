@@ -153,7 +153,8 @@ public:
         std::optional<QString> damagedFile; // where a damaged history was put aside
     };
 
-    // Creates the file if there is none. Entries that are still deleted are erased. A damaged history is put
+    // Creates the file if there is none. A few entries that are still
+    // deleted are erased; many stay hidden and wait for eraseSome(). A damaged history is put
     // aside, and an empty one takes its place.
     static Result<Opened> open(const QString& path);
     // Does the same after an operation has reported Damaged. Destroy the store first.
@@ -188,6 +189,8 @@ public:
     struct Waiting { // hidden, but still in the file
         qint64 entries = 0;
         qint64 cleared = 0; // of them because of a clearing
+        bool isMuch = false; // eraseTexts() is quicker
+        bool isCleanUpLeft = false; // erased data may still stand in the log or in free pages
     };
     // The unpinned entries that the rules or the range name, the oldest first. The size to come is estimated, so that
     // rather too few entries go.
@@ -196,6 +199,11 @@ public:
     // Leaves out what has been pinned or copied again meanwhile. Returns how many entries went.
     Result<int> hide(const QList<EntryAt>& entries, Reason reason);
     Result<Waiting> waiting();
+    // Erases up to so many of them, those of clearings first, then the newest; fewer if they are large. If none waits,
+    // it only cleans up. Asked to stop, from any thread, it ends quickly: with Interrupted if nothing was erased.
+    Result<Waiting> eraseSome(int entries, std::stop_token stop = {});
+    // Takes the texts of all of them out at once by indexing the rest anew. The entries then go quickly.
+    Result<void> eraseTexts(std::stop_token stop = {});
 
     // SQLite can leave stale copies of erased data in unused space of the file. A rewrite replaces the file with
     // a clean one; it does nothing if none is due. It takes seconds for a large history, so call it when the

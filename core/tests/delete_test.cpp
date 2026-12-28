@@ -210,6 +210,8 @@ TEST_CASE("Files shrink after erasing")
     const qsizetype before = file.allBytes().size();
 
     REQUIRE(store->erase(valueOf(store->remove(ids))));
+    CHECK(before - file.allBytes().size() >= 5'000'000); // the rest follows in steps, so that nobody waits for all of it
+    eraseAll(*store);
 
     CHECK(before - file.allBytes().size() >= 15'000'000);
     CHECK(listed(*store).size() == 1);
@@ -252,5 +254,6 @@ TEST_CASE("Picture of 50 megabytes")
     const qint64 id = valueOf(store->add(copy));
     CHECK((valueOf(store->entry(id)).formats == copy.formats));
     REQUIRE(store->erase(valueOf(store->remove({id}))));
+    eraseAll(*store);
     CHECK(file.allBytes().size() < 1'000'000);
 }

@@ -341,11 +341,15 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
     priv->lastDeletion = priv->endedDeletion
         = std::max<qint64>(0, db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL"));
     try {
-        priv->withIndexRepair([&] { priv->eraseDeleted(priv->endedDeletion); });
+        // More would make the opening slow.
+        priv->withIndexRepair([&] {
+            if (priv->areLeftoversFew())
+                priv->eraseSome(Private::fewEntries, {});
+        });
         priv->cleanUp(Private::busyWaitMs);
     } catch (const SqliteError& error) {
         // Neither another process nor a full disk is a reason to refuse the history. What is deleted stays
-        // hidden, and the next erase or opening finishes the work.
+        // hidden, and the pieces finish the work.
         if (storeError(error) != StoreError::Busy && storeError(error) != StoreError::DiskFull)
             throw;
     }
@@ -418,7 +422,7 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
         }
         transaction.commit();
 
-        if (d->cleanUpPending) {
+        if (d->cleanUpPending && !d->isLogLarge()) {
             try {
                 d->cleanUp(0);
             } catch (const SqliteError&) {
@@ -490,19 +494,46 @@ Result<void> HistoryStore::erase(qint64 deletion)
 
 void HistoryStore::Private::eraseDeleted(qint64 deletion)
 {
-    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion = ? OR deletion <= ?)", deletion, endedDeletion) == 0)
+    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion = ?)", deletion) == 0)
         return;
-    Transaction transaction(db);
+    try {
+        Transaction transaction(db);
+        chooseDoomed(integers(db.prepare("SELECT id FROM entry WHERE deletion = ?", deletion)));
+        // Taking a text out of the index costs fifty to a hundred times as much as putting one in, so for much text it is
+        // quicker to index the rest anew.
+        eraseDoomed(isMuch(db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)"),
+                           db.number("SELECT sum(octet_length(folded)) FROM entry_text")));
+        transaction.commit();
+    } catch (const SqliteError&) {
+        failedDeletions << deletion;
+        settleFailed();
+        throw;
+    }
+}
+
+void HistoryStore::Private::settleFailed()
+{
+    for (auto deletion = failedDeletions.begin(); deletion != failedDeletions.end();) {
+        try {
+            db.run("UPDATE entry SET deletion = ? WHERE deletion = ?", static_cast<int>(Reason::Limit), *deletion);
+            deletion = failedDeletions.erase(deletion);
+        } catch (const SqliteError&) {
+            return; // the next piece tries again; until then it stays hidden
+        }
+    }
+}
+
+void HistoryStore::Private::chooseDoomed(const QList<qint64>& ids)
+{
     db.exec("CREATE TEMP TABLE IF NOT EXISTS doomed(id INTEGER PRIMARY KEY); DELETE FROM doomed");
-    db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion = ? OR deletion <= ?", deletion, endedDeletion);
+    for (const qint64 id : ids)
+        db.run("INSERT INTO doomed VALUES (?)", id);
+}
+
+void HistoryStore::Private::eraseDoomed(bool refill)
+{
     const QList<qint64> payloads
         = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id IN (SELECT id FROM doomed)"));
-    // Taking a text out of the index costs fifty to a hundred times as much as putting one in, so for much text it is
-    // quicker to index the rest anew.
-    const qint64 doomedBytes
-        = db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
-    const bool refill = doomedBytes > 100'000
-        && doomedBytes > db.number("SELECT sum(octet_length(folded)) FROM entry_text") / 100;
     if (refill)
         db.exec("DROP TRIGGER entry_text_removed");
     db.exec("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
@@ -519,18 +550,29 @@ void HistoryStore::Private::eraseDeleted(qint64 deletion)
     removeUnused(db, payloads);
     cleanUpPending = true;
     markRewriteDue();
-    transaction.commit();
 }
 
-void HistoryStore::Private::cleanUp(int waitMs)
+void HistoryStore::Private::cleanUp(int waitMs, const std::stop_token& stop)
 {
     sqlite3_busy_timeout(db.handle(), waitMs);
     const auto restoreWait = qScopeGuard([this] { sqlite3_busy_timeout(db.handle(), busyWaitMs); });
-    db.exec("PRAGMA incremental_vacuum");
+    const Stoppable stoppable(db, stop);
+    // Writing back the log does not look at the progress handler.
+    const std::stop_callback interrupt(stop, [this] { sqlite3_interrupt(db.handle()); });
+    db.exec("PRAGMA incremental_vacuum(2000)");
+    throwIfStopped(stop);
+    reached(EraseStep::Vacuumed);
     Statement checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
     if (checkpoint.step() && checkpoint.integer(0) != 0)
         throw SqliteError{SQLITE_BUSY};
-    cleanUpPending = false;
+    reached(EraseStep::WrittenBack);
+    cleanUpPending = db.number("PRAGMA freelist_count") > 0;
+    db.exec("PRAGMA wal_autocheckpoint = 1000"); // eraseTexts() has switched it off
+}
+
+bool HistoryStore::Private::isLogLarge() const
+{
+    return isErasingInPieces && QFileInfo(path + walSuffix).size() > 16'000'000;
 }
 
 } // namespace clip

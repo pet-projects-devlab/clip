@@ -1,6 +1,8 @@
 #include "store_access.hpp"
 
 
+#include <QFileInfo>
+
 #include <algorithm>
 
 namespace clip {
@@ -117,11 +119,115 @@ Result<int> HistoryStore::hide(const QList<EntryAt>& entries, Reason reason)
 Result<HistoryStore::Waiting> HistoryStore::waiting()
 {
     return d->perform([&] {
-        Statement row = d->db.prepare("SELECT count(*), count(*) FILTER (WHERE deletion = ?) FROM entry WHERE deletion <= ?",
-                                      static_cast<int>(Reason::Clearing), d->endedDeletion);
-        row.step();
-        return Waiting{row.integer(0), row.integer(1)};
+        d->settleFailed();
+        return d->waiting();
     });
+}
+
+HistoryStore::Waiting HistoryStore::Private::waiting()
+{
+    Waiting result;
+    {
+        Statement row = db.prepare("SELECT count(*), count(*) FILTER (WHERE deletion = ?) FROM entry WHERE deletion <= ?",
+                                   static_cast<int>(Reason::Clearing), endedDeletion);
+        row.step();
+        result.entries = row.integer(0);
+        result.cleared = row.integer(1);
+    }
+    if (result.entries > 0) {
+        if (!textBytes) // reads a lot, and need not be exact
+            textBytes = db.number("SELECT sum(octet_length(folded)) FROM entry_text");
+        result.isMuch = isMuch(db.number("SELECT sum(octet_length(folded)) FROM entry_text"
+                                         " WHERE entry_id IN (SELECT id FROM entry WHERE deletion <= ?)", endedDeletion), *textBytes);
+    }
+    result.isCleanUpLeft = cleanUpPending;
+    isErasingInPieces = result.entries > 0 || cleanUpPending; // whoever asks goes on
+    return result;
+}
+
+bool HistoryStore::Private::areLeftoversFew()
+{
+    Statement row = db.prepare("SELECT count(*), sum(size + ifnull((SELECT octet_length(folded) FROM entry_text"
+                               " WHERE entry_id = entry.id), 0)) FROM entry WHERE deletion <= ?", endedDeletion);
+    return row.step() && row.integer(0) <= fewEntries && row.integer(1) <= 100'000;
+}
+
+Result<HistoryStore::Waiting> HistoryStore::eraseSome(int entries, std::stop_token stop)
+{
+    return d->perform([&] {
+        throwIfStopped(stop);
+        d->settleFailed();
+        const bool isErased = d->eraseSome(entries, stop) > 0;
+        try {
+            d->cleanUp(0, stop);
+        } catch (const SqliteError&) {
+            if (!isErased)
+                throw;
+        } catch (StoreError) {
+            if (!isErased)
+                throw;
+        }
+        return d->waiting(); // what is not cleaned up yet, the next piece does
+    });
+}
+
+// Returns how many it has erased.
+int HistoryStore::Private::eraseSome(int entries, const std::stop_token& stop)
+{
+    const Stoppable stoppable(db, stop);
+    QList<qint64> ids;
+    {
+        qint64 text = 0, data = 0;
+        Statement rows = db.prepare("SELECT id, size, ifnull((SELECT octet_length(folded) FROM entry_text WHERE entry_id = entry.id), 0)"
+                                    " FROM entry WHERE deletion <= ? ORDER BY deletion = ? DESC, position DESC LIMIT ?",
+                                    endedDeletion, static_cast<int>(Reason::Clearing), entries);
+        while (rows.step()) {
+            data += rows.integer(1);
+            text += rows.integer(2);
+            if (!ids.isEmpty() && (text > 100'000 || data > 16'000'000))
+                break;
+            ids << rows.integer(0);
+        }
+    }
+    if (ids.isEmpty())
+        return 0;
+    reached(EraseStep::Begun);
+    Transaction transaction(db);
+    chooseDoomed(ids);
+    eraseDoomed(false);
+    reached(EraseStep::BeforeCommit);
+    transaction.commit();
+    reached(EraseStep::Committed);
+    return static_cast<int>(ids.size());
+}
+
+Result<void> HistoryStore::eraseTexts(std::stop_token stop)
+{
+    return d->perform([&] { d->eraseTexts(stop); });
+}
+
+void HistoryStore::Private::eraseTexts(const std::stop_token& stop)
+{
+    throwIfStopped(stop);
+    settleFailed();
+    const Stoppable stoppable(db, stop);
+    // The log becomes as large as the index, and nobody who saves a copy shall write it back.
+    isErasingInPieces = true;
+    db.exec("PRAGMA wal_autocheckpoint = 0");
+    cleanUpPending = true; // also after a stop, which leaves the setting to the next one
+    reached(EraseStep::Begun);
+    Transaction transaction(db);
+    db.exec("DROP TRIGGER entry_text_removed");
+    db.run("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM entry WHERE deletion <= ?)", endedDeletion);
+    refillIndex(db);
+    db.exec(removalTrigger);
+    markRewriteDue();
+    if (QFileInfo::exists(path + walSuffix))
+        syncFile(path + walSuffix, stop); // so that little is left for the commit, which cannot be stopped there
+    reached(EraseStep::BeforeCommit);
+    transaction.commit();
+    reached(EraseStep::Committed);
+    textBytes.reset();
 }
 
 } // namespace clip

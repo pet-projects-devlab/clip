@@ -11,58 +11,14 @@
 
 namespace clip {
 
-namespace {
-
-// An open file or folder.
-class Descriptor {
-public:
-    Descriptor(const QString& path, int flags, mode_t mode = 0)
-        : m_descriptor(::open(QFile::encodeName(path).constData(), flags | O_CLOEXEC, mode))
-    {
-        if (m_descriptor < 0)
-            throw systemError();
-    }
-    ~Descriptor() { ::close(m_descriptor); }
-    Descriptor(const Descriptor&) = delete;
-    Descriptor& operator=(const Descriptor&) = delete;
-
-    void sync() const
-    {
-        if (::fsync(m_descriptor) != 0)
-            throw systemError();
-    }
-    int number() const { return m_descriptor; }
-
-private:
-    int m_descriptor;
-};
-
-void throwIfStopped(const std::stop_token& stop)
+Stoppable::Stoppable(Database& db, const std::stop_token& stop) : m_db(db), m_stop(stop)
 {
-    if (stop.stop_requested())
-        throw StoreError::Interrupted;
+    throwIfStopped(stop);
+    sqlite3_progress_handler(m_db.handle(), 500, [](void* self) {
+        return static_cast<Stoppable*>(self)->m_stop.stop_requested() ? 1 : 0;
+    }, this);
 }
 
-// While it exists, a request to stop ends whatever the connection is doing.
-class Stoppable {
-public:
-    Stoppable(Database& db, const std::stop_token& stop) : m_db(db), m_stop(stop)
-    {
-        throwIfStopped(stop);
-        sqlite3_progress_handler(m_db.handle(), 500, [](void* self) {
-            return static_cast<Stoppable*>(self)->m_stop.stop_requested() ? 1 : 0;
-        }, this);
-    }
-    ~Stoppable() { sqlite3_progress_handler(m_db.handle(), 0, nullptr, nullptr); }
-    Stoppable(const Stoppable&) = delete;
-    Stoppable& operator=(const Stoppable&) = delete;
-
-private:
-    Database& m_db;
-    std::stop_token m_stop;
-};
-
-// In pieces, because writing a large file to disk takes long and cannot be stopped.
 void syncFile(const QString& path, const std::stop_token& stop)
 {
     constexpr off_t piece = 8 << 20;
@@ -80,8 +36,6 @@ void syncFile(const QString& path, const std::stop_token& stop)
     throwIfStopped(stop);
     file.sync(); // only this one gives the guarantee
 }
-
-} // namespace
 
 Result<bool> HistoryStore::isRewriteDue()
 {

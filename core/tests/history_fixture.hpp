@@ -214,6 +214,15 @@ inline NewEntry formattedCopy(const QString& text, const QByteArray& html, qint6
     return copy;
 }
 
+// Erases everything that waits and cleans up; returns the number of pieces.
+inline int eraseAll(HistoryStore& store, int entries = 200)
+{
+    int pieces = 0;
+    for (HistoryStore::Waiting left{1}; left.entries > 0 || left.isCleanUpLeft; ++pieces)
+        left = valueOf(store.eraseSome(entries));
+    return pieces;
+}
+
 inline QList<EntrySummary> listed(HistoryStore& store, const Query& query = {})
 {
     return valueOf(store.page(query, 1'000));
