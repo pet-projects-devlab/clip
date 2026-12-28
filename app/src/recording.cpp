@@ -142,6 +142,7 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
         const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
         m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
     }
+    QList<quint64> lost;
     for (auto copy = m_waiting.begin(); copy != m_waiting.end();) {
         if ((m_isSaving && copy->id == m_savingId) || !isMeant(*copy)) {
             ++copy;
@@ -150,8 +151,11 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
         if (m_connection && copy->pid == m_pid)
             m_connection->send(Settled{copy->number});
         m_waitingBytes -= copy->size;
+        lost << copy->id;
         copy = m_waiting.erase(copy);
     }
+    for (const quint64 id : std::as_const(lost))
+        noteLost(id);
     m_forgotten << std::pair(range, nowMs);
     if (m_forgotten.size() > 20)
         m_forgotten.removeFirst();
@@ -616,6 +620,7 @@ void Recording::save(const Waiting& copy)
 void Recording::savingForgotten()
 {
     m_isSaving = false;
+    noteLost(m_savingId);
     if (!m_waiting.empty() && m_waiting.front().id == m_savingId)
         settleFirst();
     forgetTrouble();

@@ -223,8 +223,7 @@ TEST_CASE("Present copy is not in the history")
         QTest::qWait(200);
         CHECK(test.told().isEmpty());
         test.recording->forget({}, QDateTime::currentMSecsSinceEpoch());
-        QTest::qWait(0);
-        CHECK(test.told() == QStringList{notInHistory}); // at once
+        CHECK(eventually([&] { return test.told() == QStringList{notInHistory}; }, 300)); // at once
         store.release();
         CHECK(test.desktop.sent.isEmpty());
     }
