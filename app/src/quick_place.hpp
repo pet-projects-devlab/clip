@@ -21,6 +21,10 @@ public:
 
     void show(); // in the middle of that screen, with the keyboard
 
+    // X11 repeats a held key as pairs of release and press. Qt takes a release for a real one if the press has not
+    // arrived yet, so the keyboard itself is asked. Elsewhere a release is always real.
+    bool isStillDown(quint32 scanCode) const;
+
     // The screen that has the middle of a window; -1 if none has. All in pixels of X11.
     static qsizetype screenOf(const QRect& window, const QList<QRect>& screens);
 

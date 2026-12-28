@@ -551,7 +551,7 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
     // The place of the key, because Shift changes its meaning.
     const quint32 place = key.nativeScanCode() != 0 ? key.nativeScanCode() : static_cast<quint32>(key.key()) | 0x8000'0000U;
     if (event->type() == QEvent::KeyRelease) {
-        if (!key.isAutoRepeat()) {
+        if (!key.isAutoRepeat() && !m_place.isStillDown(key.nativeScanCode())) {
             m_pressed.erase(place);
             closeIfDone();
         }

@@ -10,7 +10,11 @@
 #include <QWidget>
 #include <QWindow>
 
+#include <xcb/xcb.h>
+
 #include <algorithm>
+#include <cstdlib>
+#include <memory>
 
 namespace clip::app {
 
@@ -93,6 +97,17 @@ void QuickPlace::show()
     m_window.activateWindow();
     if (m_kind == Kind::X11)
         KX11Extras::forceActiveWindow(m_window.winId());
+}
+
+bool QuickPlace::isStillDown(quint32 scanCode) const
+{
+    const auto* x11 = m_kind == Kind::X11 ? qGuiApp->nativeInterface<QNativeInterface::QX11Application>() : nullptr;
+    if (!x11 || scanCode > 255)
+        return false;
+    xcb_connection_t* connection = x11->connection();
+    const std::unique_ptr<xcb_query_keymap_reply_t, decltype(&std::free)> keys(
+        xcb_query_keymap_reply(connection, xcb_query_keymap(connection), nullptr), &std::free);
+    return keys && (keys->keys[scanCode / 8] >> (scanCode % 8) & 1) != 0;
 }
 
 } // namespace clip::app
