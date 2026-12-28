@@ -46,7 +46,8 @@ QIcon trayIcon(TrayLook look)
     return icon;
 }
 
-Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObject(parent), m_recording(recording), m_wording(wording)
+Tray::Tray(Recording& recording, const Wording& wording, bool isWanted, QObject* parent)
+    : QObject(parent), m_recording(recording), m_wording(wording), m_isWanted(isWanted)
 {
     m_state = m_menu.addAction(QString());
     m_state->setObjectName(QStringLiteral("state"));
@@ -77,7 +78,7 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
 
 void Tray::lookForHost()
 {
-    if (m_icon || m_isOver)
+    if (m_icon || m_isOver || !m_isWanted)
         return;
     QDBusMessage question = QDBusMessage::createMethodCall(watcherName, watcherPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                            QStringLiteral("Get"));
@@ -87,7 +88,7 @@ void Tray::lookForHost()
     connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
         const QDBusPendingReply<QVariant> reply = *answer;
         answer->deleteLater();
-        if (!m_icon && !m_isOver && !reply.isError() && reply.value().toBool())
+        if (!m_icon && !m_isOver && m_isWanted && !reply.isError() && reply.value().toBool())
             create();
     });
 }
@@ -102,6 +103,16 @@ void Tray::create()
     });
     showState();
     m_icon->show();
+}
+
+void Tray::setWanted(bool isWanted)
+{
+    if (m_isWanted == isWanted)
+        return;
+    m_isWanted = isWanted;
+    m_icon.reset();
+    m_look.reset(); // the next one has no picture yet
+    lookForHost();
 }
 
 void Tray::hide()

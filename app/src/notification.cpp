@@ -14,7 +14,6 @@ namespace {
 
 const QString serviceName = QStringLiteral("org.freedesktop.Notifications");
 const QString servicePath = QStringLiteral("/org/freedesktop/Notifications");
-const QString note = QStringLiteral("gnome-told"); // by a notification or by the window
 
 } // namespace
 
@@ -37,9 +36,11 @@ void CopyNotification::show(const QString& words)
 TroubleNotification::TroubleNotification(Recording& recording, QWidget& window, const Wording& wording, const QDBusConnection& bus, int afterMs)
     : m_recording(recording), m_window(window), m_wording(wording), m_bus(bus), m_notes(bus)
 {
-    m_wait.setSingleShot(true);
-    m_wait.setInterval(afterMs);
-    connect(&m_wait, &QTimer::timeout, this, &TroubleNotification::send);
+    for (Subject* subject : {&m_extension, &m_other}) {
+        subject->wait.setSingleShot(true);
+        subject->wait.setInterval(afterMs);
+        connect(&subject->wait, &QTimer::timeout, this, [this, subject] { send(*subject); });
+    }
     m_bus.connect(serviceName, servicePath, serviceName, QStringLiteral("ActionInvoked"), this, SLOT(actionInvoked(uint, QString)));
     m_bus.connect(serviceName, servicePath, serviceName, QStringLiteral("ActivationToken"), this, SLOT(activationToken(uint, QString)));
     connect(&m_recording, &Recording::changed, this, &TroubleNotification::look);
@@ -54,59 +55,75 @@ bool TroubleNotification::eventFilter(QObject* watched, QEvent* event)
     return QObject::eventFilter(watched, event);
 }
 
-void TroubleNotification::look()
+void TroubleNotification::setTold(bool withoutIcon)
 {
-    const auto& reason = m_recording.extensionTrouble();
-    if (reason && !m_isTold && m_window.isVisible() && !m_window.isMinimized()) {
-        m_isTold = true;
-        m_notes.set(note, true);
-    }
-    if (!reason || m_isTold || m_recording.isPaused()) {
-        m_wait.stop();
-        m_reason.reset();
-    } else if (m_reason != reason) {
-        m_reason = reason;
-        m_wait.start();
-    }
+    m_isWithoutIcon = withoutIcon;
+    look();
 }
 
-void TroubleNotification::send()
+void TroubleNotification::look()
 {
-    m_isTold = true;
-    if (m_notes.has(note))
+    const auto reason = m_recording.extensionTrouble();
+    const bool isAnother = m_reason != reason;
+    m_reason = reason;
+    lookAt(m_extension, reason.has_value(), isAnother);
+    const bool isUnsupported = m_recording.state() == Recording::State::Unsupported;
+    lookAt(m_other, m_isWithoutIcon && !isUnsupported && (m_recording.isRecorderGivenUp() || m_recording.trouble()), false);
+}
+
+void TroubleNotification::lookAt(Subject& subject, bool isThere, bool isAnother)
+{
+    if (isThere && !subject.isTold && m_window.isVisible() && !m_window.isMinimized()) {
+        subject.isTold = true;
+        m_notes.set(subject.note, true);
+    }
+    if (!isThere || subject.isTold || m_recording.isPaused())
+        subject.wait.stop();
+    else if (isAnother || !subject.wait.isActive())
+        subject.wait.start();
+}
+
+void TroubleNotification::send(Subject& subject)
+{
+    subject.isTold = true;
+    if (m_notes.has(subject.note))
         return;
-    m_notes.set(note, true);
+    m_notes.set(subject.note, true);
+    const QString words = &subject == &m_extension ? extensionText(*m_reason, m_wording) : recordingText(m_recording, m_wording);
     QDBusMessage call = QDBusMessage::createMethodCall(serviceName, servicePath, serviceName, QStringLiteral("Notify"));
     call << QStringLiteral("Clip") << 0U << QStringLiteral("org.clip.Clip") << m_wording(text::notRecording)
-         << extensionText(*m_reason, m_wording).toHtmlEscaped() // GNOME reads it as formatted text
+         << words.toHtmlEscaped() // GNOME reads it as formatted text
          << QStringList{QStringLiteral("default"), m_wording(text::openClip)}
          << QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("org.clip.Clip")}} << -1;
     auto* answer = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, &subject, answer] {
         answer->deleteLater();
         const QDBusPendingReply<uint> id = *answer;
         if (!id.isError()) {
-            m_id = id.value();
+            subject.id = id.value();
             return;
         }
         // Nobody has seen it. Another try after the same time.
-        m_notes.set(note, false);
-        m_isTold = false;
-        m_reason.reset();
+        m_notes.set(subject.note, false);
+        subject.isTold = false;
         look();
     });
 }
 
 void TroubleNotification::activationToken(uint id, const QString& token)
 {
-    if (id == m_id)
-        m_token = token;
+    for (Subject* subject : {&m_extension, &m_other}) {
+        if (id == subject->id)
+            subject->token = token;
+    }
 }
 
 void TroubleNotification::actionInvoked(uint id, const QString& action)
 {
-    if (id == m_id && action == u"default")
-        emit openWanted(std::exchange(m_token, {}));
+    for (Subject* subject : {&m_extension, &m_other}) {
+        if (id == subject->id && action == u"default")
+            emit openWanted(std::exchange(subject->token, {}));
+    }
 }
 
 } // namespace clip::app

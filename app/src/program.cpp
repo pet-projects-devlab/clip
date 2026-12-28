@@ -134,7 +134,7 @@ ClipApp::Start ClipApp::start(Show show)
             if (m_settings->damagedFile())
                 m_window->showSettingsSetAside(*m_settings->damagedFile());
             m_recording->start();
-            m_tray = std::make_unique<Tray>(*m_recording, m_wording);
+            m_tray = std::make_unique<Tray>(*m_recording, m_wording, m_settings->general().hasTray);
             connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);
             connect(m_tray.get(), &Tray::settingsWanted, this, [this] {
                 openSettings();
@@ -143,6 +143,8 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
+            applyGeneral();
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::applyGeneral);
             m_hotkeys = Hotkeys::forDesktop(m_wording);
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
@@ -216,6 +218,13 @@ void ClipApp::hotkeyPressed(Function function)
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+void ClipApp::applyGeneral()
+{
+    const General general = m_settings->general();
+    m_tray->setWanted(general.hasTray);
+    m_notification->setTold(!general.hasTray);
 }
 
 void ClipApp::openFromTray()

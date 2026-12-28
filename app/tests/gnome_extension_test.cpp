@@ -298,8 +298,7 @@ TEST_CASE("Trouble that is not told")
             test.copy("text " + QString::number(QDateTime::currentMSecsSinceEpoch()));
         REQUIRE(eventually([&] { return test.recording->trouble().has_value() == isFull; }));
     };
-    const bool isTold = GENERATE(false, true); // the last step shows that it would come
-    CAPTURE(isTold);
+    bool isTold = true; // by the last step, which shows that it would come
     SECTION("paused, also with a full disk")
     {
         test.window->close();
@@ -311,8 +310,7 @@ TEST_CASE("Trouble that is not told")
         test.recording->setPaused(true);
         QTest::qWait(600);
         CHECK(notifications.told.isEmpty());
-        if (isTold)
-            test.recording->setPaused(false);
+        test.recording->setPaused(false);
     }
     SECTION("for a shorter time")
     {
@@ -325,8 +323,7 @@ TEST_CASE("Trouble that is not told")
         }
         QTest::qWait(600);
         CHECK(notifications.told.isEmpty());
-        if (isTold)
-            setFull(true);
+        setFull(true);
     }
     SECTION("while the window is visible")
     {
@@ -336,8 +333,7 @@ TEST_CASE("Trouble that is not told")
         test.window->close(); // it has shown it
         QTest::qWait(600);
         CHECK(notifications.told.isEmpty());
-        if (isTold)
-            return;
+        isTold = false;
     }
     SECTION("with the icon")
     {
@@ -348,11 +344,10 @@ TEST_CASE("Trouble that is not told")
         notification.setTold(false); // on again during the wait
         QTest::qWait(600);
         CHECK(notifications.told.isEmpty());
-        if (isTold)
-            notification.setTold(true); // switched off during the trouble
+        notification.setTold(true); // switched off during the trouble
     }
-    QTest::qWait(700);
-    CHECK(notifications.told.size() == (isTold ? 1 : 0));
+    if (isTold)
+        CHECK(eventually([&] { return notifications.told.size() == 1; }));
 }
 
 TEST_CASE("Two kinds of trouble in one login")

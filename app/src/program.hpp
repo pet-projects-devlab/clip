@@ -56,6 +56,7 @@ signals:
 
 private:
     void openFromTray();
+    void applyGeneral(); // the settings of that page
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     bool isWindowVisible() const; // one of them
