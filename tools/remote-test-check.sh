@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks how tools/remote-test.sh shares the laptop: who may start beside whom, who waits, who is stopped.
+# Checks how tools/remote-test.sh and tools/package.sh share the laptop by tools/laptop.sh: who may start beside whom, who waits, who is
+# stopped.
 #   tools/remote-test-check.sh ["<check name>" ...]     these checks, or all
 # It runs in a container on the laptop, with stand-ins for podman, virsh and rsync, so that whatever it ends is its own.
 # Exit codes: those of tools/remote-test.sh; 1 a check failed, 64 no such check.
@@ -11,7 +12,7 @@ shift
 
 root=$(mktemp -d /tmp/check-XXXXXX) && cp -r tools "$root" && cd "$root" || exit 70
 # The patience before a waiting run closes the door is minutes in real life.
-sed -i 's/^PATIENCE=[0-9]*/PATIENCE=2/' tools/remote-test.sh
+sed -i 's/^PATIENCE=[0-9]*/PATIENCE=2/' tools/laptop.sh
 mkdir bin
 cat > bin/virsh <<'S'
 #!/usr/bin/env bash
@@ -128,7 +129,7 @@ check() {
         { kill -0 "$other" || { echo "  somebody else's process was ended"; return 1; }; } && kill "$other" ;;
     "signals only its own")  # nothing, itself, the first process, no number, a list, and somebody else's process
       local functions other target
-      functions=$(sed -n '/^parent() {/,/^}/p; /^end_own() {/,/^}/p' "$root/tools/remote-test.sh")
+      functions=$(sed -n '/^parent() {/,/^}/p; /^end_own() {/,/^}/p' "$root/tools/laptop.sh")
       sleep 30 & other=$!
       for target in "" 1 self -1 "$other $other" "$other"; do
         bash -c "$functions"'
