@@ -1,5 +1,6 @@
 #pragma once
 
+#include "choosing.hpp"
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
@@ -75,6 +76,7 @@ public:
     void attach(Hotkeys& hotkeys);
     // Enter pastes from now on, if there is a program to paste into. Both must live longer.
     void attach(PasteDesktop& desktop, Paste& paste);
+    void setChoosing(const Choosing& choosing); // else a choice is pasted with its formatting
     void openHistory();
     void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
@@ -151,11 +153,12 @@ private:
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
     void acted(const FileDetails& file, FileActions::Outcome outcome);
     struct Choice {
-        bool plain = false;
+        Form form = Form::Whole;
         bool pastes = false; // if there is a target
     };
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(const Choice& choice);
+    void choose(bool withShift) { copy({m_choosing.form(withShift), m_choosing.pastes}); }
     void copied(quint64 number, const CopyOutcome& outcome);
     std::optional<Target> target() const; // of Enter
     bool isPastingHere() const { return m_pasting == Pasting::Choosing || m_pasting == Pasting::Ending; }
@@ -201,6 +204,7 @@ private:
     QPointer<Hotkeys> m_hotkeys;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
+    Choosing m_choosing;
     bool m_isRefusalTold = false;
     bool m_isQtDismissed = false; // until the next start
     enum class Pasting {

@@ -1353,12 +1353,14 @@ struct ChoosingWindows {
     }
     void forget()
     {
+        played.desktop.below = PlayedPasteDesktop::target();
         played.desktop.sent.clear();
         notifications.told.clear();
         QApplication::clipboard()->setText("untouched");
     }
     void openMain()
     {
+        played.desktop.below.reset(); // no other window is active then
         test.window->showFresh();
         REQUIRE(QTest::qWaitForWindowActive(test.window.get()));
         REQUIRE(test.settled());
@@ -1556,6 +1558,7 @@ TEST_CASE("Words in all four cases")
     for (const Case& c : cases) {
         INFO(c.main.toStdString());
         both.set(c.choosing); // the main window is open
+        both.played.desktop.below = PlayedPasteDesktop::target();
         CHECK(test.label("enterHint") == c.main);
         CHECK(test.child("enterHint")->isVisible());
         CHECK(test.child<Button>("copy")->key() == c.copyKey);
@@ -1563,10 +1566,14 @@ TEST_CASE("Words in all four cases")
         test.show();
         CHECK(test.said("quickEnter") == c.enter);
         CHECK(test.said("quickShiftEnter") == c.shift); // and it is there: both fit
-        for (const char* hint : {"quickEnter", "quickShiftEnter"})
-            CHECK(test.part(hint)->width() >= test.part(hint)->sizeHint().width());
         const QString name = QString("choosing-%1-%2").arg(isRussian ? "ru" : "en").arg(++number);
         keepPicture(test, name);
+        for (const Label* label : test.quick->findChildren<Label*>()) {
+            if (label->isVisible()) {
+                INFO(label->text().toStdString() << " at " << label->mapTo(test.quick.get(), QPoint()).x());
+                CHECK(label->width() >= label->sizeHint().width());
+            }
+        }
         test.window->grab().save("main-" + name + ".png");
         test.quick->close();
     }

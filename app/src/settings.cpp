@@ -22,9 +22,10 @@ const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
 const QString entriesKey = QStringLiteral("history/maxEntries");
 const QString megabytesKey = QStringLiteral("history/maxMegabytes");
 const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
-const QString trayIconKey = QStringLiteral("general/trayIcon");
-const QString choiceKey = QStringLiteral("general/choice");
-const QString formattingKey = QStringLiteral("general/formatting");
+// Not "general": QSettings keeps that name for keys without a group and would not find them again.
+const QString trayIconKey = QStringLiteral("program/trayIcon");
+const QString choiceKey = QStringLiteral("program/choice");
+const QString formattingKey = QStringLiteral("program/formatting");
 
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {

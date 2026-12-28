@@ -921,7 +921,7 @@ TEST_CASE("Clip follows its settings")
     const bool isWayland = GENERATE(true, false);
     INFO((isWayland ? "KWin" : "X11"));
     Desktop desktop(isWayland);
-    const WrittenSettings settings("general/formatting", "leave");
+    const WrittenSettings settings("program/formatting", "leave");
     PastingClip test(desktop, {}, {}, settings.environment());
     const QByteArray html = "<b>bold words</b>";
     {

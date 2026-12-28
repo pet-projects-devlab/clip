@@ -96,7 +96,7 @@ class PastingClip {
 public:
     // `times` as in CLIP_TEST_TIMES, `more` as in QuickClip.
     PastingClip(Desktop& desktop, const QStringList& texts, const QString& times = {}, const QStringList& more = {})
-        : m_desktop(desktop), clip(desktop, texts, {"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1,log=1" + (times.isEmpty() ? QString() : "," + times)} + more)
+        : m_desktop(desktop), clip(desktop, texts, QStringList{"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1,log=1" + (times.isEmpty() ? QString() : "," + times)} + more)
     {
     }
     ~PastingClip() { std::fprintf(stderr, "%s", errors().constData()); } // shown when the test fails

@@ -111,7 +111,7 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
 
     m_copy->setLabel(m_wording(text::copy));
     m_copyPlain->setLabel(m_wording(text::withoutFormatting));
-    setEnterCopies(true);
+    setKeys(QStringLiteral("Enter"), QStringLiteral("Shift+Enter"));
     m_copyPlain->hide();
     connect(m_copy, &Button::clicked, this, [this] { emit copyWanted(false); });
     connect(m_copyPlain, &Button::clicked, this, [this] { emit copyWanted(true); });
@@ -323,10 +323,10 @@ void PreviewPane::setPinned(bool pinned)
     m_pin->setAccessibleName(meaning);
 }
 
-void PreviewPane::setEnterCopies(bool copies)
+void PreviewPane::setKeys(const QString& copy, const QString& copyPlain)
 {
-    m_copy->setKey(copies ? QStringLiteral("Enter") : QStringLiteral("Ctrl+C"));
-    m_copyPlain->setKey(copies ? QStringLiteral("Shift+Enter") : QString());
+    m_copy->setKey(copy);
+    m_copyPlain->setKey(copyPlain);
 }
 
 bool PreviewPane::copySelection()

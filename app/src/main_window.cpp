@@ -195,7 +195,7 @@ QWidget* MainWindow::buildMiddle()
     m_splitter->addWidget(m_preview);
     m_preview->findChild<PreviewView*>()->installEventFilter(this); // it would keep Ctrl+C for itself
     m_preview->findChild<FileList*>()->installEventFilter(this);
-    connect(m_preview, &PreviewPane::copyWanted, this, [this](bool plain) { copy({.plain = plain}); });
+    connect(m_preview, &PreviewPane::copyWanted, this, [this](bool plain) { copy({plain ? Form::Plain : Form::Whole}); });
     connect(m_preview, &PreviewPane::pinWanted, this, &MainWindow::changePin);
     connect(m_preview, &PreviewPane::deleteWanted, this, &MainWindow::deleteEntry);
     connect(m_preview, &PreviewPane::saveWanted, this, &MainWindow::savePicture);
@@ -357,13 +357,26 @@ std::optional<Target> MainWindow::target() const
     return last && last->canPaste ? last : std::nullopt;
 }
 
+void MainWindow::setChoosing(const Choosing& choosing)
+{
+    m_choosing = choosing;
+    showHint();
+}
+
 void MainWindow::showHint()
 {
-    const auto into = target();
-    const QString hint = into ? m_wording(text::keyPasteInto, into->name) : m_wording(text::keyCopy);
+    const auto into = m_choosing.pastes ? target() : std::nullopt;
+    const QString hint = choiceWords(m_choosing, into.has_value(), into ? into->name : QString(), m_wording).enter;
     if (hint == m_enter->text())
         return;
-    m_preview->setEnterCopies(!into);
+    // The buttons only copy, so they name Enter only while it does the same.
+    const QString enter = QStringLiteral("Enter"), ctrlC = QStringLiteral("Ctrl+C");
+    if (into)
+        m_preview->setKeys(ctrlC, {});
+    else if (m_choosing.isPlain)
+        m_preview->setKeys(ctrlC, enter);
+    else
+        m_preview->setKeys(enter, QStringLiteral("Shift+Enter"));
     m_enter->setText(hint);
     fitStatus();
 }
@@ -1149,7 +1162,7 @@ void MainWindow::copy(const Choice& choice)
         m_pasteRun = m_paste->begin({*into, entry->type, into->keys}, [this] { return m_held.isEmpty(); });
     }
     ++m_copying;
-    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) {
+    copyEntry(m_service, entry->id, choice.form, this, [this, number = m_choice](const CopyOutcome& outcome) {
         --m_copying;
         copied(number, outcome);
     });
@@ -1446,7 +1459,7 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Return:
         case Qt::Key_Enter:
             if (!event->isAutoRepeat())
-                copy({.pastes = true});
+                choose(false);
             return true;
         case Qt::Key_Delete:
             if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
@@ -1475,7 +1488,7 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     }
     if (modifiers == Qt::ShiftModifier && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         if (!event->isAutoRepeat())
-            copy({.plain = true, .pastes = true});
+            choose(true);
         return true;
     }
     if (modifiers != Qt::ControlModifier)

@@ -382,7 +382,7 @@ TEST_CASE("Plain key still pastes")
     const bool isWayland = GENERATE(true, false);
     INFO((isWayland ? "KWin" : "X11"));
     Desktop desktop(isWayland);
-    const WrittenSettings settings("general/choice", "copy");
+    const WrittenSettings settings("program/choice", "copy");
     PastingClip test(desktop, {}, {}, settings.environment());
     PasteTarget target(desktop);
     const Offering offer(formatted);

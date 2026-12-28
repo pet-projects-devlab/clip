@@ -370,6 +370,8 @@ void ClipApp::applyGeneral()
     const General general = m_settings->general();
     m_tray->setWanted(general.hasTray);
     m_notification->setTold(!general.hasTray);
+    m_window->setChoosing(general.choosing);
+    m_quick->setChoosing(general.choosing);
 }
 
 void ClipApp::openFromTray()

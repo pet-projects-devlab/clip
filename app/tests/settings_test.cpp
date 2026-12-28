@@ -123,7 +123,7 @@ TEST_CASE("Writing the settings fails and works again")
 
 TEST_CASE("Unknown general values")
 {
-    const QByteArray unknown = "[general]\ntrayIcon=sometimes\nchoice=ask\nformatting=a, b\ncolour=red\n";
+    const QByteArray unknown = "[program]\ntrayIcon=sometimes\nchoice=ask\nformatting=a, b\ncolour=red\n";
     const SettingsFile file;
     file.write(unknown);
     {
@@ -152,10 +152,20 @@ TEST_CASE("Unknown general values")
     CHECK((Settings(file.path()).general() == General{.choosing = {.isPlain = true}}));
 }
 
+TEST_CASE("General choices reach the next process")
+{
+    // Qt gives another object for the same path what it has in memory, so the file is read under another name.
+    const SettingsFile written, read;
+    const General chosen{.hasTray = false, .choosing = {.pastes = false, .isPlain = true}};
+    Settings(written.path()).setGeneral(chosen);
+    read.write(bytesOf(written.path()));
+    CHECK((Settings(read.path()).general() == chosen));
+}
+
 TEST_CASE("Choice whose writing failed is written with the next one")
 {
     const SettingsFile file;
-    file.write("[general]\nformatting=ask\n");
+    file.write("[program]\nformatting=ask\n");
     Settings settings(file.path());
     setMode(file.path(), 0400);
     setMode(file.folder(), 0500);
