@@ -4,7 +4,9 @@
 #include "settings_window.hpp"
 
 #include <QDialog>
+#include <QLayout>
 #include <QMenu>
+#include <QRegularExpression>
 #include <QScrollArea>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -91,7 +93,8 @@ public:
         QStringList result;
         std::binary_semaphore done(0);
         service->occupy([&](HistoryStore* store) {
-            result = test::titles(listed(*store));
+            for (const EntrySummary& entry : listed(*store))
+                result << (entry.imageSize ? QString("picture %1").arg(entry.imageSize->width()) : entry.title);
             done.release();
         });
         done.acquire();
@@ -276,9 +279,7 @@ TEST_CASE("Clear only pictures")
     CHECK(eventually([&] { return test.question() == u"Будет удалено записей: 1. Вернуть их нельзя."; }));
     test.answer("delete");
     CHECK(eventually([&] { return test.stored().size() == 3; }));
-    const QStringList left = test.stored();
-    CHECK(left.filter("10").size() == 1);
-    CHECK(left.filter("20").isEmpty());
+    CHECK(test.stored() == QStringList{"picture 10", "today", "yesterday"});
 }
 
 TEST_CASE("Nothing to clear")
@@ -448,7 +449,7 @@ TEST_CASE("Everything is deleted")
     CHECK(test.question().startsWith("Удалить всю историю, вместе с закреплёнными записями?"));
     CHECK(test.question().contains("Btrfs"));
     CHECK(test.dialog()->findChild<QLabel*>("keptFiles")->text() == u"Сохранённые повреждённые файлы истории тоже будут удалены: 2.");
-    CHECK(QApplication::focusWidget() == test.dialog()->findChild<QWidget*>("cancel"));
+    CHECK(eventually([&] { return QApplication::focusWidget() == test.dialog()->findChild<QWidget*>("cancel"); }));
     test.answer("cancel");
     CHECK(test.stored().size() == 2);
 
@@ -558,14 +559,15 @@ TEST_CASE("Settings with the keyboard alone")
     goTo("maxEntries");
     test.press(Qt::Key_Space);
     REQUIRE(eventually([] { return QApplication::activePopupWidget() != nullptr; }));
-    QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_End);
+    for (int i = 0; i < 3; ++i) // from "no limit" down to the last one
+        QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Down);
     QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Return);
     REQUIRE(eventually([&] { return test.values->keepRules().entries == 1'000; }));
 
     goTo("clearPart");
     test.press(Qt::Key_Return);
     test.question();
-    CHECK(QApplication::focusWidget()->objectName() == u"cancel");
+    CHECK(eventually([&] { return QApplication::focusWidget() == test.dialog()->findChild<QWidget*>("cancel"); }));
     test.press(Qt::Key_Escape); // the question first
     REQUIRE(eventually([&] { return !test.dialog() && test.page->isActiveWindow(); }));
     CHECK(test.page->isVisible());
@@ -612,7 +614,7 @@ TEST_CASE("Settings in both languages and themes")
     REQUIRE(eventually([&] { return !test.said("clearingFailed").isEmpty(); }));
     QTest::qWait(100);
 
-    const auto check = [](QWidget* window) {
+    const auto check = [=](QWidget* window) {
         for (QWidget* widget : window->findChildren<QWidget*>()) {
             const auto* label = qobject_cast<QLabel*>(widget);
             const auto* button = qobject_cast<Button*>(widget);
@@ -621,7 +623,7 @@ TEST_CASE("Settings in both languages and themes")
             INFO(widget->objectName().toStdString() << " " << (label ? label->text() : button->text()).toStdString());
             if (label && label->wordWrap()) {
                 CHECK(label->height() >= label->heightForWidth(label->width()));
-                for (const QString& word : label->text().split(' '))
+                for (const QString& word : label->text().split(QRegularExpression("[ /]"))) // a path breaks behind a slash
                     CHECK(label->fontMetrics().horizontalAdvance(word) <= label->width());
             } else {
                 CHECK(widget->width() >= widget->sizeHint().width());
@@ -630,17 +632,22 @@ TEST_CASE("Settings in both languages and themes")
             if (button)
                 CHECK(button->isWholeLabelShown());
             const QWidget* parent = widget->parentWidget();
-            CHECK(parent->rect().contains(widget->geometry()));
+            const QRect place = widget->geometry();
+            CAPTURE(textSize, place.x(), place.y(), place.width(), place.height(), parent->width(), parent->height(), window->width(), window->height());
+            CHECK(parent->rect().contains(place));
         }
     };
     check(test.page.get());
     const auto* page = test.page->findChild<QScrollArea*>("page");
     CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
-    const QColor back = test.page->grab().toImage().pixelColor(test.page->width() - 5, 5);
+    const QColor back = page->viewport()->grab().toImage().pixelColor(5, 5);
     CHECK(back == coloursOf(isDark).win);
     for (const char* button : {"clearPart", "deleteAll"}) {
         test.part<QPushButton>(button)->click();
         test.question();
+        // It grows with the sentence, and the display answers later.
+        CHECK(eventually([&] { return test.dialog()->height() >= test.dialog()->layout()->totalHeightForWidth(test.dialog()->width()); }));
+        QTest::qWait(50);
         check(test.dialog());
         test.answer("cancel");
     }

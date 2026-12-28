@@ -50,15 +50,24 @@ public:
         REQUIRE(eventually([&] { return answer.has_value(); }, 20'000));
         return *answer;
     }
+    // The same for one that hides entries, and for the overview that follows it.
+    template <class Request>
+    qint64 hidden(Request request)
+    {
+        const qsizetype known = overviews.size();
+        const qint64 answer = number(request);
+        REQUIRE((answer == 0 || eventually([&] { return overviews.size() > known; })));
+        return answer;
+    }
     qint64 clear(const HistoryStore::Range& range = {})
     {
-        return number([&](auto callback) { service->clear(range, service.get(), callback); });
+        return hidden([&](auto callback) { service->clear(range, service.get(), callback); });
     }
     qint64 keep(qint64 entries)
     {
         KeepRules rules;
         rules.entries = entries;
-        return number([&](auto callback) { service->applyLimits(rules, 1, service.get(), callback); });
+        return hidden([&](auto callback) { service->applyLimits(rules, 1, service.get(), callback); });
     }
     [[nodiscard]] bool isNothingLeft() const
     {
@@ -117,23 +126,25 @@ private:
 
 TEST_CASE("Erasing gets on although interrupted")
 {
-    // Ten times as fast as in life: a copy every 0.3 s instead of 3 s, and 30 s instead of 5 minutes.
+    // Three times as fast as in life: a copy every second instead of 3 s, and 100 s instead of 5 minutes. Still faster would
+    // leave no time for a piece in the build with sanitizers.
     Copies copies;
     Erasing test([&](HistoryStore& store) {
         for (int i = 0; i < 200; ++i)
-            REQUIRE(store.add(textCopy(copies.text(20'000))));
+            REQUIRE(store.add(textCopy(copies.text(5'000))));
     });
-    test.service->setErasePace(100, 500, 1'000);
+    test.service->setErasePace(333, 1'667, 20'000);
     CHECK(test.clear() == 200);
     QElapsedTimer clock;
     clock.start();
     int copied = 0;
-    for (; !test.isNothingLeft() && clock.elapsed() < 30'000; ++copied) {
+    for (; !test.isNothingLeft() && clock.elapsed() < 100'000; ++copied) {
         test.service->add(textCopy(QStringLiteral("new %1").arg(copied), 2), nullptr, {});
-        QTest::qWait(300);
+        QTest::qWait(1'000);
     }
+    CAPTURE(copied, test.overviews.size(), test.overviews.last().waiting.entries);
     CHECK(test.isNothingLeft());
-    CHECK(copied > 0);
+    CHECK(copied > 1);
     CHECK(test.failures.isEmpty());
     test.service.reset();
     CHECK(listed(*test.file.open()).size() == copied);

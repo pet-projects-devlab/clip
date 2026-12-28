@@ -62,6 +62,7 @@ void SettingsWindow::build()
     columns->addWidget(m_page, 1);
     layout()->addWidget(m_contents);
     applyLook(m_contents, m_look);
+    m_contents->show(); // the layout would do it later, and what is hidden cannot take the focus
 
     QWidget* again = focusedName.isEmpty() ? nullptr : findChild<QWidget*>(focusedName);
     (again ? again : item)->setFocus();

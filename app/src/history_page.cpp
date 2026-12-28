@@ -364,6 +364,9 @@ void HistoryPage::openClearing()
             question->setText(!result               ? m_wording(text::readFailed, m_wording(reasonOf(result.error())))
                               : result.value() == 0 ? m_wording(text::nothingToDelete)
                                                     : m_wording(text::aboutToDelete, m_wording.number(result.value())));
+            // The sentence came after the dialog had taken its size.
+            dialog->layout()->activate();
+            dialog->resize(dialog->width(), std::max(dialog->height(), dialog->layout()->totalHeightForWidth(dialog->width())));
         });
     };
     for (const auto& [button, part] : buttons) {

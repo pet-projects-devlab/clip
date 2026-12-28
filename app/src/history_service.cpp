@@ -550,9 +550,10 @@ void HistoryService::askOverview()
                 emit overviewFailed(overview.error());
                 return;
             }
+            const bool isNewClearing = overview.value().waiting.cleared > m_waiting.cleared;
             take(overview.value());
-            // Begun already, unless nothing was known to wait.
-            if (!m_isErasing && !m_erase.isActive() && (m_waiting.entries > 0 || m_waiting.isCleanUpLeft))
+            // Begun already, unless nothing was known to wait. A new clearing does not wait for the pause of what waited before.
+            if (!m_isErasing && (isNewClearing || !m_erase.isActive()) && (m_waiting.entries > 0 || m_waiting.isCleanUpLeft))
                 eraseLater(m_waiting.cleared > 0 ? 0 : std::max(0, m_eraseBeginMs - static_cast<int>(m_lastRequest.elapsed())));
         }, Qt::QueuedConnection);
     });

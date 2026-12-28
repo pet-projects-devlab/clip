@@ -248,7 +248,8 @@ TEST_CASE("Erasing goes on after a restart")
     const auto isGone = [&] {
         const QDir folder = QFileInfo(clip.history()).dir();
         for (const QString& name : folder.entryList(QDir::Files | QDir::Hidden)) {
-            if (bytesOf(folder.filePath(name)).contains("secret"))
+            QFile file(folder.filePath(name));
+            if (!file.open(QIODevice::ReadOnly) || file.readAll().contains("secret")) // one may just have gone: look again
                 return false;
         }
         return true;
