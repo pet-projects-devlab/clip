@@ -1,7 +1,7 @@
 #include "theme.hpp"
 
+#include <QApplication>
 #include <QFontInfo>
-#include <QGuiApplication>
 #include <QStyleHints>
 
 namespace clip::app {
@@ -66,16 +66,27 @@ QPalette paletteOf(const Colours& colours)
     return palette;
 }
 
-Look::Look(bool dark, const QFont& desktopFont)
+namespace {
+
+constexpr int leastFont = 9; // pixels
+
+double factorOf(TextSize size)
+{
+    return size == TextSize::Small ? 0.9 : size == TextSize::Large ? 1.2 : 1;
+}
+
+} // namespace
+
+Look::Look(bool dark, const QFont& desktopFont, TextSize size)
     : m_dark(dark), m_colours(&coloursOf(dark)), m_font(desktopFont),
-      m_scale(std::max(QFontInfo(desktopFont).pixelSize(), 8) / 15.0)
+      m_scale(std::max(QFontInfo(desktopFont).pixelSize(), 8) / 15.0 * factorOf(size))
 {
 }
 
 QFont Look::font(double size, QFont::Weight weight) const
 {
     QFont font = m_font;
-    font.setPixelSize(px(size));
+    font.setPixelSize(std::max(px(size), leastFont));
     font.setWeight(weight);
     return font;
 }
@@ -102,19 +113,37 @@ QString styleSheetOf(const Look& look)
             QString::number(look.px(12)), QString::number(look.px(28)), c.mute.name());
 }
 
-void SchemeSource::followDesktop()
+void AppearanceSource::followDesktop()
 {
     const QStyleHints* desktop = QGuiApplication::styleHints();
-    connect(desktop, &QStyleHints::colorSchemeChanged, this, &SchemeSource::set);
+    connect(desktop, &QStyleHints::colorSchemeChanged, this, &AppearanceSource::set);
     set(desktop->colorScheme());
 }
 
-void SchemeSource::set(Qt::ColorScheme scheme)
+bool AppearanceSource::isDark() const
+{
+    return m_chosen.theme == Theme::System ? m_scheme == Qt::ColorScheme::Dark : m_chosen.theme == Theme::Dark;
+}
+
+Look AppearanceSource::look() const
+{
+    return Look(isDark(), QApplication::font(), m_chosen.textSize);
+}
+
+void AppearanceSource::set(Qt::ColorScheme scheme)
 {
     const bool wasDark = isDark();
     m_scheme = scheme;
     if (isDark() != wasDark)
         emit changed();
+}
+
+void AppearanceSource::choose(const Appearance& appearance)
+{
+    if (appearance == m_chosen)
+        return;
+    m_chosen = appearance;
+    emit changed();
 }
 
 } // namespace clip::app

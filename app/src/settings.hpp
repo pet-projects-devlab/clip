@@ -1,11 +1,15 @@
 #pragma once
 
+#include "appearance.hpp"
 #include "clip/history_store.hpp"
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <optional>
+
+class QSettings;
 
 namespace clip::app {
 
@@ -23,6 +27,10 @@ public:
     const KeepRules& keepRules() const { return m_rules; }
     void setKeepRules(const KeepRules& rules);
 
+    // How Clip looks. A value in the file that cannot be used counts as the default and stays there until the user changes it.
+    const Appearance& appearance() const { return m_appearance; }
+    void setAppearance(const Appearance& appearance);
+
     // The size of the history that the user has been told last; 0 if none.
     qint64 sizeTold() const { return m_sizeTold; }
     void setSizeTold(qint64 bytes);
@@ -39,10 +47,14 @@ signals:
 private:
     void read();
     void save();
+    void readAppearance(const QSettings& file);
+    void writeAppearance(QSettings& file) const;
 
     const QString m_path;
     KeepRules m_rules;
     qint64 m_sizeTold = 0;
+    Appearance m_appearance;
+    QSet<QString> m_chosenKeys; // of the appearance, which the user has changed since the start
     bool m_isSaveFailing = false;
     std::optional<QString> m_damagedFile;
 };

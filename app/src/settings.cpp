@@ -21,6 +21,7 @@ const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
 const QString entriesKey = QStringLiteral("history/maxEntries");
 const QString megabytesKey = QStringLiteral("history/maxMegabytes");
 const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
+const QString appearanceGroup = QStringLiteral("appearance/");
 
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {
@@ -68,6 +69,7 @@ void Settings::read()
             if (const auto megabytes = number(file, megabytesKey, mostMegabytes))
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
+            readAppearance(file);
             return;
         }
     }
@@ -83,6 +85,36 @@ void Settings::setKeepRules(const KeepRules& rules)
     m_rules = rules;
     save();
     emit changed();
+}
+
+void Settings::setAppearance(const Appearance& appearance)
+{
+    if (appearance == m_appearance && !m_isSaveFailing)
+        return;
+    const QMap<QString, QString> before = wordsOf(m_appearance), now = wordsOf(appearance);
+    for (const auto& [key, word] : now.asKeyValueRange()) {
+        if (word != before.value(key))
+            m_chosenKeys << key;
+    }
+    m_appearance = appearance;
+    save();
+    emit changed();
+}
+
+void Settings::readAppearance(const QSettings& file)
+{
+    QMap<QString, QString> words = wordsOf({});
+    for (auto&& [key, word] : words.asKeyValueRange())
+        word = file.value(appearanceGroup + key).toString();
+    m_appearance = appearanceOf(words);
+}
+
+// Only what the user has set, or a value that this version does not know would be lost.
+void Settings::writeAppearance(QSettings& file) const
+{
+    const QMap<QString, QString> words = wordsOf(m_appearance);
+    for (const QString& key : m_chosenKeys)
+        file.setValue(appearanceGroup + key, words.value(key));
 }
 
 void Settings::setSizeTold(qint64 bytes)
@@ -118,6 +150,7 @@ void Settings::save()
     put(entriesKey, m_rules.entries);
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
+    writeAppearance(file);
     file.sync();
     QFile::setPermissions(m_path, forUser);
     const bool isFailing = file.status() != QSettings::NoError;

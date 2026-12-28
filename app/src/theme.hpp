@@ -1,5 +1,7 @@
 #pragma once
 
+#include "appearance.hpp"
+
 #include <QColor>
 #include <QFont>
 #include <QObject>
@@ -41,7 +43,7 @@ QPalette paletteOf(const Colours& colours);
 // Colours and measures of the window. The mockups have a text size of 15 pixels; everything grows with the font.
 class Look {
 public:
-    Look(bool dark, const QFont& desktopFont);
+    Look(bool dark, const QFont& desktopFont, TextSize size = TextSize::Normal);
 
     const Colours& colours() const { return *m_colours; }
     bool isDark() const { return m_dark; }
@@ -58,20 +60,27 @@ private:
 // For the parts that Qt draws: scroll bars, menus, tool tips and the border between list and preview.
 QString styleSheetOf(const Look& look);
 
-// The colour scheme that the desktop asks for.
-class SchemeSource : public QObject {
+// How the windows look: what the user has chosen, else what the desktop asks for.
+class AppearanceSource : public QObject {
     Q_OBJECT
 public:
-    // Only dark if dark is asked for.
-    bool isDark() const { return m_scheme == Qt::ColorScheme::Dark; }
+    // Unless a theme is chosen, only dark if the desktop asks for dark.
+    bool isDark() const;
+    // The desktop's wish; noted also while a theme is chosen.
     void set(Qt::ColorScheme scheme);
     void followDesktop();
 
+    void choose(const Appearance& appearance);
+    const Appearance& chosen() const { return m_chosen; }
+    Look look() const;
+
 signals:
-    void changed();
+    void changed(); // isDark() or chosen() is another one
 
 private:
     Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
+    Appearance m_chosen;
 };
+using SchemeSource = AppearanceSource;
 
 } // namespace clip::app

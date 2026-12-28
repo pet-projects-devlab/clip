@@ -11,8 +11,6 @@ namespace clip::app {
 class EntryList;
 class ProgramIcons;
 
-enum class Density { Spacious, Compact };
-
 struct RowStyle {
     Density density = Density::Spacious;
     bool hasKeys = false; // a column at the end for the keys that choose the rows

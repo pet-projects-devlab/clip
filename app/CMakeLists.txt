@@ -25,6 +25,7 @@ function(clip_wayland_protocol target file)
 endfunction()
 
 add_library(clip_app STATIC
+    src/appearance.cpp
     src/clipboard.cpp
     src/controls.cpp
     src/entry_copy.cpp
