@@ -65,13 +65,13 @@ public:
         int undoMs = 10'000;
     };
 
-    MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+    MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                const Outside& outside = {});
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
     void attach(Retention& retention);
-    SchemeSource& scheme() const { return m_scheme; }
+    AppearanceSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     // Enter pastes from now on, if there is a program to paste into. Both must live longer.
@@ -223,7 +223,7 @@ private:
     HeldKeys m_held;
     CopyNotification m_notification;
     bool m_isLastNotTaken = false; // it says that the program has not taken the entry
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
     Look m_look;

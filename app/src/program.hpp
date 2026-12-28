@@ -83,7 +83,7 @@ private:
 
     ProgramFiles m_files; // first, to notice an update from the beginning
     const bool m_areFilesRefused;
-    SchemeSource m_scheme; // follows the desktop
+    AppearanceSource m_scheme; // follows the desktop
     PlasmaWindows m_plasmaWindows;
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
     std::unique_ptr<ReaderLookup> m_readers; // only on Wayland

@@ -48,7 +48,7 @@ private:
 class WindowTest {
 public:
     HistoryFile file;
-    app::SchemeSource scheme;
+    app::AppearanceSource scheme;
     app::MainWindow::Timings timings;
     app::Outside outside;
     app::Language language = app::Language::Russian;

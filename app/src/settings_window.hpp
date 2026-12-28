@@ -18,7 +18,7 @@ class SettingsWindow : public QWidget {
     Q_OBJECT
 public:
     // What the sources name must live longer.
-    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, AppearanceSource& scheme, const Wording& wording,
                    const Clock& clock);
 
     void showPage(SettingsPage page);
@@ -41,7 +41,7 @@ private:
     const GeneralPage::Sources m_sources;
     Retention& m_retention;
     ProgramIcons& m_icons;
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Clock m_clock;
     Look m_look;

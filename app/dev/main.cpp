@@ -48,7 +48,7 @@ public:
 // A window on its own new history.
 class Sample {
 public:
-    Sample(const Options& options, SchemeSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
+    Sample(const Options& options, AppearanceSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
     {
         const QString path = m_folder.path() + "/clip/history.db", home = m_folder.path() + "/home", programs = m_folder.path() + "/programs";
         if (options.isAtHome)
@@ -178,7 +178,7 @@ void takePictures(const QString& folder)
     font.setPixelSize(15);
     QApplication::setFont(font);
     const Clock day = [] { return QDateTime(QDate(2026, 12, 27), QTime(15, 0)); };
-    SchemeSource scheme;
+    AppearanceSource scheme;
     const auto ready = [&](Sample& sample) {
         waitFor([&] { return sample.window().isPreviewUpToDate() || (sample.window().isUpToDate() && sample.child<QWidget>("message")->isVisible()); });
         waitFor([&] { return !sample.child<QLabel>("count")->text().isEmpty(); });
@@ -355,7 +355,7 @@ int main(int argc, char** argv)
         takePictures(parser.value("screenshots"));
         return 0;
     }
-    SchemeSource scheme;
+    AppearanceSource scheme;
     if (theme.isEmpty())
         scheme.followDesktop();
     else

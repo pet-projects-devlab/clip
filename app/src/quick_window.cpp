@@ -33,7 +33,7 @@ int visibleRows(int screenHeight, int rowHeight, int others)
     return std::clamp(static_cast<int>(std::floor((0.9 * screenHeight - others) / rowHeight)), 1, mostRows);
 }
 
-QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
+QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                          FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.isDark(), QApplication::font()),
       m_icons(icons), m_contents(service, pictures, files), m_list(new EntryList(wording, clock, EntryList::Order::Quick, entries, this)),
@@ -57,7 +57,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
         m_isSlow = true;
         showNumber();
     });
-    connect(&m_scheme, &SchemeSource::changed, this, &QuickWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &QuickWindow::updateLook);
     connect(&m_service, &HistoryService::opened, this, &QuickWindow::opened);
     connect(&m_service, &HistoryService::entriesHidden, this, &QuickWindow::entriesHidden);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));

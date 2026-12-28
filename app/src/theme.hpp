@@ -81,6 +81,5 @@ private:
     Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
     Appearance m_chosen;
 };
-using SchemeSource = AppearanceSource;
 
 } // namespace clip::app

@@ -30,7 +30,7 @@ bool openPlasmaHotkeys()
     return QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_keys")});
 }
 
-MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
       m_look(scheme.isDark(), QApplication::font()),
@@ -74,7 +74,7 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     m_previewDelay.setSingleShot(true);
     m_previewDelay.setInterval(m_timings.previewDelayMs);
     connect(&m_previewDelay, &QTimer::timeout, this, [this] { updatePreview(); });
-    connect(&m_scheme, &SchemeSource::changed, this, &MainWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &MainWindow::updateLook);
     m_newsPause.setSingleShot(true);
     m_newsPause.setInterval(250);
     connect(&m_newsPause, &QTimer::timeout, this, &MainWindow::askForNews);

@@ -10,7 +10,7 @@
 
 namespace clip::app {
 
-SettingsWindow::SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+SettingsWindow::SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, AppearanceSource& scheme, const Wording& wording,
                                const Clock& clock)
     : m_sources(sources), m_retention(retention), m_icons(icons), m_scheme(scheme), m_wording(wording), m_clock(clock), m_look(scheme.isDark(), QApplication::font())
 {
@@ -21,7 +21,7 @@ SettingsWindow::SettingsWindow(const GeneralPage::Sources& sources, Retention& r
     rows->setContentsMargins(0, 0, 0, 0);
     build();
     new FocusRing(this);
-    connect(&m_scheme, &SchemeSource::changed, this, &SettingsWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &SettingsWindow::updateLook);
     updateLook();
     resize(m_look.px(1'000), m_look.px(640));
 }
