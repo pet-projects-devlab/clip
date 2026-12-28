@@ -60,6 +60,7 @@ private:
 // For the message about taken combinations and for the menu.
 QString takenText(const Hotkeys& hotkeys, const Wording& wording); // empty if none is taken
 QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording);
+QString readyText(const Hotkeys& hotkeys, const Wording& wording); // after the extension was turned on; empty if none works
 QString helpText(Function function, const Wording& wording); // how to set one by hand
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);

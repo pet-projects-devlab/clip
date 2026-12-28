@@ -40,7 +40,8 @@ int windowsOf(qint64 pid);
 // with those of tests that run at the same time.
 class RunningClip {
 public:
-    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter.
+    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter,
+    // and tells what its window shows.
     enum Program { Real, Quitting };
 
     explicit RunningClip(Program program = Real, const QStringList& settings = {}, const QString& installedIn = {})

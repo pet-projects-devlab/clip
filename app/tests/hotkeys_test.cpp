@@ -513,6 +513,24 @@ TEST_CASE("Start does not wait for Plasma's hotkeys")
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"org.clip.Clip"}; })); // a moment later
 }
 
+TEST_CASE("Words when the extension has been turned on")
+{
+    PlayedHotkeys hotkeys(Hotkeys::Kind::Gnome);
+    const auto says = [&](const char* russian, const char* english) {
+        CHECK(readyText(hotkeys, Wording(Language::Russian)) == QString::fromUtf8(russian));
+        CHECK(readyText(hotkeys, Wording(Language::English)) == QString::fromUtf8(english));
+    };
+    const HotkeyState taken{{}, true, {}};
+    says("Готово: Ctrl+Alt+V — быстрая вставка, Ctrl+Alt+H — вся история", "Ready: Ctrl+Alt+V is quick paste, Ctrl+Alt+H the whole history");
+    hotkeys.history = taken;
+    says("Готово: Ctrl+Alt+V — быстрая вставка", "Ready: Ctrl+Alt+V is quick paste");
+    hotkeys.quick = taken;
+    says("", "");
+    hotkeys.history = {defaultHotkey(Function::History), false, {}};
+    says("Готово: Ctrl+Alt+H — вся история", "Ready: Ctrl+Alt+H is the whole history");
+
+}
+
 TEST_CASE("What a combination in Plasma means")
 {
     const QKeySequence wanted = defaultHotkey(Function::Quick), chosen("Meta+B"), none;

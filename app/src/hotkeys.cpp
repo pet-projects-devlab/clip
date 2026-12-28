@@ -55,6 +55,8 @@ QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wordi
     return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : keys.toString(QKeySequence::NativeText));
 }
 
+QString readyText(const Hotkeys&, const Wording&) { return {}; }
+
 QString helpText(Function function, const Wording& wording)
 {
     return wording(function == Function::Plain ? text::plainByHand : text::hotkeyByHand, commandOf(function));

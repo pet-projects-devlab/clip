@@ -135,6 +135,23 @@ struct GnomeClip : RunningClip {
         INFO(second.readAllStandardError().toStdString());
         CHECK(second.exitCode() == 0);
     }
+    // What a label of its windows says; empty if it is not shown. Only of Quitting, like click().
+    QString label(const QByteArray& name) { return QString::fromUtf8(answerTo('?' + name)); }
+    [[nodiscard]] bool says(const QByteArray& name, const QString& text, int ms = 5'000)
+    {
+        return eventually([&] { return label(name) == text; }, ms);
+    }
+    void click(const QByteArray& button) { answerTo('!' + button); }
+
+private:
+    QByteArray answerTo(const QByteArray& question)
+    {
+        process.readAllStandardOutput();
+        process.write(question + '\n');
+        QByteArray answer;
+        REQUIRE(eventually([&] { return (answer += process.readAllStandardOutput()).endsWith('\n'); }));
+        return answer.chopped(1);
+    }
 };
 
 const QStringList inRussian{"LANG=ru_RU.UTF-8"};
@@ -1190,4 +1207,171 @@ TEST_CASE("Large picture on GNOME is pasted")
         CHECK(target.pasted().size() == 1);
         CHECK(user.told().isEmpty());
     }
+}
+
+namespace {
+
+const QString copyHint = QStringLiteral("копировать");
+
+} // namespace
+
+TEST_CASE("Paste from the main window on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--desktop-file", editor});
+    for (int i = 0; i < 3; ++i) {
+        INFO(i);
+        user.history();
+        REQUIRE(user.sees(mainTitle));
+        CHECK(clip.says("enterHint", "вставить в «Editor»"));
+        REQUIRE(target.becomesActive(false));
+        target.forget();
+        user.press({Enter});
+        CHECK(target.gets("alpha"));
+        CHECK(user.isGone(mainTitle));
+        CHECK(target.becomesActive());
+        QTest::qWait(proofMs);
+        CHECK(target.count("alpha") == 1);
+        CHECK(target.keys() == ctrlV);
+    }
+    CHECK(user.told().isEmpty());
+}
+
+TEST_CASE("Program closed under the main window on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"beta", "alpha"}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget other(shell, {"--desktop-file", "org.example.other"});
+    for (const QByteArray what : {"close", "minimise"}) {
+        INFO(what.toStdString());
+        GnomeTarget target(shell, {"--desktop-file", editor});
+        user.history();
+        REQUIRE(user.sees(mainTitle));
+        REQUIRE(clip.says("enterHint", "вставить в «Editor»"));
+        other.forget();
+        target.forget();
+        target.write(what + '\n');
+        CHECK(clip.says("enterHint", copyHint));
+        shell.ask("Activate", {mainTitle}); // GNOME gives the keyboard to it or to the program below
+        REQUIRE(user.sees(mainTitle));
+        user.press({Enter});
+        CHECK(clip.says("copied", copiedPressCtrlV));
+        CHECK(eventually([&] { return user.clipboard() == "alpha"; }));
+        QTest::qWait(300);
+        CHECK(user.activeTitle() == mainTitle);
+        for (GnomeTarget* one : {&target, &other}) {
+            CHECK_FALSE(one->keys().contains("down 55"));
+            CHECK(one->pasted().isEmpty());
+        }
+        user.press({Alt, F4});
+        REQUIRE(user.isGone(mainTitle));
+    }
+}
+
+TEST_CASE("Quick paste without the extension")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    shell.switchExtension(false);
+    REQUIRE(eventually([&] { return !user.hasHotkeys(100); }));
+    clip.command({"--quick"});
+    REQUIRE(eventually([&] { return shell.ask("Activate", {russianTitle}).value(0).toBool() && user.activeTitle() == russianTitle; }));
+    CHECK(clip.says("quickEnter", copyHint));
+    target.forget();
+    user.press({Enter});
+    CHECK(user.isTold({copiedPressCtrlV}));
+    CHECK(eventually([&] { return user.clipboard() == "alpha"; }));
+    clip.command(); // the main one
+    REQUIRE(eventually([&] { return shell.ask("Activate", {mainTitle}).value(0).toBool() && user.activeTitle() == mainTitle; }));
+    CHECK(clip.says("enterHint", copyHint));
+    CHECK_FALSE(target.keys().contains("down 55"));
+    CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Older extension without pasting")
+{
+    const GnomeShell shell({"CLIP_SHELL_OLDER=1"});
+    const User user(shell);
+    QElapsedTimer sinceStart;
+    sinceStart.start();
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian); // so it is recorded
+    GnomeTarget target(shell);
+    const auto open = [&](const QStringList& command, const QString& title) {
+        clip.command(command);
+        REQUIRE(eventually([&] { return shell.ask("Activate", {title}).value(0).toBool() && user.activeTitle() == title; }));
+    };
+    open({}, mainTitle);
+    QTest::qWait(static_cast<int>(std::max<qint64>(0, 8'000 - sinceStart.elapsed())));
+    CHECK(clip.label("extensionOlder").isEmpty()); // the extension may still come
+    CHECK(clip.says("extensionOlder", "Clip обновлён. Горячие клавиши и вставка заработают после следующего входа в систему. Запись продолжается.", 15'000));
+    CHECK(clip.label("extension").isEmpty()); // no other trouble
+    CHECK(clip.records("beta"));
+    target.forget();
+    open({"--quick"}, russianTitle);
+    user.press({Enter});
+    CHECK(user.isTold({copiedPressCtrlV}));
+    CHECK(eventually([&] { return user.clipboard() == "beta"; }));
+    CHECK_FALSE(target.keys().contains("down 55"));
+    open({}, mainTitle);
+    clip.click("extensionOlderDismiss");
+    CHECK(clip.says("extensionOlder", {}));
+}
+
+TEST_CASE("Extension turned on names the hotkeys")
+{
+    const GnomeShell shell({"CLIP_SHELL_OFF=1"});
+    const User user(shell);
+    const bool isOneTaken = GENERATE(false, true);
+    INFO(isOneTaken);
+    if (isOneTaken)
+        REQUIRE(user.takes("<Control><Alt>h"));
+    GnomeClip clip(shell, {}, RunningClip::Quitting, inRussian);
+    const auto open = [&] {
+        clip.command();
+        REQUIRE(eventually([&] { return shell.ask("Activate", {mainTitle}).value(0).toBool() && user.activeTitle() == mainTitle; }));
+    };
+    open();
+    REQUIRE(eventually([&] { return !clip.label("extension").isEmpty(); }, 15'000));
+    clip.click("extensionButton");
+    const QString ready = isOneTaken ? "Готово: Ctrl+Alt+V — быстрая вставка" : "Готово: Ctrl+Alt+V — быстрая вставка, Ctrl+Alt+H — вся история";
+    CHECK(clip.says("hotkeysReady", ready, 10'000));
+    user.press({Alt, F4});
+    REQUIRE(user.isGone(mainTitle));
+    open();
+    CHECK(clip.label("hotkeysReady").isEmpty());
+
+    clip.end();
+    clip.start();
+    open();
+    REQUIRE(user.hasHotkeys());
+    QTest::qWait(1'000);
+    CHECK(clip.label("hotkeysReady").isEmpty());
+    CHECK(clip.label("hotkeyTaken").isEmpty() != isOneTaken);
+}
+
+TEST_CASE("Plain paste command on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    Offering offer({"--text", "bold words", "--html", "<b>bold words</b>"});
+    GnomeTarget target(shell);
+    target.forget();
+    clip.command({"--paste-plain"});
+    CHECK(user.isTold({"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Shift+Enter."}));
+    QTest::qWait(500);
+    CHECK(target.keys().isEmpty());
+    CHECK(target.pasted().isEmpty());
+    CHECK(offer.offers() == 1);
+    user.press({Ctrl, V});
+    CHECK(target.gets("<b>bold words</b>")); // the clipboard is as it was
 }

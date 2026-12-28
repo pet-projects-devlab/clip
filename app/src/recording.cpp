@@ -107,6 +107,8 @@ Recording::State Recording::state() const
     return m_extension.isMissed() ? State::Starting : State::On;
 }
 
+void Recording::setDesktopConnected(bool) {}
+
 void Recording::dismissReport()
 {
     const bool loop = m_report.loop;

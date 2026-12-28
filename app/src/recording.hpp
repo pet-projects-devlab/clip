@@ -28,6 +28,7 @@ public:
         int adoptMs = 1'000;        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
+        int olderMs = handover::timeFor("older", 10'000); // until an extension that reports copies but offers nothing else is an older one
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
         GnomeExtension::Times extension;
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -87,6 +88,10 @@ public:
     // On GNOME: why the extension does not work.
     std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
     void turnOnExtension() { m_extension.turnOn(); }
+    // On GNOME: whether the extension has connected for hotkeys and pasting.
+    void setDesktopConnected(bool on);
+    // It has not, although it reports copies: GNOME still runs the one from before an update of Clip.
+    bool isExtensionOlder() const { return m_isExtensionOlder; }
 
     // The entry that is on the clipboard now, if another program has copied it, it is saved and nobody has copied since;
     // else none, also in doubt. Answers within a second, perhaps at once, and not if the context has gone.
@@ -182,6 +187,7 @@ private:
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
     bool m_isUnsupported = false;
+    bool m_isExtensionOlder = false;
     bool m_isOutdated = false; // it has another version
     bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last

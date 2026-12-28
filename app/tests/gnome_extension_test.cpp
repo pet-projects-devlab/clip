@@ -180,6 +180,64 @@ TEST_CASE("Locked screen is not trouble")
     CHECK(test.notifications.told.isEmpty());
 }
 
+TEST_CASE("Older extension is noticed only while everything else works")
+{
+    GnomeTest test;
+    test.settings.olderMs = 500;
+    test.start();
+    const auto isTold = [&] { return test.child("extensionOlder")->isVisible(); };
+    QTest::qWait(700);
+    CHECK_FALSE(isTold()); // not on GNOME
+    CHECK_FALSE(test.recording->isExtensionOlder());
+
+    SECTION("the extension connects in time, and later never again")
+    {
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        test.recording->setDesktopConnected(true);
+        QTest::qWait(700);
+        CHECK_FALSE(isTold());
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        CHECK_FALSE(isTold());
+        CHECK(eventually([&] { return isTold(); }, 1'000));
+        CHECK(test.recording->isExtensionOlder());
+        CHECK(test.label("recordingState") == u"Запись включена");
+        test.recording->setPaused(true);
+        CHECK(isTold());
+        test.recording->setDesktopConnected(true); // after the next login, or it only took long
+        CHECK_FALSE(isTold());
+        CHECK_FALSE(test.recording->isExtensionOlder());
+    }
+    SECTION("the screen is locked")
+    {
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        test.gnome.set(PlayedGnome::Inactive, true);
+        test.send(waiting);
+        QTest::qWait(1'000);
+        CHECK_FALSE(isTold());
+        test.gnome.set(PlayedGnome::Active, true);
+        test.send(recordingAgain);
+        QTest::qWait(300);
+        CHECK_FALSE(isTold()); // the time begins anew
+        test.recording->setDesktopConnected(true);
+        QTest::qWait(700);
+        CHECK_FALSE(isTold());
+    }
+    SECTION("it is told once")
+    {
+        test.recording->setDesktopConnected(false);
+        REQUIRE(eventually([&] { return isTold(); }, 1'500));
+        QTest::mouseClick(test.child("extensionOlderDismiss"), Qt::LeftButton);
+        CHECK_FALSE(isTold());
+        test.recording->setPaused(true);
+        test.recording->setPaused(false);
+        CHECK_FALSE(isTold());
+        CHECK(test.recording->isExtensionOlder());
+    }
+}
+
 TEST_CASE("No notification when it is not wanted")
 {
     GnomeTest test;
@@ -252,6 +310,7 @@ TEST_CASE("Notices of the extension fit into the smallest window")
 {
     GnomeTest test;
     test.language = GENERATE(Language::Russian, Language::English);
+    test.settings.olderMs = 100;
     test.gnome.set(PlayedGnome::Error, true, QString(20, u'W') + ' ' + QString(200, u'W'));
     test.start();
     test.window->resize(test.window->minimumSize());
@@ -273,4 +332,10 @@ TEST_CASE("Notices of the extension fit into the smallest window")
     check(waiting);
     test.gnome.areAllOn = false;
     check(waiting);
+    test.recording->setDesktopConnected(false);
+    REQUIRE(eventually([&] { return test.child("extensionOlder")->isVisible(); }));
+    QTest::qWait(50);
+    const auto* older = test.child<Label>("extensionOlder");
+    CHECK(older->height() >= older->heightForWidth(older->width()));
+    CHECK(test.window->size() == test.window->minimumSize());
 }

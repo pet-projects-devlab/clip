@@ -5,6 +5,7 @@
 #   run-shell.sh --tests NAME... these of them
 # CLIP_SHELL_MONITORS=2: with a second screen; --all and --tests have it.
 # CLIP_SHELL_VERSIONS=50,51: the extension names only these versions of GNOME. CLIP_SHELL_OFF=1: it is switched off at the start.
+# CLIP_SHELL_OLDER=1: the extension is as before it had hotkeys and pasting.
 # Everything happens in a temporary home with buses of its own; nothing of the user's session is touched.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,6 +39,7 @@ cp -r "$here/../extension" "$extensions/clip@devlab.by"
 sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
 [ -z "${CLIP_SHELL_VERSIONS-}" ] ||
   sed -i "s/\"shell-version\": \[[^]]*\]/\"shell-version\": [\"${CLIP_SHELL_VERSIONS//,/\", \"}\"]/" "$extensions/clip@devlab.by/metadata.json"
+[ -z "${CLIP_SHELL_OLDER-}" ] || sed -i '/this\._desktop\.start();/d' "$extensions/clip@devlab.by/extension.js"
 enabled=()
 [ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled+=("'clip-test@localhost'"); }
 [ -n "${CLIP_SHELL_OFF-}" ] || enabled+=("'clip@devlab.by'")
