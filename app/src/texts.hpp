@@ -315,6 +315,14 @@ inline constexpr Text recordingFactStarts{u"Запись истории: зап�
 inline constexpr Text recordingFactFails{u"Запись истории: не работает: %1.", u"Recording: does not work: %1."};
 inline constexpr Text recordingFactUnsupported{u"Запись истории: на этом рабочем столе не поддерживается.",
                                                u"Recording: is not supported on this desktop."};
+inline constexpr Text pasteFactOn{u"Вставка в программы: работает.", u"Pasting into programs: works."};
+inline constexpr Text pasteFactPending{u"Вставка в программы: проверяется.", u"Pasting into programs: is being checked."};
+inline constexpr Text pasteFactRefused{u"Вставка в программы: рабочий стол её не разрешает, Clip копирует.",
+                                       u"Pasting into programs: the desktop does not allow it, Clip copies."};
+inline constexpr Text pasteFactPackage{u"Вставка в программы: нужен новый пакет Clip, пока Clip копирует.",
+                                       u"Pasting into programs: needs a new package of Clip, until then Clip copies."};
+inline constexpr Text pasteFactUnsupported{u"Вставка в программы: на этом рабочем столе недоступна, Clip копирует.",
+                                           u"Pasting into programs: not available on this desktop, Clip copies."};
 inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
 inline constexpr Text hotkeysFactNone{u"Горячие клавиши: не заданы.", u"Hotkeys: none is set."};
 inline constexpr Text hotkeysFactTaken{u"Горячие клавиши: занято %1.", u"Hotkeys: %1 is taken."};

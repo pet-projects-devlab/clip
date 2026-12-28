@@ -3,6 +3,7 @@
 #include "autostart.hpp"
 #include "controls.hpp"
 #include "hotkeys.hpp"
+#include "paste_desktop.hpp"
 #include "recording.hpp"
 #include "settings.hpp"
 #include "wording.hpp"
@@ -23,7 +24,9 @@ public:
         const Autostart& autostart;
         const Hotkeys& hotkeys;
         const Recording* recording; // without one, only `clip-sample` does that, it counts as on
+        const PasteDesktop& paste;
         bool isGnome;
+        bool isPlasmaWayland; // there Clip can paste, unless it was built for another Qt
         QString desktop;
     };
     GeneralPage(const Sources& sources, const Wording& wording, const Look& look);
@@ -47,6 +50,7 @@ private:
     QString waysWithoutIcon() const;
     QString recordingFact() const;
     QString hotkeysFact() const;
+    QString pasteFact() const;
 
     const Sources m_sources;
     const Wording m_wording;
@@ -64,6 +68,7 @@ private:
     Switch* m_formatting;
     Label* m_recordingFact;
     Label* m_hotkeysFact;
+    Label* m_pasteFact;
 };
 
 } // namespace clip::app

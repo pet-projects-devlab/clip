@@ -90,6 +90,7 @@ GeneralPage::GeneralPage(const Sources& sources, const Wording& wording, const L
     connect(&m_sources.settings, &Settings::changed, this, &GeneralPage::show);
     connect(&m_sources.settings, &Settings::saveFailed, this, &GeneralPage::show);
     connect(&m_sources.hotkeys, &Hotkeys::changed, this, &GeneralPage::show);
+    connect(&m_sources.paste, &PasteDesktop::changed, this, &GeneralPage::show);
     if (m_sources.recording)
         connect(m_sources.recording, &Recording::changed, this, &GeneralPage::show);
     show();
@@ -157,6 +158,7 @@ void GeneralPage::addFacts()
     add("desktop", QFont::DemiBold)->setText(m_sources.desktop);
     m_recordingFact = add("recordingFact", QFont::Normal);
     m_hotkeysFact = add("hotkeysFact", QFont::Normal);
+    m_pasteFact = add("pasteFact", QFont::Normal);
     m_rows->addWidget(panel);
 }
 
@@ -212,6 +214,7 @@ void GeneralPage::show()
     m_formatting->setChecked(general.choosing.isPlain);
     say(m_recordingFact, recordingFact());
     say(m_hotkeysFact, hotkeysFact());
+    say(m_pasteFact, pasteFact());
 }
 
 QString GeneralPage::waysWithoutIcon() const
@@ -255,6 +258,17 @@ QString GeneralPage::hotkeysFact() const
     if (!taken.isEmpty())
         return m_wording(text::hotkeysFactTaken, taken.join(QStringLiteral(", ")));
     return m_wording(isSomeSet ? text::hotkeysFactOn : text::hotkeysFactNone);
+}
+
+QString GeneralPage::pasteFact() const
+{
+    switch (m_sources.paste.access()) {
+    case PasteDesktop::Access::Ready: return m_wording(text::pasteFactOn);
+    case PasteDesktop::Access::Pending: return m_wording(text::pasteFactPending);
+    case PasteDesktop::Access::Refused: return m_wording(text::pasteFactRefused);
+    case PasteDesktop::Access::None: break;
+    }
+    return m_wording(m_sources.isPlasmaWayland ? text::pasteFactPackage : text::pasteFactUnsupported);
 }
 
 } // namespace clip::app
