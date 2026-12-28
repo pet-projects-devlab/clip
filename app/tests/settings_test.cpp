@@ -120,3 +120,54 @@ TEST_CASE("Writing the settings fails and works again")
     CHECK(failed.size() == 2);
     CHECK((Settings(file.path()).keepRules() == KeepRules{.days = 30, .entries = 1'000}));
 }
+
+TEST_CASE("Unknown general values")
+{
+    const QByteArray unknown = "[general]\ntrayIcon=sometimes\nchoice=ask\nformatting=a, b\ncolour=red\n";
+    const SettingsFile file;
+    file.write(unknown);
+    {
+        Settings settings(file.path());
+        CHECK((settings.general() == General{}));
+        settings.setKeepRules({.days = 90});
+        for (const char* line : {"trayIcon=sometimes", "choice=ask", "formatting=a, b", "colour=red", "keepDays=90"})
+            CHECK(bytesOf(file.path()).contains(line));
+        QSignalSpy changed(&settings, &Settings::changed);
+        settings.setGeneral({});
+        CHECK(changed.isEmpty());
+        settings.setGeneral({.choosing = {.pastes = false}});
+        CHECK(changed.size() == 1);
+    }
+    const QByteArray bytes = bytesOf(file.path());
+    for (const char* line : {"trayIcon=sometimes", "choice=copy", "formatting=a, b", "colour=red"})
+        CHECK(bytes.contains(line));
+    Settings again(file.path());
+    CHECK((again.general() == General{.choosing = {.pastes = false}}));
+
+    // The default is written too, once the user has chosen it.
+    again.setGeneral({.hasTray = false, .choosing = {.pastes = true, .isPlain = true}});
+    again.setGeneral({.hasTray = true, .choosing = {.pastes = true, .isPlain = true}});
+    for (const char* line : {"trayIcon=true", "choice=paste", "formatting=leave"})
+        CHECK(bytesOf(file.path()).contains(line));
+    CHECK((Settings(file.path()).general() == General{.choosing = {.isPlain = true}}));
+}
+
+TEST_CASE("Choice whose writing failed is written with the next one")
+{
+    const SettingsFile file;
+    file.write("[general]\nformatting=ask\n");
+    Settings settings(file.path());
+    setMode(file.path(), 0400);
+    setMode(file.folder(), 0500);
+    settings.setGeneral({.hasTray = false});
+    CHECK(settings.isSaveFailing());
+    CHECK((settings.general() == General{.hasTray = false}));
+    setMode(file.folder(), 0700);
+    setMode(file.path(), 0600);
+
+    settings.setKeepRules({.days = 30});
+
+    CHECK_FALSE(settings.isSaveFailing());
+    CHECK((Settings(file.path()).general() == General{.hasTray = false}));
+    CHECK(bytesOf(file.path()).contains("formatting=ask"));
+}
