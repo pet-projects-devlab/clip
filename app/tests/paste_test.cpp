@@ -1,0 +1,371 @@
+#include "../../recorder/tests/eventually.hpp"
+#include "paste.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <QTest>
+#include <QThread>
+#include <QTimer>
+
+using namespace clip;
+using namespace clip::app;
+
+namespace {
+
+constexpr PasteTimings quick{.gapMs = 10, .settleMs = 10, .limitMs = 250, .againMs = 10, .choiceMs = 900, .lateMs = 600};
+const Target target{"window 1", "org.example.target", "", "Target", 42};
+
+// Records every key; its answers come later, as those of a real desktop.
+class PlayedDesktop : public KeyPasteDesktop {
+public:
+    PlayedDesktop() : KeyPasteDesktop(quick) {}
+
+    Check state{.isTargetActive = true, .ownsClipboard = true, .isUserKeyDown = false};
+    bool isTaken = false;
+    bool answers = true;
+    int checks = 0;
+    int activated = 0;
+    QStringList keys;                                 // "+Ctrl", "-Ctrl"
+    std::function<void(int)> beforeCheck = [](int) {}; // with its number, from 1 on
+    std::function<void(const QString&)> afterKey = [](const QString&) {};
+
+    Access access() const override { return Access::Ready; }
+    std::optional<Target> active() const override { return state.isTargetActive ? std::optional(target) : std::nullopt; }
+    std::optional<Target> lastUsed() const override { return target; }
+    void activate(const Target&) override { ++activated; }
+    void askReleased(std::function<void(bool)> answer) override { later([this, answer] { answer(!state.isUserKeyDown); }); }
+    void askTaken(PasteKeys, std::function<void(bool)> answer) override { later([this, answer] { answer(isTaken); }); }
+    // As when another window has become active.
+    void loseTarget()
+    {
+        state.isTargetActive = false;
+        emit changed();
+    }
+
+protected:
+    void check(const Target&, const QSet<PasteKey>& own, std::function<void(Check)> answer) override
+    {
+        ownAtCheck = own;
+        beforeCheck(++checks);
+        later([this, answer] { answer(state); });
+    }
+    void press(PasteKey key) override { note('+', key); }
+    void release(PasteKey key) override { note('-', key); }
+
+public:
+    QSet<PasteKey> ownAtCheck;
+
+private:
+    void later(const std::function<void()>& answer)
+    {
+        if (answers)
+            QMetaObject::invokeMethod(this, answer, Qt::QueuedConnection);
+    }
+    void note(char sign, PasteKey key)
+    {
+        static const QHash<PasteKey, QString> names{{PasteKey::Ctrl, "Ctrl"}, {PasteKey::Shift, "Shift"}, {PasteKey::V, "V"}, {PasteKey::Insert, "Insert"}};
+        keys << QLatin1Char(sign) + names[key];
+        afterKey(keys.last());
+    }
+};
+
+struct PasteTest {
+    PlayedDesktop desktop;
+    Paste paste{desktop, quick};
+    QList<Outcome> outcomes;
+    int closings = 0;
+    int withdrawals = 0;
+    bool isReleasedInWindow = true;
+
+    PasteTest()
+    {
+        QObject::connect(&paste, &Paste::finished, &paste, [this](Outcome outcome) { outcomes << outcome; });
+        QObject::connect(&paste, &Paste::closeWindow, &paste, [this] { ++closings; });
+        QObject::connect(&paste, &Paste::takenLate, &paste, [this] { ++withdrawals; });
+    }
+    void begin(PasteKeys keys = PasteKeys::CtrlV)
+    {
+        paste.begin({target, EntryType::Text, keys}, [this] { return isReleasedInWindow; });
+    }
+    void choose(PasteKeys keys = PasteKeys::CtrlV)
+    {
+        begin(keys);
+        paste.copied();
+    }
+    // The target asks for the data as soon as it has this key.
+    void takeAt(const QString& key, qint64 bytes = 10)
+    {
+        desktop.afterKey = [this, key, bytes](const QString& now) {
+            if (now == key)
+                QMetaObject::invokeMethod(&paste, [this, bytes] { paste.requested(bytes); }, Qt::QueuedConnection);
+        };
+    }
+    [[nodiscard]] bool ends(Outcome outcome)
+    {
+        return eventually([&] { return !outcomes.isEmpty(); }) && outcomes == QList{outcome};
+    }
+};
+
+const QStringList ctrlV{"+Ctrl", "+V", "-V", "-Ctrl"};
+
+} // namespace
+
+TEST_CASE("Keys held down after the choice")
+{
+    PasteTest test;
+    test.takeAt("+V");
+    test.isReleasedInWindow = false;
+    SECTION("for a moment")
+    {
+        test.choose();
+        QTest::qWait(120);
+        CHECK(test.closings == 0);
+        CHECK(test.desktop.keys.isEmpty());
+        test.isReleasedInWindow = true;
+        CHECK(test.ends(Outcome::Arrived));
+        CHECK(test.closings == 1);
+        CHECK(test.desktop.activated == 1);
+        CHECK(test.desktop.keys == ctrlV);
+    }
+    SECTION("too long")
+    {
+        test.choose();
+        CHECK(test.ends(Outcome::NotSent));
+        test.isReleasedInWindow = true; // later the window closes by itself
+        QTest::qWait(150);
+        CHECK(test.closings == 0);
+        CHECK(test.desktop.activated == 0);
+        CHECK(test.desktop.keys.isEmpty());
+    }
+    SECTION("a modifier that only the desktop knows of")
+    {
+        test.isReleasedInWindow = true;
+        test.desktop.state.isUserKeyDown = true;
+        test.choose();
+        CHECK(test.ends(Outcome::NotSent));
+        CHECK(test.desktop.keys.isEmpty());
+    }
+}
+
+TEST_CASE("Too late for the keys")
+{
+    PasteTest test;
+    test.begin();
+    QTest::qWait(quick.choiceMs + 50);
+    CHECK(test.outcomes.isEmpty()); // the copy has a limit of its own
+    test.paste.copied();
+    CHECK(test.ends(Outcome::NotSent));
+    CHECK(test.closings == 1);
+    CHECK(test.desktop.activated == 0);
+    CHECK(test.desktop.keys.isEmpty());
+}
+
+TEST_CASE("Program ignores the paste")
+{
+    PasteTest test;
+    test.choose();
+    test.paste.requested(10); // from before the keys: does not count
+    CHECK(test.ends(Outcome::NotTaken));
+    QTest::qWait(100);
+    CHECK(test.desktop.keys == ctrlV); // once only
+    CHECK(test.withdrawals == 0);
+}
+
+TEST_CASE("Program takes the entry late")
+{
+    PasteTest test;
+    test.choose();
+    REQUIRE(test.ends(Outcome::NotTaken));
+    SECTION("late")
+    {
+        test.paste.requested(10);
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 1);
+    }
+    SECTION("too late")
+    {
+        QTest::qWait(quick.lateMs + 50);
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 0);
+    }
+    SECTION("after the end")
+    {
+        test.paste.end();
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 0);
+    }
+    CHECK(test.outcomes.size() == 1);
+    CHECK(test.desktop.keys == ctrlV);
+}
+
+TEST_CASE("Keys of each rule")
+{
+    PasteTest test;
+    test.takeAt(GENERATE(as<QString>(), "+V", "+Insert"));
+    struct Case { PasteKeys keys; QStringList expected; QSet<PasteKey> own; };
+    const Case c = GENERATE(
+        Case{PasteKeys::CtrlV, ctrlV, {PasteKey::Ctrl}},
+        Case{PasteKeys::CtrlShiftV, {"+Ctrl", "+Shift", "+V", "-V", "-Shift", "-Ctrl"}, {PasteKey::Ctrl, PasteKey::Shift}},
+        Case{PasteKeys::CtrlShiftInsert, {"+Ctrl", "+Shift", "+Insert", "-Insert", "-Shift", "-Ctrl"}, {PasteKey::Ctrl, PasteKey::Shift}});
+    test.choose(c.keys);
+    REQUIRE(eventually([&] { return !test.outcomes.isEmpty(); }));
+    CHECK(test.desktop.keys == c.expected);
+    CHECK(test.desktop.ownAtCheck == c.own);
+    CHECK(test.desktop.checks == 3);
+}
+
+TEST_CASE("Checks that fail at every step")
+{
+    PasteTest test;
+    const int number = GENERATE(1, 2, 3); // before and after the pause, and with Ctrl down
+    struct Case { Check state; Outcome outcome; };
+    const Case c = GENERATE(Case{{false, true, false}, Outcome::NotSent}, Case{{true, false, false}, Outcome::ClipboardLost},
+                            Case{{true, true, true}, Outcome::NotSent});
+    test.desktop.beforeCheck = [&](int now) {
+        if (now == number)
+            test.desktop.state = c.state;
+    };
+    test.choose();
+    CHECK(test.ends(c.outcome));
+    CHECK(test.desktop.keys == (number == 3 ? QStringList{"+Ctrl", "-Ctrl"} : QStringList()));
+}
+
+TEST_CASE("Desktop that does not answer")
+{
+    PasteTest test;
+    const int number = GENERATE(0, 1, 2, 3);
+    test.desktop.answers = number != 0;
+    test.desktop.beforeCheck = [&](int now) { test.desktop.answers = now < number; };
+    test.choose();
+    CHECK(test.ends(Outcome::NotSent));
+    CHECK(test.desktop.keys == (number == 3 ? QStringList{"+Ctrl", "-Ctrl"} : QStringList()));
+}
+
+TEST_CASE("Combination belongs to the desktop")
+{
+    PasteTest test;
+    test.desktop.isTaken = true;
+    test.choose();
+    CHECK(test.ends(Outcome::KeyTaken));
+    CHECK(test.desktop.keys.isEmpty());
+}
+
+TEST_CASE("Target goes while the keys are down")
+{
+    PasteTest test;
+    const auto [key, expected, outcome] = GENERATE(table<QString, QStringList, Outcome>({
+        {"+Ctrl", {"+Ctrl", "-Ctrl"}, Outcome::NotSent},
+        {"+Shift", {"+Ctrl", "+Shift", "-Shift", "-Ctrl"}, Outcome::NotSent},
+        {"+V", {"+Ctrl", "+Shift", "+V", "-V", "-Shift", "-Ctrl"}, Outcome::NotTaken},
+        {"-V", {"+Ctrl", "+Shift", "+V", "-V", "-Shift", "-Ctrl"}, Outcome::NotTaken}}));
+    test.desktop.afterKey = [&test, key = key](const QString& now) {
+        if (now == key)
+            QMetaObject::invokeMethod(&test.desktop, [&test] { test.desktop.loseTarget(); }, Qt::QueuedConnection);
+    };
+    test.choose(PasteKeys::CtrlShiftV);
+    CHECK(test.ends(outcome));
+    CHECK(test.desktop.keys == expected);
+}
+
+TEST_CASE("Request between the key events")
+{
+    PasteTest test;
+    const qint64 bytes = GENERATE(4'096, 4'097);
+    const bool isLarge = bytes > 4'096;
+    const QString key = GENERATE(as<QString>(), "+Ctrl", "+Shift", "+V", "-V", "-Shift");
+    const bool isBeforeV = key == "+Ctrl" || key == "+Shift";
+    qsizetype known = -1; // how many events had gone out when the data did
+    test.desktop.afterKey = [&](const QString& now) {
+        if (now == key)
+            QMetaObject::invokeMethod(&test.paste, [&] {
+                test.paste.requested(bytes);
+                known = test.desktop.keys.size();
+            }, Qt::QueuedConnection);
+    };
+    test.choose(PasteKeys::CtrlShiftV);
+    CHECK(test.ends(!isBeforeV ? Outcome::Arrived : isLarge ? Outcome::NotSent : Outcome::NotTaken));
+    const auto count = [&](const char* sign) { return test.desktop.keys.filter(QString(sign)).size(); };
+    CHECK(count("+") == count("-"));
+    CHECK(test.desktop.keys.contains("+V") == !(isBeforeV && isLarge));
+    if (isLarge)
+        CHECK(known == test.desktop.keys.size()); // nothing was down any more
+}
+
+TEST_CASE("Clip is held up while it waits for the proof")
+{
+    PasteTest test;
+    // Handing over something large, longer than the limit; the request of the target waits meanwhile.
+    test.desktop.afterKey = [&](const QString& now) {
+        if (now == "-Ctrl")
+            QTimer::singleShot(0, &test.paste, [&] {
+                QThread::msleep(static_cast<unsigned long>(quick.limitMs) + 100);
+                QMetaObject::invokeMethod(&test.paste, [&] { test.paste.requested(10); }, Qt::QueuedConnection);
+            });
+    };
+    test.choose();
+    CHECK(test.ends(Outcome::Arrived));
+}
+
+TEST_CASE("Window that has lost the keyboard")
+{
+    PasteTest test;
+    test.takeAt("+V");
+    test.isReleasedInWindow = false; // it will not hear of the release any more
+    test.begin();
+    test.paste.windowClosed();
+    test.paste.copied();
+    CHECK(test.ends(Outcome::Arrived));
+    CHECK(test.closings == 0);
+    CHECK(test.desktop.activated == 0); // it only looks
+}
+
+TEST_CASE("Second choice or the end at every step")
+{
+    PasteTest test;
+    const bool isEnd = GENERATE(true, false);
+    const QString at = GENERATE(as<QString>(), "copy", "check 1", "check 2", "check 3", "+Ctrl", "+V", "-V", "proof", "late");
+    bool isDone = false;
+    const auto act = [&] {
+        if (std::exchange(isDone, true))
+            return;
+        if (isEnd)
+            test.paste.end();
+        else
+            test.choose();
+    };
+    test.desktop.beforeCheck = [&](int now) {
+        if (at == "check " + QString::number(now))
+            QMetaObject::invokeMethod(&test.paste, act, Qt::QueuedConnection);
+    };
+    qsizetype before = 0; // events until then
+    test.desktop.afterKey = [&](const QString& now) {
+        if (isDone && now == "+V")
+            QMetaObject::invokeMethod(&test.paste, [&] { test.paste.requested(10); }, Qt::QueuedConnection);
+        if (!isDone && (now == at || (at == "proof" && now == "-Ctrl")))
+            QMetaObject::invokeMethod(&test.paste, act, Qt::QueuedConnection);
+    };
+    test.begin();
+    if (at == "copy") {
+        QTest::qWait(30);
+        act();
+    } else {
+        test.paste.copied();
+    }
+    if (at == "late") {
+        REQUIRE(test.ends(Outcome::NotTaken));
+        test.outcomes.clear();
+        before = test.desktop.keys.size();
+        act();
+    }
+    REQUIRE(eventually([&] { return isDone; }));
+    if (isEnd) {
+        QTest::qWait(quick.limitMs + 150);
+        CHECK(test.outcomes.isEmpty());
+    } else {
+        CHECK(test.ends(Outcome::Arrived)); // of the second one only
+        CHECK(test.desktop.keys.sliced(std::max<qsizetype>(before, test.desktop.keys.size() - 4)) == ctrlV);
+    }
+    for (const char* key : {"Ctrl", "V"})
+        CHECK(test.desktop.keys.count(QString("+") + key) == test.desktop.keys.count(QString("-") + key));
+}
