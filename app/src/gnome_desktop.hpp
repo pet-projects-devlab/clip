@@ -13,6 +13,18 @@
 
 namespace clip::app {
 
+// A window of another program, as the extension reports it. Its title is never sent.
+struct ShellWindow {
+    quint64 number = 0; // 0: none
+    int pid = 0;
+    QString program; // the id of its desktop entry
+    QString name;    // of the program, for the user
+    QString windowClass;
+    bool isSkippedByTaskbar = false;
+    bool isX11 = false;
+    bool operator==(const ShellWindow&) const = default;
+};
+
 // Clip's end of the connection to its extension inside GNOME Shell, which holds the hotkeys, brings windows forward and
 // pastes. The two talk over a private socket; on the session bus there is only the name of Clip.
 class GnomeDesktop : public QObject, protected QDBusContext {
@@ -38,12 +50,29 @@ public:
     // none within this time.
     void call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered);
 
+    // Which of these combinations nobody else has, as their words; empty if the extension does not answer. Each word comes
+    // back with pressed(). Replaces those of the call before.
+    struct Combination {
+        QString word;
+        QString keys; // as GNOME writes them
+    };
+    void grab(const QList<Combination>& combinations, std::function<void(std::optional<QStringList>)> answered);
+
+    // Brings a window of this process to the user with the keyboard, also one that is just being opened. The answer tells
+    // whether that was done.
+    void show(const QString& title, bool isCentred, std::function<void(bool)> answered);
+
+    // While pressed() is being sent: the window that was active then.
+    const std::optional<ShellWindow>& pressedOver() const { return m_pressedOver; }
+
     // What the extension calls.
     Q_SCRIPTABLE uint Hello(uint number, const QString& version);
+    Q_SCRIPTABLE void Pressed(const QString& word, const clip::app::ShellWindow& active);
 
 signals:
     void connected();
     void disconnected();
+    void pressed(const QString& word); // a combination
 
 private slots:
     void connectionEnded(); // one of them
@@ -56,6 +85,9 @@ private:
     std::unique_ptr<QDBusServer> m_server;
     QList<QDBusConnection> m_open; // also of those that have not said Hello
     std::optional<QDBusConnection> m_connection; // that has said it last
+    std::optional<ShellWindow> m_pressedOver;
 };
 
 } // namespace clip::app
+
+Q_DECLARE_METATYPE(clip::app::ShellWindow)

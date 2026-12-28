@@ -38,8 +38,9 @@ public:
         None // the desktop gives a program no way to have some
     };
 
-    // Those of this session. The start does not wait for the desktop: what works comes with changed().
-    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording);
+    // Those of this session. The start does not wait for the desktop: what works comes with changed(). `gnome`: in a
+    // session of GNOME on Wayland.
+    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording, GnomeDesktop* gnome);
 
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;

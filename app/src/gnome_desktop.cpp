@@ -2,19 +2,61 @@
 
 #include "process.hpp"
 
+#include <QDBusArgument>
 #include <QDBusConnectionInterface>
+#include <QDBusMetaType>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 
 namespace clip::app {
 
+QDBusArgument& operator<<(QDBusArgument& argument, const ShellWindow& window)
+{
+    argument.beginStructure();
+    argument << window.number << window.pid << window.program << window.name << window.windowClass << window.isSkippedByTaskbar << window.isX11;
+    argument.endStructure();
+    return argument;
+}
+
+const QDBusArgument& operator>>(const QDBusArgument& argument, ShellWindow& window)
+{
+    argument.beginStructure();
+    argument >> window.number >> window.pid >> window.program >> window.name >> window.windowClass >> window.isSkippedByTaskbar >> window.isX11;
+    argument.endStructure();
+    return argument;
+}
+
+QDBusArgument& operator<<(QDBusArgument& argument, const GnomeDesktop::Combination& combination)
+{
+    argument.beginStructure();
+    argument << combination.word << combination.keys;
+    argument.endStructure();
+    return argument;
+}
+
+const QDBusArgument& operator>>(const QDBusArgument& argument, GnomeDesktop::Combination& combination)
+{
+    argument.beginStructure();
+    argument >> combination.word >> combination.keys;
+    argument.endStructure();
+    return argument;
+}
+
 namespace {
+
+constexpr int answerMs = 2'000;
+constexpr int showMs = 3'000; // the extension waits up to 2 s for the window
 
 const QString socketName = QStringLiteral("window.sock");
 
 } // namespace
 
-GnomeDesktop::GnomeDesktop(const QDBusConnection& bus, QObject* parent) : QObject(parent), m_bus(bus) {}
+GnomeDesktop::GnomeDesktop(const QDBusConnection& bus, QObject* parent) : QObject(parent), m_bus(bus)
+{
+    qDBusRegisterMetaType<ShellWindow>();
+    qDBusRegisterMetaType<Combination>();
+    qDBusRegisterMetaType<QList<Combination>>();
+}
 
 GnomeDesktop::~GnomeDesktop()
 {
@@ -94,6 +136,27 @@ uint GnomeDesktop::Hello(uint number, const QString&)
         }, Qt::QueuedConnection);
     }
     return interfaceNumber;
+}
+
+void GnomeDesktop::Pressed(const QString& word, const ShellWindow& active)
+{
+    m_pressedOver = active;
+    emit pressed(word);
+    m_pressedOver.reset();
+}
+
+void GnomeDesktop::grab(const QList<Combination>& combinations, std::function<void(std::optional<QStringList>)> answered)
+{
+    call(QStringLiteral("Grab"), {QVariant::fromValue(combinations)}, answerMs, [answered = std::move(answered)](const QDBusMessage& reply) {
+        answered(reply.type() == QDBusMessage::ReplyMessage ? std::optional(reply.arguments().value(0).toStringList()) : std::nullopt);
+    });
+}
+
+void GnomeDesktop::show(const QString& title, bool isCentred, std::function<void(bool)> answered)
+{
+    call(QStringLiteral("Show"), {title, isCentred}, showMs, [answered = std::move(answered)](const QDBusMessage& reply) {
+        answered(reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toBool());
+    });
 }
 
 void GnomeDesktop::call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered)

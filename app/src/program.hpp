@@ -21,6 +21,7 @@
 
 namespace clip::app {
 
+class GnomeDesktop;
 class PlainPaste;
 
 // The one Clip of a user's session: the history, its window and the name on the session bus. Needs a QApplication.
@@ -64,10 +65,12 @@ private:
     void openFromTray();
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
+    bool bringOnGnome(QWidget& window, bool isCentred); // false if there is no extension that could
     bool isWindowVisible() const; // one of them
 
     SchemeSource m_scheme; // follows the desktop
     PlasmaWindows m_plasmaWindows;
+    std::unique_ptr<GnomeDesktop> m_gnome; // only there, on Wayland
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
     std::unique_ptr<ReaderLookup> m_readers; // only on Wayland
     std::unique_ptr<Paste> m_paste; // the windows use it

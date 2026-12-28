@@ -465,8 +465,8 @@ void MainWindow::openMenu()
     menu->setAttribute(Qt::WA_DeleteOnClose);
     if (m_hotkeys) {
         QList<Function> functions{Function::Quick, Function::History};
-        if (m_hotkeys->kind() != Hotkeys::Kind::None)
-            functions << Function::Plain; // elsewhere Clip cannot paste
+        if (const auto kind = m_hotkeys->kind(); kind != Hotkeys::Kind::None && kind != Hotkeys::Kind::Gnome)
+            functions << Function::Plain; // elsewhere it does not exist
         for (const Function function : std::as_const(functions)) {
             connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
@@ -591,8 +591,10 @@ void MainWindow::showFresh()
     }
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
-    raise();
-    activateWindow();
+    if (!m_bring || !m_bring()) {
+        raise();
+        activateWindow();
+    }
     showPasting();
     showLargeSize();
 }

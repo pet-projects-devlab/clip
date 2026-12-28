@@ -316,7 +316,7 @@ void QuickWindow::openOver(const std::optional<Target>& target)
     } // else it is just being opened, and the signal follows
     updateKeys();
     m_search->setFocus();
-    m_place.show();
+    m_place.show(m_bring && m_bring());
 }
 
 void QuickWindow::dismiss()

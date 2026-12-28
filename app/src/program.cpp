@@ -1,4 +1,5 @@
 #include "program.hpp"
+#include "gnome_desktop.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
 #include "plain_paste.hpp"
@@ -37,6 +38,13 @@ void takeToken(const QString& token)
 {
     if (!token.isEmpty())
         qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+}
+
+// As Qt gives it to the desktop.
+QString titleOnDesktop(const QWidget& window)
+{
+    const QString title = window.windowTitle(), program = QGuiApplication::applicationDisplayName();
+    return title.endsWith(program) ? title : title + QStringLiteral(" — ") + program;
 }
 
 // What a second start calls: the part of the desktops' common interface that Clip needs.
@@ -82,6 +90,11 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_wording(language), m_settingsPath(settingsPath)
 {
     m_scheme.followDesktop();
+    if (KWindowSystem::isPlatformWayland() && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME")) {
+        m_gnome = std::make_unique<GnomeDesktop>();
+        m_quick->bringWith([this] { return bringOnGnome(*m_quick, true); });
+        m_window->bringWith([this] { return bringOnGnome(*m_window, false); });
+    }
     const auto entries = [this] { return m_window->icons().entries(); };
     if (KWindowSystem::isPlatformWayland())
         m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, entries);
@@ -150,6 +163,8 @@ ClipApp::~ClipApp()
     m_tray.reset();
     m_plain.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
+    if (m_gnome)
+        m_gnome->stop(); // for the same reason
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
         bus.unregisterService(busName);
@@ -170,6 +185,8 @@ ClipApp::Start ClipApp::start(Show show)
             break;
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
+            if (m_gnome && !m_gnome->listen())
+                std::fputs("clip: the extension cannot connect\n", stderr);
             m_pasteDesktop->releaseLeftKeys();
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
@@ -187,7 +204,7 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_tray.get(), &Tray::quitWanted, this, &ClipApp::quit);
             m_notification = std::make_unique<TroubleNotification>(*m_recording, *m_window, m_wording, bus);
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
-            m_hotkeys = Hotkeys::forDesktop(m_wording);
+            m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get());
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
             m_window->openHistory();
@@ -269,10 +286,24 @@ void ClipApp::hotkeyPressed(Function function)
         return;
     }
     m_window->showFresh();
+    if (m_gnome)
+        return;
     if (KWindowSystem::isPlatformX11())
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+// GNOME would only tell that Clip is ready.
+bool ClipApp::bringOnGnome(QWidget& window, bool isCentred)
+{
+    if (!m_gnome || !m_gnome->isConnected())
+        return false;
+    m_gnome->show(titleOnDesktop(window), isCentred, [window = QPointer(&window)](bool isShown) {
+        if (!isShown && window && window->isVisible() && !window->isActiveWindow())
+            window->activateWindow();
+    });
+    return true;
 }
 
 void ClipApp::openFromTray()

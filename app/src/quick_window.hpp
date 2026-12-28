@@ -42,6 +42,9 @@ public:
     // From now on a choice is pasted into the program that was active when the window opened. Both must live longer.
     void pasteWith(PasteDesktop& desktop, Paste& paste);
 
+    // Is called whenever the window opens, and tells whether somebody else gives it its place and the keyboard.
+    void bringWith(std::function<bool()> bring) { m_bring = std::move(bring); }
+
     // Always begins anew, unless it is open already.
     void open();
     void toggle(); // what its hotkey does
@@ -119,6 +122,7 @@ private:
     EntryList* m_list;
     EntryDelegate* m_delegate;
     QuickPlace m_place;
+    std::function<bool()> m_bring;
     std::optional<QSize> m_screenSize;
 
     bool m_isOutdated = true;

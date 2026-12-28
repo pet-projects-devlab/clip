@@ -79,6 +79,8 @@ public:
     void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
+    // Is called whenever it is to come to the front, and tells whether somebody else does it.
+    void bringWith(std::function<bool()> bring) { m_bring = std::move(bring); }
     // The same, but in any case with this search and without filters.
     void showWith(const QString& words);
     // Whether the list shows the result for the search and the filters as they are now.
@@ -195,6 +197,7 @@ private:
     QPointer<Recording> m_recording;
     QPointer<Retention> m_retention;
     QPointer<Hotkeys> m_hotkeys;
+    std::function<bool()> m_bring;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
     bool m_isRefusalTold = false;

@@ -67,16 +67,16 @@ QKeySequence defaultHotkey(Function function)
     return QKeySequence(Qt::CTRL | Qt::ALT | (function == Function::Quick ? Qt::Key_V : Qt::Key_H));
 }
 
-std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording)
+std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome)
 {
+    if (gnome)
+        return makeGnomeHotkeys(*gnome);
     if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
         return makePlasmaHotkeys(wording);
     if (QGuiApplication::platformName() == u"xcb")
         return makeX11Hotkeys();
     return std::make_unique<NoHotkeys>();
 }
-
-std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop&) { return std::make_unique<NoHotkeys>(); }
 
 bool mayAskForHotkey(HotkeyNote note, bool hasOtherOwner)
 {

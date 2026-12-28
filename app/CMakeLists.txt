@@ -35,6 +35,7 @@ add_library(clip_app STATIC
     src/history_service.cpp
     src/late_readers.cpp
     src/hotkeys.cpp
+    src/hotkeys_gnome.cpp
     src/hotkeys_plasma.cpp
     src/hotkeys_x11.cpp
     src/file_actions.cpp
