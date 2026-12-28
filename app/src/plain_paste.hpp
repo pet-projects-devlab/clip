@@ -18,6 +18,7 @@ public:
                const Desktop& clipboard = {});
 
     void start();
+    bool isAtWork() const { return m_isAtWork && !isOver(m_run); } // until the text is on the clipboard
 
 private:
     bool isOver(quint64 run) const { return run != m_paste.run(); } // the user has chosen something else since
@@ -39,6 +40,7 @@ private:
     quint64 m_run = 0;          // of the paste, also when nothing can be pasted
     bool m_isPasting = false;   // else the text is only copied
     bool m_isCopied = false;
+    bool m_isAtWork = false;
     bool m_isLastNotTaken = false;
     QString m_words;            // what to say when it is only copied
     QDeadlineTimer m_end;

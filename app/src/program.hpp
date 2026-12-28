@@ -11,6 +11,7 @@
 #include "retention.hpp"
 #include "settings.hpp"
 #include "settings_window.hpp"
+#include "take_over.hpp"
 #include "tray.hpp"
 
 #include <QObject>
@@ -18,6 +19,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace clip::app {
 
@@ -35,7 +37,7 @@ public:
     };
 
     ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {},
-            const QString& settingsPath = defaultSettingsPath());
+            const QString& settingsPath = defaultSettingsPath(), std::optional<int> heldRecorder = {});
     ~ClipApp() override;
 
     enum class Show { Window, Quick, PastePlain, Settings, Nothing };
@@ -45,6 +47,15 @@ public:
     Recording& recording() { return *m_recording; }
     Retention& retention() { return *m_retention; } // while it runs
     SettingsWindow* settingsWindow() const { return m_settingsWindow; }
+
+    // Whether the user is doing something with Clip, or Clip something for the user, that another version could not go on
+    // with. A new window or dialog belongs here too.
+    bool isInUse() const;
+    // After finished(): the version that has been installed meanwhile takes the place of this one.
+    bool isTakingOver() const { return m_isTakingOver; }
+    Show next() const { return m_next; } // what the user has wanted since
+    const ProgramFiles& files() const { return m_files; }
+    void endNow(); // with the session
 
     // Closes the window, saves the waiting copies and ends both programs; then comes finished().
     void quit();
@@ -61,11 +72,15 @@ signals:
     void finished();
 
 private:
+    void watchForUpdate();
+    bool isForNext(Show show); // it opens there, because this Clip is just ending
     void openFromTray();
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     bool isWindowVisible() const; // one of them
 
+    ProgramFiles m_files; // first, to notice an update from the beginning
+    const bool m_areFilesRefused;
     SchemeSource m_scheme; // follows the desktop
     PlasmaWindows m_plasmaWindows;
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
@@ -84,11 +99,14 @@ private:
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
     std::unique_ptr<Hotkeys> m_hotkeys;
+    std::unique_ptr<TakeOver> m_takeOver; // while it runs
+    bool m_isTakingOver = false;
+    Show m_next = Show::Nothing;
     bool m_isRunning = false;
     bool m_isRefusalNoted = false; // in the error output
 };
 
-// Runs the program inside the QApplication and returns its exit code.
-int runClip(ClipApp::Show show, const std::function<void(ClipApp&)>& started = {});
+// The whole program; returns its exit code. If another version has been installed meanwhile, that one goes on in this process.
+int runClip(int argc, char** argv, const std::function<void(ClipApp&)>& started = {});
 
 } // namespace clip::app

@@ -34,6 +34,7 @@ void PlainPaste::start()
     m_entry.reset();
     m_end = QDeadlineTimer(limitMs);
     m_run = m_paste.run();
+    m_isAtWork = true;
     m_desktop.askActive([that = QPointer(this), run = m_run](const std::optional<Target>& target) {
         if (that && !that->isOver(run))
             that->begin(target);
@@ -119,6 +120,7 @@ void PlainPaste::copied(bool isThere)
         return;
     }
     m_isCopied = true;
+    m_isAtWork = false;
     if (!m_isPasting) {
         m_notification.show(m_words);
         return;
@@ -131,7 +133,7 @@ void PlainPaste::copied(bool isThere)
 void PlainPaste::refuse(const QString& words)
 {
     m_paste.end();
-    m_isPasting = false;
+    m_isPasting = m_isAtWork = false;
     m_notification.show(words);
 }
 

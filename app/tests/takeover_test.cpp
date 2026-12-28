@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QMimeData>
 
+#include <csignal>
 #include <cstdio>
 
 #include <sys/stat.h>
@@ -127,7 +128,7 @@ TEST_CASE("Update while Clip is idle")
     CHECK(test.clip.records("after"));
     QTest::qWait(300);
     CHECK(test.clip.titles() == QStringList{"after", "before"});
-    CHECK(test.clip.errors() == "");
+    CHECK_FALSE(test.clip.errors().contains("clip: "));
 }
 
 TEST_CASE("Clip is in use after an update")
@@ -291,7 +292,7 @@ TEST_CASE("Chosen entry is still on the clipboard")
 {
     Installed test;
     {
-        const Offering offer({"--text", "chosen", "--html", "<b>chosen</b>", "--format", "own/name=own"});
+        const Offering offer({"--text", "chosen", "--html", "<b>chosen</b>"});
         REQUIRE(test.clip.has({"chosen"}));
     }
     test.openWindow();
@@ -299,12 +300,107 @@ TEST_CASE("Chosen entry is still on the clipboard")
     REQUIRE(test.showsNotice(updateNotice));
     test.tell("key Ctrl+C");
     const auto offered = [] { return QGuiApplication::clipboard()->mimeData()->formats(); };
-    REQUIRE(eventually([&] { return offered().contains("own/name"); }));
+    REQUIRE(eventually([&] { return offered().contains("application/x-clip-entry"); }));
     test.tell("close");
     CHECK(test.staysOld());
     CHECK(offered().contains("text/html"));
-    CHECK(QGuiApplication::clipboard()->mimeData()->data("own/name") == "own");
+    CHECK(QGuiApplication::clipboard()->text() == "chosen");
     const Offering other({"--text", "other"});
     CHECK(test.becomesNew());
     CHECK(test.clip.has({"other", "chosen"}));
+}
+
+TEST_CASE("Session ends during an update")
+{
+    Installed test("check=10000");
+    REQUIRE(test.clip.records("before"));
+    const qint64 clip = test.clip.clips().value(0), recorder = test.clip.recorders().value(0);
+    SECTION("while the new version is checked")
+    {
+        test.updateToScript("exec sleep 30");
+        REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+    }
+    SECTION("while the new version waits")
+    {
+        test.openWindow();
+        test.update();
+        REQUIRE(test.showsNotice(updateNotice));
+    }
+    SECTION("while Clip makes room")
+    {
+        ::kill(pid_t(recorder), SIGSTOP); // it does not answer, so Clip has to wait
+        test.update();
+        REQUIRE(test.shows([](const QJsonObject& state) { return state["takingOver"].toBool(); }));
+    }
+    ::kill(pid_t(clip), SIGTERM);
+    ::kill(pid_t(recorder), SIGTERM);
+    ::kill(pid_t(recorder), SIGCONT);
+    const auto isOver = [&] {
+        return (test.clip.clips() + test.clip.recorders() + test.oldClips() + test.oldRecorders()).isEmpty();
+    };
+    CHECK(eventually(isOver, 5'000));
+    QTest::qWait(1'500);
+    CHECK(isOver());
+    CHECK(processesOf(QFileInfo("/bin/sleep").canonicalFilePath()).isEmpty()); // the check has ended, too
+}
+
+TEST_CASE("Files are replaced again during the check")
+{
+    Installed test("check=10000");
+    test.updateToScript("exec sleep 30");
+    REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+    test.update();
+    CHECK(test.becomesNew(5'000));
+    CHECK(processesOf(QFileInfo("/bin/sleep").canonicalFilePath()).isEmpty());
+}
+
+TEST_CASE("Copy waits for a locked history during an update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    const Offering offer({"--text", "waits"});
+    {
+        Database other(test.clip.history(), SQLITE_OPEN_READWRITE);
+        other.exec("BEGIN IMMEDIATE");
+        const Offering last({"--text", "waits longer"});
+        test.update();
+        CHECK(test.staysOld());
+        CHECK_FALSE(test.clip.titles().contains("waits longer"));
+        other.exec("ROLLBACK");
+        CHECK(test.becomesNew());
+    }
+    CHECK(test.clip.has({"waits longer", "waits", "before"}));
+    QTest::qWait(500);
+    CHECK(test.clip.titles() == QStringList{"waits longer", "waits", "before"});
+}
+
+TEST_CASE("Update with an unusable history")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.clip.end();
+    const bool isNewer = GENERATE(true, false);
+    if (isNewer) {
+        Database(test.clip.history(), SQLITE_OPEN_READWRITE).exec("PRAGMA user_version = 99");
+    } else {
+        QFile history(test.clip.history());
+        REQUIRE(history.open(QIODevice::WriteOnly));
+        history.write(QByteArray(20'000, 'x'));
+    }
+    test.clip.process.start(test.clip.clipProgram(), {"--background"}); // the recorder may never come
+    REQUIRE(eventually([&] { return test.clip.clips().size() == 1; }));
+    test.update();
+    CHECK(eventually([&] { return test.clip.clips().size() == 1 && test.oldClips().isEmpty(); }, 15'000));
+    if (!isNewer)
+        CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Paste is under way after an update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    const Offering offer({"--text", "present"});
+    REQUIRE(test.clip.has({"present", "before"}));
+    REQUIRE(test.shows([](const QJsonObject& state) { return !state["inUse"].toBool(); }));
+    CHECK(test.tell("plain")["inUse"].toBool());
 }

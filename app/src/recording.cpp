@@ -17,6 +17,7 @@ namespace {
 constexpr std::size_t maxWaiting = 1'000;
 constexpr qint64 maxWaitingBytes = 256 * 1024 * 1024;
 constexpr int maxFailures = 3;
+constexpr int noteMs = 1'000; // for the question before another version takes over
 constexpr std::size_t maxTaken = 50; // the clipboard can only have one of the last
 
 qint64 sizeOf(const NewEntry& entry)
@@ -198,6 +199,19 @@ void Recording::finish(int ms)
     endWhenDone();
 }
 
+void Recording::handOver(int ms)
+{
+    m_isHandingOver = true;
+    finish(ms);
+}
+
+bool Recording::isAtWork() const
+{
+    if (m_trouble == StoreError::NewerVersion || m_trouble == StoreError::NotClipHistory)
+        return false;
+    return m_trouble || !m_isOpen || m_reading || m_isSaving || !m_waiting.empty() || m_start.isActive() || m_noHello.isActive();
+}
+
 void Recording::endWhenDone()
 {
     if (!m_finish || m_isOver)
@@ -208,7 +222,32 @@ void Recording::endWhenDone()
     m_isOver = true;
     if (!m_waiting.empty())
         std::fprintf(stderr, "clip: %zu copies could not be saved\n", m_waiting.size());
-    emit finished();
+    if (m_isHandingOver)
+        noteForNext();
+    else
+        emit finished();
+}
+
+// What is on the clipboard now was kept out, or its entry has been deleted since: the next Clip must not record it. In doubt
+// it is left out, too.
+void Recording::noteForNext()
+{
+    const auto end = [this, isDone = std::make_shared<bool>(false)](bool isKeptOut) {
+        if (std::exchange(*isDone, true))
+            return;
+        if (isKeptOut)
+            m_notes.set(keptOutNote, true);
+        emit finished();
+    };
+    if (m_present.keptOut || !m_lastTaken || !m_isOpen) {
+        end(m_present.keptOut);
+        return;
+    }
+    QTimer::singleShot(noteMs, this, [end] { end(true); });
+    m_service.newest(this, [this, end](const Result<std::optional<Entry>>& newest) {
+        const std::optional<Entry> entry = newest ? newest.value() : std::nullopt;
+        end(!entry || !identityOf(entry->formats, entry->files, entry->summary.imageSize).isSameAs(*m_lastTaken));
+    });
 }
 
 void Recording::historyOpened(const Result<Opening>& opening)
@@ -233,8 +272,9 @@ void Recording::startRecorder()
     if (m_connection)
         return;
     QProcess recorder;
-    recorder.setProgram(m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
-                                                      : m_settings.recorder);
+    recorder.setProgram(m_settings.files                 ? m_settings.files->ownRecorder()
+                        : m_settings.recorder.isEmpty() ? QCoreApplication::applicationDirPath() + QStringLiteral("/clip-recorder")
+                                                        : m_settings.recorder);
     // Never through XWayland, where it would see only a part.
     const QString platform = qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? QStringLiteral("xcb") : QStringLiteral("wayland");
     recorder.setArguments({QStringLiteral("-platform"), m_settings.platform.isEmpty() ? platform : m_settings.platform});

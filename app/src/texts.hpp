@@ -262,6 +262,8 @@ inline constexpr Text gnomeVersion{u"Clip пока не поддерживает
                                    u"Clip does not support GNOME %1 yet. Your history is safe; recording goes on after an update of Clip."};
 inline constexpr Text extensionError{u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова. %1",
                                      u"Clip's extension stopped because of an error. Log out and log in again. %1"};
+inline constexpr Text newVersionWaits{u"Clip обновлён. Новая версия запустится, когда вы закроете это окно.",
+                                      u"Clip was updated. The new version starts when you close this window."};
 inline constexpr Text clipUpdated{u"Clip обновлён. Выйдите из системы и войдите снова, чтобы запись продолжилась.",
                                   u"Clip was updated. Log out and log in again so that recording goes on."};
 inline constexpr Text notRecording{u"Clip не записывает скопированное", u"Clip is not recording"};

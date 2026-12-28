@@ -4,6 +4,7 @@
 #include <QFileInfo>
 
 #include <ctime>
+#include <utility>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -39,8 +40,9 @@ qint64 ProgramFiles::sinceBoot()
     return qint64(time.tv_sec) * 1'000 + time.tv_nsec / 1'000'000;
 }
 
-ProgramFiles::ProgramFiles(const Paths& paths, const Times& times, QObject* parent)
-    : QObject(parent), m_paths(paths), m_times(times), m_recorderFile(::open(QFile::encodeName(paths.recorder), O_RDONLY | O_CLOEXEC)),
+ProgramFiles::ProgramFiles(const Paths& paths, const Times& times, int recorderFile, QObject* parent)
+    : QObject(parent), m_paths(paths), m_times(times),
+      m_recorderFile(recorderFile >= 0 ? recorderFile : ::open(QFile::encodeName(paths.recorder), O_RDONLY | O_CLOEXEC)),
       m_ownProgram(identity(paths.running))
 {
     if (m_recorderFile >= 0)
@@ -64,12 +66,22 @@ ProgramFiles::Found ProgramFiles::identity(const QString& path)
     return Identity{info.st_dev, info.st_ino, info.st_size, qint64(info.st_ctim.tv_sec) * 1'000'000'000 + info.st_ctim.tv_nsec};
 }
 
+QString ProgramFiles::ownRecorder() const
+{
+    const Found there = identity(m_paths.recorder);
+    if (m_recorderFile < 0 || (there && m_ownRecorder && there->isSameFile(*m_ownRecorder)))
+        return m_paths.recorder;
+    return QStringLiteral("/proc/%1/fd/%2").arg(::getpid()).arg(m_recorderFile);
+}
+
 void ProgramFiles::look()
 {
     const qint64 now = m_times.now();
     const Found program = identity(m_paths.program), recorder = identity(m_paths.recorder);
     const bool isAfterBreak = !m_lastLook || now < *m_lastLook || now - *m_lastLook > qint64(missedLooks) * m_times.lookMs;
     m_lastLook = now;
+    if (program != m_program || recorder != m_recorder || m_state == 0)
+        ++m_state;
     if (isAfterBreak || program != m_program || recorder != m_recorder)
         m_sameSince = now;
     m_program = program;

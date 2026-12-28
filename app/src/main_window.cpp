@@ -404,6 +404,14 @@ void MainWindow::attach(Retention& retention)
     });
 }
 
+void MainWindow::showUpdate(bool isWaiting)
+{
+    if (isWaiting)
+        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+    else
+        m_notices->hide(Notices::Kind::Updated);
+}
+
 void MainWindow::showLargeSize()
 {
     const std::optional<qint64> size = m_retention ? m_retention->largeSize() : std::nullopt;
@@ -1133,7 +1141,11 @@ void MainWindow::copy(const Choice& choice)
         m_isCopied = false;
         m_pasteRun = m_paste->begin({*into, entry->type, into->keys}, [this] { return m_held.isEmpty(); });
     }
-    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) { copied(number, outcome); });
+    ++m_copying;
+    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(number, outcome);
+    });
 }
 
 void MainWindow::copied(quint64 number, const CopyOutcome& outcome)

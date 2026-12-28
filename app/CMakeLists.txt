@@ -76,6 +76,7 @@ add_library(clip_app STATIC
     src/session_notes.cpp
     src/settings.cpp
     src/settings_window.cpp
+    src/take_over.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp

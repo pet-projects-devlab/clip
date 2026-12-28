@@ -33,7 +33,8 @@ public:
     static qint64 sinceBoot();
 
     explicit ProgramFiles(const Paths& paths = installed()) : ProgramFiles(paths, Times()) {}
-    ProgramFiles(const Paths& paths, const Times& times, QObject* parent = nullptr);
+    // The file of the recorder is opened, unless it is handed in because it has no name any more.
+    ProgramFiles(const Paths& paths, const Times& times, int recorderFile = -1, QObject* parent = nullptr);
     ~ProgramFiles() override;
 
     // Another file is in the place of one that belongs to the running Clip.
@@ -46,6 +47,11 @@ public:
     bool isRemoved() const { return m_now.isRemoved; }
     // The file of the recorder of this version, even if it was replaced or removed; -1 if there was none.
     int recorderFile() const { return m_recorderFile; }
+    QString program() const { return m_paths.program; }
+    // What starts the recorder of this version, whether its file still has its name or not.
+    QString ownRecorder() const;
+    // Another number each time that a look has found other files, never 0.
+    quint64 state() const { return m_state; }
 
     void look(); // also by itself, in intervals
 
@@ -74,6 +80,7 @@ private:
     Found m_ownProgram, m_ownRecorder;
     Found m_program, m_recorder; // at the last look
     std::optional<qint64> m_lastLook;
+    quint64 m_state = 0;
     qint64 m_sameSince = 0;
     std::optional<qint64> m_goneSince;
     Known m_now;

@@ -39,7 +39,9 @@ QJsonObject stateOf(ClipApp& program)
             {"selected", list->currentIndex().data(Qt::AccessibleTextRole).toString()},
             {"rows", list->model()->rowCount()},
             {"recording", window.findChild<QLabel*>("recordingState")->text()},
-            {"notices", notices}};
+            {"notices", notices},
+            {"inUse", program.isInUse()},
+            {"takingOver", program.isTakingOver()}};
 }
 
 void obey(ClipApp& program, const QString& command)
@@ -58,6 +60,8 @@ void obey(ClipApp& program, const QString& command)
         program.openSettings();
     else if (name == "quick")
         program.toggleQuick();
+    else if (name == "plain")
+        program.pastePlain();
     else if (name == "pause")
         program.recording().setPaused(value == "on");
     else if (name == "close")
@@ -67,15 +71,14 @@ void obey(ClipApp& program, const QString& command)
 // Clip as it is, but it does what it reads and answers with its state.
 int runAsClip(int argc, char** argv)
 {
-    const QApplication app(argc, argv);
-    QSocketNotifier input(0, QSocketNotifier::Read);
-    return runClip(ClipApp::Show::Nothing, [&](ClipApp& program) {
-        QObject::connect(&input, &QSocketNotifier::activated, &program, [&] {
+    return runClip(argc, argv, [](ClipApp& program) {
+        auto* input = new QSocketNotifier(0, QSocketNotifier::Read, &program);
+        QObject::connect(input, &QSocketNotifier::activated, &program, [&program, input] {
             QByteArray line;
             for (char letter = 0; ::read(0, &letter, 1) == 1 && letter != '\n';)
                 line += letter;
             if (line.isEmpty()) { // the end of the input, as in one that was started again
-                input.setEnabled(false);
+                input->setEnabled(false);
                 return;
             }
             obey(program, QString::fromUtf8(line));

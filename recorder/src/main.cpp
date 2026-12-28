@@ -18,6 +18,7 @@ using namespace clip;
 int main(int argc, char** argv)
 {
     handover::switchOffCrashDumps();
+    handover::setProcessName("clip-recorder");
     if (handover::hasArgument(argc, argv, "--version")) {
         std::printf("clip-recorder %s\n", handover::version);
         return 0;

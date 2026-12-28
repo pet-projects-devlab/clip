@@ -19,6 +19,9 @@ void noteRequest(const QByteArray& name);
 // handler that reads from a pipe.
 void switchOffCrashDumps();
 
+// The name in lists of processes. The system takes it from the file, which may have been started by its number.
+void setProcessName(const char* name);
+
 // clip and clip-recorder start each other again, but not without end.
 class RestartLimit {
 public:
