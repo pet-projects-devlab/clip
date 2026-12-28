@@ -287,6 +287,9 @@ TEST_CASE("Outcomes on the display")
     const Offering offer({"--text", "a"});
     CHECK(read(text) == Outcome::Complete);
     source.offer();
+    bool isTold = false;
+    source.setListener([&](const Change&) { isTold = true; });
     const Offering next({"--text", "b"});
+    REQUIRE(eventually([&] { return isTold; }));
     CHECK(source.read(text, 10, QDeadlineTimer(10'000)).outcome == Outcome::Gone); // not the next program's text
 }

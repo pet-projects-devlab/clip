@@ -2,6 +2,7 @@
 #include "kgui_source.hpp"
 #include "link.hpp"
 #include "process.hpp"
+#include "wayland_access.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -17,6 +18,13 @@ using namespace clip;
 int main(int argc, char** argv)
 {
     handover::switchOffCrashDumps();
+    handover::setProcessName("clip-recorder");
+    if (handover::hasArgument(argc, argv, "--version")) {
+        std::printf("clip-recorder %s\n", handover::version);
+        return 0;
+    }
+    if (handover::hasArgument(argc, argv, "--check"))
+        return handover::checkQt("clip-recorder", argc, argv);
     const QGuiApplication app(argc, argv);
     QGuiApplication::setQuitOnLastWindowClosed(false);
 

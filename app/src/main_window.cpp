@@ -312,6 +312,9 @@ void MainWindow::attach(Recording& recording)
         else if (kind == Notices::Kind::CopiedTooOften)
             recording.dismissLoop();
     });
+    connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
+        m_isQtDismissed = m_isQtDismissed || kind == Notices::Kind::OtherQt;
+    });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
         widget->show();
     showRecording();
@@ -408,6 +411,14 @@ void MainWindow::attach(Retention& retention)
     showNameless();
 }
 
+void MainWindow::showUpdate(bool isWaiting)
+{
+    if (isWaiting)
+        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+    else
+        m_notices->hide(Notices::Kind::Updated);
+}
+
 void MainWindow::showLargeSize()
 {
     const std::optional<qint64> size = m_retention ? m_retention->largeSize() : std::nullopt;
@@ -424,13 +435,19 @@ void MainWindow::showLargeSize()
 // That exclusions do nothing now.
 void MainWindow::showNameless()
 {
-    if (!m_retention || !m_recording)
+    if (!m_recording)
+        return;
+    const bool isExcluding = m_retention && !m_retention->settings().exclusions().isEmpty();
+    if (m_recording->doesNotFitQt() && !m_isQtDismissed)
+        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString()));
+    else
+        m_notices->hide(Notices::Kind::OtherQt);
+    if (!m_retention)
         return;
     Settings& settings = m_retention->settings();
     if (m_recording->areNamesWorking())
         settings.setNamelessTold(false);
-    const bool isExcluding = !settings.exclusions().isEmpty();
-    if (isExcluding && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
+    if (isExcluding && !m_recording->doesNotFitQt() && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
         m_notices->show(Notices::Kind::ProgramsNameless, namelessText(*m_recording, m_wording));
     else
         m_notices->hide(Notices::Kind::ProgramsNameless);
@@ -1154,7 +1171,11 @@ void MainWindow::copy(const Choice& choice)
         m_isCopied = false;
         m_pasteRun = m_paste->begin({*into, entry->type, into->keys}, [this] { return m_held.isEmpty(); });
     }
-    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) { copied(number, outcome); });
+    ++m_copying;
+    copyEntry(m_service, entry->id, choice.plain, this, [this, number = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(number, outcome);
+    });
 }
 
 void MainWindow::copied(quint64 number, const CopyOutcome& outcome)

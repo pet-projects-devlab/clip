@@ -109,7 +109,7 @@ void Link::startClip()
 {
     if (!m_restarts.allows())
         return; // the copies wait here for a clip that somebody else starts
-    QProcess::startDetached(QCoreApplication::applicationDirPath() + QStringLiteral("/clip"), {QStringLiteral("--background")});
+    QProcess::startDetached(programFolder() + QStringLiteral("/clip"), {QStringLiteral("--background")});
     m_startClip.start(5'000); // unless it connects before
 }
 

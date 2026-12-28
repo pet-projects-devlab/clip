@@ -4,6 +4,7 @@
 #include "handover.hpp"
 #include "history_service.hpp"
 #include "process.hpp"
+#include "program_files.hpp"
 #include "session_notes.hpp"
 
 #include <QDateTime>
@@ -28,9 +29,11 @@ class Recording : public QObject {
 public:
     struct Settings {
         QString recorder;           // the program; empty means the one beside this program
+        const ProgramFiles* files = nullptr; // knows the recorder of this version, also after an update
         QString platform;           // for it; empty means the one of this session
         bool isSessionStart = false; // on a desktop that puts back what the last session had on the clipboard
-        int adoptMs = 1'000;        // for a recorder that is still running
+        bool isAfterUpdate = false; // then the recorder of the earlier version has ended already
+        int adoptMs = handover::timeFor("adopt", 1'000);        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
@@ -85,6 +88,10 @@ public:
 
     // Reads no more, saves what waits for at most this time, and ends the recorder; then comes finished().
     void finish(int ms);
+    // The same before another version takes over: what must not get into the history stays out there too.
+    void handOver(int ms);
+    // Whether a copy is being read or waits. A history that cannot be used without another version is no reason to wait.
+    bool isAtWork() const;
 
     // Starting: GNOME's extension is not there yet, or not during a locked screen.
     enum class State { On, Paused, Starting, NotWorking, Unsupported };
@@ -171,6 +178,7 @@ private:
     void disconnected();
     void recorderCrashed();
     void endWhenDone();
+    void noteForNext();
 
     void tryFailed();
 
@@ -212,8 +220,12 @@ private:
     QTimer m_noHello;
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
+    bool m_isAfterUpdate = false;
     bool m_isUnsupported = false;
+    bool m_doesNotFitQt = false;
+    QDeadlineTimer m_quiet{0}; // more copies may follow the last one
     bool m_isOutdated = false; // it has another version
+    bool m_isForeign = false;  // even another file
     bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last
     quint64 m_lastNumber = 0; // the highest one taken from it
@@ -244,7 +256,6 @@ private:
     QTimer m_again;
     QTimer m_replace; // the damaged history
 
-    bool m_doesNotFitQt = false;
     QTimer m_namesMissing; // runs while they are missing and it is not said yet
     bool m_areNamesWorking = false;
     bool m_areNamesMissing = false;
@@ -254,6 +265,7 @@ private:
 
     std::optional<QDeadlineTimer> m_finish;
     bool m_isOver = false;
+    bool m_isHandingOver = false;
 
     std::optional<StoreError> m_trouble;
     Report m_report;

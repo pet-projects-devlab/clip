@@ -13,6 +13,7 @@
 #include <cstdio>
 
 #include <fcntl.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -64,6 +65,10 @@ void switchOffCrashDumps()
     cores.rlim_cur = cores.rlim_max;
     ::setrlimit(RLIMIT_CORE, &cores);
 }
+
+void setProcessName(const char* name) { ::prctl(PR_SET_NAME, name); }
+
+QString programFolder() { return QFile::symLinkTarget(QStringLiteral("/proc/self/exe")).section(u'/', 0, -2); }
 
 bool RestartLimit::allows()
 {

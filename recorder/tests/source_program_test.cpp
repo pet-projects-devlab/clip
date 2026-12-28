@@ -144,6 +144,7 @@ TEST_CASE("Built for another version of Qt")
     CHECK(reading.lastState == State{RecorderState::Recording, "other-qt"});
     CHECK(reading.recording->doesNotFitQt());
     const qint64 recorder = reading.recording->recorderPid();
+    CHECK(reading.recording->doesNotFitQt());
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
     offer.copy();

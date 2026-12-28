@@ -51,9 +51,12 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
     m_state = m_menu.addAction(QString());
     m_state->setObjectName(QStringLiteral("state"));
     m_state->setEnabled(false);
-    QAction* open = m_menu.addAction(m_wording(text::openClip));
-    open->setObjectName(QStringLiteral("open"));
-    connect(open, &QAction::triggered, this, &Tray::openWanted);
+    m_package = new QAction(m_wording(text::newPackageNeeded), &m_menu);
+    m_package->setObjectName(QStringLiteral("package"));
+    m_package->setEnabled(false);
+    m_open = m_menu.addAction(m_wording(text::openClip));
+    m_open->setObjectName(QStringLiteral("open"));
+    connect(m_open, &QAction::triggered, this, &Tray::openWanted);
     m_pause = m_menu.addAction(QString());
     m_pause->setObjectName(QStringLiteral("pause"));
     connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
@@ -115,11 +118,18 @@ void Tray::showState()
 {
     const TrayState state = stateOf(m_recording, m_wording);
     m_state->setText(QString(state.words).replace(u'&', QStringLiteral("&&")));
+    if (!m_recording.doesNotFitQt())
+        m_menu.removeAction(m_package);
+    else if (!m_menu.actions().contains(m_package))
+        m_menu.insertAction(m_open, m_package);
     m_pause->setText(m_wording(m_recording.isPaused() ? text::resumeRecording : text::pauseRecording));
     m_pause->setEnabled(m_recording.state() != Recording::State::Unsupported);
     if (!m_icon)
         return;
-    if (const QString toolTip = QStringLiteral("Clip · ") + state.words; m_icon->toolTip() != toolTip)
+    QString toolTip = QStringLiteral("Clip · ") + state.words;
+    if (m_recording.doesNotFitQt())
+        toolTip += u'\n' + m_wording(text::newPackageNeeded);
+    if (m_icon->toolTip() != toolTip)
         m_icon->setToolTip(toolTip);
     if (m_look != state.look) {
         m_look = state.look;

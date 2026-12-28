@@ -792,7 +792,16 @@ void QuickWindow::choose(int row, bool plain)
         m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
     }
     emit chosen(id, plain);
-    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });
+    ++m_copying;
+    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) {
+        --m_copying;
+        copied(choice, outcome);
+    });
+}
+
+bool QuickWindow::isAtWork() const
+{
+    return isVisible() || m_isOpening || m_copying > 0 || (m_pasting != 0 && m_paste->run() == m_pasteRun && m_paste->isBusy());
 }
 
 void QuickWindow::copied(quint64 choice, const CopyOutcome& outcome)

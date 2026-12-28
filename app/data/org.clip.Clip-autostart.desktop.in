@@ -4,6 +4,7 @@ Name=Clip
 Comment=Records the clipboard history
 Comment[ru]=Записывает историю буфера обмена
 Exec=@CMAKE_INSTALL_FULL_BINDIR@/clip --background
+TryExec=@CMAKE_INSTALL_FULL_BINDIR@/clip
 Icon=org.clip.Clip
 Terminal=false
 NoDisplay=true

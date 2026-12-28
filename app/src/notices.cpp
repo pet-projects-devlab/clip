@@ -17,6 +17,8 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::RecorderGone, QStringLiteral("recorderGone"), true, false);
     add(Kind::Extension, QStringLiteral("extension"), true, false);
     add(Kind::ProgramsNameless, QStringLiteral("programsNameless"), true, true);
+    add(Kind::OtherQt, QStringLiteral("otherQt"), true, true);
+    add(Kind::Updated, QStringLiteral("updated"), false, true);
     add(Kind::HotkeyTaken, QStringLiteral("hotkeyTaken"), true, true);
     add(Kind::PasteRefused, QStringLiteral("pasteRefused"), true, true);
     add(Kind::Unrecorded, QStringLiteral("unrecorded"), true, true);

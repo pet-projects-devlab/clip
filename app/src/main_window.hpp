@@ -86,6 +86,10 @@ public:
     // Whether the preview shows the selected entry.
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
     const RowContents& contents() const { return m_contents; }
+    // Open, if perhaps minimised, or an entry is being copied: also after the window has closed.
+    bool isAtWork() const { return isVisible() || m_copying > 0; }
+    // Whether to say that a new version waits for the window to be closed.
+    void showUpdate(bool isWaiting);
 
     // What the small window uses too.
     ProgramIcons& icons() { return m_icons; }
@@ -199,6 +203,7 @@ private:
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
     bool m_isRefusalTold = false;
+    bool m_isQtDismissed = false; // until the next start
     enum class Pasting {
         No,
         Choosing, // the window is open, and nothing else can be done in it
@@ -208,6 +213,7 @@ private:
     Pasting m_pasting = Pasting::No;
     quint64 m_pasteRun = 0; // its number in Paste
     quint64 m_choice = 0;   // the number of the last one
+    int m_copying = 0;      // entries asked for and not on the clipboard yet
     bool m_isCopied = false; // the entry that is being pasted
     QString m_closingWords;
     HeldKeys m_held;

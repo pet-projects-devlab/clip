@@ -30,6 +30,13 @@ void noteKeptOut(const QByteArray& login, bool on);
 // handler that reads from a pipe.
 void switchOffCrashDumps();
 
+// The name in lists of processes. The system takes it from the file, which may have been started by its number.
+void setProcessName(const char* name);
+
+// Where the file of this program is or was. QCoreApplication does not find it when the program was started by the number
+// of an open file, or when its file has been replaced.
+QString programFolder();
+
 // clip and clip-recorder start each other again, but not without end.
 class RestartLimit {
 public:

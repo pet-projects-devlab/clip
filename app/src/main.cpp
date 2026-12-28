@@ -1,18 +1,11 @@
 #include "process.hpp"
 #include "program.hpp"
-
-#include <QApplication>
+#include "self_check.hpp"
 
 int main(int argc, char** argv)
 {
     clip::handover::switchOffCrashDumps();
-    const QApplication app(argc, argv);
-    using Show = clip::app::ClipApp::Show;
-    const QStringList arguments = QApplication::arguments();
-    // The settings win, because somebody waits for them.
-    return clip::app::runClip(arguments.contains(QStringLiteral("--settings"))            ? Show::Settings
-                                  : arguments.contains(QStringLiteral("--quick"))       ? Show::Quick
-                                  : arguments.contains(QStringLiteral("--paste-plain")) ? Show::PastePlain
-                                  : arguments.contains(QStringLiteral("--background"))  ? Show::Nothing
-                                                                                        : Show::Window);
+    if (const auto result = clip::app::selfCheck(argc, argv))
+        return *result;
+    return clip::app::runClip(argc, argv);
 }
