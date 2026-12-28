@@ -235,11 +235,19 @@ class Secrets(WithBase):
 
 def all_managers():
     flatpak = lambda id: ['flatpak', 'run', id]
-    return {'keepassxc': KeePassXC(), 'keepass': KeePass(), 'secrets': Secrets(),
+    snap = KeePassXC()
+    snap.name, snap.command = 'KeePassXC as a snap', ['/snap/bin/keepassxc'] if os.path.exists('/snap/bin/keepassxc') else None
+    return {'keepassxc': KeePassXC(), 'keepassxc-snap': snap, 'keepass': KeePass(), 'secrets': Secrets(),
             'bitwarden': Manager('Bitwarden', 'bitwarden', [['bitwarden'], flatpak('com.bitwarden.desktop')], 15),
             '1password': Manager('1Password', '1password', [['1password'], flatpak('com.onepassword.OnePassword')], 15),
             'enpass': Manager('Enpass', 'enpass', [['enpass'], flatpak('io.enpass.Enpass')], 15),
             'proton': Manager('Proton Pass', 'protonpass', [['proton-pass'], flatpak('me.proton.Pass')], 18)}
+
+
+def new_history():
+    check.quit_clip()
+    for file in check.DATA.glob('history*'):
+        file.unlink()
 
 
 def make_base():
@@ -258,8 +266,8 @@ def settings_of_keepassxc(clears, minimises=False):
                                           f'[GUI]\nCheckForUpdates=false\n[Security]\nClearClipboard={str(clears).lower()}\n')
 
 
-def try_copy(manager, name, action, wanted, times, is_excluded=True):
-    """Copies so often; says how many were made, kept out and recorded."""
+def try_copy(manager, name, action, wanted, times, is_excluded=True, other=None):
+    """Copies so often; says how many were made, kept out and recorded. "other" copies something else out of the same window."""
     made = recorded = out = 0
     for turn in range(times):
         if wanted is None:  # an address of its own each time, typed where the login window has the keyboard
@@ -268,8 +276,12 @@ def try_copy(manager, name, action, wanted, times, is_excluded=True):
             keys().type(word)
         else:
             word = wanted
-            with contextlib.suppress(Exception):  # another content first, so that the copy can be seen on the clipboard
-                subprocess.run(['wl-copy', '--sensitive', 'nothing'] if WAYLAND else ['true'], capture_output=True, timeout=3)
+            if other:  # first, so that the copy can be seen on the clipboard
+                other()
+                time.sleep(0.7)
+                if clipboard() == word:
+                    print(f'    {manager.name}, {name}, {turn + 1}: nothing else could be copied before')
+                    continue
         before, now, offset = size(), order(), len(log())
         action()
         time.sleep(1.2)
@@ -309,8 +321,10 @@ def managers(*names):
                     picture(f'manager-{name}')
                     print(f'    {manager.name}: {manager.package()}; its window: {windows(offset)[-1:]}, for screen readers {active_window()}')
                 manager.unlock()
-                for way, action, wanted in manager.ways()[:None if is_excluded else 1]:
-                    try_copy(manager, way, action, wanted, (5 if wanted else 3) if is_excluded else 1, is_excluded)
+                ways = manager.ways()
+                for way, action, wanted in ways[:None if is_excluded else 1]:
+                    other = next((does for name_, does, has in ways if wanted and has != wanted and 'keyboard' in name_), None)
+                    try_copy(manager, way, action, wanted, (5 if wanted else 3) if is_excluded else 1, is_excluded, other)
                 if is_excluded:
                     print(f'    {manager.name}: ids kept out: {sorted(set(kept_out(offset)))}')
             if is_excluded:
@@ -318,6 +332,8 @@ def managers(*names):
                 time.sleep(2)
                 say(f'{manager.name}: nothing comes after it was closed', order() == now)
                 say(f'{manager.name}: the password is in no file of Clip', not traces(PASSWORD), traces(PASSWORD))
+            else:  # without a mark it is recorded now
+                new_history()
     set_list()
 
 
