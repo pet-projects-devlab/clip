@@ -442,6 +442,27 @@ TEST_CASE("Copy from an excluded program on GNOME")
         CHECK(copy.formats.value(0).data == "ordinary");
 }
 
+TEST_CASE("Excluded copy stays out after a restart on GNOME")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell, {editor});
+    {
+        const GnomeWindow window(shell, editor);
+        const Offering offer({"--text", "hunter2"});
+        clip.wait(1);
+        REQUIRE(clip.results == QList<ReadingResult>{ReadingResult::KeptOut});
+        clip.stop();
+        clip.start();
+        QTest::qWait(700);
+        CHECK(shell.requests().isEmpty());
+        CHECK(clip.titles().isEmpty());
+    }
+    REQUIRE(eventually([&] { return shell.ask("Active").value(0).toString().isEmpty(); }));
+    QTest::qWait(700);
+    const Offering next({"--text", "next"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
+}
+
 TEST_CASE("Program closes during a transfer")
 {
     const GnomeShell shell;

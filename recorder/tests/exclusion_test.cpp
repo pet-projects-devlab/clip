@@ -636,6 +636,44 @@ TEST_CASE("Program of a copy from before the rules")
     CHECK(reading.entries.first().copiedAtMs <= copiedAt);
 }
 
+TEST_CASE("Excluded copy stays out after a restart")
+{
+    const bool isQuit = GENERATE(true, false);
+    INFO((isQuit ? "quit" : "killed"));
+    qputenv("XDG_SESSION_ID", "5");
+    Desk desk(false);
+    const Installed program(secret);
+    Excluding reading({secret});
+    auto offer = std::make_unique<Offering>(window(secret, "hunter2"));
+    desk.activate(secret.toUtf8());
+    offer->copy();
+    REQUIRE(reading.resultsAre({ReadingResult::KeptOut}));
+    if (isQuit) {
+        bool isOver = false;
+        QObject::connect(reading.recording.get(), &app::Recording::finished, reading.recording.get(), [&] { isOver = true; });
+        reading.recording->finish(3'000);
+        REQUIRE(eventually([&] { return isOver; }));
+    }
+    reading.stop();
+    const QDir folder(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/clip");
+    for (const QString& note : folder.entryList(QDir::Files | QDir::Hidden)) {
+        INFO(note.toStdString());
+        CHECK(bytesOf(folder.filePath(note)) == "5"); // the login and nothing else
+    }
+    CHECK(folder.exists("kept-out"));
+    reading.start(); // whose the content is cannot be known now
+    QTest::qWait(500);
+    CHECK(offer->requests() == QByteArrayList{});
+    CHECK(reading.titles() == QStringList{});
+
+    offer.reset();
+    QTest::qWait(700);
+    const Offering next({"--text", "next"});
+    CHECK(eventually([&] { return reading.titles() == QStringList{"next"}; }));
+    CHECK(eventually([&] { return !folder.exists("kept-out"); }));
+    qunsetenv("XDG_SESSION_ID");
+}
+
 TEST_CASE("Rules stay while Clip is gone")
 {
     Desk desk(false);
