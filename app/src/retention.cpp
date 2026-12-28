@@ -40,6 +40,7 @@ Retention::Retention(HistoryService& service, Recording* recording, Settings& se
     connect(&m_numbers, &QTimer::timeout, &m_service, &HistoryService::askOverview);
     if (m_recording) {
         connect(m_recording, &Recording::saved, this, [this] {
+            ++m_savedCopies;
             if (!m_numbers.isActive())
                 m_numbers.start();
         });
@@ -124,8 +125,10 @@ void Retention::deleteAll()
     m_deletingTrouble.reset();
     m_clearingTrouble.reset();
     m_isDeletingAll = true;
-    if (m_recording)
+    if (m_recording) {
         m_recording->forget({}, m_times.wallMs());
+        m_recording->awaitHistory();
+    }
     m_service.startEmpty(this, [this](const Result<Opening>& result) {
         m_isDeletingAll = false;
         if (!result) {
@@ -142,20 +145,22 @@ void Retention::deleteAll()
 QStringList Retention::keptFiles() const
 {
     QStringList result;
-    for (const QString& name : QFileInfo(m_service.path()).dir().entryList({QStringLiteral("history.damaged-*.db")}, QDir::Files))
+    const QFileInfo history(m_service.path());
+    for (const QString& name : history.dir().entryList({history.completeBaseName() + QStringLiteral(".damaged-*.db")}, QDir::Files))
         result << name;
     return result;
 }
 
-void Retention::reportClearing(StoreError error)
+void Retention::reportCounting(std::optional<StoreError> error)
 {
-    m_clearingTrouble = error;
-    emit changed();
+    if (std::exchange(m_countingTrouble, error) != error)
+        emit changed();
 }
 
 void Retention::forgetTroubles()
 {
     m_clearingTrouble.reset();
+    m_countingTrouble.reset();
     m_deletingTrouble.reset();
 }
 
@@ -203,21 +208,29 @@ void Retention::dismissLargeSize()
 
 void Retention::overwriteOld()
 {
-    if (m_overwriting)
+    // In the middle of a deletion the history itself has such a name, and may still get its own back.
+    if (m_overwriting || m_isDeletingAll)
         return;
     const QStringList files = HistoryStore::replacedFiles(m_service.path());
-    if (files.isEmpty())
+    if (files.isEmpty()) {
+        if (std::exchange(m_overwritingTrouble, {}))
+            emit changed();
         return;
+    }
     // In a thread of its own, so that copies are saved meanwhile.
-    m_overwriting.reset(QThread::create([files, stop = m_stop.get_token()] {
+    const auto trouble = std::make_shared<std::optional<StoreError>>();
+    m_overwriting.reset(QThread::create([files, trouble, stop = m_stop.get_token()] {
         for (const QString& file : files) {
             if (const Result<void> done = HistoryStore::overwrite(file, stop); !done && done.error() != StoreError::Interrupted)
-                qWarning("clip: an old history file could not be removed; it is tried again");
+                *trouble = done.error();
         }
     }));
-    connect(m_overwriting.get(), &QThread::finished, this, [this] {
+    connect(m_overwriting.get(), &QThread::finished, this, [this, trouble] {
         m_overwriting->wait();
         m_overwriting.release()->deleteLater();
+        m_overwritingTrouble = *trouble;
+        if (!*trouble)
+            overwriteOld(); // everything may have been deleted once more meanwhile
         emit changed();
     });
     m_overwriting->start();

@@ -106,6 +106,9 @@ void HistoryStore::Private::replaceByEmpty(const QString& path)
     };
     const auto isDamage = [](const SqliteError& error) { return storeError(error) == StoreError::Damaged; };
 
+    // Only the link would be replaced, and the entries would stay where it leads.
+    if (QFileInfo(path).isSymLink())
+        throw StoreError::NoAccess;
     createFolder(QFileInfo(path).path());
     const bool isThere = QFileInfo::exists(path);
     if (isThere && QFileInfo(path).size() > 0) {
@@ -191,18 +194,25 @@ Result<void> HistoryStore::overwrite(const QString& file, std::stop_token stop)
                 return StoreError::NoAccess;
             constexpr off_t piece = 8 << 20;
             const QByteArray zeros(1 << 20, '\0');
-            for (off_t done = 0; done < info.st_size;) {
-                throwIfStopped(stop);
-                for (const off_t end = std::min(done + piece, info.st_size); done < end;) {
-                    const ssize_t written = ::write(old.number(), zeros.constData(),
-                                                    static_cast<size_t>(std::min<off_t>(zeros.size(), end - done)));
-                    if (written < 0 && errno == EINTR)
-                        continue;
-                    if (written < 0)
-                        throw systemError();
-                    done += written;
+            try {
+                for (off_t done = 0; done < info.st_size;) {
+                    throwIfStopped(stop);
+                    for (const off_t end = std::min(done + piece, info.st_size); done < end;) {
+                        const ssize_t written = ::write(old.number(), zeros.constData(),
+                                                        static_cast<size_t>(std::min<off_t>(zeros.size(), end - done)));
+                        if (written < 0 && errno == EINTR)
+                            continue;
+                        if (written < 0)
+                            throw systemError();
+                        done += written;
+                    }
+                    old.sync(); // each piece, because all at the end would take long and could not be stopped
                 }
-                old.sync(); // each piece, because all at the end would take long and could not be stopped
+            } catch (StoreError error) {
+                // Only where zeros go to new blocks, as on Btrfs, they need space. There they would not reach the old data
+                // anyway, and removing the file gives the space back.
+                if (error != StoreError::DiskFull)
+                    throw;
             }
             if (::ftruncate(old.number(), 0) != 0)
                 throw systemError();

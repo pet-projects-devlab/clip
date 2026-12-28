@@ -306,6 +306,8 @@ inline constexpr Text deleteEverything{
 inline constexpr Text keptFilesToo{u"Сохранённые повреждённые файлы истории тоже будут удалены: %1.",
                                    u"Damaged history files that were kept are deleted too: %1."};
 inline constexpr Text overwriting{u"Старый файл перезаписывается…", u"The old file is being overwritten…"};
+inline constexpr Text overwritingFails{u"Старый файл пока не удалось перезаписать и удалить: %1. Clip попробует снова.",
+                                       u"The old file could not be overwritten and removed yet: %1. Clip will try again."};
 inline constexpr Text deletingFailed{u"Не удалось удалить историю: %1", u"The history could not be deleted: %1"};
 inline constexpr Text historyLarge{u"История занимает %1. Можно ограничить её размер или срок хранения.",
                                    u"The history takes %1. You can limit its size or age."};

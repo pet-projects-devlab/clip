@@ -521,6 +521,7 @@ TEST_CASE("Settings with the keyboard alone")
 {
     SettingsTest test;
     prepare(test.file, [](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("older", now - 101 * day)));
         REQUIRE(store.add(textCopy("old", now - 100 * day)));
         REQUIRE(store.add(textCopy("new", now)));
     });
@@ -572,7 +573,7 @@ TEST_CASE("Settings with the keyboard alone")
     test.question();
     goTo("olderThan30Days");
     test.press(Qt::Key_Space);
-    REQUIRE(eventually([&] { return test.dialog()->findChild<QWidget*>("delete")->isEnabled(); }));
+    REQUIRE(eventually([&] { return test.question() == u"Будет удалено записей: 2. Вернуть их нельзя."; }));
     goTo("delete");
     test.press(Qt::Key_Return);
     CHECK(eventually([&] { return test.stored() == QStringList{"new"}; }));

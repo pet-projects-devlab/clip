@@ -28,9 +28,20 @@ qint64 sizeOf(const NewEntry& entry)
     return size;
 }
 
-bool isIn(const HistoryStore::Range& range, qint64 ms, EntryType type)
+// Whether the history will call it a picture: a browser offers formatted text beside one, and that does not count.
+bool isPicture(const NewEntry& copy)
 {
-    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || type == EntryType::Image);
+    const auto has = [&](const char* kind) {
+        return std::ranges::any_of(copy.formats, [&](const Format& format) {
+            return !format.data.isEmpty() && format.name.trimmed().toLower().startsWith(kind);
+        });
+    };
+    return copy.files.isEmpty() && has("image/") && !has("text/plain");
+}
+
+bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture)
+{
+    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || picture);
 }
 
 // Names of notes.
@@ -125,9 +136,7 @@ void Recording::setPaused(bool on)
 
 void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
 {
-    const auto isMeant = [&](const Waiting& copy) {
-        return isIn(range, copy.entry.copiedAtMs, identityOf(copy.entry.formats, copy.entry.files, copy.entry.imageSize).type);
-    };
+    const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry)); };
     if (m_isSaving) {
         const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
         m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
@@ -146,15 +155,27 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
     if (m_forgotten.size() > 20)
         m_forgotten.removeFirst();
 
-    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_lastTaken->type)) {
+    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_isLastTakenPicture)) {
         m_notes.set(keptOutNote, true);
         m_present.keptOut = true;
     }
-    // Nothing is left that could show whether the reason is gone; the next copy will.
-    if (m_isOpen && m_waiting.empty() && m_trouble != StoreError::Damaged)
-        setTrouble({});
+    forgetTrouble();
     emit changed();
     endWhenDone();
+}
+
+// When nothing waits, nothing is left that could show whether the reason is gone; the next copy will.
+void Recording::forgetTrouble()
+{
+    if (m_isOpen && m_waiting.empty() && m_trouble != StoreError::Damaged)
+        setTrouble({});
+}
+
+void Recording::awaitHistory()
+{
+    m_replace.stop();
+    m_isOpen = false;
+    m_isOpening = true;
 }
 
 void Recording::finish(int ms)
@@ -433,8 +454,9 @@ void Recording::take(const Copy& copy)
     const bool isUnknown = copy.onlyIfNew && !m_lastTaken; // the history has to say
     m_lastTaken = identity;
     m_lastTakenMs = copy.entry.copiedAtMs;
+    m_isLastTakenPicture = isPicture(copy.entry);
     if (std::ranges::any_of(m_forgotten, [&](const auto& cleared) {
-            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, identity.type);
+            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, m_isLastTakenPicture);
         })) {
         m_notes.set(keptOutNote, true);
         m_connection->send(Settled{copy.number});
@@ -521,6 +543,7 @@ void Recording::savingForgotten()
     m_isSaving = false;
     if (!m_waiting.empty() && m_waiting.front().id == m_savingId)
         settleFirst();
+    forgetTrouble();
     saveNext();
 }
 

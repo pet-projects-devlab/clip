@@ -132,8 +132,19 @@ QByteArray pictureOf(const Entry& entry)
     return picture == entry.formats.end() ? QByteArray() : picture->data;
 }
 
+namespace {
+
+// Replacing or rewriting a history behind a link would replace the link and leave the entries.
+QString withoutLink(const QString& path)
+{
+    const QString target = QFileInfo(path).isSymLink() ? QFileInfo(path).canonicalFilePath() : QString();
+    return target.isEmpty() ? path : target;
+}
+
+} // namespace
+
 HistoryService::HistoryService(QString path, QObject* parent)
-    : QObject(parent), m_path(std::move(path)), m_thread(QThread::create([this] { work(); }))
+    : QObject(parent), m_path(withoutLink(path)), m_thread(QThread::create([this] { work(); }))
 {
     m_idle.setSingleShot(true);
     m_idle.setInterval(60'000);

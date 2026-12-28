@@ -57,6 +57,7 @@ private:
     Label* m_clearingFailed;
     Label* m_deletingFailed;
     Label* m_overwriting;
+    Label* m_overwritingFailed;
     Button* m_clear;
     Button* m_deleteAll;
 };

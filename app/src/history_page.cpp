@@ -97,6 +97,7 @@ HistoryPage::HistoryPage(Retention& retention, const Wording& wording, const Clo
     addRow(&text::deleteHistory, &text::deleteHistoryHint, nullptr, nullptr, m_deleteAll);
     m_overwriting = addLine("overwriting", &Colours::mute);
     m_overwriting->setText(m_wording(text::overwriting));
+    m_overwritingFailed = addLine("overwritingFailed", &Colours::later);
     m_deletingFailed = addLine("deletingFailed", &Colours::later);
     m_rows->addStretch();
 
@@ -163,6 +164,17 @@ std::optional<qint64> valueOf(const KeepRules& rules, int limit)
     }
 }
 
+void setValue(KeepRules& rules, int limit, std::optional<qint64> value)
+{
+    const auto days = value ? std::optional(static_cast<int>(*value)) : std::nullopt;
+    switch (limit) {
+    case 0: rules.days = days; break;
+    case 1: rules.pictureDays = days; break;
+    case 2: rules.entries = value; break;
+    default: rules.bytes = value;
+    }
+}
+
 } // namespace
 
 QString HistoryPage::shown(Limit limit, std::optional<qint64> value) const
@@ -210,25 +222,27 @@ void HistoryPage::openChoices(Button* button, Limit limit)
 void HistoryPage::choose(Limit limit, std::optional<qint64> value)
 {
     KeepRules rules = m_retention.settings().keepRules();
-    switch (limit) {
-    case Limit::Days: rules.days = value ? std::optional(static_cast<int>(*value)) : std::nullopt; break;
-    case Limit::PictureDays: rules.pictureDays = value ? std::optional(static_cast<int>(*value)) : std::nullopt; break;
-    case Limit::Entries: rules.entries = value; break;
-    case Limit::Bytes: rules.bytes = value; break;
-    }
+    setValue(rules, static_cast<int>(limit), value);
     if (rules == m_retention.settings().keepRules())
         return;
+    // Another limit may have been chosen while this one was counted.
+    const auto agreed = [this, limit, value] {
+        KeepRules present = m_retention.settings().keepRules();
+        setValue(present, static_cast<int>(limit), value);
+        m_retention.setKeepRules(present);
+    };
+    m_retention.reportCounting({});
     if (m_retention.trouble()) { // nobody can say what it applies to
-        m_retention.setKeepRules(rules);
+        agreed();
         return;
     }
-    m_retention.service().outdated(rules, m_retention.nowMs(), this, [this, rules, limit](const Result<qint64>& count) {
-        if (count && count.value() == 0) {
-            m_retention.setKeepRules(rules);
+    m_retention.service().outdated(rules, m_retention.nowMs(), this, [this, agreed, limit](const Result<qint64>& count) {
+        if (!count) {
+            m_retention.reportCounting(count.error());
             return;
         }
-        if (!count) {
-            m_retention.reportClearing(count.error());
+        if (count.value() == 0) {
+            agreed();
             return;
         }
         QBoxLayout* rows = nullptr;
@@ -238,7 +252,7 @@ void HistoryPage::choose(Limit limit, std::optional<qint64> value)
         question->setText(m_wording(limit == Limit::Bytes ? text::aboutToDeleteAround : text::aboutToDelete, m_wording.number(count.value())));
         rows->addWidget(question);
         addButtons(dialog, rows, text::remove);
-        connect(dialog, &QDialog::accepted, this, [this, rules] { m_retention.setKeepRules(rules); });
+        connect(dialog, &QDialog::accepted, this, agreed);
         applyLook(dialog, m_look);
         dialog->open();
     });
@@ -283,11 +297,15 @@ void HistoryPage::openClearing()
         QDate firstDay, lastDay;
         bool picturesOnly = false;
         QDateTime askedAt;
-        qint64 total = -1;     // of the history when it was counted
-        quint64 number = 0;    // of the counting
-        HistoryStore::Range range() const
+        qint64 total = -1;  // of the history when it was counted
+        qint64 copies = 0;  // saved until then
+        quint64 number = 0; // of the counting
+        // The beginning is that of the question; the last hour and today end now.
+        HistoryStore::Range range(const QDateTime& now) const
         {
             HistoryStore::Range range = rangeFor(part, askedAt, firstDay, lastDay);
+            if (part == ClearChoice::LastHour || part == ClearChoice::Today)
+                range.toMs = now.toMSecsSinceEpoch() + 1;
             range.picturesOnly = picturesOnly;
             return range;
         }
@@ -325,6 +343,7 @@ void HistoryPage::openClearing()
         buttons << std::pair(button, part);
     }
     Button* remove = addButtons(dialog, rows, text::remove);
+    remove->setEnabled(false); // until there is something to delete
 
     const auto count = [=, this] {
         for (const auto& [button, part] : buttons) {
@@ -334,11 +353,13 @@ void HistoryPage::openClearing()
                                  ? m_wording.day(choice->firstDay, today) + QStringLiteral(" – ") + m_wording.day(choice->lastDay, today)
                                  : m_wording(textOf(part)));
         }
-        remove->setEnabled(false); // until the number is known
+        remove->setWaiting(true); // until the number is known
         choice->total = m_retention.overview() ? m_retention.overview()->total : -1;
-        m_retention.service().inRange(choice->range(), dialog, [=, this, number = ++choice->number](const Result<qint64>& result) {
+        choice->copies = m_retention.savedCopies();
+        m_retention.service().inRange(choice->range(m_clock()), dialog, [=, this, number = ++choice->number](const Result<qint64>& result) {
             if (number != choice->number)
                 return;
+            remove->setWaiting(false);
             remove->setEnabled(result && result.value() > 0);
             question->setText(!result               ? m_wording(text::readFailed, m_wording(reasonOf(result.error())))
                               : result.value() == 0 ? m_wording(text::nothingToDelete)
@@ -365,19 +386,12 @@ void HistoryPage::openClearing()
         choice->picturesOnly = isChecked;
         count();
     });
-    // Copies that come meanwhile belong to the last hour and to today.
+    // Copies that come meanwhile belong to the last hour and to today, also when an old entry is copied again.
     connect(&m_retention, &Retention::changed, dialog, [=, this] {
-        if (!m_retention.overview() || m_retention.overview()->total == choice->total)
-            return;
-        count();
+        if (m_retention.overview() && (m_retention.overview()->total != choice->total || m_retention.savedCopies() != choice->copies))
+            count();
     });
-    connect(dialog, &QDialog::accepted, this, [=, this] {
-        HistoryStore::Range range = choice->range();
-        // The beginning is that of the question; the end is now.
-        if (choice->part == ClearChoice::LastHour || choice->part == ClearChoice::Today)
-            range.toMs = m_clock().toMSecsSinceEpoch() + 1;
-        m_retention.clear(range);
-    });
+    connect(dialog, &QDialog::accepted, this, [=, this] { m_retention.clear(choice->range(m_clock())); });
     count();
     applyLook(dialog, m_look);
     dialog->open();
@@ -429,9 +443,13 @@ void HistoryPage::show()
         label->setVisible(reason.has_value());
     };
     say(m_trouble, text::erasingFails, waiting > 0 ? m_retention.erasingTrouble() : std::nullopt);
-    say(m_clearingFailed, text::clearingFailed, m_retention.clearingTrouble());
+    if (m_retention.countingTrouble())
+        say(m_clearingFailed, text::readFailed, m_retention.countingTrouble());
+    else
+        say(m_clearingFailed, text::clearingFailed, m_retention.clearingTrouble());
     say(m_deletingFailed, text::deletingFailed, m_retention.deletingTrouble());
-    m_overwriting->setVisible(m_retention.isOverwriting());
+    m_overwriting->setVisible(m_retention.isOverwriting() && !m_retention.overwritingTrouble());
+    say(m_overwritingFailed, text::overwritingFails, m_retention.overwritingTrouble());
 
     const bool isBusy = m_retention.isDeletingAll();
     m_clear->setEnabled(!trouble && overview && !isBusy);

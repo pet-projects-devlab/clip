@@ -44,8 +44,8 @@ public:
     // Pinned entries and kept damaged histories too.
     void deleteAll();
     QStringList keptFiles() const; // the damaged histories
-    // Something the user wanted to delete could not even be looked up.
-    void reportClearing(StoreError error);
+    // Whether it could be counted what a new limit would delete. If not, the limit is not set.
+    void reportCounting(std::optional<StoreError> error);
 
     // The latest numbers, unless the history is not open.
     const std::optional<Overview>& overview() const { return m_overview; }
@@ -53,12 +53,17 @@ public:
     std::optional<StoreError> trouble() const { return m_trouble; }
     // Why the last clearing, or the deletion of everything, has failed.
     std::optional<StoreError> clearingTrouble() const { return m_clearingTrouble; }
+    std::optional<StoreError> countingTrouble() const { return m_countingTrouble; }
     std::optional<StoreError> deletingTrouble() const { return m_deletingTrouble; }
     void forgetTroubles();
     // Why hidden entries cannot be erased at the moment.
     std::optional<StoreError> erasingTrouble() const { return m_erasingTrouble; }
     bool isDeletingAll() const { return m_isDeletingAll; }
     bool isOverwriting() const { return m_overwriting != nullptr; }
+    // Why a replaced history is still on the disk. The next check tries again.
+    std::optional<StoreError> overwritingTrouble() const { return m_overwritingTrouble; }
+    // Since the start, those of entries that were there before too.
+    qint64 savedCopies() const { return m_savedCopies; }
 
     // The size of a history that has become large and has no limit, until it is dismissed.
     std::optional<qint64> largeSize() const { return m_largeSize; }
@@ -90,10 +95,13 @@ private:
     std::optional<Overview> m_overview;
     std::optional<StoreError> m_trouble;
     std::optional<StoreError> m_clearingTrouble;
+    std::optional<StoreError> m_countingTrouble;
     std::optional<StoreError> m_deletingTrouble;
     std::optional<StoreError> m_erasingTrouble;
     std::optional<qint64> m_largeSize;
     bool m_isDeletingAll = false;
+    qint64 m_savedCopies = 0;
+    std::optional<StoreError> m_overwritingTrouble;
     std::stop_source m_stop;
     std::unique_ptr<QThread> m_overwriting;
 };
