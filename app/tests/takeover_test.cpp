@@ -1,0 +1,310 @@
+#include "running_clip.hpp"
+
+#include <catch2/generators/catch_generators.hpp>
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
+
+#include <cstdio>
+
+#include <sys/stat.h>
+
+using namespace clip;
+using namespace clip::test;
+
+namespace {
+
+const QString updateNotice = QStringLiteral("Clip обновлён. Новая версия запустится, когда вы закроете это окно.");
+
+// Clip, the installed version of which can be replaced while it runs. What takes 30 s and more in life takes parts of a
+// second here. The new version is another build of both programs with another number.
+class Installed {
+public:
+    explicit Installed(const QString& times = {}, const QStringList& settings = {})
+        : clip(RunningClip::Quitting,
+               QStringList{"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000" + (times.isEmpty() ? times : ',' + times),
+                           "LANGUAGE=ru", "LC_ALL=ru_RU.UTF-8"} + settings)
+    {}
+
+    QString folder() const { return QFileInfo(clip.clipProgram()).path(); }
+
+    // As a package manager does it: the new file is renamed over the old one.
+    void put(const QString& source, const QString& target) const
+    {
+        const QString temporary = folder() + "/new-file";
+        REQUIRE(QFile::copy(source, temporary));
+        REQUIRE(::chmod(QFile::encodeName(temporary), 0755) == 0);
+        REQUIRE(::rename(QFile::encodeName(temporary), QFile::encodeName(target)) == 0);
+    }
+    void update() const
+    {
+        put(QStringLiteral(CLIP_NEXT), clip.clipProgram());
+        put(QStringLiteral(CLIP_NEXT_RECORDER), clip.recorderProgram());
+    }
+    // A new version of clip that is a script. It notes each of its calls in the file "calls".
+    void updateToScript(const QByteArray& body, const QByteArray& interpreter = "/bin/sh") const
+    {
+        const QString file = folder() + "/script";
+        QFile::remove(file);
+        QFile script(file);
+        REQUIRE(script.open(QIODevice::WriteOnly));
+        script.write("#!" + interpreter + "\necho \"$1\" >> " + QFile::encodeName(folder()) + "/calls\n" + body + "\n");
+        script.close();
+        put(QStringLiteral(CLIP_NEXT_RECORDER), clip.recorderProgram());
+        put(file, clip.clipProgram());
+    }
+    QByteArrayList calls() const
+    {
+        const QString file = folder() + "/calls";
+        return QFile::exists(file) ? bytesOf(file).trimmed().split('\n') : QByteArrayList();
+    }
+
+    // The process of a version: the file of the old one has no name any more.
+    bool isNew() const { return clip.isRecording(); }
+    bool isOld() const { return clip.clips().isEmpty() && oldClips().size() == 1; }
+    QList<qint64> oldClips() const { return processesOf(clip.clipProgram() + " (deleted)"); }
+    QList<qint64> oldRecorders() const { return processesOf(clip.recorderProgram() + " (deleted)"); }
+    [[nodiscard]] bool becomesNew(int ms = 15'000)
+    {
+        const bool isDone = eventually([&] { return isNew() && oldClips().isEmpty() && oldRecorders().isEmpty(); }, ms);
+        if (!isDone)
+            UNSCOPED_INFO("clip: " << clip.clips().size() << ", old: " << oldClips().size() << ", recorder: " << clip.recorders().size()
+                                   << ", old: " << oldRecorders().size() << ", said: " << clip.errors().toStdString());
+        return isDone;
+    }
+    // Whether the old version is still the one that runs after this time.
+    [[nodiscard]] bool staysOld(int ms = 2'000) const
+    {
+        QTest::qWait(ms);
+        return isOld() && oldRecorders().size() == 1 && clip.recorders().isEmpty();
+    }
+
+    // Lets the old version do something, and returns its state.
+    QJsonObject tell(const QByteArray& command)
+    {
+        clip.process.readAllStandardOutput();
+        clip.process.write(command + '\n');
+        QByteArray answer;
+        REQUIRE(eventually([&] {
+            answer += clip.process.readAllStandardOutput();
+            return answer.endsWith('\n');
+        }));
+        return QJsonDocument::fromJson(answer).object();
+    }
+    // Asks until it is so.
+    template <class Condition>
+    [[nodiscard]] bool shows(Condition condition, int ms = 5'000)
+    {
+        return eventually([&] { return condition(tell("state")); }, ms);
+    }
+    [[nodiscard]] bool showsNotice(const QString& notice, int ms = 5'000)
+    {
+        return shows([&](const QJsonObject& state) { return state["notices"].toArray().contains(notice); }, ms);
+    }
+    void openWindow()
+    {
+        tell("show");
+        REQUIRE(shows([](const QJsonObject& state) { return state["windows"].toInt() == 1 && state["ready"].toBool(); }));
+    }
+
+    RunningClip clip;
+};
+
+} // namespace
+
+TEST_CASE("Update while Clip is idle")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.update();
+    REQUIRE(test.becomesNew());
+    CHECK(windowsOf(test.clip.clips().value(0)) == 0);
+    CHECK(bytesOf(QStringLiteral("/proc/%1/comm").arg(test.clip.clips().value(0))) == "clip\n");
+    CHECK(test.clip.records("after"));
+    QTest::qWait(300);
+    CHECK(test.clip.titles() == QStringList{"after", "before"});
+    CHECK(test.clip.errors() == "");
+}
+
+TEST_CASE("Clip is in use after an update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("one"));
+    REQUIRE(test.clip.records("two"));
+    SECTION("the main window")
+    {
+        test.openWindow();
+        test.tell("search one");
+        REQUIRE(test.shows([](const QJsonObject& state) { return state["ready"].toBool() && state["rows"].toInt() == 1; }));
+        const QJsonObject before = test.tell("state");
+        test.update();
+        CHECK(test.showsNotice(updateNotice));
+        CHECK(test.staysOld());
+        CHECK(test.clip.records("three"));
+        const QJsonObject now = test.tell("state");
+        CHECK(now["windows"] == 1);
+        CHECK(now["search"] == "one");
+        CHECK(now["selected"] == before["selected"]);
+        CHECK(now["rows"] == 1);
+        CHECK(now["notices"].toArray().contains(updateNotice));
+    }
+    SECTION("the main window, minimised")
+    {
+        test.openWindow();
+        test.tell("minimise");
+        test.update();
+        CHECK(test.staysOld());
+    }
+    SECTION("another window")
+    {
+        test.tell(GENERATE("quick", "settings"));
+        REQUIRE(test.shows([](const QJsonObject& state) { return state["windows"].toInt() == 1; }));
+        test.update();
+        CHECK(test.staysOld());
+    }
+    test.clip.process.write("close\n");
+    CHECK(test.becomesNew());
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Undo is running after an update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("stays"));
+    REQUIRE(test.clip.records("goes"));
+    test.openWindow();
+    test.tell("key Del");
+    REQUIRE(test.shows([](const QJsonObject& state) { return state["rows"].toInt() == 1; }));
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    CHECK(test.showsNotice("Запись удалена"));
+    test.tell("minimise");
+    CHECK(test.staysOld());
+    CHECK(test.showsNotice("Запись удалена")); // it can still be undone
+    test.clip.process.write("close\n"); // which ends the time for it
+    CHECK(test.becomesNew());
+    CHECK(test.clip.titles() == QStringList{"stays"});
+}
+
+TEST_CASE("New version does not start")
+{
+    const QByteArray failure = GENERATE("exit 1", "kill -SEGV $$", "exec sleep 30");
+    INFO(failure.toStdString());
+    Installed test("check=700");
+    test.updateToScript(failure);
+    REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+    CHECK(test.staysOld());
+    CHECK(test.clip.records("recorded"));
+    CHECK(test.calls() == QByteArrayList{"--check"}); // once
+    test.update();
+    CHECK(test.becomesNew());
+    CHECK(test.clip.titles() == QStringList{"recorded"});
+}
+
+TEST_CASE("Start of the new version fails")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    // It loses its interpreter after the check.
+    const QByteArray shell = QFile::encodeName(test.folder()) + "/sh";
+    REQUIRE(QFile::copy(QFileInfo("/bin/sh").canonicalFilePath(), QFile::decodeName(shell)));
+    const qint64 oldRecorder = test.clip.recorders().value(0);
+    test.updateToScript("rm " + shell, shell);
+    REQUIRE(eventually([&] { return !test.calls().isEmpty(); }));
+    CHECK(eventually([&] {
+        const QList<qint64> recorders = test.oldRecorders();
+        return test.isOld() && recorders.size() == 1 && !recorders.contains(oldRecorder);
+    }));
+    CHECK(test.clip.records("after"));
+    CHECK(test.staysOld());
+    CHECK(test.calls() == QByteArrayList{"--check"});
+    CHECK(bytesOf(QStringLiteral("/proc/%1/comm").arg(test.oldClips().value(0))) == "clip\n");
+    CHECK(bytesOf(QStringLiteral("/proc/%1/comm").arg(test.oldRecorders().value(0))) == "clip-recorder\n");
+    test.update(); // the next one is tried again
+    CHECK(test.becomesNew());
+    CHECK(test.clip.titles() == QStringList{"after", "before"});
+}
+
+TEST_CASE("Pause survives the update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.tell("pause on");
+    test.update();
+    REQUIRE(test.becomesNew());
+    Offering offer({"--text", "during the pause"});
+    QTest::qWait(1'000);
+    CHECK(offer.requests().isEmpty());
+    CHECK(test.clip.titles() == QStringList{"before"});
+}
+
+TEST_CASE("Kept out content survives the update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    const Offering password({"--text", "hunter2", "--mark", "secret"});
+    QTest::qWait(300);
+    test.update();
+    REQUIRE(test.becomesNew());
+    QTest::qWait(1'000);
+    CHECK(test.clip.titles() == QStringList{"before"});
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Copy just before the update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    const qint64 oldRecorder = test.clip.recorders().value(0);
+    test.update();
+    REQUIRE(eventually([&] { return !test.oldRecorders().contains(oldRecorder); }, 15'000));
+    REQUIRE(test.clip.recorders().isEmpty()); // the new one has not begun
+    const Offering offer({"--text", "in the gap"});
+    REQUIRE(test.becomesNew());
+    CHECK(test.clip.has({"in the gap", "before"}));
+    QTest::qWait(500);
+    CHECK(test.clip.titles() == QStringList{"in the gap", "before"});
+}
+
+TEST_CASE("Deleted entry does not come back")
+{
+    Installed test;
+    REQUIRE(test.clip.records("stays"));
+    const Offering offer({"--text", "goes"});
+    REQUIRE(test.clip.has({"goes", "stays"}));
+    test.openWindow();
+    test.tell("key Del");
+    REQUIRE(test.shows([](const QJsonObject& state) { return state["rows"].toInt() == 1; }));
+    test.tell("close");
+    test.update();
+    REQUIRE(test.becomesNew());
+    QTest::qWait(1'000);
+    CHECK(test.clip.titles() == QStringList{"stays"});
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Chosen entry is still on the clipboard")
+{
+    Installed test;
+    {
+        const Offering offer({"--text", "chosen", "--html", "<b>chosen</b>", "--format", "own/name=own"});
+        REQUIRE(test.clip.has({"chosen"}));
+    }
+    test.openWindow();
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    test.tell("key Ctrl+C");
+    const auto offered = [] { return QGuiApplication::clipboard()->mimeData()->formats(); };
+    REQUIRE(eventually([&] { return offered().contains("own/name"); }));
+    test.tell("close");
+    CHECK(test.staysOld());
+    CHECK(offered().contains("text/html"));
+    CHECK(QGuiApplication::clipboard()->mimeData()->data("own/name") == "own");
+    const Offering other({"--text", "other"});
+    CHECK(test.becomesNew());
+    CHECK(test.clip.has({"other", "chosen"}));
+}
