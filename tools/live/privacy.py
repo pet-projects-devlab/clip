@@ -272,7 +272,10 @@ def all_managers():
     flatpak = lambda id: ['flatpak', 'run', id]
     snap = KeePassXC()
     snap.name, snap.command = 'KeePassXC as a snap', ['/snap/bin/keepassxc'] if os.path.exists('/snap/bin/keepassxc') else None
-    return {'keepassxc': KeePassXC(), 'keepassxc-snap': snap, 'keepass': KeePass(), 'secrets': Secrets(),
+    packed = KeePassXC()
+    packed.name, packed.command = 'KeePassXC as a Flatpak', flatpak('org.keepassxc.KeePassXC')
+    packed.command = packed.command if packed.is_there(packed.command) else None
+    return {'keepassxc': KeePassXC(), 'keepassxc-snap': snap, 'keepassxc-flatpak': packed, 'keepass': KeePass(), 'secrets': Secrets(),
             'bitwarden': Manager('Bitwarden', 'bitwarden', [['bitwarden'], flatpak('com.bitwarden.desktop')], 15),
             '1password': Manager('1Password', '1password', [['1password'], flatpak('com.onepassword.OnePassword')], 15),
             'enpass': Manager('Enpass', 'enpass', [['enpass'], flatpak('io.enpass.Enpass')], 15),
@@ -722,7 +725,7 @@ def shots():
 
 # ---- before
 
-FLATPAKS = ('com.bitwarden.desktop', 'com.onepassword.OnePassword', 'io.enpass.Enpass', 'me.proton.Pass')
+FLATPAKS = ('org.keepassxc.KeePassXC', 'com.bitwarden.desktop', 'com.onepassword.OnePassword', 'io.enpass.Enpass', 'me.proton.Pass')
 
 
 def prepare():
@@ -758,6 +761,17 @@ def recognised(*names):
     new_history()
     make_base()
     set_list()
+
+    def copied():
+        """What a copy of another program was asked for."""
+        offer = subprocess.Popen(['clip-offer', '-platform', 'xcb', '--text', f'invented{random.randrange(10**6)}'], stdout=subprocess.PIPE, text=True)
+        offer.stdout.readline()
+        time.sleep(1.2)
+        offer.kill()
+        return offer.stdout.read().split()
+    # The desktop itself asks for each copy: GNOME Shell once, Plasma for its own history.
+    alone = [copied() for _ in range(3)]
+    print(f'    asked by the desktop while Clip does not run: {alone}')
     start_clip()
     there = all_managers()
     for name in names or there:
@@ -768,15 +782,9 @@ def recognised(*names):
         with manager:
             time.sleep(8)
             offset, before = len(log()), size()
-            offer = subprocess.Popen(['clip-offer', '-platform', 'xcb', '--text', f'invented{random.randrange(10**6)}'], stdout=subprocess.PIPE, text=True)
-            offer.stdout.readline()
-            time.sleep(1.2)
             picture(f'recognised-{name}')
-            offer.kill()
-            asked = offer.stdout.read().split()
-            # GNOME Shell itself asks once for the text of each copy.
-            allowed = ['text/plain;charset=utf-8'] if check.ON_GNOME else []
-            say(f'{manager.name}: a copy while its window is active is kept out', bool(kept_out(offset)) and size() == before and asked in ([], allowed),
+            asked = copied()
+            say(f'{manager.name}: a copy while its window is active is kept out', bool(kept_out(offset)) and size() == before and any(sorted(asked) == sorted(usual) for usual in alone),
                 f'{sorted(set(kept_out(offset)))}, asked for {asked}; its window: {windows(offset)[-1:]}')
 
 
