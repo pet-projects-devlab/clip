@@ -4,6 +4,7 @@
 #include "recording_text.hpp"
 #include "reader_fixture.hpp"
 #include "recording_fixture.hpp"
+#include "program_fixture.hpp"
 #include "running_clip.hpp"
 
 #include <QBuffer>
@@ -289,6 +290,7 @@ TEST_CASE("Programs active just before the copy")
         offer.copy();
         REQUIRE(eventually([&] { return changes.size() == before + 1; }));
         CHECK((changes.back().program == Program{programs[2], programs[2]}));
+        changes.back().possible.removeIf([](const QString& name) { return name.startsWith("gjs"); }); // what the processes run
         changes.back().possible.sort();
         return changes.back().possible;
     };
@@ -440,6 +442,23 @@ TEST_CASE("Copy from an excluded program on GNOME")
     CHECK_FALSE(clip.copies.isEmpty());
     for (const NewEntry& copy : std::as_const(clip.copies))
         CHECK(copy.formats.value(0).data == "ordinary");
+}
+
+TEST_CASE("Window that is named after its title on GNOME")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell, {"keepass"});
+    const MonoProgram mono;
+    const QString title = "Edit Entry"; // of KeePass's window for an entry
+    Offering offer(mono.options(titledWindow(title, "hunter2")), mono.path());
+    shell.activate(title);
+    QTest::qWait(700);
+    offer.copy();
+    clip.wait(1);
+    CHECK(clip.results == QList<ReadingResult>{ReadingResult::KeptOut});
+    CHECK(shell.requests().isEmpty());
+    CHECK(clip.titles().isEmpty());
+    checkInNoFile(shell.runtime(), "hunter2");
 }
 
 TEST_CASE("Excluded copy stays out after a restart on GNOME")

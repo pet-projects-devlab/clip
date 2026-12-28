@@ -23,6 +23,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         program_fixture.hpp
         reader_test.cpp
         running_clip.cpp
+        running_program_test.cpp
         saving_test.cpp
         source_program_test.cpp
         wayland_test.cpp

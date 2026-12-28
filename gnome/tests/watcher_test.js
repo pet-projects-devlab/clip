@@ -156,6 +156,11 @@ test('Recent programs', async () => {
     equal(await recent([[packed, 900]], ofProgram), ['appimagekit_12ab-vault', ['appimagekit_12ab-vault', v]], 'names of the active window');
     equal(await recent([[packed, 900], [editor, 100]], ofProgram), [e, ['appimagekit_12ab-vault', e, v]], 'names of the window before');
 
+    // One that has no name of its own is still compared.
+    const [nameless, other] = ['Edit Entry', 'Letter'].map(title => ({id: '', name: '', windowClass: '', windowNames: [title]}));
+    equal(await recent([[nameless, 900]], ofProgram), ['', ['Edit Entry']], 'window without a name of its own');
+    equal(await recent([[nameless, 900], [other, 100]], ofProgram), ['', ['Edit Entry', 'Letter']], 'two of them');
+
     // Decided when the change comes, not when it is reported.
     const shell = new Shell();
     shell.formats = ['text/plain'];

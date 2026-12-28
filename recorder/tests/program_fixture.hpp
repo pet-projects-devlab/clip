@@ -4,6 +4,7 @@
 #include "running_clip.hpp"
 
 #include <QDir>
+#include <QTemporaryDir>
 
 #include <memory>
 
@@ -35,6 +36,27 @@ private:
     QFile m_file;
     Program m_program;
 };
+
+// An invented Mono that runs KeePass.exe with a password among its arguments. It is clip-offer under these names.
+class MonoProgram {
+public:
+    static constexpr const char* password = "pw-7f3a";
+    MonoProgram() { REQUIRE(QFile::copy(QStringLiteral(CLIP_OFFER), path())); }
+    QString path() const { return m_folder.filePath("mono-sgen"); }
+    QStringList options(const QStringList& more) const
+    {
+        return QStringList{m_folder.filePath("KeePass.exe"), QStringLiteral("-pw:") + password} + more;
+    }
+
+private:
+    QTemporaryDir m_folder;
+};
+
+// Its class is its title, as with Mono.
+inline QStringList titledWindow(const QString& title, const QString& text)
+{
+    return {"--window", title, "--window-title", title, "--text", text, "--on-key"};
+}
 
 inline QStringList window(const QString& id, const QString& text)
 {

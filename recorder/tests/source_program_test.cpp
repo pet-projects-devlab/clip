@@ -1,3 +1,4 @@
+#include "database.hpp"
 #include "kwin.hpp"
 #include "kwin_programs.hpp"
 #include "program_fixture.hpp"
@@ -255,6 +256,77 @@ TEST_CASE("Titles stay out")
     CHECK(files > 0);
 }
 
+TEST_CASE("Title as the name of a program")
+{
+    const auto [isWayland, isX11Window] = GENERATE(std::pair(true, false), std::pair(true, true), std::pair(false, true));
+    INFO((isWayland ? "KWin" : "X11") << (isX11Window ? ", X11 window" : ", Wayland window"));
+    std::optional<KWin> kwin;
+    std::optional<X11Client> x11;
+    if (isWayland)
+        kwin.emplace();
+    else
+        x11.emplace();
+    if (kwin && isX11Window)
+        kwin->useX11();
+    const QString title = "Letter to Anna";
+    std::optional<Installed> installed;
+    bool isNamed = false;
+    SECTION("nothing is known by it") {}
+    SECTION("a desktop entry is found by it")
+    {
+        installed.emplace("org.example.letters", title);
+        isNamed = true;
+    }
+    const ClipRecording reading;
+    Offering offer(titledWindow(title, "one"));
+    kwin ? kwin->activate(title.toUtf8()) : x11->activate(title.toUtf8());
+    QTest::qWait(700);
+    offer.copy();
+    CHECK(programOf(reading, "one") == (isNamed ? std::optional<Program>(*installed) : std::nullopt));
+    offer.retitle("Letter to Boris"); // the class is still the old one
+    Offering next(titledWindow(title + " 2", "two"));
+    kwin ? kwin->activate((title + " 2").toUtf8()) : x11->activate((title + " 2").toUtf8());
+    kwin ? kwin->activate(title.toUtf8()) : x11->activate(title.toUtf8());
+    QTest::qWait(700);
+    const auto before = reading.results.size();
+    offer.copy();
+    REQUIRE(eventually([&] { return reading.results.size() > before; }));
+    QTest::qWait(300);
+    CHECK(reading.newest().summary.program == (isNamed ? std::optional<Program>(*installed) : std::nullopt));
+}
+
+TEST_CASE("Program run by Mono")
+{
+    const QByteArray windowClass = "Database 7f3a";
+    KWin kwin;
+    kwin.useX11();
+    QProcess monitor;
+    monitor.start("dbus-monitor", {"--session"});
+    RunningClip clip;
+    const MonoProgram mono;
+    Offering offer(mono.options(window(windowClass, "text") + QStringList{"--window-title", "another"}), mono.path());
+    kwin.activate(windowClass);
+    offer.copy();
+    REQUIRE(clip.has({"text"}));
+    QTest::qWait(500);
+    const QByteArray messages = monitor.readAllStandardOutput(), said = clip.errors() + clip.process.readAllStandardOutput();
+    CHECK(messages.contains("ActiveWindow")); // the monitor sees the report
+    CHECK_FALSE(messages.contains(MonoProgram::password));
+    monitor.kill();
+    monitor.waitForFinished();
+    {
+        Database db(clip.history(), SQLITE_OPEN_READWRITE);
+        CHECK(db.number("SELECT count(*) FROM program WHERE app_id = 'KeePass' AND name = 'KeePass'") == 1);
+    }
+    for (const QByteArray& hidden : {windowClass, QByteArray(MonoProgram::password)}) {
+        CHECK_FALSE(said.contains(hidden));
+        for (const QString& folder : {QFileInfo(clip.history()).path(), clip.environment.value("XDG_RUNTIME_DIR")}) {
+            for (QDirIterator all(folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); all.hasNext();)
+                CHECK_FALSE(bytesOf(all.next()).contains(hidden));
+        }
+    }
+}
+
 TEST_CASE("Script is removed at the end")
 {
     const KWin kwin;
@@ -353,6 +425,7 @@ TEST_CASE("Windows of X11 programs")
     X11Programs programs(owner.x);
     const auto found = [&](xcb_window_t ownerWindow) {
         FoundProgram result = programs.find(programs.look(ownerWindow));
+        result.possible.removeAll("clip_recorder_tests"); // the process of all these windows
         result.possible.sort();
         return result;
     };
@@ -412,6 +485,7 @@ TEST_CASE("Windows active before an X11 copy")
     X11Programs programs(owner.x);
     const auto found = [&](uint32_t changedAt) {
         FoundProgram result = programs.find(programs.look(second, changedAt));
+        result.possible.removeAll("clip_recorder_tests");
         result.possible.sort();
         return result;
     };

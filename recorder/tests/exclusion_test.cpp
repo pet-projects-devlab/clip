@@ -30,6 +30,11 @@ public:
         else
             m_x11.emplace();
     }
+    void useX11() const // for the programs that are started from now on
+    {
+        if (m_kwin)
+            m_kwin->useX11();
+    }
     void activate(const QByteArray& id, int ms = 1'000)
     {
         if (m_kwin) {
@@ -532,6 +537,48 @@ TEST_CASE("Program with a desktop entry of another name")
     CHECK(reading.resultsAre({ReadingResult::KeptOut}));
     CHECK(offer.requests() == QByteArrayList{});
     CHECK(reading.titles() == QStringList{});
+}
+
+TEST_CASE("Window that is named after its title")
+{
+    // As KeePass: Mono gives each window its title as the class, and that of an entry does not name the program.
+    const auto [isWayland, isX11Window] = GENERATE(std::pair(true, false), std::pair(true, true), std::pair(false, true));
+    INFO((isWayland ? "KWin" : "X11") << (isX11Window ? ", X11 window" : ", Wayland window"));
+    Desk desk(isWayland);
+    if (isX11Window)
+        desk.useX11();
+    Excluding reading({"keepass"});
+    const MonoProgram mono;
+    const QString title = GENERATE("Edit Entry", "test.kdbx - KeePass");
+    Offering offer(mono.options(titledWindow(title, "hunter2")), mono.path());
+    desk.activate(title.toUtf8());
+    offer.copy();
+    SECTION("it stays")
+    {
+        CHECK(reading.resultsAre({ReadingResult::KeptOut}));
+    }
+    SECTION("it closes")
+    {
+        QTest::qWait(100);
+        offer.close();
+        CHECK(reading.resultsAre({ReadingResult::KeptOut}));
+    }
+    CHECK(offer.requests() == QByteArrayList{});
+    CHECK(reading.titles() == QStringList{});
+}
+
+TEST_CASE("Name of an excluded program in other arguments")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desk desk(isWayland);
+    Excluding reading({"keepass"});
+    const QStringList before = GENERATE(QStringList{"/usr/lib/keepass2/KeePass.exe"}, QStringList{"--hidden"});
+    Offering offer(before + window("org.example.other", "text"));
+    desk.activate("org.example.other");
+    offer.copy();
+    CHECK(reading.resultsAre({ReadingResult::Taken}));
+    CHECK(programOf(reading, "text") == Program{"org.example.other", "org.example.other"});
 }
 
 TEST_CASE("Refills stay out until the login ends")
