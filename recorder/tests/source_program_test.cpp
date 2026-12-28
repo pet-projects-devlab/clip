@@ -518,3 +518,66 @@ TEST_CASE("Windows of X11 programs")
     CHECK_FALSE(found(copying).program);
     CHECK(xcb_poll_for_event(owner.x) == nullptr); // no error reaches the program's own events
 }
+
+TEST_CASE("Windows active before an X11 copy")
+{
+    const X11Client owner;
+    const Installed one("org.example.one"), two("org.example.two"), three("org.example.three");
+    const auto setActive = [&](xcb_window_t window) { owner.set(owner.root, "_NET_ACTIVE_WINDOW", XCB_ATOM_WINDOW, window); };
+    const auto windowOf = [&](const QByteArray& id) {
+        const xcb_window_t window = owner.window();
+        owner.set(window, "_KDE_NET_WM_DESKTOP_FILE", id);
+        return window;
+    };
+    const xcb_window_t first = windowOf("org.example.one"), second = windowOf("org.example.two"), third = windowOf("org.example.three");
+    setActive(first);
+    X11Programs programs(owner.x);
+    const auto found = [&](uint32_t changedAt) {
+        FoundProgram result = programs.find(programs.look(second, changedAt));
+        result.possible.sort();
+        return result;
+    };
+
+    SECTION("until half a second before the copy")
+    {
+        setActive(second);
+        programs.noteActive(10'000);
+        xcb_destroy_window(owner.x, first); // what it was is known already
+        CHECK(found(10'100).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(10'100).program == Program(two)); // the name is found as before
+        CHECK(found(10'490).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(10'510).possible == QStringList{"org.example.two"});
+    }
+    SECTION("several, and moments without a window")
+    {
+        setActive(XCB_NONE);
+        programs.noteActive(10'000);
+        setActive(third);
+        programs.noteActive(10'100);
+        setActive(second);
+        programs.noteActive(10'200);
+        CHECK(found(10'150).possible == QStringList{"org.example.one", "org.example.three", "org.example.two"}); // the copy came first
+        CHECK(found(10'300).possible == QStringList{"org.example.one", "org.example.three", "org.example.two"});
+        CHECK(found(10'600).possible == QStringList{"org.example.three", "org.example.two"});
+        CHECK(found(20'000).possible == QStringList{"org.example.two"});
+    }
+    SECTION("the time of the server starts again")
+    {
+        setActive(second);
+        programs.noteActive(0xffff'ff00);
+        CHECK(found(0x50).possible == QStringList{"org.example.one", "org.example.two"});
+        CHECK(found(0x200).possible == QStringList{"org.example.two"});
+    }
+    SECTION("windows from long ago are forgotten")
+    {
+        for (uint32_t i = 0; i < 100; ++i) {
+            setActive(i % 2 == 0 ? second : first);
+            programs.noteActive(1'000 * i);
+        }
+        CHECK(programs.noted() <= 17);
+        CHECK(programs.noted() >= 15);
+        found(200'000);
+        CHECK(programs.noted() == 1); // the active one
+    }
+    CHECK(xcb_poll_for_event(owner.x) == nullptr);
+}
