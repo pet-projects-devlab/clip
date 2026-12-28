@@ -1,6 +1,14 @@
 #include "history_fixture.hpp"
 
+#include <QElapsedTimer>
+#include <QRandomGenerator>
+
 #include <catch2/generators/catch_generators.hpp>
+
+#include <stop_token>
+#include <thread>
+
+#include <sys/resource.h>
 
 using namespace clip;
 using namespace clip::test;
@@ -39,6 +47,69 @@ QStringList titles(HistoryStore& store)
 int apply(HistoryStore& store, const KeepRules& rules, qint64 nowMs = now)
 {
     return valueOf(store.hide(valueOf(store.outdated(rules, nowMs)), HistoryStore::Reason::Limit));
+}
+
+QByteArray noise(qsizetype size, quint32 seed)
+{
+    QByteArray bytes(size, Qt::Uninitialized);
+    QRandomGenerator random(seed);
+    random.generate(bytes.begin(), bytes.end());
+    return bytes;
+}
+
+qint64 bytesOnDisk(const HistoryFile& file)
+{
+    qint64 size = 0;
+    for (const QString& name : file.names())
+        size += name.endsWith("-shm") ? 0 : QFileInfo(file.folder() + '/' + name).size();
+    return size;
+}
+
+// Erases everything that waits and cleans up; returns the number of pieces.
+int eraseAll(HistoryStore& store, int entries = 200)
+{
+    int pieces = 0;
+    for (HistoryStore::Waiting left{1}; left.entries > 0 || left.isCleanUpLeft; ++pieces)
+        left = valueOf(store.eraseSome(entries));
+    return pieces;
+}
+
+// Texts that begin with "mark<number>x", and "keep<number>x" for each tenth.
+QList<qint64> addMarked(HistoryStore& store, int count)
+{
+    StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+    QRandomGenerator random(1);
+    QList<qint64> marked;
+    for (int i = 0; i < count; ++i) {
+        QString text = (i % 10 == 0 ? QStringLiteral("keep%1x ") : QStringLiteral("mark%1x ")).arg(i);
+        while (text.size() < 300)
+            text += QString::number(random.generate64(), 36) + u' ';
+        const qint64 id = valueOf(store.add(textCopy(text, now)));
+        if (i % 10 != 0)
+            marked << id;
+    }
+    StoreAccess::database(store).exec("PRAGMA synchronous = FULL");
+    return marked;
+}
+
+QList<HistoryStore::EntryAt> entriesAt(HistoryStore& store, const QList<qint64>& ids)
+{
+    QList<HistoryStore::EntryAt> result;
+    for (const qint64 id : ids)
+        result << HistoryStore::EntryAt{id, valueOf(store.entry(id)).summary.position};
+    return result;
+}
+
+// Every entry that stays is there and can be found, nothing else is, and the search index is sound.
+void checkKept(HistoryStore& store, int count)
+{
+    Query query;
+    query.words = "keep";
+    CHECK(valueOf(store.count(query)) == count);
+    CHECK(valueOf(store.count({})) == count);
+    query.words = "mark";
+    CHECK(valueOf(store.count(query)) == 0);
+    CHECK_NOTHROW(StoreAccess::database(store).exec("INSERT INTO entry_search(entry_search, rank) VALUES ('integrity-check', 1)"));
 }
 
 } // namespace
@@ -213,4 +284,235 @@ TEST_CASE("Borders of a range")
     CHECK(number({.toMs = 100}) == 1);
     CHECK(number({.fromMs = 200}) == 1);
     CHECK(number({.fromMs = 201}) == 0);
+}
+
+TEST_CASE("Many deleted entries at the opening")
+{
+    const HistoryFile file;
+    auto store = file.open();
+    QByteArrayList marks;
+    QList<qint64> ids;
+    QRandomGenerator random(7);
+    StoreAccess::database(*store).exec("PRAGMA synchronous = OFF");
+    for (int i = 0; i < 2'000; ++i) {
+        marks << "mark" + QByteArray::number(random.generate64(), 36);
+        ids << valueOf(store->add(textCopy(QString::fromLatin1(marks.last()) + QStringLiteral(" words").repeated(i % 20))));
+    }
+    REQUIRE(store->add(textCopy("останется")));
+    const qint64 deletion = valueOf(store->remove(ids));
+
+    store.reset();
+    store = file.open();
+
+    CHECK(listed(*store).size() == 1);
+    CHECK(valueOf(store->count({})) == 1);
+    Query query;
+    query.words = "mark";
+    CHECK(valueOf(store->count(query)) == 0);
+    CHECK(valueOf(store->restore(deletion)) == 0);
+    CHECK(valueOf(store->waiting()).entries == 2'000);
+
+    CHECK(eraseAll(*store) >= 10);
+    CHECK(valueOf(store->waiting()).entries == 0);
+    REQUIRE(valueOf(store->isRewriteDue())); // SQLite can leave rare stale copies, which only that takes away
+    REQUIRE(store->rewrite());
+    const QByteArray bytes = file.allBytes();
+    QByteArrayList left;
+    for (const QByteArray& mark : marks) {
+        if (bytes.contains(mark))
+            left << mark;
+    }
+    CHECK(left == QByteArrayList());
+    CHECK(listed(*store).size() == 1);
+}
+
+TEST_CASE("Size limit shrinks the history")
+{
+    constexpr qint64 limit = 50'000'000;
+    const HistoryFile file;
+    const auto store = file.open();
+    StoreAccess::database(*store).exec("PRAGMA synchronous = OFF");
+    QRandomGenerator random(3);
+    qint64 pinned = 0;
+    for (quint32 i = 0; i < 1'000; ++i) {
+        if (i % 9 == 0) {
+            const qint64 id = valueOf(store->add(pictureCopy(noise(500'000, i), now + i)));
+            if (i == 0)
+                pinned = id;
+        } else {
+            QString text;
+            while (text.size() < 2'000)
+                text += QString::number(random.generate64(), 36) + u' ';
+            REQUIRE(store->add(textCopy(text, now + i)));
+        }
+    }
+    REQUIRE(store->setPinned(pinned, true));
+    REQUIRE(store->add(textCopy("last", now + 2'000)));
+    REQUIRE(bytesOnDisk(file) > 58'000'000);
+
+    for (int check = 0; check < 5; ++check) {
+        if (apply(*store, {.bytes = limit}, now + 3'000) == 0)
+            break;
+        eraseAll(*store);
+    }
+
+    CHECK(bytesOnDisk(file) <= limit);
+    CHECK(bytesOnDisk(file) >= limit * 8 / 10);
+    const QList<EntrySummary> left = listed(*store);
+    CHECK(left.first().title == "last");
+    CHECK(left.last().id == pinned);
+    CHECK(left[left.size() - 2].lastCopiedMs == now + 1'001 - (left.size() - 2)); // only the oldest went
+}
+
+TEST_CASE("Erasing in pieces can be stopped")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    const QList<qint64> marked = addMarked(*store, 600);
+    REQUIRE(valueOf(store->hide(entriesAt(*store, marked), HistoryStore::Reason::Limit)) == marked.size());
+    const bool isWhole = GENERATE(false, true);
+    int stopped = 0;
+    for (int moment = 0; moment < 40; ++moment) {
+        std::stop_source stop;
+        std::jthread window([&] {
+            ::usleep(static_cast<useconds_t>(moment * (isWhole ? 1'500 : 400)));
+            stop.request_stop();
+        });
+        const qint64 before = valueOf(store->waiting()).entries;
+        const auto result = isWhole ? store->eraseTexts(stop.get_token()) : [&]() -> Result<void> {
+            const auto left = store->eraseSome(40, stop.get_token());
+            return left ? Result<void>() : left.error();
+        }();
+        if (!result) {
+            REQUIRE(result.error() == StoreError::Interrupted);
+            CHECK(valueOf(store->waiting()).entries == before);
+            ++stopped;
+        }
+        checkKept(*store, 60);
+        REQUIRE(store->add(textCopy("keep0x", now)));
+        REQUIRE(store->erase(valueOf(store->remove({listed(*store).first().id}))));
+    }
+    CHECK(stopped > 0);
+    eraseAll(*store);
+    checkKept(*store, 60);
+    CHECK_FALSE(file.allBytes().contains("mark1x"));
+}
+
+TEST_CASE("Killed while erasing in pieces")
+{
+    const HistoryFile file;
+    {
+        const auto store = file.open();
+        const QList<qint64> marked = addMarked(*store, 600);
+        REQUIRE(store->hide(entriesAt(*store, marked), HistoryStore::Reason::Clearing));
+    }
+    for (int moment = 0; moment < 24; ++moment) {
+        const pid_t child = ::fork();
+        REQUIRE(child >= 0);
+        if (child == 0) {
+            const auto store = file.open();
+            for (;;) {
+                if (moment % 2 == 0)
+                    (void)store->eraseTexts();
+                (void)store->eraseSome(5);
+            }
+        }
+        ::usleep(static_cast<useconds_t>(8'000 + moment * 3'000));
+        REQUIRE(::kill(child, SIGKILL) == 0);
+        REQUIRE(::waitpid(child, nullptr, 0) == child);
+        checkKept(*file.open(), 60);
+    }
+    const auto store = file.open();
+    eraseAll(*store);
+    checkKept(*store, 60);
+    REQUIRE(store->rewrite());
+    CHECK_FALSE(file.allBytes().contains("mark"));
+}
+
+TEST_CASE("Cleared entries come before older ones that wait")
+{
+    const HistoryFile file;
+    auto store = file.open();
+    const QList<qint64> marked = addMarked(*store, 60);
+    REQUIRE(store->hide(entriesAt(*store, marked.last(20)), HistoryStore::Reason::Limit));
+    REQUIRE(store->hide(entriesAt(*store, marked.first(20)), HistoryStore::Reason::Clearing));
+    if (GENERATE(false, true)) { // the order also holds after a restart
+        store.reset();
+        store = file.open();
+    }
+    const HistoryStore::Waiting left = valueOf(store->eraseSome(15));
+    CHECK(left.entries == 25);
+    CHECK(left.cleared == 5);
+    CHECK(valueOf(store->eraseSome(5)).cleared == 0);
+    // Then the newest.
+    CHECK(valueOf(store->eraseSome(1)).entries == 19);
+    Database& db = StoreAccess::database(*store);
+    CHECK(db.number("SELECT count(*) FROM entry WHERE id = ?", marked.last()) == 0);
+    CHECK(db.number("SELECT count(*) FROM entry WHERE id = ?", marked[marked.size() - 20]) == 1);
+}
+
+TEST_CASE("Large entries are erased one by one")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    REQUIRE(store->add(textCopy("small", now)));
+    REQUIRE(store->add(pictureCopy(noise(50'000'000, 1), now)));
+    REQUIRE(store->add(textCopy(QStringLiteral("слово ").repeated(200'000), now)));
+    REQUIRE(valueOf(store->hide(valueOf(store->inRange({})), HistoryStore::Reason::Clearing)) == 3);
+
+    CHECK(valueOf(store->eraseSome(200)).entries == 2);
+    const HistoryStore::Waiting left = valueOf(store->eraseSome(200));
+    CHECK(left.entries == 1);
+    CHECK(left.isCleanUpLeft); // the space is given back in several steps
+    CHECK(eraseAll(*store) >= 5);
+    CHECK(bytesOnDisk(file) < 1'000'000);
+}
+
+TEST_CASE("Entries that cannot be erased go on waiting")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    REQUIRE(store->add(textCopy("останется", now)));
+    const qint64 id = valueOf(store->add(pictureCopy(noise(300'000, 1), now)));
+    const qint64 deletion = valueOf(store->remove({id}));
+
+    // No file may grow beyond a limit, as if the disk were full.
+    rlimit limit{};
+    REQUIRE(::getrlimit(RLIMIT_FSIZE, &limit) == 0);
+    const rlimit low{1'000, limit.rlim_max};
+    ::signal(SIGXFSZ, SIG_IGN);
+    REQUIRE(::setrlimit(RLIMIT_FSIZE, &low) == 0);
+    const auto failed = store->erase(deletion);
+    REQUIRE(::setrlimit(RLIMIT_FSIZE, &limit) == 0);
+
+    CHECK_FALSE(failed);
+    CHECK(valueOf(store->waiting()).entries == 1);
+    CHECK(valueOf(store->restore(deletion)) == 0);
+    eraseAll(*store);
+    CHECK(listed(*store).size() == 1);
+    CHECK(StoreAccess::database(*store).number("SELECT count(*) FROM entry") == 1);
+}
+
+TEST_CASE("Copy does not write back a large log")
+{
+    const HistoryFile file;
+    const auto store = file.open();
+    const QList<qint64> marked = addMarked(*store, 600);
+    REQUIRE(store->hide(entriesAt(*store, marked), HistoryStore::Reason::Limit));
+    CHECK(valueOf(store->waiting()).isMuch);
+    // A log that is large already, as after indexing a large history anew.
+    REQUIRE(store->add(pictureCopy(noise(20'000'000, 1), now)));
+    std::stop_source stop;
+    StoreAccess::beforeCleanUp(*store, [&] { stop.request_stop(); });
+    REQUIRE(store->eraseTexts(stop.get_token())); // the texts are out, but the log is not written back
+    StoreAccess::beforeCleanUp(*store, {});
+    const qint64 log = QFileInfo(file.path() + "-wal").size();
+    REQUIRE(log > 16'000'000);
+
+    REQUIRE(store->add(textCopy("keep600x", now)));
+
+    CHECK(QFileInfo(file.path() + "-wal").size() >= log);
+    CHECK_FALSE(valueOf(store->waiting()).isMuch);
+    eraseAll(*store);
+    CHECK(QFileInfo(file.path() + "-wal").size() == 0);
 }
