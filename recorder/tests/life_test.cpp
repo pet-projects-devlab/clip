@@ -15,6 +15,7 @@ TEST_CASE("Copies while Clip is gone")
     killProcess(clip.clips().value(0));
     REQUIRE(eventually([&] { return clip.clips().isEmpty(); }));
     const Offering first({"--text", "one"}), second({"--text", "two"}), third({"--text", "three"});
+    QTest::qWait(100); // the recorder may notice the last one a moment after it is offered; Clip is back only after a second
     const qint64 after = QDateTime::currentMSecsSinceEpoch();
     CHECK(clip.has({"three", "two", "one"}, 10'000));
     CHECK(clip.clips().size() == 1);
