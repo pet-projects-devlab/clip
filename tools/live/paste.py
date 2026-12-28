@@ -650,6 +650,7 @@ def restarts(count='10'):
     """Left open by tray-and-source-programs: the tray icon after a restart of Plasma."""
     back = 0
     for _ in range(int(count)):
+        subprocess.run(['systemctl', '--user', 'reset-failed', 'plasma-plasmashell.service'])  # systemd allows only a few starts
         subprocess.run(['systemctl', '--user', 'restart', 'plasma-plasmashell.service'], timeout=30)
         time.sleep(8)
         back += wait(lambda: sources.find_icon() is not None, 10)

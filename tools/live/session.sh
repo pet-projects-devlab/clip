@@ -116,7 +116,7 @@ if command -v dnf >/dev/null; then
     wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
 elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 libkf6windowsystem6 \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 python3-pil libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
     libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
     kate konsole dolphin firefox-esr libreoffice-writer libreoffice-qt6 2>&1 | tail -n 3
@@ -136,7 +136,7 @@ END
   login) log_in_again ;;
   x11)
     in_machine <<'END' || exit
-command -v apt-get >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends plasma-session-x11 kwin-x11 2>&1 | tail -n 3
+command -v apt-get >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends kwin-x11 2>&1 | tail -n 3
 session=$(basename "$(ls /usr/share/xsessions/plasma*.desktop 2>/dev/null | head -n 1)" .desktop)
 [ -n "$session" ] || { echo "FAILED there is no X11 session of Plasma"; exit 1; }
 files=$(sudo grep -rls '^Session=' /etc/sddm.conf /etc/sddm.conf.d /etc/plasmalogin.conf /etc/plasmalogin.conf.d)
