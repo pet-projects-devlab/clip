@@ -376,3 +376,27 @@ TEST_CASE("Function without a running Clip")
     CHECK(pasted().contains("text/html"));
     CHECK(eventually([&] { return test.clip.isRecording(); }, 10'000)); // it stays
 }
+
+TEST_CASE("Plain key still pastes")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    const WrittenSettings settings("general/choice", "copy");
+    PastingClip test(desktop, {}, {}, settings.environment());
+    PasteTarget target(desktop);
+    const Offering offer(formatted);
+    REQUIRE(eventually([&] { return test.clip.titles() == QStringList{"bold words"}; }));
+    // The program follows the setting: Enter only copies.
+    test.choose(target);
+    CHECK(test.tells("Скопировано. Нажмите Ctrl+V"));
+    REQUIRE(target.becomesActive());
+    QTest::qWait(1'200);
+    CHECK(target.keys().isEmpty());
+    CHECK(target.pasted().isEmpty());
+    test.clip.command({"--paste-plain"});
+    CHECK(target.gets("bold words"));
+    CHECK(target.count("<b>bold words</b>") == 0);
+    CHECK_FALSE(pasted().contains("text/html"));
+    CHECK(test.told().size() == 1);
+}

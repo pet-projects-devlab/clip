@@ -552,3 +552,50 @@ TEST_CASE("Paste of the main window is taken over")
     CHECK(QApplication::clipboard()->text() == u"beta");
     CHECK_FALSE(one.isOpen());
 }
+
+TEST_CASE("Choice keeps what it was made with")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    const auto addFormatted = [&](const char* text) {
+        std::atomic<bool> isAdded = false;
+        test.service->occupy([&](HistoryStore* store) {
+            isAdded = store->add(formattedCopy(QString::fromLatin1(text), "<b>" + QByteArray(text) + "</b>", 5'000'000'000'000)).ok();
+        });
+        REQUIRE(eventually([&] { return isAdded.load(); }));
+    };
+    addFormatted("delta");
+    test.searchFor("delta");
+    test.window->setChoosing({.pastes = true, .isPlain = true});
+    bool isPlain = true;
+    SECTION("changed while the entry is read")
+    {
+        Occupied store(*test.service);
+        test.press(Qt::Key_Return);
+        test.window->setChoosing({.pastes = false, .isPlain = false});
+        store.release();
+    }
+    SECTION("changed while the list is on its way")
+    {
+        Occupied store(*test.service);
+        test.search()->clear();
+        test.type("delt");
+        test.press(Qt::Key_Return);
+        test.window->setChoosing({.pastes = false, .isPlain = false});
+        store.release();
+    }
+    SECTION("the other way round")
+    {
+        Occupied store(*test.service);
+        test.search()->clear();
+        test.type("delt");
+        test.press(Qt::Key_Return, Qt::ShiftModifier);
+        test.window->setChoosing({.pastes = false, .isPlain = true});
+        store.release();
+        isPlain = false;
+    }
+    CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    const auto found = pasted();
+    CHECK(found.value("text/plain") == "delta");
+    CHECK(found.contains("text/html") == !isPlain);
+}

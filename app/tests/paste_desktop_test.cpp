@@ -915,3 +915,33 @@ TEST_CASE("Another window becomes active while Clip is held up")
         CHECK(first.keys().isEmpty());
     }
 }
+
+TEST_CASE("Clip follows its settings")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    const WrittenSettings settings("general/formatting", "leave");
+    PastingClip test(desktop, {}, {}, settings.environment());
+    const QByteArray html = "<b>bold words</b>";
+    {
+        const Offering offer({"--text", "bold words", "--html", html});
+        REQUIRE(eventually([&] { return test.clip.titles().size() == 1; }));
+    }
+    PasteTarget target(desktop);
+    for (const bool isSmall : {true, false}) {
+        for (const auto& [key, content] : {std::pair("enter", QByteArray("bold words")), std::pair("shift+enter", html)}) {
+            INFO((isSmall ? "small " : "main ") << key);
+            target.forget();
+            test.clip.command(isSmall ? QStringList{"--quick"} : QStringList{});
+            REQUIRE(target.becomesActive(false));
+            QTest::qWait(500); // until the list is there
+            desktop.press({key});
+            CHECK(target.gets(content));
+            QTest::qWait(300); // the same content in other formats comes a little later
+            CHECK((target.count(html) > 0) == (content == html));
+            CHECK(target.becomesActive());
+        }
+    }
+    CHECK(test.told().isEmpty());
+}
