@@ -32,7 +32,7 @@ const std::map<std::string, unsigned> keys{
     {"0", KEY_0}, {"space", KEY_SPACE}, {"enter", KEY_ENTER}, {"esc", KEY_ESC}, {"tab", KEY_TAB}, {"backspace", KEY_BACKSPACE},
     {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"home", KEY_HOME}, {"end", KEY_END},
     {"pageup", KEY_PAGEUP}, {"pagedown", KEY_PAGEDOWN}, {"ctrl", KEY_LEFTCTRL}, {"shift", KEY_LEFTSHIFT}, {"alt", KEY_LEFTALT},
-    {"meta", KEY_LEFTMETA}, {"f4", KEY_F4}, {"dot", KEY_DOT}, {"capslock", KEY_CAPSLOCK}, {"numlock", KEY_NUMLOCK},
+    {"meta", KEY_LEFTMETA}, {"insert", KEY_INSERT}, {"f4", KEY_F4}, {"dot", KEY_DOT}, {"capslock", KEY_CAPSLOCK}, {"numlock", KEY_NUMLOCK},
 };
 
 [[noreturn]] void refuse(const std::string& why, int code = 64)

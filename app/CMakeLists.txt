@@ -3,7 +3,9 @@ find_package(KF6WindowSystem 6.13 REQUIRED)
 find_package(KF6GlobalAccel 6.13 REQUIRED)
 find_package(LayerShellQt 6.3 REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(KF6GuiAddons 6.13 REQUIRED)
 pkg_check_modules(XCB_KEYS REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
+pkg_check_modules(XCB_PASTE REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-res)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 include(GNUInstallDirs)
@@ -66,8 +68,11 @@ add_library(clip_app STATIC
 )
 target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
-    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::XCB_KEYS clip_warnings)
-clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/plasma-window-management.xml)
+    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB_KEYS
+    PkgConfig::XCB_PASTE clip_warnings)
+foreach(protocol plasma-window-management fake-input keystate)
+    clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/${protocol}.xml)
+endforeach()
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
