@@ -347,6 +347,7 @@ def managers(*names):
         if not manager.command:
             print(f'not checked {manager.name}: it is not installed')
             continue
+        new_history()
         for is_excluded in (True, False):
             set_list(removed=() if is_excluded else (manager.known,))
             say(f'{manager.name}: clip runs', start_clip())
