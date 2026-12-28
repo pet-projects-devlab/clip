@@ -139,6 +139,7 @@ TEST_CASE("performance with 100000 entries")
     note("count of frequent three letters", counted(frequent.left(3)));
     note("count of two letters", counted("ра"));
     note("list of programs", [&] { REQUIRE(store->programs()); });
+    note("entries by program", [&] { REQUIRE(store->programCounts()); });
     note("delete and erase one entry", [&] {
         REQUIRE(store->erase(valueOf(store->remove({valueOf(store->page({}, 1)).first().id}))));
     });
