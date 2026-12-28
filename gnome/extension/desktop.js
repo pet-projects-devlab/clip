@@ -3,21 +3,28 @@
 import GLib from 'gi://GLib';
 
 import {Channel} from './channel.js';
+import {PasteSequence} from './paste.js';
 import {textFrom} from './watcher.js';
 
 const WINDOW = '(tisssbb)'; // number, process, program id, its name, window class, hidden from the taskbar, X11
 const NO_WINDOW = [0, 0, '', '', '', false, false];
 const SHOW_MS = 2000; // for a window to appear
+const CHOICE = 3_000_000; // microseconds in which a choice of the user counts
 
 const DESKTOP = `<node><interface name="org.clip.Desktop1">
   <method name="Grab"><arg type="a(ss)" direction="in"/><arg type="as" direction="out"/></method>
   <method name="Show"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="Paste">
+    <arg type="t" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="out"/><arg type="x" direction="out"/>
+  </method>
+  <method name="Cancel"/>
   <method name="ActiveWindow"><arg type="${WINDOW}" direction="out"/></method>
 </interface></node>`;
 
 export class Desktop {
     // `shell` has display, activeWorkspace(), isOrdinary(window), isX11(window), programOf(window) as {id, name} or null,
-    // grab(accelerator), which gives a number or 0 if the combination is taken, and release(number).
+    // grab(accelerator), which gives a number or 0 if the combination is taken, release(number), and for the keys isNormal(),
+    // hasMark(), hasModifiers(), isTaken(key, hasShift), key(code, isDown), dropKeyboard() and gapMs().
     constructor({shell, version, log, retryMs}) {
         this._shell = shell;
         this._log = log;
@@ -27,6 +34,11 @@ export class Desktop {
             ours: {path: '/org/clip/Desktop', xml: DESKTOP, object: {
                 GrabAsync: this._method('(as)', ([keys], answer) => answer(this._grab(keys))),
                 ShowAsync: this._method('(b)', ([title, isCentred], answer) => this._show(title, isCentred, answer)),
+                PasteAsync: this._method('(sx)', ([window, keys, msLeft], answer) => this._sequence.paste(window, keys, msLeft, answer)),
+                CancelAsync: this._method('()', (_values, answer) => {
+                    this._sequence.cancel();
+                    answer();
+                }),
                 ActiveWindowAsync: this._method(`(${WINDOW})`, (_values, answer) => answer(this._active())),
             }},
             onWelcome: () => this._begin(),
@@ -39,6 +51,28 @@ export class Desktop {
         this._isReportUnanswered = false;
         this._waiting = []; // reports, as {method, number, values}
         this._showing = null; // ends the Show that runs
+        this._isOwnActive = false; // a window of `clip`
+        this._ownUntil = -Infinity; // it was, until this time
+        const now = () => GLib.get_monotonic_time();
+        const {isNormal, hasMark, hasModifiers, isTaken, key, dropKeyboard, gapMs, display} = shell;
+        this._sequence = new PasteSequence({
+            isNormal, hasMark, hasModifiers, isTaken, key, dropKeyboard, gapMs, now, log,
+            later: (ms, action) => {
+                const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                    action();
+                    return GLib.SOURCE_REMOVE;
+                });
+                return () => GLib.source_remove(timer);
+            },
+            isAllowed: () => this._isOwnActive || now() - this._ownUntil <= CHOICE,
+            needsActivation: () => !display.focus_window || this._isOwn(display.focus_window),
+            activate: number => {
+                const window = display.list_all_windows().find(each => each.get_id() === number);
+                window?.activate(display.get_current_time_roundtrip());
+                return window !== undefined;
+            },
+            isActive: number => display.focus_window?.get_id() === number,
+        });
     }
 
     start() {
@@ -46,13 +80,20 @@ export class Desktop {
     }
 
     stop() {
+        this._sequence.stop(); // releases its keys as long as there is a keyboard
         this._channel.stop();
+        this._shell.dropKeyboard();
+    }
+
+    _isOwn(window) {
+        const {pid} = this._channel;
+        return pid > 0 && window?.get_pid() === pid;
     }
 
     _method(type, action) {
         return (values, invocation) => {
             try {
-                action(values, value => invocation.return_value(new GLib.Variant(type, [value])));
+                action(values, (...results) => invocation.return_value(new GLib.Variant(type, results)));
             } catch (error) {
                 this._log(`${error?.message ?? error}`);
                 invocation.return_dbus_error('org.clip.Error.Failed', 'a function of GNOME Shell has failed');
@@ -64,12 +105,25 @@ export class Desktop {
         const {display} = this._shell;
         this._handlers = [
             display.connect('accelerator-activated', this._channel.guarded((_display, action) => this._pressed(action))),
-            display.connect('notify::focus-window', this._channel.guarded(() => this._report('Active', 0, [this._active()]))),
+            display.connect('notify::focus-window', this._channel.guarded(() => this._focusChanged())),
         ];
+        this._isOwnActive = this._isOwn(display.focus_window);
+        this._report('Active', 0, [this._active()]);
+    }
+
+    _focusChanged() {
+        this._sequence.focusChanged();
+        const isOwn = this._isOwn(this._shell.display.focus_window);
+        if (this._isOwnActive && !isOwn)
+            this._ownUntil = GLib.get_monotonic_time();
+        this._isOwnActive = isOwn;
         this._report('Active', 0, [this._active()]);
     }
 
     _end() {
+        this._sequence.cancel();
+        this._isOwnActive = false;
+        this._ownUntil = -Infinity;
         for (const handler of this._handlers.splice(0))
             this._shell.display.disconnect(handler);
         this._showing?.(false);

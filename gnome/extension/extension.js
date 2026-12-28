@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Tells clip-recorder that the clipboard has changed and passes on the formats it asks for. GNOME shows the clipboard
 // to no ordinary program. All rules are in clip-recorder; here is neither a copy nor a decision about one.
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -13,6 +14,9 @@ import {Link} from './link.js';
 import {Watcher} from './watcher.js';
 
 const {NORMAL, DIALOG, MODAL_DIALOG, UTILITY} = Meta.WindowType;
+const {SHIFT_MASK, CONTROL_MASK, MOD1_MASK, MOD4_MASK, MOD5_MASK, SUPER_MASK} = Clutter.ModifierType;
+const MODIFIERS = SHIFT_MASK | CONTROL_MASK | MOD1_MASK | MOD4_MASK | MOD5_MASK | SUPER_MASK; // not Caps Lock and Num Lock
+const MARK = 'application/x-clip-entry';
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 
 export default class ClipExtension extends Extension {
@@ -45,6 +49,14 @@ export default class ClipExtension extends Extension {
                 },
                 grab: accelerator => this._grab(accelerator),
                 release: action => this._release(action),
+                isNormal: () => Main.actionMode === Shell.ActionMode.NORMAL,
+                hasMark: () => this._selection.get_mimetypes(CLIPBOARD).includes(MARK),
+                hasModifiers: () => (global.get_pointer()[2] & MODIFIERS) !== 0,
+                // By the position of the key, as the Shell itself looks for its shortcuts.
+                isTaken: (key, hasShift) => global.display.get_keybinding_action(key + 8, CONTROL_MASK | (hasShift ? SHIFT_MASK : 0)) !== Meta.KeyBindingAction.NONE,
+                key: (code, isDown) => this._key(code, isDown),
+                dropKeyboard: () => this._dropKeyboard(),
+                gapMs: () => Number(GLib.getenv('CLIP_TEST_PASTE_GAP') ?? 20),
             },
             version: this.metadata['version-name'] ?? '',
             log,
@@ -98,6 +110,17 @@ export default class ClipExtension extends Extension {
     _release(action) {
         global.display.ungrab_accelerator(action);
         Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+    }
+
+    _key(code, isDown) {
+        this._keyboard ??= global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        this._keyboard.notify_key(GLib.get_monotonic_time(), code, isDown ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+    }
+
+    // The Shell releases what is still held by it.
+    _dropKeyboard() {
+        this._keyboard?.run_dispose();
+        this._keyboard = null;
     }
 
     _transfer(format, stream, cancellable, done) {
