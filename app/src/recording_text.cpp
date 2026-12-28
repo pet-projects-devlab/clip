@@ -20,6 +20,7 @@ QString troubleText(const Recording& recording, const Wording& wording)
     case Trouble::Off: return wording(text::reasonExtensionOff);
     case Trouble::AllOff: return wording(text::reasonAllExtensionsOff);
     case Trouble::Version: return wording(text::reasonGnomeVersion, reason.detail);
+    case Trouble::OwnCopy: return wording(text::reasonOwnCopy);
     case Trouble::Error: break;
     }
     return wording(text::reasonExtensionError);
@@ -49,6 +50,7 @@ QString extensionText(const GnomeExtension::Reason& reason, const Wording& wordi
     case Trouble::AllOff: return wording(text::allExtensionsOff);
     case Trouble::Version: return wording(text::gnomeVersion, reason.detail);
     case Trouble::Updated: return wording(text::clipUpdated);
+    case Trouble::OwnCopy: return wording(text::ownCopy, reason.detail);
     case Trouble::Error: break;
     }
     return wording(text::extensionError, reason.detail).trimmed();

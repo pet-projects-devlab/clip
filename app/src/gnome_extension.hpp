@@ -18,10 +18,10 @@ namespace clip::app {
 class GnomeExtension : public QObject {
     Q_OBJECT
 public:
-    enum class Trouble { Missing, New, Off, AllOff, Version, Error, Updated };
+    enum class Trouble { Missing, New, Off, AllOff, Version, Error, Updated, OwnCopy };
     struct Reason {
         Trouble trouble = Trouble::Error;
-        QString detail = {}; // Version: that of GNOME; Error: what GNOME Shell says about it
+        QString detail = {}; // Version: that of GNOME; Error: what GNOME Shell says about it; OwnCopy: its folder
         bool operator==(const Reason&) const = default;
     };
     struct Times {
@@ -40,6 +40,10 @@ public:
 
     void turnOn();
 
+    // The folder of the copy in the user's data folder, for a message. GNOME loads it instead of the installed one, so it is
+    // empty if there is not another one of the system. The home folder is shown as ~.
+    static QString ownCopy();
+
 signals:
     void changed();
 
@@ -56,6 +60,7 @@ private:
     void judge(const std::optional<QVariantMap>& info);
     Judgement judgementOf(const QVariantMap& info) const;
     void setCandidate(const std::optional<Reason>& reason);
+    std::optional<Reason> shownReason() const;
 
     QDBusConnection m_bus;
     QString m_code;
