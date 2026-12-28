@@ -573,6 +573,7 @@ TEST_CASE("Settings with the keyboard alone")
     CHECK(test.page->isVisible());
     test.press(Qt::Key_Return);
     test.question();
+    REQUIRE(eventually([&] { return test.dialog()->isActiveWindow(); }));
     goTo("olderThan30Days");
     test.press(Qt::Key_Space);
     REQUIRE(eventually([&] { return test.question() == u"Будет удалено записей: 2. Вернуть их нельзя."; }));
