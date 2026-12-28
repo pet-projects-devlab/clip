@@ -83,6 +83,10 @@ struct HistoryStore::Private {
     // Reports Busy if another process still reads the history after the given time.
     void cleanUp(int waitMs);
 
+    // Of all rules together, and of the size alone, which counts what the others remove.
+    QList<EntryAt> outdated(const KeepRules& rules, qint64 nowMs);
+    qint64 usedBytes(); // by what is neither deleted nor free
+
     bool isRewriteDue();
     void markRewriteDue();
     void rewrite(const std::stop_token& stop);

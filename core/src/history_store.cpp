@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -336,7 +337,9 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
     upgradeSchema(db, steps);
     if (!priv->withIndexRepair([&] { return priv->indexAnswers(); }))
         priv->rebuildIndex();
-    priv->lastDeletion = priv->endedDeletion = db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL");
+    // Never below 0: entries that are gone for good have the numbers of their reason.
+    priv->lastDeletion = priv->endedDeletion
+        = std::max<qint64>(0, db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL"));
     try {
         priv->withIndexRepair([&] { priv->eraseDeleted(priv->endedDeletion); });
         priv->cleanUp(Private::busyWaitMs);

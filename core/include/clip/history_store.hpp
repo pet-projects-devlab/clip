@@ -130,6 +130,15 @@ struct Query {
     std::optional<qint64> toMs;   // excluded
 };
 
+// What the history keeps; what is empty does not limit. Pinned entries always stay.
+struct KeepRules {
+    std::optional<int> days = {};        // since the latest copy
+    std::optional<int> pictureDays = {}; // the same for pictures
+    std::optional<qint64> entries = {};  // unpinned ones
+    std::optional<qint64> bytes = {};    // of the history files
+    bool operator==(const KeepRules&) const = default;
+};
+
 class Database;
 
 // `clip/history.db` in the user's data folder.
@@ -164,6 +173,29 @@ public:
     // Ends the undo time: the entries are overwritten in every file of the history. Busy means that another
     // process still reads them; the next save, erase or opening then finishes the work.
     Result<void> erase(qint64 deletion);
+
+    // Entries go for good in two steps: they are hidden at once and erased later.
+    enum class Reason { Limit = -1, Clearing = -2 }; // stored in the file
+    struct EntryAt {
+        qint64 id = 0;
+        qint64 position = 0;
+    };
+    struct Range { // times of the latest copy
+        std::optional<qint64> fromMs = {}; // included
+        std::optional<qint64> toMs = {};   // excluded
+        bool picturesOnly = false;
+    };
+    struct Waiting { // hidden, but still in the file
+        qint64 entries = 0;
+        qint64 cleared = 0; // of them because of a clearing
+    };
+    // The unpinned entries that the rules or the range name, the oldest first. The size to come is estimated, so that
+    // rather too few entries go.
+    Result<QList<EntryAt>> outdated(const KeepRules& rules, qint64 nowMs);
+    Result<QList<EntryAt>> inRange(const Range& range);
+    // Leaves out what has been pinned or copied again meanwhile. Returns how many entries went.
+    Result<int> hide(const QList<EntryAt>& entries, Reason reason);
+    Result<Waiting> waiting();
 
     // SQLite can leave stale copies of erased data in unused space of the file. A rewrite replaces the file with
     // a clean one; it does nothing if none is due. It takes seconds for a large history, so call it when the
