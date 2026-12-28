@@ -41,7 +41,7 @@ case $1 in
       */packaging/check.sh*) part=check seconds=1 ;;
       *timing*) mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/debug" ;;
     esac
-    [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
+    [[ $name =~ ^clip-run-[0-9]+$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
     echo "$key" > "$HOME/running/$name"
     log "$part $key $cpus"
     for ((i = 0; i < seconds * 10; i++)); do [ -e "$HOME/running/$name" ] || exit 137; sleep 0.1; done

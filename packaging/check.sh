@@ -70,7 +70,7 @@ contents() {
 /usr/share/applications/org.clip.Clip.desktop
 /etc/xdg/autostart/org.clip.Clip.desktop
 /usr/share/icons/hicolor/scalable/apps/org.clip.Clip.svg"; own_files; } | sort > /tmp/expected
-  files=$(diff /tmp/expected /tmp/files) || { echo "files, expected < and found >:"; echo "$files"; return 1; }
+  files=$(comm -3 /tmp/expected /tmp/files) && [ -z "$files" ] || { echo "files that are missing, and further right those not expected:"; echo "$files"; return 1; }
   missing=$(ldd /usr/bin/clip /usr/bin/clip-recorder 2>&1 | grep -v '=> /\|^/usr/bin/\|linux-vdso\|^[[:space:]]*/lib')
   [ -z "$missing" ] || { echo "libraries: $missing"; return 1; }
   clip --check > /tmp/check.txt 2>&1 || { echo "clip --check: $?"; cat /tmp/check.txt; return 1; }
@@ -113,8 +113,9 @@ step_record() {
   quietly prepare || return 70
   quietly install_bare "$new" || { fail "Installed Clip records a copy"; return; }
   quietly install_desktop || return 70
+  install -m 755 "$0" /tmp/check.sh         # the checkout is not readable for others
   useradd -m tester && mkdir -pm 700 /run/tester && chown tester /run/tester || return 70
-  runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/tester dbus-run-session -- bash "$0" --session
+  runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/tester dbus-run-session -- bash /tmp/check.sh --session
   case $? in
     0) if icon_is_known; then pass "Installed Clip records a copy"; else fail "Installed Clip records a copy"; fi ;;
     70) return 70 ;;

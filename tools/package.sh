@@ -98,23 +98,23 @@ package() {                  # package <system> <release>: build, check, put int
   step --pull=never --network=none --userns=keep-id --tmpfs /tmp:mode=1777 -v "$work/src:/src:ro" -v "$work/build:/build" \
     -v "$work/out:/out" -v "$BASE/ccache-packages:/ccache" "$build_image" \
     bash "/src/$SCRIPT" --build-inside "$recipe" "$version" "$revision" "$system" "$release"; rc=$?
-  [ $rc = 0 ] || { [ $rc != 1 ] || rc=2; say "the build for $system $release failed"; return $rc; }
+  case $rc in 0) ;; 1 | 2) say "the build for $system $release failed"; return 2 ;; *) return $rc ;; esac
 
-  local name=$system
+  local built=$system
   for on in $system $([ "$system" != manjaro ] || echo arch); do
     # The same package on the second system.
-    [ "$on" = "$system" ] || { find_system "$on" "" || return 64; say "--- the package of $name on $on"; }
+    [ "$on" = "$system" ] || { find_system "$on" "" || return 64; say "--- the package of $built on $on"; }
     for file in install record; do
       check_step $file "$work/out"; rc=$?
       case $rc in 0) ;; 1) failed=1 ;; *) return $rc ;; esac
     done
-    [ "$on" = "$name" ] || { [ -z "$failed" ] && echo "PASS: One package for Manjaro and Arch" || echo "FAIL: One package for Manjaro and Arch"; }
+    [ "$on" = "$built" ] || { [ -z "$failed" ] && echo "PASS: One package for Manjaro and Arch" || echo "FAIL: One package for Manjaro and Arch"; }
   done
-  [ -z "$failed" ] || { say "a check for $name failed; its package is not in the folder"; return 1; }
+  [ -z "$failed" ] || { say "a check for $built failed; its package is not in the folder"; return 1; }
 
   file=$(ls "$work/out/new")
-  cp "$work/out/new/$file" "$dist/$folder/$([ "$name" = arch ] && echo "${file/-x86_64/-arch}" || echo "$file")" || return 70
-  [ "$name" != arch ] || file=${file/-x86_64/-arch}
+  cp "$work/out/new/$file" "$dist/$folder/$([ "$built" = arch ] && echo "${file/-x86_64/-arch}" || echo "$file")" || return 70
+  [ "$built" != arch ] || file=${file/-x86_64/-arch}
   echo "$state $file" > "$record"
   [[ $folder != *-test ]] || [ -n "$as" ] || echo "PASS: Uncommitted changes"
   say "$dist/$folder/$file"
@@ -238,47 +238,50 @@ esac
 
 # ----- on the workstation
 
-as= revision=1 refresh= action= systems=()
-while [ $# -gt 0 ]; do
-  case $1 in
-    --as) [[ ${2-} =~ ^[0-9]+(\.[0-9]+)+$ ]] || usage; as=$2; shift 2 ;;
-    --revision) [[ ${2-} =~ ^[1-9][0-9]*$ ]] || usage; revision=$2; shift 2 ;;
-    --refresh) refresh=1; shift ;;
-    --folder) [ $# = 1 ] || usage; action=folder; shift ;;
-    --still-fits) action=fits; [ "${2-}" != --played ] || { action=played; shift; }; [ $# = 1 ] || usage; shift ;;
-    --exec) [ $# -ge 3 ] || usage; action=exec; shift; break ;;
-    -*) usage ;;
-    *) break ;;
-  esac
-done
-[ -n "$action" ] || { [ $# -gt 0 ] || usage; action=build; }
-
-if [ $action = build ] && [ "$*" = all ]; then
-  while read -r name release _ _ _ part _; do
-    [ "$part" != folder ] || systems+=("$name:${release#-}")
-  done < <(table)
-elif [ $action = build ] || [ $action = exec ]; then
-  for entry; do
-    name=${entry%%:*} release=
-    [ "$name" = "$entry" ] || release=${entry#*:}
-    [[ $entry =~ ^[a-z]+(:[A-Za-z0-9.]+)?$ ]] && find_system "$name" "$release" || { echo "No such system: $entry" >&2; exit 64; }
-    if [ -n "${entry##*:*}" ] && [ -n "$release" ]; then   # no release named: each of the table
-      while read -r other each _; do [ "$other" != "$name" ] || systems+=("$name:$each"); done < <(table)
-    else
-      systems+=("$name:$release")
-    fi
-    [ $action != exec ] || { shift; systems=("${systems[0]}" "$@"); break; }
+main() {                     # read to its end before it runs, so that an edit meanwhile does no harm
+  local as= revision=1 refresh= action= systems=() entry name release other each part state suffix host key _
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --as) [[ ${2-} =~ ^[0-9]+(\.[0-9]+)+$ ]] || usage; as=$2; shift 2 ;;
+      --revision) [[ ${2-} =~ ^[1-9][0-9]*$ ]] || usage; revision=$2; shift 2 ;;
+      --refresh) refresh=1; shift ;;
+      --folder) [ $# = 1 ] || usage; action=folder; shift ;;
+      --still-fits) action=fits; [ "${2-}" != --played ] || { action=played; shift; }; [ $# = 1 ] || usage; shift ;;
+      --exec) [ $# -ge 3 ] || usage; action=exec; shift; break ;;
+      -*) usage ;;
+      *) break ;;
+    esac
   done
-fi
+  [ -n "$action" ] || { [ $# -gt 0 ] || usage; action=build; }
 
-find_laptop
-# What this is built from: the commit, and what differs from it.
-state=$(git rev-parse HEAD) suffix=
-if [ -n "$(git status --porcelain)" ]; then
-  suffix=-test
-  state+=-$( (git diff HEAD; git ls-files -oz --exclude-standard | xargs -0r cat) | sha256sum | cut -c1-12)
-elif [ "${*-}" = all ]; then
-  refresh=1
-fi
-[ -z "$as" ] || suffix=-test
-send_checkout "$state" "$suffix" "$as" "$revision" "$refresh" "$action" "${systems[@]}"
+  if [ $action = build ] && [ "$*" = all ]; then
+    while read -r name release _ _ _ part _; do
+      [ "$part" != folder ] || systems+=("$name:${release#-}")
+    done < <(table)
+  elif [ $action = build ] || [ $action = exec ]; then
+    for entry; do
+      name=${entry%%:*} release=
+      [ "$name" = "$entry" ] || release=${entry#*:}
+      [[ $entry =~ ^[a-z]+(:[A-Za-z0-9.]+)?$ ]] && find_system "$name" "$release" || { echo "No such system: $entry" >&2; exit 64; }
+      if [ -n "${entry##*:*}" ] && [ -n "$release" ]; then   # no release named: each of the table
+        while read -r other each _; do [ "$other" != "$name" ] || systems+=("$name:$each"); done < <(table)
+      else
+        systems+=("$name:$release")
+      fi
+      [ $action != exec ] || { shift; systems=("${systems[0]}" "$@"); break; }
+    done
+  fi
+
+  find_laptop
+  # What this is built from: the commit, and what differs from it.
+  state=$(git rev-parse HEAD) suffix=
+  if [ -n "$(git status --porcelain)" ]; then
+    suffix=-test
+    state+=-$( (git diff HEAD; git ls-files -oz --exclude-standard | xargs -0r cat) | sha256sum | cut -c1-12)
+  elif [ "${*-}" = all ]; then
+    refresh=1
+  fi
+  [ -z "$as" ] || suffix=-test
+  send_checkout "$state" "$suffix" "$as" "$revision" "$refresh" "$action" "${systems[@]}"
+}
+main "$@"; exit

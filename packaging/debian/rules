@@ -14,6 +14,3 @@ override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	ctest --test-dir obj-$(DEB_HOST_GNU_TYPE) -L core --no-tests=error --output-on-failure
 endif
-
-# For the failing checks: only the licence.
-override_dh_auto_install:
