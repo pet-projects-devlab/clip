@@ -16,6 +16,8 @@ clip_shell_tests(shell_test.js
     "Extension is switched off and on"
     "Desktop answers during slow and large copies"
     "Time for 63 MB")
+clip_shell_tests(desktop_test.js
+    "Clips come and go")
 
 add_test(NAME "Installed extension" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/installed.sh ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR}/gnome)
 set_tests_properties("Installed extension" PROPERTIES LABELS gnome)
@@ -43,4 +45,5 @@ clip_gjs_tests(link_test.js
     "Content that changes around a reading"
     "Method that does not exist"
     "Recorder with another interface"
-    "Recorders come and go")
+    "Recorders come and go"
+    "Process on the other side")

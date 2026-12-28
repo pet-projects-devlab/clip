@@ -2,6 +2,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {Channel} from '../extension/channel.js';
 import {Link} from '../extension/link.js';
 import {Watcher} from '../extension/watcher.js';
 import {call, check, equal, run, sleep, test, until} from './harness.js';
@@ -265,6 +266,27 @@ test('Recorders come and go', async () => {
     check(!extension.link.isActive, 'nothing of the link is left');
     await late.stop();
     equal(extension.logged, [], 'messages');
+});
+
+// The connecting side has to ask the socket, because D-Bus tells only the other one.
+test('Process on the other side', async () => {
+    const partner = new Partner();
+    partner.listen();
+    partner.takeName();
+    const [, own] = GLib.file_get_contents('/proc/self/stat');
+    const channel = new Channel({
+        name: 'org.clip.Recorder', socket: 'extension.sock', who: 'the test', version: '1', log: printerr, retryMs: 50,
+        theirs: {path: '/org/clip/Recorder', iface: 'org.clip.Recorder1'},
+        ours: {path: '/org/clip/Extension', xml: '<node><interface name="org.clip.Extension1"/></node>', object: {}},
+        onWelcome: () => {}, onEnd: () => {},
+    });
+    equal(channel.pid, 0, 'before the connection');
+    channel.start();
+    await until(() => channel.isWelcome, 'the connection');
+    equal(channel.pid, Number.parseInt(new TextDecoder().decode(own)), 'process');
+    channel.stop();
+    equal(channel.pid, 0, 'after the connection');
+    await partner.stop();
 });
 
 run(ARGV);

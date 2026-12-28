@@ -8,6 +8,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         active_programs_test.cpp
         desktop_entries_test.cpp
         extension_source_test.cpp
+        gnome_quick_test.cpp
         gnome_test.cpp
         handover_test.cpp
         kwin_programs_test.cpp
