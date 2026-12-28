@@ -532,3 +532,22 @@ TEST_CASE("Pasting makes a deletion final")
     CHECK_FALSE(test.child("undoOffer")->isVisible());
     CHECK(test.titles() == QStringList{"beta", "gamma"});
 }
+
+TEST_CASE("Paste of the main window is taken over")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    one.played.desktop.areKeysUp = false;
+    test.press(Qt::Key_Return);
+    REQUIRE(eventually([&] { return QApplication::clipboard()->text() == u"alpha"; }));
+    one.played.paste.takeOver(); // by the function for pasting without formatting
+    CHECK(one.saysCopied());
+    CHECK(one.isOpen());
+    one.played.desktop.areKeysUp = true;
+    test.press(Qt::Key_Down); // the window takes keys as before
+    CHECK(eventually([&] { return test.selected() == u"beta"; }));
+    test.press(Qt::Key_Return);
+    CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    CHECK(QApplication::clipboard()->text() == u"beta");
+    CHECK_FALSE(one.isOpen());
+}

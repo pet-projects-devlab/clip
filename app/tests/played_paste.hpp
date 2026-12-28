@@ -19,11 +19,23 @@ public:
     QStringList sent; // the names of the targets that have got keys
     int activated = 0;
     bool areKeysUp = true;
+    std::function<void()> beforeActive; // happens while the desktop is asked for the active window
 
     void tellChange() { emit changed(); }
 
     Access access() const override { return where; }
     std::optional<app::Target> active() const override { return where == Access::Ready ? below : std::nullopt; }
+    void askActive(std::function<void(std::optional<app::Target>)> answer) override
+    {
+        if (!beforeActive) {
+            answer(active());
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, answer = std::move(answer)] {
+            std::exchange(beforeActive, {})();
+            answer(active());
+        }, Qt::QueuedConnection);
+    }
     std::optional<app::Target> lastUsed() const override { return where == Access::Ready ? before : std::nullopt; }
     void activate(const app::Target&) override { ++activated; }
     void askReleased(std::function<void(bool)> answer) override

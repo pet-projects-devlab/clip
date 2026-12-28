@@ -1181,3 +1181,61 @@ TEST_CASE("Nothing is called copied before it is")
     CHECK(notifications.told.value(0).title == u"Скопировано. Нажмите Ctrl+V");
     CHECK(QApplication::clipboard()->text() == u"text 5");
 }
+
+TEST_CASE("Program below is asked for when the window opens")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target("old");
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    played.desktop.beforeActive = [&] { played.desktop.below = PlayedPasteDesktop::target("new"); };
+    test.quick->open();
+    test.quick->toggle(); // the hotkey once more, before the desktop has answered
+    test.show();
+    CHECK(test.said("quickEnter") == u"вставить");
+    test.hit(Qt::Key_Return);
+    CHECK(eventually([&] { return played.desktop.sent == QStringList{"new"}; }));
+    SECTION("closed before the answer")
+    {
+        played.desktop.beforeActive = [] {};
+        test.quick->open();
+        test.quick->close(); // as when Clip quits
+        QTest::qWait(100);
+        CHECK_FALSE(test.quick->isVisible());
+    }
+}
+
+TEST_CASE("Paste of the small window is taken over")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
+    played.desktop.areKeysUp = false;
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    {
+        std::optional<Occupied> busy;
+        const bool isRead = GENERATE(true, false);
+        INFO((isRead ? "after the entry has been copied" : "before"));
+        if (!isRead)
+            busy.emplace(*test.service);
+        test.hit(Qt::Key_Return);
+        if (isRead)
+            REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+        QTest::qWait(50);
+        played.paste.takeOver(); // by the function for pasting without formatting
+        if (busy)
+            busy->release();
+    }
+    CHECK(eventually([&] { return !test.quick->isVisible(); }));
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.value(0).title == u"Скопировано. Нажмите Ctrl+V");
+    CHECK(QApplication::clipboard()->text() == u"text 5");
+    CHECK(played.desktop.sent.isEmpty());
+}
