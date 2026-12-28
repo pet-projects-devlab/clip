@@ -1,3 +1,4 @@
+#include "../../recorder/tests/eventually.hpp"
 #include "helpers.hpp"
 #include "program_files.hpp"
 
@@ -123,6 +124,19 @@ TEST_CASE("Start in the middle of an update")
     CHECK(test.files->isReplaced());
     test.wait(60 * second);
     CHECK(test.files->isSettled());
+}
+
+TEST_CASE("Files settle without waiting for the next look")
+{
+    Watched test;
+    ProgramFiles::Times times;
+    times.lookMs = 60'000;
+    times.settleMs = 300;
+    ProgramFiles files(test.paths, times);
+    test.install(test.paths.program);
+    files.look();
+    CHECK_FALSE(files.isSettled());
+    CHECK(clip::test::eventually([&] { return files.isSettled(); }, 2'000));
 }
 
 TEST_CASE("One file is missing for long")

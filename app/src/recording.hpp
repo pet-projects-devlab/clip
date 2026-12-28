@@ -27,7 +27,7 @@ public:
         const ProgramFiles* files = nullptr; // knows the recorder of this version, also after an update
         QString platform;           // for it; empty means the one of this session
         bool isSessionStart = false; // on a desktop that puts back what the last session had on the clipboard
-        int adoptMs = 1'000;        // for a recorder that is still running
+        int adoptMs = handover::timeFor("adopt", 1'000);        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open

@@ -27,7 +27,7 @@ class Installed {
 public:
     explicit Installed(const QString& times = {}, const QStringList& settings = {})
         : clip(RunningClip::Quitting,
-               QStringList{"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000" + (times.isEmpty() ? times : ',' + times),
+               QStringList{"CLIP_TEST_TIMES=files-look=100,files-settle=600,take-over=100,check=2000,quiet=100" + (times.isEmpty() ? times : ',' + times),
                            "LANGUAGE=ru", "LC_ALL=ru_RU.UTF-8"} + settings)
     {}
 
@@ -252,11 +252,13 @@ TEST_CASE("Kept out content survives the update")
 {
     Installed test;
     REQUIRE(test.clip.records("before"));
-    const Offering password({"--text", "hunter2", "--mark", "secret"});
+    Offering password({"--text", "hunter2", "--mark", "secret"});
     QTest::qWait(300);
+    const auto requests = password.requests();
     test.update();
     REQUIRE(test.becomesNew());
     QTest::qWait(1'000);
+    CHECK(password.requests() == requests); // the new version knows it from the old one, not from the mark
     CHECK(test.clip.titles() == QStringList{"before"});
     CHECK(test.clip.records("after"));
 }
@@ -400,7 +402,7 @@ TEST_CASE("Update with an unusable history")
         CHECK(test.clip.records("after"));
 }
 
-TEST_CASE("Paste is under way after an update")
+TEST_CASE("Pasting counts as use of Clip")
 {
     Installed test;
     REQUIRE(test.clip.records("before"));
@@ -535,4 +537,28 @@ TEST_CASE("Recorder gives up a reading after an update")
     CHECK(test.clip.recorders().isEmpty()); // never the new one beside the old Clip
     CHECK(test.clip.records("after"));
     CHECK(test.oldRecorders().size() == 1);
+}
+
+TEST_CASE("Recorder starts at once after an update")
+{
+    // A Clip that is started waits this long for a recorder that may still be running. After an update none can.
+    Installed test("adopt=7000");
+    test.update();
+    CHECK(test.becomesNew(5'000));
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Update waits for a pause between copies")
+{
+    Installed test("quiet=3000");
+    test.openWindow();
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    REQUIRE(test.clip.records("first"));
+    test.clip.process.write("close\n");
+    CHECK(test.staysOld(1'500));
+    CHECK(test.clip.records("second"));
+    CHECK(test.staysOld(1'500));
+    CHECK(test.becomesNew());
+    CHECK(test.clip.titles() == QStringList{"second", "first"});
 }
