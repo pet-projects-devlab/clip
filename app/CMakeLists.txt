@@ -56,6 +56,7 @@ add_library(clip_app STATIC
     src/paste_x11.cpp
     src/held_keys.cpp
     src/picture_reader.cpp
+    src/plain_paste.cpp
     src/plasma_windows.cpp
     src/picture_saver.cpp
     src/picture_view.cpp

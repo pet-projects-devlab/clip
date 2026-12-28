@@ -57,6 +57,9 @@ public:
     void requested(qint64 bytes);
     void end(); // releases every key, says nothing
     const PasteRequest& request() const { return m_request; } // the last one
+    // Whether keys are on their way or were a moment ago. What is called by a key combination then may have been called
+    // by them.
+    bool mayHavePressed() const;
     bool isBusy() const { return m_step != Step::Idle && m_step != Step::Late; }
 
 signals:
@@ -92,6 +95,7 @@ private:
     bool m_isCopied = false;
     bool m_isWindowClosed = false;
     qint64 m_pressedAt = 0;
+    std::optional<qint64> m_keysUpAt; // the last ones, by monotonicNow()
     qint64 m_heldMs = 0; // from then until every key was up
     QList<Asked> m_asked; // since the keys were begun
     std::function<void(qint64)> m_prepareReader;

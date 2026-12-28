@@ -435,7 +435,10 @@ void MainWindow::openMenu()
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     if (m_hotkeys) {
-        for (const Function function : {Function::Quick, Function::History}) {
+        QList<Function> functions{Function::Quick, Function::History};
+        if (m_hotkeys->kind() != Hotkeys::Kind::None)
+            functions << Function::Plain; // elsewhere Clip cannot paste
+        for (const Function function : std::as_const(functions)) {
             connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
                     openHotkeySettings();

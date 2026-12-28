@@ -31,11 +31,14 @@ inline constexpr Text hotkeyTaken{
     u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
 inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
                                    u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
+inline constexpr Text plainByHand{u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду %1.",
+                                  u"You can paste without formatting by a key of your own: add the command %1 in the keyboard settings."};
 inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
 inline constexpr Text notSet{u"не задано", u"not set"};
 inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
 inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
+inline constexpr Text pastePlain{u"Вставить без оформления", u"Paste without formatting"};
 inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
 inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
@@ -213,6 +216,8 @@ inline constexpr Text historyBusy{u"История занята другой п�
 inline constexpr Text diskFull{u"На диске нет места.", u"The disk is full."};
 inline constexpr Text cannotOpen{u"Не удалось открыть историю.", u"The history could not be opened."};
 
+inline constexpr Text copyNotInHistory{u"Этой копии нет в истории, вставить без оформления нельзя",
+                                       u"This copy is not in the history, so it cannot be pasted without formatting"};
 inline constexpr Text noPlainText{u"В этой записи нет простого текста", u"This entry has no plain text"};
 inline constexpr Text readFailed{u"Не удалось прочитать историю: %1.", u"The history could not be read: %1."};
 inline constexpr Text copyFailed{u"Не удалось скопировать: %1", u"Could not copy: %1"};

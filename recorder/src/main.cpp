@@ -90,6 +90,12 @@ int main(int argc, char** argv)
         else
             goOn();
     }, Qt::QueuedConnection);
+    QObject::connect(&link, &recorder::Link::currentAsked, &app, [&](quint64 question) {
+        if (reader)
+            reader->askCurrent([&link, question](quint64 copy) { link.answerCurrent(question, copy); });
+        else
+            link.answerCurrent(question, 0);
+    }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
     const handover::TerminationRequest termination;
     QObject::connect(&termination, &handover::TerminationRequest::received, &link, [&link] { link.finish(1'000); });

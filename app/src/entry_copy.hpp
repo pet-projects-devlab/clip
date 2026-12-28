@@ -30,6 +30,9 @@ struct Desktop {
 void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context, std::function<void(const CopyOutcome&)> callback,
                const Desktop& desktop = {});
 
+// Whether the entry that Clip has just offered is really on the clipboard. Not told if the context has gone.
+void confirmCopy(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback);
+
 QString copyFailure(const CopyOutcome& outcome, const Wording& wording);
 
 } // namespace clip::app

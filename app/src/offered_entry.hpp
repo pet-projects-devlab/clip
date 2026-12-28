@@ -2,6 +2,8 @@
 
 #include <QMimeData>
 
+#include <memory>
+
 namespace clip::app {
 
 // An entry on the clipboard. It tells when somebody asks for its data, before they go out.
@@ -13,6 +15,8 @@ public:
 
     // The one that Clip offers now; null if another program has the clipboard.
     static const OfferedEntry* current();
+    // Puts one on the clipboard, also when Clip does not have the keyboard.
+    static void offer(std::unique_ptr<QMimeData> entry);
 
 signals:
     void asked(qint64 bytes) const;

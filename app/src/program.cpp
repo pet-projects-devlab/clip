@@ -1,6 +1,7 @@
 #include "program.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
+#include "plain_paste.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -29,6 +30,7 @@ const QString busPath = QStringLiteral("/org/clip/Clip");
 const QString busInterface = QStringLiteral("org.freedesktop.Application");
 const QString tokenName = QStringLiteral("activation-token");
 const QString quickAction = QStringLiteral("quick");
+const QString plainAction = QStringLiteral("paste-plain");
 
 void takeToken(const QString& token)
 {
@@ -49,6 +51,8 @@ public slots:
     {
         if (name == quickAction)
             m_program->toggleQuick(platformData.value(tokenName).toString());
+        else if (name == plainAction)
+            m_program->pastePlain();
     }
 
 private:
@@ -101,6 +105,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);
+    m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
     new Activation(this);
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
@@ -129,6 +134,7 @@ ClipApp::~ClipApp()
     m_hotkeys.reset();
     m_notification.reset();
     m_tray.reset();
+    m_plain.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
@@ -165,17 +171,19 @@ ClipApp::Start ClipApp::start(Show show)
                 m_window->showFresh();
             else if (show == Show::Quick)
                 m_quick->open();
+            else if (show == Show::PastePlain)
+                m_plain->start(); // nothing is known of the present copy, and that is said
             return Start::Running;
         }
         if (show == Show::Nothing) {
             bus.unregisterObject(busPath);
             return Start::HandedOver;
         }
-        const bool isQuick = show == Show::Quick;
+        const QString action = show == Show::Quick ? quickAction : show == Show::PastePlain ? plainAction : QString();
         QDBusMessage call = QDBusMessage::createMethodCall(busName, busPath, busInterface,
-                                                           isQuick ? QStringLiteral("ActivateAction") : QStringLiteral("Activate"));
-        if (isQuick)
-            call << quickAction << QVariantList();
+                                                           action.isEmpty() ? QStringLiteral("Activate") : QStringLiteral("ActivateAction"));
+        if (!action.isEmpty())
+            call << action << QVariantList();
         call << QVariantMap{{tokenName, qEnvironmentVariable("XDG_ACTIVATION_TOKEN")}};
         const QDBusMessage answer = bus.call(call, QDBus::Block, 5'000);
         if (answer.type() == QDBusMessage::ReplyMessage)
@@ -202,12 +210,18 @@ void ClipApp::toggleQuick(const QString& token)
     m_quick->toggle();
 }
 
+void ClipApp::pastePlain() { m_plain->start(); }
+
 void ClipApp::endPaste() { m_paste->end(); }
 
 void ClipApp::hotkeyPressed(Function function)
 {
     if (function == Function::Quick) {
         m_quick->toggle();
+        return;
+    }
+    if (function == Function::Plain) {
+        pastePlain();
         return;
     }
     m_window->showFresh();

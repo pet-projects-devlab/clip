@@ -17,6 +17,8 @@
 
 namespace clip::app {
 
+class PlainPaste;
+
 // The one Clip of a user's session: the history, its window and the name on the session bus. Needs a QApplication.
 class ClipApp : public QObject {
     Q_OBJECT
@@ -31,7 +33,7 @@ public:
     ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {});
     ~ClipApp() override;
 
-    enum class Show { Window, Quick, Nothing };
+    enum class Show { Window, Quick, PastePlain, Nothing };
     Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
@@ -44,6 +46,7 @@ public:
     void activate(const QString& token);
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
+    void pastePlain(); // what is on the clipboard
     void endPaste(); // before Clip ends
 
 signals:
@@ -63,6 +66,7 @@ private:
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
+    std::unique_ptr<PlainPaste> m_plain;
     const Wording m_wording;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
