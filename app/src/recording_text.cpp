@@ -31,7 +31,10 @@ QString recordingText(const Recording& recording, const Wording& wording)
 {
     switch (recording.state()) {
     case Recording::State::On: return wording(text::recordingOn);
-    case Recording::State::Paused: return wording(text::recordingPaused);
+    case Recording::State::Paused:
+        if (const std::optional<QDateTime> end = recording.pausedUntil())
+            return wording(text::recordingPausedUntil, wording.time(*end));
+        return wording(text::recordingPaused);
     case Recording::State::NotWorking:
         return wording(text::recordingFails, troubleText(recording, wording));
     case Recording::State::Starting: return wording(text::recordingStarts);

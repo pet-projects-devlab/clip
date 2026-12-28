@@ -4,9 +4,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 namespace clip::app {
 
@@ -40,17 +43,56 @@ bool isPicture(const NewEntry& copy)
     return copy.files.isEmpty() && has("image/") && !has("text/plain");
 }
 
-bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture)
+bool isIn(const HistoryStore::Range& range, qint64 ms, bool picture, const std::optional<Program>& program)
 {
-    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || picture);
+    return (!range.fromMs || ms >= *range.fromMs) && (!range.toMs || ms < *range.toMs) && (!range.picturesOnly || picture)
+        && (range.programIds.isEmpty() || (program && range.programIds.contains(program->id, Qt::CaseInsensitive)));
 }
 
 // Names of notes.
 const QString pausedNote = QStringLiteral("paused");
-const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what was copied during a pause, or in the last session
+const QString keptOutNote = QStringLiteral("kept-out"); // the clipboard may still hold what must stay out
 const QString startedNote = QStringLiteral("started");
 
+constexpr qint64 longestPauseMs = 24 * 3'600'000;
+
+// The end of a pause, by a clock that starts with the computer. An older clip does not know it and sees a pause without an end.
+QString pauseEndFile() { return QFileInfo(socketPath()).path() + QStringLiteral("/paused-until"); }
+
+void writePauseEnd(std::optional<qint64> end)
+{
+    const QString path = pauseEndFile();
+    if (end) {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly) && file.write(QByteArray::number(*end) + '\n') > 0 && file.commit())
+            return;
+        qWarning("clip: the end of the pause cannot be noted: %s", qPrintable(file.errorString()));
+    }
+    QFile::remove(path);
+}
+
+// Nothing if it cannot be a noted one.
+std::optional<qint64> readPauseEnd(qint64 now)
+{
+    QFile file(pauseEndFile());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray line = file.read(100);
+    bool isNumber = false;
+    const qint64 end = line.chopped(line.endsWith('\n') ? 1 : 0).toLongLong(&isNumber);
+    if (!line.endsWith('\n') || !isNumber || end < 0 || end - now > longestPauseMs)
+        return {};
+    return end;
+}
+
 } // namespace
+
+qint64 awakeMs()
+{
+    timespec now {};
+    ::clock_gettime(CLOCK_BOOTTIME, &now);
+    return now.tv_sec * 1'000LL + now.tv_nsec / 1'000'000;
+}
 
 Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisible, Settings settings)
     : m_service(service), m_isWindowVisible(std::move(isWindowVisible)), m_settings(std::move(settings)),
@@ -71,6 +113,9 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_replace.setSingleShot(true);
     m_replace.setInterval(m_settings.replaceMs);
     connect(&m_replace, &QTimer::timeout, this, &Recording::startNewHistory);
+    m_pauseCheck.setSingleShot(true);
+    m_pauseCheck.setTimerType(Qt::PreciseTimer);
+    connect(&m_pauseCheck, &QTimer::timeout, this, &Recording::checkPause);
 }
 
 Recording::~Recording()
@@ -89,8 +134,14 @@ void Recording::start()
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     m_present.paused = m_notes.has(pausedNote);
     m_present.keptOut = m_present.paused || m_notes.has(keptOutNote);
+    if (m_present.keptOut)
+        noteKeptOut(true);
+    if (m_present.paused) {
+        m_pauseEnd = readPauseEnd(m_settings.awakeMs());
+        checkPause();
+    }
     const bool isFirst = !m_notes.has(startedNote); // in this login
-    m_present.isLogin = m_isLogin = m_settings.isSessionStart && isFirst;
+    m_present.isLogin = m_settings.isSessionStart && isFirst;
     if (isFirst)
         m_notes.set(QLatin1StringView(refillNote), true);
     m_notes.set(startedNote, true);
@@ -124,11 +175,62 @@ void Recording::dismissLoop()
     emit changed();
 }
 
+std::optional<QDateTime> Recording::pausedUntil() const
+{
+    if (!m_present.paused || !m_pauseEnd)
+        return {};
+    return QDateTime::fromMSecsSinceEpoch(m_settings.wallMs() + *m_pauseEnd - m_settings.awakeMs());
+}
+
+void Recording::pauseFor(std::optional<std::chrono::minutes> length)
+{
+    m_pauseEnd.reset();
+    if (length)
+        m_pauseEnd = m_settings.awakeMs() + std::chrono::milliseconds(*length).count();
+    writePauseEnd(m_pauseEnd); // first, or a pause that begins would have none for a moment
+    if (m_present.paused)
+        emit changed();
+    else
+        switchPause(true);
+    checkPause();
+}
+
+// Qt's timers stand still while the computer sleeps, so the clock is looked at now and then.
+void Recording::checkPause()
+{
+    if (!m_pauseEnd || !m_present.paused || m_finish) // when Clip ends, the next start does it
+        return;
+    const qint64 left = *m_pauseEnd - m_settings.awakeMs();
+    if (left <= 0) {
+        setPaused(false);
+        return;
+    }
+    const QDateTime end = *pausedUntil();
+    if (!m_shownPauseEnd.isValid() || std::abs(m_shownPauseEnd.msecsTo(end)) > 1'000) { // somebody has set the clock
+        m_shownPauseEnd = end;
+        emit changed();
+    }
+    m_pauseCheck.start(static_cast<int>(std::min<qint64>(left, m_settings.pauseCheckMs)));
+}
+
 void Recording::setPaused(bool on)
 {
-    if (on == m_present.paused)
+    if (on) {
+        if (!m_present.paused || m_pauseEnd)
+            pauseFor({});
         return;
-    m_notes.set(keptOutNote, true); // first, so that no moment is without one of them
+    }
+    if (!m_present.paused)
+        return;
+    m_pauseCheck.stop();
+    m_pauseEnd.reset();
+    switchPause(false);
+    writePauseEnd({}); // last, or the pause would have no end for a moment
+}
+
+void Recording::switchPause(bool on)
+{
+    noteKeptOut(true); // first, so that no moment is without one of them
     m_notes.set(pausedNote, on);
     m_present = {};
     m_present.paused = on;
@@ -136,6 +238,12 @@ void Recording::setPaused(bool on)
     if (m_connection)
         m_connection->send(Pause{on});
     emit changed();
+}
+
+void Recording::noteKeptOut(bool on)
+{
+    if (std::exchange(m_isKeptOutNoted, on) != on)
+        m_notes.set(keptOutNote, on);
 }
 
 void Recording::setRules(const Rules& rules)
@@ -159,7 +267,7 @@ void Recording::sendRules()
 
 void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
 {
-    const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry)); };
+    const auto isMeant = [&](const Waiting& copy) { return isIn(range, copy.entry.copiedAtMs, isPicture(copy.entry), copy.entry.program); };
     if (m_isSaving) {
         const auto saving = std::ranges::find(m_waiting, m_savingId, &Waiting::id);
         m_isForgotten = m_isForgotten || saving == m_waiting.end() || isMeant(*saving);
@@ -182,8 +290,8 @@ void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
     if (m_forgotten.size() > 20)
         m_forgotten.removeFirst();
 
-    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_isLastTakenPicture)) {
-        m_notes.set(keptOutNote, true);
+    if (!m_lastTaken || isIn(range, m_lastTakenMs, m_isLastTakenPicture, m_lastTakenProgram)) {
+        noteKeptOut(true);
         m_present.keptOut = true;
     }
     forgetTrouble();
@@ -319,9 +427,10 @@ void Recording::disconnected()
     const std::optional<Stage> reading = std::exchange(m_reading, {});
     if (m_present.paused)
         m_present.keptOut = true;
-    else if (reading == Stage::Mark)
-        m_present.keptOut = true; // it may be a password
-    else if (reading)
+    else if (reading == Stage::Mark) { // it may be a password, or from an excluded program
+        m_present.keptOut = true;
+        noteKeptOut(true);
+    } else if (reading)
         tryFailed();
     if (m_finish)
         endWhenDone();
@@ -389,8 +498,8 @@ void Recording::take(const Reading& reading)
     m_reading = reading.stage;
     if (m_present.paused)
         return; // begun before the pause; the content stays kept out
-    if (m_present.keptOut)
-        m_notes.set(keptOutNote, false); // another content has come
+    if (reading.stage == Stage::Mark)
+        m_isCopyCleared = false;
     if (m_present.fingerprint != reading.fingerprint || !reading.isPresent)
         m_triesBefore = 0;
     if (m_triesBefore == 0)
@@ -404,9 +513,9 @@ void Recording::take(const ReadingDone& done)
     m_reading.reset();
     if (m_present.paused)
         return;
-    m_present.keptOut = done.result == ReadingResult::KeptOut || done.result == ReadingResult::NotACopy;
-    if (std::exchange(m_isLogin, false) && done.result == ReadingResult::KeptOut)
-        m_notes.set(keptOutNote, true);
+    const bool isCleared = std::exchange(m_isCopyCleared, false);
+    m_present.keptOut = isCleared || done.result == ReadingResult::KeptOut || done.result == ReadingResult::NotACopy;
+    noteKeptOut(isCleared || done.result == ReadingResult::KeptOut); // only now, so that no moment is without it
     if (done.result == ReadingResult::Failed) {
         tryFailed();
     } else {
@@ -495,10 +604,12 @@ void Recording::take(const Copy& copy)
     m_lastTaken = identity;
     m_lastTakenMs = copy.entry.copiedAtMs;
     m_isLastTakenPicture = isPicture(copy.entry);
+    m_lastTakenProgram = copy.entry.program;
     if (std::ranges::any_of(m_forgotten, [&](const auto& cleared) {
-            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, m_isLastTakenPicture);
+            return m_lastTakenMs < cleared.second && isIn(cleared.first, m_lastTakenMs, m_isLastTakenPicture, m_lastTakenProgram);
         })) {
-        m_notes.set(keptOutNote, true);
+        m_isCopyCleared = true;
+        noteKeptOut(true);
         m_connection->send(Settled{copy.number});
         return;
     }

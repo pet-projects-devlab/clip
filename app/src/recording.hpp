@@ -6,16 +6,21 @@
 #include "process.hpp"
 #include "session_notes.hpp"
 
+#include <QDateTime>
 #include <QLocalServer>
 #include <QPointer>
 #include <QTimer>
 
 #include <array>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <memory>
 
 namespace clip::app {
+
+// A clock that nobody sets and that goes on during sleep.
+qint64 awakeMs();
 
 // Takes the copies from clip-recorder and saves them. Whatever cannot be saved now stays in memory and is tried again.
 class Recording : public QObject {
@@ -29,6 +34,9 @@ public:
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
+        int pauseCheckMs = 5'000; // at most between two looks at the clock while a pause has an end
+        std::function<qint64()> awakeMs = &app::awakeMs;
+        std::function<qint64()> wallMs = &QDateTime::currentMSecsSinceEpoch; // the time of day
         GnomeExtension::Times extension;
         QDBusConnection bus = QDBusConnection::sessionBus();
     };
@@ -51,9 +59,12 @@ public:
     // Call it before the history is opened.
     void start();
 
-    // Nothing is read during a pause. It ends with the session.
-    void setPaused(bool on);
+    // Nothing is read during a pause. It ends with the session, or before that at its end, if it has one. A new call changes
+    // the end of one that is on.
+    void pauseFor(std::optional<std::chrono::minutes> length);
+    void setPaused(bool on); // without an end
     bool isPaused() const { return m_present.paused; }
+    std::optional<QDateTime> pausedUntil() const;
 
     // What the recorder must not read; counts at once.
     void setRules(const handover::Rules& rules);
@@ -63,7 +74,7 @@ public:
     void startNewHistory();
     void windowClosed();
 
-    // Drops the copies of this time that are not saved yet, also those that are still on their way, and keeps the content of
+    // Drops the copies of this time and of these programs that are not saved yet, also those that are still on their way, and keeps the content of
     // the clipboard out if it belongs to them. What is being saved at this moment comes before everything the history is
     // asked for from now on.
     void forget(const HistoryStore::Range& range, qint64 nowMs);
@@ -144,6 +155,10 @@ private:
     static Identity identityOf(const QList<Format>& formats, const QList<FileDetails>& files, const std::optional<QSize>& imageSize);
 
     void sendRules();
+    void switchPause(bool on);
+    void checkPause();
+    // For the next start: what is on the clipboard must not be read then.
+    void noteKeptOut(bool on);
     void historyOpened(const Result<Opening>& opening);
     void startRecorder();
     void connected();
@@ -197,7 +212,8 @@ private:
     quint64 m_lastNumber = 0; // the highest one taken from it
     handover::Rules m_rules;
     handover::Welcome m_present; // what a new recorder has to know about the content of the clipboard
-    bool m_isLogin = false;      // until the first content after it has come
+    bool m_isKeptOutNoted = false;
+    bool m_isCopyCleared = false; // the one of the present reading
     int m_triesBefore = 0;       // of this content, by earlier recorders
     std::optional<handover::Stage> m_reading; // that has not ended
 
@@ -211,6 +227,7 @@ private:
     quint64 m_lastQuestion = 0;
     qint64 m_lastTakenMs = 0; // when it was copied
     bool m_isLastTakenPicture = false;
+    std::optional<Program> m_lastTakenProgram;
     QList<std::pair<HistoryStore::Range, qint64>> m_forgotten; // times that were cleared, and when
     bool m_isOpen = false;
     bool m_isOpening = false; // asked for from here
@@ -219,6 +236,10 @@ private:
     bool m_isForgotten = false; // it was cleared meanwhile
     QTimer m_again;
     QTimer m_replace; // the damaged history
+
+    std::optional<qint64> m_pauseEnd; // by awakeMs()
+    QDateTime m_shownPauseEnd;
+    QTimer m_pauseCheck;
 
     std::optional<QDeadlineTimer> m_finish;
     bool m_isOver = false;

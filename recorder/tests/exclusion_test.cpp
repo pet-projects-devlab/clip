@@ -657,6 +657,8 @@ TEST_CASE("Excluded copy stays out after a restart")
     reading.stop();
     const QDir folder(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/clip");
     for (const QString& note : folder.entryList(QDir::Files | QDir::Hidden)) {
+        if (note == "recorder.lock") // of Qt: the process and the computer
+            continue;
         INFO(note.toStdString());
         CHECK(bytesOf(folder.filePath(note)) == "5"); // the login and nothing else
     }

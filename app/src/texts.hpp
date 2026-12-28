@@ -242,6 +242,7 @@ inline constexpr Text reasonUnknown{u"неизвестная ошибка", u"un
 
 inline constexpr Text recordingOn{u"Запись включена", u"Recording is on"};
 inline constexpr Text recordingPaused{u"Запись приостановлена", u"Recording is paused"};
+inline constexpr Text recordingPausedUntil{u"Запись приостановлена до %1", u"Recording is paused until %1"};
 inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
 inline constexpr Text recordingStarts{u"Запись запускается", u"Recording is starting"};
 inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
