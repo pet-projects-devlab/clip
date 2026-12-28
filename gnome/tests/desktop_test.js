@@ -215,6 +215,8 @@ test('Windows for Clip', () => withClip([EDITOR], async clip => {
         await opened(monitor);
     equal(complaints(), before, 'complaints of Mutter');
 
+    await helper('MoveTo', '(si)', EDITOR, 0); // what is on the second screen is on every workspace
+
     // The other window: covered, minimised, on another workspace. It is never moved.
     const window = openWindow(main, 500, 350);
     window.present();
@@ -241,7 +243,7 @@ test('Windows for Clip', () => withClip([EDITOR], async clip => {
     // A second screen with scale 2, and one that is smaller than the window.
     await setScale(2);
     await opened(1);
-    await opened(1, 900, 700);
+    await opened(1, 900, 800);
     await opened(0);
     await setScale(1);
 
@@ -259,6 +261,8 @@ test('Reports about windows', () => withClip([EDITOR, OTHER, THIRD], async (clip
     const reports = () => clip.said.filter(({method, values}) => method === 'Gone' || (method === 'Active' && values[0][0] !== 0));
     const about = ({method, values}) => method === 'Gone' ? `gone ${names.get(values[0])}` : `active ${values[0][4]}`;
     const names = new Map();
+    for (const id of [EDITOR, OTHER, THIRD])
+        await helper('MoveTo', '(si)', id, 0); // what is on the second screen is on every workspace
     const note = () => reports().filter(({method}) => method === 'Active').forEach(({values: [window]}) => names.set(window[0], window[4]));
     let seen = 0;
     const next = async (...expected) => {

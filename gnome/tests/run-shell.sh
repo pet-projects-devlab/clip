@@ -47,7 +47,7 @@ gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
 
 log=$CLIP_SHELL_HOME/shell.log
 second=()
-[ "${CLIP_SHELL_MONITORS-1}" = 1 ] || second=(--virtual-monitor 1024x768)
+[ "${CLIP_SHELL_MONITORS-1}" = 1 ] || second=(--virtual-monitor 1920x1200)
 gnome-shell --headless --wayland-display=clip-shell --virtual-monitor 1280x800 ${second[@]+"${second[@]}"} > "$log" 2>&1 &
 shell=$!
 started=

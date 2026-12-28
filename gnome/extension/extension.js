@@ -6,11 +6,13 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Desktop} from './desktop.js';
 import {Link} from './link.js';
 import {Watcher} from './watcher.js';
 
+const {NORMAL, DIALOG, MODAL_DIALOG, UTILITY} = Meta.WindowType;
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 
 export default class ClipExtension extends Extension {
@@ -31,7 +33,22 @@ export default class ClipExtension extends Extension {
             version: this.metadata['version-name'] ?? '',
             log,
         });
-        this._desktop = new Desktop({version: this.metadata['version-name'] ?? '', log});
+        this._desktop = new Desktop({
+            shell: {
+                display: global.display,
+                activeWorkspace: () => global.workspace_manager.get_active_workspace(),
+                isOrdinary: window => [NORMAL, DIALOG, MODAL_DIALOG, UTILITY].includes(window.get_window_type()),
+                isX11: window => window.get_client_type() === Meta.WindowClientType.X11,
+                programOf: window => {
+                    const app = this._tracker.get_window_app(window);
+                    return app && !app.is_window_backed() ? {id: app.get_id().replace(/\.desktop$/, ''), name: app.get_name()} : null;
+                },
+                grab: accelerator => this._grab(accelerator),
+                release: action => this._release(action),
+            },
+            version: this.metadata['version-name'] ?? '',
+            log,
+        });
         this._ownerHandler = this._selection.connect('owner-changed', (_selection, type, source) => {
             if (type === CLIPBOARD)
                 this._watcher.ownerChanged(source);
@@ -62,6 +79,25 @@ export default class ClipExtension extends Extension {
         if (!app.is_window_backed())
             return {id: app.get_id(), name: app.get_name(), windowClass: null};
         return {id: '', name: '', windowClass: app.get_windows()[0]?.get_wm_class() ?? ''};
+    }
+
+    // Works only while neither the overview nor a menu nor a dialog of the Shell is open.
+    _grab(accelerator) {
+        const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+        if (action === Meta.KeyBindingAction.NONE) // somebody has it
+            return 0;
+        try {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        } catch (error) {
+            global.display.ungrab_accelerator(action);
+            throw error;
+        }
+        return action;
+    }
+
+    _release(action) {
+        global.display.ungrab_accelerator(action);
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
     }
 
     _transfer(format, stream, cancellable, done) {
