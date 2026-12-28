@@ -632,7 +632,9 @@ void MainWindow::entriesHidden()
     if (m_state != State::Open || !isVisible() || m_searchDelay.isActive())
         return;
     const EntrySummary* entry = selected();
-    askForList(m_isOutdated || !entry ? m_keep : std::optional(*entry), m_isOutdated && !m_isForNews ? HistoryService::Sender::User : HistoryService::Sender::Recorder);
+    using Sender = HistoryService::Sender;
+    const bool isUserWaiting = m_isOutdated && !m_isForNews;
+    askForList(m_isOutdated || !entry ? m_keep : std::optional(*entry), isUserWaiting ? Sender::User : Sender::Recorder);
 }
 
 void MainWindow::copySaved()

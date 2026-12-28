@@ -110,7 +110,7 @@ public:
     // Drops all lists, counts, news and reads of a context.
     void drop(const QObject* context);
 
-    // Not found if the history has been replaced by a new one meanwhile, whose numbers begin again.
+    // These three: not found if the history has been replaced by a new one meanwhile, whose numbers begin again.
     void copySource(qint64 id, QObject* context, Callback<Entry> callback);
     void setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback);
     void remove(const QList<qint64>& ids, QObject* context, Callback<qint64> callback);

@@ -230,6 +230,23 @@ TEST_CASE("Another history takes the place while entries go")
     CHECK(titles(listed(*test.file.open())) == QStringList{"new"});
 }
 
+TEST_CASE("Old numbers do not reach a new history")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 1); });
+    test.service->startEmpty(test.service.get(), {});
+    test.service->add(textCopy("new", 1), nullptr, {}); // gets the number of the old entry
+    std::optional<StoreError> removed, pinned;
+    test.service->remove({1}, test.service.get(), [&](const Result<qint64>& result) { removed = errorOf(result); });
+    test.service->setPinned(1, true, test.service.get(), [&](const Result<void>& result) { pinned = errorOf(result); });
+    REQUIRE(eventually([&] { return removed && pinned; }));
+    CHECK(removed == StoreError::NotFound);
+    CHECK(pinned == StoreError::NotFound);
+    test.service.reset();
+    const QList<EntrySummary> left = listed(*test.file.open());
+    REQUIRE(left.size() == 1);
+    CHECK_FALSE(left.first().pinned);
+}
+
 TEST_CASE("Ending finishes a clearing")
 {
     Erasing test([](HistoryStore& store) { fill(store, 6'000); });

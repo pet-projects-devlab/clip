@@ -4,6 +4,8 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QMenu>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -241,7 +243,7 @@ TEST_CASE("Settings open in each way")
                 } else if (way == 1) {
                     QTest::keyClick(window.findChild<QLineEdit*>("search"), Qt::Key_Comma, Qt::ControlModifier);
                 } else {
-                    OtherProgram second(CLIP_PROGRAM, {"--settings"});
+                    OtherProgram second(CLIP_PROGRAM, {"--background", "--settings"}); // the settings win
                     CHECK(second.wait() == 0);
                     CHECK(second.errors() == "");
                 }
@@ -269,6 +271,19 @@ TEST_CASE("Settings open in each way")
         clip.openSettings();
         CHECK(eventually([&] { return windows() == 1; })); // Clip still runs
     }
+}
+
+TEST_CASE("Action of a newer Clip is refused")
+{
+    const HistoryFile file;
+    ClipApp clip(file.path(), Language::Russian);
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    QDBusMessage call = QDBusMessage::createMethodCall("org.clip.Clip", "/org/clip/Clip", "org.freedesktop.Application", "ActivateAction");
+    call << "later" << QVariantList() << QVariantMap();
+    const QDBusPendingCall answer = QDBusConnection::sessionBus().asyncCall(call);
+    REQUIRE(eventually([&] { return answer.isFinished(); }));
+    CHECK(answer.isError());
+    CHECK(answer.error().type() == QDBusError::InvalidArgs);
 }
 
 TEST_CASE("Damaged settings file is kept")

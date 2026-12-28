@@ -385,14 +385,18 @@ void HistoryService::copySource(qint64 id, QObject* context, Callback<Entry> cal
 
 void HistoryService::setPinned(qint64 id, bool pinned, QObject* context, Callback<void> callback)
 {
-    ask<void>(Lane::Change, context, std::move(callback), [=, this]() -> Result<void> {
+    ask<void>(Lane::Change, context, std::move(callback), [=, this, known = m_newHistories]() -> Result<void> {
+        if (known != m_newHistoriesMade)
+            return StoreError::NotFound;
         return m_store ? m_store->setPinned(id, pinned) : StoreError::Failed;
     });
 }
 
 void HistoryService::remove(const QList<qint64>& ids, QObject* context, Callback<qint64> callback)
 {
-    ask<qint64>(Lane::Change, context, std::move(callback), [=, this]() -> Result<qint64> {
+    ask<qint64>(Lane::Change, context, std::move(callback), [=, this, known = m_newHistories]() -> Result<qint64> {
+        if (known != m_newHistoriesMade)
+            return StoreError::NotFound;
         return m_store ? m_store->remove(ids) : StoreError::Failed;
     });
 }
