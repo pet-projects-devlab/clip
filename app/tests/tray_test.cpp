@@ -416,6 +416,30 @@ TEST_CASE("Menu of the tray icon")
     CHECK(eventually([&] { return !QDBusConnection::sessionBus().interface()->isServiceRegistered(item).value(); }));
 }
 
+TEST_CASE("Menu of the tray icon in another language")
+{
+    PlayedTray desktop;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    Wording wording(Language::Russian);
+    const Tray tray(*test.recording, wording);
+    REQUIRE(desktop.hasIcon());
+    const auto texts = [&] {
+        QStringList all;
+        for (const Item& item : desktop.menu())
+            all << (item.isSeparator ? "-" : item.text);
+        return all;
+    };
+    const QStringList russian{"Запись включена", "Открыть Clip", "Приостановить запись", "-", "Настройки…", "Завершить Clip"};
+    REQUIRE(texts() == russian);
+    wording.setLanguage(Language::English);
+    CHECK(eventually([&] { return texts() == QStringList{"Recording is on", "Open Clip", "Pause recording", "-", "Settings…", "Quit Clip"}; }));
+    CHECK(desktop.toolTip() == u"Clip · Recording is on");
+    wording.setLanguage(Language::Russian);
+    CHECK(eventually([&] { return texts() == russian; }));
+}
+
 TEST_CASE("Pausing where recording is not supported")
 {
     PlayedTray desktop;
