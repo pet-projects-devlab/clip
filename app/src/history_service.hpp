@@ -2,6 +2,7 @@
 
 #include "clip/history_store.hpp"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -19,7 +20,8 @@ class QThread;
 namespace clip::app {
 
 struct Opening {
-    std::optional<QString> damagedFile; // where a damaged history was put aside
+    std::optional<QString> damagedFile = {}; // where a damaged history was put aside
+    bool isEmptied = false;                  // by the user
 };
 
 // Where the next page begins; a new one means the first page.
@@ -49,6 +51,14 @@ struct News {
     QList<EntrySummary> pinned;
     QList<EntrySummary> others;
     Counts counts;
+};
+
+// The numbers for the settings.
+struct Overview {
+    HistoryStore::Waiting waiting;
+    qint64 total = 0;
+    qint64 bytes = 0;       // of the history on disk
+    qint64 pinnedBytes = 0; // of them for pinned entries, about
 };
 
 // What a row in view shows beyond its summary.
@@ -100,6 +110,20 @@ public:
     void erase(const QList<qint64>& deletions, QObject* context, Callback<void> callback);
     void programs(QObject* context, Callback<QList<Program>> callback);
 
+    // How many entries would go, for the question before.
+    void outdated(const KeepRules& rules, qint64 nowMs, QObject* context, Callback<qint64> callback);
+    void inRange(const HistoryStore::Range& range, QObject* context, Callback<qint64> callback);
+    // Hide entries for good, in blocks, so that copies come in between; the callback comes after the last one, with their
+    // number or the first failure. What was hidden before a failure stays so. Everything that is hidden is erased later, in
+    // pieces that give way to every other request.
+    void applyLimits(const KeepRules& rules, qint64 nowMs, QObject* context, Callback<qint64> callback, Sender sender = Sender::Recorder);
+    void clear(const HistoryStore::Range& range, QObject* context, Callback<qint64> callback);
+    // Puts an empty history in the place of this one; then comes opened() with `isEmptied`. If it fails, the history is
+    // opened again as at a start, and only the callback gets the reason.
+    void startEmpty(QObject* context, Callback<Opening> callback);
+    // The answer is the signal waitingChanged(). It stops nothing.
+    void askOverview();
+
     // For recorded copies. They stop a rewrite like everything else, but do not put it off for long.
     void add(const NewEntry& copy, QObject* context, Callback<qint64> callback);
     void newest(QObject* context, Callback<std::optional<Entry>> callback);
@@ -114,15 +138,25 @@ public:
     // For tests: the next requests get this answer instead of the store's.
     void failNext(StoreError error, int count = 1) { m_nextFailures = QList<StoreError>(count, error); }
 
+    // When erasing begins after the last request, and how long the user must want nothing until all texts are taken out at
+    // once; how long after a failure it is tried again.
+    void setErasePace(int beginMs, int anewMs, int againMs);
+    // For tests: every piece gets this answer instead of the store's.
+    void failErasing(std::optional<StoreError> error) { m_eraseFailure = error; }
+
     // For tests: runs a function in the store's thread, after everything more important.
     void occupy(std::function<void(HistoryStore*)> action);
 
 signals:
     void opened(const clip::Result<clip::app::Opening>& result);
     void changesDone();
+    void waitingChanged(const clip::app::Overview& overview); // also when only the other numbers are new
+    void overviewFailed(clip::StoreError error);
+    void entriesHidden();                                     // by a limit or a clearing
+    void eraseFailed(clip::StoreError error);
 
 private:
-    enum class Lane { Change, Copy, Preview, Search, Other, Rows, Rewrite };
+    enum class Lane { Change, Copy, Hide, Preview, Search, Other, Rows, Erase, Rewrite };
     struct Job {
         Lane lane;
         std::function<void()> run;
@@ -135,7 +169,16 @@ private:
     void post(Lane lane, std::function<void()> run);
     void dropWaiting(Lane lane);
     void touch(Sender sender = Sender::User);
+    void historyOpened(const Result<Opening>& result);
     void rewriteNow();
+    struct Hiding;
+    void hide(std::function<Result<QList<HistoryStore::EntryAt>>(HistoryStore&)> choose, HistoryStore::Reason reason, QObject* context,
+              Callback<qint64> callback, Sender sender);
+    void hideNext(const std::shared_ptr<Hiding>& hiding); // in the store's thread
+    void take(const Overview& overview);
+    void eraseLater(int ms);
+    void erasePiece();
+    void pieceDone(const Result<Overview>& result, qint64 ms, bool isAnew, bool isStopped);
     void work();
 
     const QString m_path;
@@ -144,11 +187,30 @@ private:
     bool m_isTimeToRewrite = false; // the user has wanted nothing for long enough, and it is not done yet
     std::stop_source m_rewriteStop;
     int m_waitingChanges = 0;
+
+    // Erasing what is hidden.
+    HistoryStore::Waiting m_waiting;
+    QTimer m_erase; // the next piece
+    std::stop_source m_eraseStop;
+    bool m_isErasing = false;
+    int m_pieceSize = 10;           // entries; follows the time that is left between requests
+    bool m_wasAnewStopped = false;  // then it is tried again only when the user is idle
+    bool m_isRewriteWanted = false; // at once after a clearing
+    bool m_hasEraseFailed = false;  // then a new request does not bring the next try nearer
+    int m_eraseBeginMs = 1'000;
+    int m_eraseAnewMs = 5'000;
+    int m_eraseAgainMs = 60'000;
+    QElapsedTimer m_lastRequest;
+    QElapsedTimer m_lastWish; // of the user
+    std::optional<StoreError> m_eraseFailure;
+    bool m_isOverviewAsked = false;
+    bool m_isOverviewOutdated = false; // asked for again meanwhile
     QList<StoreError> m_nextFailures;
     quint64 m_generations[2] = {}; // of Preview and Search
     quint64& generation(Lane lane) { return m_generations[lane == Lane::Search ? 1 : 0]; }
 
     std::unique_ptr<HistoryStore> m_store; // used in the store's thread only
+    quint64 m_storeNumber = 0;             // this too; numbers of entries belong to one store
 
     std::mutex m_mutex; // guards what follows
     std::condition_variable m_wake;

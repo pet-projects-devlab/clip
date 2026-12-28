@@ -11,6 +11,7 @@ namespace {
 
 constexpr int pageSize = 100;
 constexpr int pinnedPageSize = 1'000;
+constexpr int hideBlock = 5'000;
 
 Result<ListPage> readPage(HistoryStore& store, const Query& query, Cursor cursor, std::optional<qint64> downTo)
 {
@@ -57,6 +58,25 @@ Result<ListPage> readPage(HistoryStore& store, const Query& query, Cursor cursor
     return page;
 }
 
+qint64 bytesOf(const QString& path)
+{
+    qint64 bytes = 0;
+    for (const char* suffix : {"", "-wal", "-shm"})
+        bytes += QFileInfo(path + QLatin1StringView(suffix)).size();
+    return bytes;
+}
+
+Result<Overview> readOverview(HistoryStore& store, const QString& path)
+{
+    const Result<HistoryStore::Waiting> waiting = store.waiting();
+    if (!waiting)
+        return waiting.error();
+    const Result<qint64> total = store.count({}), pinned = store.pinnedBytes();
+    if (!total || !pinned)
+        return total ? pinned.error() : total.error();
+    return Overview{waiting.value(), total.value(), bytesOf(path), pinned.value()};
+}
+
 Result<Counts> readCounts(HistoryStore& store, const Query& query, const QString& path)
 {
     const Result<qint64> found = store.count(query);
@@ -65,10 +85,7 @@ Result<Counts> readCounts(HistoryStore& store, const Query& query, const QString
     const Result<qint64> total = store.count({});
     if (!total)
         return total.error();
-    qint64 bytes = 0;
-    for (const char* suffix : {"", "-wal", "-shm"})
-        bytes += QFileInfo(path + QLatin1StringView(suffix)).size();
-    return Counts{found.value(), total.value(), bytes};
+    return Counts{found.value(), total.value(), bytesOf(path)};
 }
 
 Result<News> readNews(HistoryStore& store, const Query& query, const QString& path)
@@ -118,16 +135,21 @@ HistoryService::HistoryService(QString path, QObject* parent)
     m_rewriteAgain.setSingleShot(true);
     m_rewriteAgain.setInterval(5'000);
     connect(&m_rewriteAgain, &QTimer::timeout, this, &HistoryService::rewriteNow);
+    m_erase.setSingleShot(true);
+    connect(&m_erase, &QTimer::timeout, this, &HistoryService::erasePiece);
+    m_lastRequest.start();
+    m_lastWish.start();
     m_thread->start();
 }
 
 HistoryService::~HistoryService()
 {
     m_rewriteStop.request_stop();
+    m_eraseStop.request_stop();
     {
         const std::scoped_lock lock(m_mutex);
         m_ending = true;
-        std::erase_if(m_jobs, [](const Job& job) { return job.lane != Lane::Change; });
+        std::erase_if(m_jobs, [](const Job& job) { return job.lane != Lane::Change && job.lane != Lane::Hide; });
     }
     m_wake.notify_one();
     m_thread->wait();
@@ -164,7 +186,12 @@ void HistoryService::post(Lane lane, std::function<void()> run)
 void HistoryService::touch(Sender sender)
 {
     m_rewriteStop.request_stop();
+    m_eraseStop.request_stop();
+    if (m_erase.isActive() && !m_hasEraseFailed)
+        m_erase.start(m_eraseBeginMs);
+    m_lastRequest.start();
     if (sender == Sender::User) {
+        m_lastWish.start();
         m_isTimeToRewrite = false;
         m_rewriteAgain.stop();
         m_idle.start();
@@ -214,8 +241,11 @@ void HistoryService::askToOpen(QObject* context, Callback<Opening> callback, Wor
     ask<Opening>(Lane::Change, this, [this, context = QPointer(context), callback = std::move(callback)](const Result<Opening>& result) {
         if (context && callback)
             callback(result);
-        emit opened(result);
-    }, std::move(work));
+        historyOpened(result);
+    }, [this, work = std::move(work)]() -> Result<Opening> {
+        ++m_storeNumber;
+        return work();
+    });
 }
 
 void HistoryService::open(QObject* context, Callback<Opening> callback)
@@ -239,6 +269,41 @@ void HistoryService::replaceDamaged(QObject* context, Callback<Opening> callback
             return opened.error();
         m_store = std::move(opened.value().store);
         return Opening{opened.value().damagedFile};
+    });
+}
+
+void HistoryService::historyOpened(const Result<Opening>& result)
+{
+    m_waiting = {};
+    m_erase.stop();
+    m_hasEraseFailed = false;
+    m_wasAnewStopped = false;
+    m_isRewriteWanted = false;
+    emit opened(result);
+    if (result)
+        askOverview();
+}
+
+void HistoryService::startEmpty(QObject* context, Callback<Opening> callback)
+{
+    dropWaiting(Lane::Search);
+    dropWaiting(Lane::Preview);
+    const auto reason = std::make_shared<std::optional<StoreError>>();
+    askToOpen(this, [reason, context = QPointer(context), callback = std::move(callback)](const Result<Opening>& result) {
+        if (context && callback)
+            callback(*reason ? Result<Opening>(**reason) : result);
+    }, [this, reason]() -> Result<Opening> {
+        m_store.reset();
+        Result<HistoryStore::Opened> opened = HistoryStore::startEmpty(m_path);
+        const bool isEmptied = opened.ok();
+        if (!isEmptied) {
+            *reason = opened.error();
+            opened = HistoryStore::open(m_path);
+            if (!opened)
+                return opened.error();
+        }
+        m_store = std::move(opened.value().store);
+        return Opening{opened.value().damagedFile, isEmptied};
     });
 }
 
@@ -332,6 +397,193 @@ void HistoryService::erase(const QList<qint64>& deletions, QObject* context, Cal
         }
         return all;
     });
+    askOverview();
+}
+
+void HistoryService::outdated(const KeepRules& rules, qint64 nowMs, QObject* context, Callback<qint64> callback)
+{
+    ask<qint64>(Lane::Other, context, std::move(callback), [=, this]() -> Result<qint64> {
+        const auto entries = m_store ? m_store->outdated(rules, nowMs) : StoreError::Failed;
+        return entries ? Result<qint64>(entries.value().size()) : entries.error();
+    });
+}
+
+void HistoryService::inRange(const HistoryStore::Range& range, QObject* context, Callback<qint64> callback)
+{
+    ask<qint64>(Lane::Other, context, std::move(callback), [=, this]() -> Result<qint64> {
+        const auto entries = m_store ? m_store->inRange(range) : StoreError::Failed;
+        return entries ? Result<qint64>(entries.value().size()) : entries.error();
+    });
+}
+
+void HistoryService::applyLimits(const KeepRules& rules, qint64 nowMs, QObject* context, Callback<qint64> callback, Sender sender)
+{
+    hide([=](HistoryStore& store) { return store.outdated(rules, nowMs); }, HistoryStore::Reason::Limit, context, std::move(callback), sender);
+}
+
+void HistoryService::clear(const HistoryStore::Range& range, QObject* context, Callback<qint64> callback)
+{
+    hide([=](HistoryStore& store) { return store.inRange(range); }, HistoryStore::Reason::Clearing, context, std::move(callback), Sender::User);
+}
+
+struct HistoryService::Hiding {
+    HistoryStore::Reason reason;
+    std::function<void(const Result<qint64>&)> deliver; // from the store's thread
+    quint64 storeNumber = 0;
+    QList<HistoryStore::EntryAt> entries;
+    qsizetype done = 0;
+    qint64 hidden = 0;
+};
+
+void HistoryService::hide(std::function<Result<QList<HistoryStore::EntryAt>>(HistoryStore&)> choose, HistoryStore::Reason reason,
+                          QObject* context, Callback<qint64> callback, Sender sender)
+{
+    touch(sender);
+    ++m_waitingChanges;
+    auto deliver = [this, context = QPointer(context), callback = std::move(callback)](const Result<qint64>& result) {
+        if (context && callback)
+            callback(result);
+        if (--m_waitingChanges == 0)
+            emit changesDone();
+    };
+    auto hiding = std::make_shared<Hiding>();
+    hiding->reason = reason;
+    hiding->deliver = [this, deliver = std::move(deliver)](const Result<qint64>& result) {
+        QMetaObject::invokeMethod(this, [deliver, result] { deliver(result); }, Qt::QueuedConnection);
+    };
+    const std::optional<StoreError> failure = m_nextFailures.isEmpty() ? std::nullopt : std::optional(m_nextFailures.takeFirst());
+    post(Lane::Hide, [this, failure, hiding = std::move(hiding), choose = std::move(choose)] {
+        auto entries = failure ? *failure : m_store ? choose(*m_store) : StoreError::Failed;
+        if (!entries) {
+            hiding->deliver(entries.error());
+            return;
+        }
+        hiding->storeNumber = m_storeNumber;
+        hiding->entries = std::move(entries.value());
+        hideNext(hiding);
+    });
+}
+
+void HistoryService::hideNext(const std::shared_ptr<Hiding>& hiding)
+{
+    // Another history holds nothing of what was chosen.
+    if (hiding->done >= hiding->entries.size() || hiding->storeNumber != m_storeNumber || !m_store) {
+        hiding->deliver(hiding->hidden);
+        return;
+    }
+    post(Lane::Hide, [this, hiding] {
+        if (hiding->storeNumber == m_storeNumber && m_store) {
+            const Result<int> hidden = m_store->hide(hiding->entries.mid(hiding->done, hideBlock), hiding->reason);
+            if (!hidden) {
+                hiding->deliver(hidden.error());
+                return;
+            }
+            hiding->hidden += hidden.value();
+            hiding->done += hideBlock;
+            if (hidden.value() > 0) {
+                QMetaObject::invokeMethod(this, [this] {
+                    emit entriesHidden();
+                    askOverview();
+                }, Qt::QueuedConnection);
+            }
+        }
+        hideNext(hiding);
+    });
+}
+
+void HistoryService::askOverview()
+{
+    if (std::exchange(m_isOverviewAsked, true)) {
+        m_isOverviewOutdated = true;
+        return;
+    }
+    // Without touch(): asked after each copy, it would else hold up the erasing.
+    post(Lane::Rows, [this] {
+        const Result<Overview> overview = m_store ? readOverview(*m_store, m_path) : StoreError::Failed;
+        QMetaObject::invokeMethod(this, [this, overview] {
+            m_isOverviewAsked = false;
+            if (std::exchange(m_isOverviewOutdated, false))
+                askOverview();
+            if (!overview) {
+                emit overviewFailed(overview.error());
+                return;
+            }
+            take(overview.value());
+            // Begun already, unless nothing was known to wait.
+            if (!m_isErasing && !m_erase.isActive() && (m_waiting.entries > 0 || m_waiting.isCleanUpLeft))
+                eraseLater(m_waiting.cleared > 0 ? 0 : std::max(0, m_eraseBeginMs - static_cast<int>(m_lastRequest.elapsed())));
+        }, Qt::QueuedConnection);
+    });
+}
+
+void HistoryService::take(const Overview& overview)
+{
+    m_waiting = overview.waiting;
+    m_isRewriteWanted = m_isRewriteWanted || m_waiting.cleared > 0;
+    emit waitingChanged(overview);
+}
+
+void HistoryService::eraseLater(int ms)
+{
+    m_erase.start(ms);
+}
+
+void HistoryService::erasePiece()
+{
+    if (m_isErasing)
+        return;
+    m_isErasing = true;
+    // For a clearing it also has the advantage that it takes the cleared texts out first of all.
+    const bool isAnewWorth = m_waiting.isMuch && (m_waiting.cleared == 0 ? m_lastRequest.elapsed() >= m_eraseAnewMs : m_waiting.cleared > 200);
+    const bool isAnew = isAnewWorth && (!m_wasAnewStopped || m_lastWish.elapsed() >= m_idle.interval());
+    m_eraseStop = std::stop_source();
+    post(Lane::Erase, [this, isAnew, entries = m_pieceSize, failure = m_eraseFailure, stop = m_eraseStop.get_token()] {
+        QElapsedTimer clock;
+        clock.start();
+        const Result<Overview> result = [&]() -> Result<Overview> {
+            if (failure || !m_store)
+                return failure.value_or(StoreError::Failed);
+            if (isAnew) {
+                if (const Result<void> done = m_store->eraseTexts(stop); !done)
+                    return done.error();
+            } else if (const auto left = m_store->eraseSome(entries, stop); !left) {
+                return left.error();
+            }
+            return readOverview(*m_store, m_path);
+        }();
+        QMetaObject::invokeMethod(this, [this, result, ms = clock.elapsed(), isAnew, stop] {
+            pieceDone(result, ms, isAnew, stop.stop_requested());
+        }, Qt::QueuedConnection);
+    });
+}
+
+void HistoryService::pieceDone(const Result<Overview>& result, qint64 ms, bool isAnew, bool isStopped)
+{
+    m_isErasing = false;
+    if (isAnew)
+        m_wasAnewStopped = !result && result.error() == StoreError::Interrupted;
+    if (!result) {
+        if (result.error() == StoreError::Interrupted) {
+            if (!isAnew)
+                m_pieceSize = std::max(1, m_pieceSize / 2);
+            eraseLater(m_eraseBeginMs);
+            return;
+        }
+        m_hasEraseFailed = true;
+        eraseLater(m_eraseAgainMs);
+        // Only the cleaning up waits for another program that reads the history: nothing to report.
+        if (m_waiting.entries > 0 || result.error() != StoreError::Busy)
+            emit eraseFailed(result.error());
+        return;
+    }
+    m_hasEraseFailed = false;
+    if (!isAnew && !isStopped && ms < 1'000)
+        m_pieceSize = std::min(1'000, m_pieceSize * 2);
+    take(result.value());
+    if (m_waiting.entries > 0 || m_waiting.isCleanUpLeft)
+        eraseLater(isStopped ? m_eraseBeginMs : m_waiting.cleared > 0 || isAnew ? 0 : static_cast<int>(std::min<qint64>(ms, 2'000)));
+    else if (std::exchange(m_isRewriteWanted, false) || m_isTimeToRewrite)
+        rewriteNow();
 }
 
 void HistoryService::add(const NewEntry& copy, QObject* context, Callback<qint64> callback)
@@ -371,6 +623,13 @@ void HistoryService::setIdleTime(int ms, int againMs)
     m_rewriteAgain.setInterval(againMs);
 }
 
+void HistoryService::setErasePace(int beginMs, int anewMs, int againMs)
+{
+    m_eraseBeginMs = beginMs;
+    m_eraseAnewMs = anewMs;
+    m_eraseAgainMs = againMs;
+}
+
 void HistoryService::occupy(std::function<void(HistoryStore*)> action)
 {
     touch();
@@ -380,6 +639,8 @@ void HistoryService::occupy(std::function<void(HistoryStore*)> action)
 void HistoryService::rewriteNow()
 {
     m_isTimeToRewrite = true;
+    if (m_waiting.entries > 0 || m_waiting.isCleanUpLeft)
+        return; // it comes after the last piece
     // Its own source, so that only what is asked for from now on stops this rewrite.
     m_rewriteStop = std::stop_source();
     post(Lane::Rewrite, [this, stop = m_rewriteStop.get_token()] {

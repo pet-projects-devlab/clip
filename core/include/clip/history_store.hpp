@@ -208,6 +208,8 @@ public:
     // Leaves out what has been pinned or copied again meanwhile. Returns how many entries went.
     Result<int> hide(const QList<EntryAt>& entries, Reason reason);
     Result<Waiting> waiting();
+    // About what the pinned entries take in the file.
+    Result<qint64> pinnedBytes();
     // Erases up to so many of them, those of clearings first, then the newest; fewer if they are large. If none waits,
     // it only cleans up. Asked to stop, from any thread, it ends quickly: with Interrupted if nothing was erased.
     Result<Waiting> eraseSome(int entries, std::stop_token stop = {});

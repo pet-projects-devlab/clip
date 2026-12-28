@@ -116,6 +116,13 @@ Result<int> HistoryStore::hide(const QList<EntryAt>& entries, Reason reason)
     });
 }
 
+Result<qint64> HistoryStore::pinnedBytes()
+{
+    return d->perform([&] {
+        return d->db.number(("SELECT sum(" + weight + ") FROM entry WHERE deletion IS NULL AND pinned = 1").constData());
+    });
+}
+
 Result<HistoryStore::Waiting> HistoryStore::waiting()
 {
     return d->perform([&] {
