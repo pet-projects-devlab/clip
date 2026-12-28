@@ -3,10 +3,12 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
-import {Program, ask, call, check, equal, run, sleep, test, until} from './harness.js';
-import {PlayedClip} from './partner.js';
+import {Program, ask, call, check, equal, run, setExtension, sleep, test, until} from './harness.js';
+import {Offer} from './offer.js';
+import {Partner, PlayedClip} from './partner.js';
 
-const [CTRL, SHIFT, ALT, H, V] = [29, 42, 56, 35, 47];
+const [CTRL, ALT, A, H, V] = [29, 56, 30, 35, 47];
+const MARK = 'application/x-clip-entry';
 const TITLE = 'Unique title 7f3a'; // of the windows of other programs
 const [EDITOR, OTHER, THIRD] = ['org.example.Editor', 'org.example.Other', 'org.example.Third'];
 const QUICK = ['quick', '<Control><Alt>v'], HISTORY = ['history', '<Control><Alt>h'];
@@ -77,6 +79,46 @@ async function setScale(scale) {
     await ask(Gio.DBus.session, ...display, 'ApplyMonitorsConfig',
         new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})', [serial, 1, logical, {}]));
     await sleep(500);
+}
+
+// Clip's small window over a program, with an entry on the clipboard: right before a choice. `program` notes the keys it gets.
+async function withChoice(body, formats = {[MARK]: '7', 'text/plain': 'invented'}) {
+    await withClip([EDITOR], async (clip, program) => {
+        const entry = await Offer.of(formats);
+        const number = (await activeWindow(clip))[0];
+        const keys = [];
+        const listen = async () => {
+            for (let line; (line = await program.line()) !== null;)
+                keys.push(line);
+        };
+        const listening = listen();
+        const choose = async () => {
+            const window = openWindow('Small — Clip', 400, 300);
+            window.present();
+            check(await show(clip, 'Small — Clip', true), 'the small window is there');
+            await until(async () => await activeTitle() === 'Small — Clip', 'it has the keyboard');
+            window.destroy();
+        };
+        const paste = (combination = 'ctrl-v') => clip.ask('Paste', new GLib.Variant('(tsu)', [number, combination, 3000]));
+        // Nothing is held any more, and a letter is a letter.
+        const typesLetter = async what => {
+            equal(await helper('Held'), [0], `modifiers ${what}`);
+            await activate(EDITOR);
+            const before = keys.length;
+            await press(A);
+            await until(() => keys.length > before, `a letter ${what}`);
+            equal(keys.at(-1), 'a', `the letter ${what}`);
+        };
+        try {
+            await body({clip, program, keys, choose, paste, typesLetter});
+        } finally {
+            await helper('SetGap', '(s)', '');
+            if (!entry.isClosed)
+                await entry.close();
+            program.end();
+            await listening;
+        }
+    });
 }
 
 test('Clips come and go', async () => {
@@ -319,6 +361,146 @@ test('Only own windows are brought forward', () => withClip([EDITOR, OTHER], asy
         equal(await show(clip, title, true), false, `answer for "${title}"`);
         equal([await active(), await frame(EDITOR)], [OTHER, place], 'active window and place of the other one');
     }
+}));
+
+test('Request without a choice is refused', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
+    equal(await paste(), ['refused', 0], 'nothing of Clip has had the keyboard');
+    await choose();
+    for (const combination of ['ctrl-w', 'ctrl-alt-delete', '', 'V'])
+        equal(await paste(combination), ['refused', 0], `keys "${combination}"`);
+    const other = await Offer.of({'text/plain': 'of another program'});
+    equal(await paste(), ['clipboard', 0], 'without the mark of Clip');
+    await other.set({[MARK]: '7', 'text/plain': 'invented'});
+    await sleep(3000);
+    equal(await paste(), ['refused', 0], 'more than 3 seconds after the choice');
+    equal(keys, [], 'keys that were pressed');
+
+    await choose();
+    const before = GLib.get_monotonic_time();
+    const [result, pressedAt] = await paste();
+    check(result === 'sent' && pressedAt > before && pressedAt < GLib.get_monotonic_time(), `a choice is served: ${result} at ${pressedAt}`);
+    await choose();
+    equal((await paste('ctrl-shift-v'))[0], 'sent', 'the second combination');
+    await choose();
+    equal((await paste('ctrl-shift-insert'))[0], 'sent', 'the third combination');
+    await typesLetter('afterwards');
+    equal(keys.filter(key => !/Control|Shift_/.test(key)), ['Ctrl+v', 'Ctrl+Shift+V', 'Ctrl+Shift+Insert', 'a'], 'what the program gets');
+    equal(clip.closed, 0, 'connections that were closed');
+    await other.close();
+}));
+
+test('Extension stops between the keys', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
+    await helper('SetGap', '(s)', '500');
+    for (const [last, what] of [['Control_L', 'after Ctrl'], ['Ctrl+v', 'after V']]) {
+        await choose();
+        keys.length = 0;
+        const answer = paste().catch(() => {}); // the connection ends
+        await until(() => keys.at(-1) === last, `the keys ${what}`);
+        await setExtension(false);
+        await until(async () => (await helper('Held'))[0] === 0, `nothing is held ${what}`, 100);
+        await answer;
+        await sleep(600); // when the next key would come
+        equal(keys.at(-1), last, `last key ${what}`);
+        await typesLetter(what);
+        equal(await helper('Keyboards'), [0], `keyboards of the extension ${what}`);
+        const before = clip.hellos.length;
+        await setExtension(true);
+        await until(() => clip.hellos.length > before, 'the extension is back');
+    }
+}));
+
+test('Paste function fails inside the Shell', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
+    const partner = await Partner.started();
+    const recorded = async what => {
+        const before = partner.reports.length;
+        const copy = await Offer.of({'a/copied': 'x'});
+        await partner.next(before);
+        await until(() => partner.reports.at(-1).formats[0] === 'a/copied', `a copy is reported after ${what}`);
+        await copy.set({[MARK]: '7', 'text/plain': 'invented'});
+        return copy;
+    };
+    const copies = [];
+    await helper('FailNext', '(s)', 'grab_accelerator');
+    equal(await grab(clip, QUICK, HISTORY), ['history'], 'granted when the first one fails');
+    copies.push(await recorded('grab_accelerator'));
+    equal(await grab(clip, QUICK, HISTORY), ['quick', 'history'], 'granted afterwards');
+
+    const window = openWindow('Clip', 400, 300);
+    window.present();
+    await until(async () => await activeTitle() === 'Clip', 'the window');
+    for (const name of ['list_all_windows', 'move_frame', 'get_current_time_roundtrip', 'activate']) {
+        await activate(EDITOR);
+        await helper('FailNext', '(s)', name);
+        equal(await show(clip, 'Clip', true), false, `answer when ${name} fails`);
+        copies.push(await recorded(name));
+        check(await show(clip, 'Clip', true), `the next one after ${name}`);
+    }
+    window.destroy();
+
+    for (const name of ['get_keybinding_action', 'get_mimetypes', 'create_virtual_device', 'notify_key']) {
+        await choose();
+        await sleep(100); // the report of the last copy
+        keys.length = 0;
+        if (name === 'create_virtual_device') { // as in the first paste of a login
+            await setExtension(false);
+            await setExtension(true);
+            await until(() => clip.hellos.length === 2, 'the extension is back');
+            await choose();
+        }
+        await helper('FailNext', '(s)', name);
+        equal(await paste(), ['failed', 0], `answer when ${name} fails`);
+        await typesLetter(`after ${name}`);
+        copies.push(await recorded(name));
+        await choose();
+        equal((await paste())[0], 'sent', `the next one after ${name}`);
+    }
+    const log = new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('CLIP_SHELL_LOG'))[1]);
+    equal(log.split('fails for the test').length - 1, 9, 'faults in the log');
+    check(!log.includes(TITLE) && !log.includes('invented'), 'the log has neither titles nor contents');
+    for (const copy of copies)
+        await copy.close();
+    await partner.stop();
+}), 80_000);
+
+test('Quick paste is switched off and on', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
+    const pressed = () => clip.said.filter(({method}) => method === 'Pressed').length;
+    const isOn = async count => {
+        await until(() => clip.hellos.length === count, 'the extension connects', 3000);
+        equal(await grab(clip, QUICK, HISTORY), ['quick', 'history'], 'granted');
+    };
+    // The helper sees only what the extension does after it has come itself.
+    await setExtension(false);
+    await setExtension(true);
+    await isOn(2);
+    await choose();
+    equal((await paste())[0], 'sent', 'a paste before');
+
+    const window = openWindow('Small — Clip', 400, 300);
+    window.present();
+    check(await show(clip, 'Small — Clip', true), 'the small window');
+    for (const code of [CTRL, ALT, V])
+        await helper('Key', '(ub)', code, true);
+    await until(() => pressed() === 1, 'the hotkey');
+    show(clip, 'There is no such window', true).catch(() => {}); // runs until the end
+    await setExtension(false);
+    await until(() => clip.closed === 2, 'the connection is closed');
+    equal(await helper('Counts'), [0, 0], 'handlers and timers');
+    equal(await helper('Keyboards'), [0], 'keyboards');
+    for (const [, accelerator] of [QUICK, HISTORY])
+        check(await take(accelerator), `${accelerator} is free`);
+    await helper('GiveBack');
+    for (const code of [V, ALT, CTRL])
+        await helper('Key', '(ub)', code, false);
+    window.destroy();
+
+    await setExtension(true);
+    await isOn(3);
+    await press(CTRL, ALT, V);
+    await until(() => pressed() === 2, 'the hotkey works again');
+    await choose();
+    keys.length = 0;
+    equal((await paste())[0], 'sent', 'a paste afterwards');
+    await typesLetter('afterwards');
 }));
 
 run(ARGV);

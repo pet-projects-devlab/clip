@@ -28,6 +28,9 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Workspace"><arg type="i" direction="out"/></method>
   <method name="Scene"><arg type="s" direction="in"/></method>
   <method name="Key"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="Held"><arg type="u" direction="out"/></method>
+  <method name="SetGap"><arg type="s" direction="in"/></method>
+  <method name="Keyboards"><arg type="i" direction="out"/></method>
   <method name="Take"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="TakenPresses"><arg type="i" direction="out"/></method>
   <method name="GiveBack"/>
@@ -54,7 +57,9 @@ export default class ClipTestHelper extends Extension {
             return remove(id);
         };
         // The keys of the user.
-        this._keyboard = global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const seat = global.stage.context.get_backend().get_default_seat();
+        this._countKeyboards(seat);
+        this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         this._taken = new Set(); // the combinations of another extension
         this._takenPresses = 0;
         global.display.connect('accelerator-activated', (_display, action) => {
@@ -84,6 +89,24 @@ export default class ClipTestHelper extends Extension {
             if (ids.delete(id))
                 --this._handlers;
             disconnect.call(object, id);
+        };
+    }
+    // The extension's virtual ones.
+    _countKeyboards(seat) {
+        this._keyboards = 0;
+        this._seat = seat; // kept, or the change would be lost
+        const create = seat.create_virtual_device;
+        seat.create_virtual_device = type => {
+            const keyboard = create.call(seat, type);
+            if (isClips()) {
+                ++this._keyboards;
+                const dispose = keyboard.run_dispose;
+                keyboard.run_dispose = () => {
+                    --this._keyboards;
+                    dispose.call(keyboard);
+                };
+            }
+            return keyboard;
         };
     }
     _countTimers(name) {
@@ -176,6 +199,21 @@ export default class ClipTestHelper extends Extension {
     Key(code, isDown) {
         this._keyboard.notify_key(GLib.get_monotonic_time(), code, isDown ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
     }
+    // The modifiers that the Shell takes for held down.
+    Held() {
+        const {SHIFT_MASK, CONTROL_MASK, MOD1_MASK, MOD4_MASK, MOD5_MASK, SUPER_MASK} = Clutter.ModifierType;
+        return global.get_pointer()[2] & (SHIFT_MASK | CONTROL_MASK | MOD1_MASK | MOD4_MASK | MOD5_MASK | SUPER_MASK);
+    }
+    // Between the keys of a paste, in ms; empty: as in ordinary use.
+    SetGap(ms) {
+        if (ms)
+            GLib.setenv('CLIP_TEST_PASTE_GAP', ms, true);
+        else
+            GLib.unsetenv('CLIP_TEST_PASTE_GAP');
+    }
+    Keyboards() {
+        return this._keyboards;
+    }
     Take(accelerator) {
         const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
         if (action === Meta.KeyBindingAction.NONE)
@@ -192,9 +230,15 @@ export default class ClipTestHelper extends Extension {
             global.display.ungrab_accelerator(action);
         this._taken.clear();
     }
+    // The next call of this function of the Shell by the extension throws.
     FailNext(name) {
-        this._selection[name] = () => {
-            delete this._selection[name];
+        const object = [this._selection, global.display, this._seat, Meta.Window.prototype, Clutter.VirtualInputDevice.prototype]
+            .find(each => typeof each[name] === 'function');
+        const real = object[name];
+        object[name] = function (...values) {
+            if (!isClips())
+                return real.apply(this, values);
+            object[name] = real;
             throw new Error(`${name} fails for the test`);
         };
     }

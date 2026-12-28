@@ -1,4 +1,6 @@
-// A window of a program. window.js ID [TITLE]; ends with its input.
+// A window of a program. window.js ID [TITLE]; ends with its input. Prints "shown" and then every key that is pressed in
+// it, with the modifiers that are held.
+import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GioUnix from 'gi://GioUnix';
@@ -8,7 +10,16 @@ const [id, title = 'Window'] = ARGV;
 GLib.set_prgname(id);
 const app = new Gtk.Application({application_id: id, flags: Gio.ApplicationFlags.NON_UNIQUE});
 app.connect('activate', () => {
-    new Gtk.ApplicationWindow({application: app, title, default_width: 300, default_height: 200}).present();
+    const window = new Gtk.ApplicationWindow({application: app, title, default_width: 300, default_height: 200});
+    const keys = new Gtk.EventControllerKey();
+    const {CONTROL_MASK, SHIFT_MASK, ALT_MASK} = Gdk.ModifierType;
+    keys.connect('key-pressed', (_keys, value, _code, state) => {
+        print([[CONTROL_MASK, 'Ctrl'], [SHIFT_MASK, 'Shift'], [ALT_MASK, 'Alt']].filter(([mask]) => state & mask).map(([, name]) => name)
+            .concat(Gdk.keyval_name(value)).join('+'));
+        return true;
+    });
+    window.add_controller(keys);
+    window.present();
     print('shown');
 });
 const input = new Gio.DataInputStream({base_stream: GioUnix.InputStream.new(0, false)});

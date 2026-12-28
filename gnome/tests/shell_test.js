@@ -2,15 +2,13 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {Program, ask, call, check, equal, run, sleep, test, until} from './harness.js';
+import {Program, ask, askShell, call, check, equal, run, setExtension, sleep, test, until} from './harness.js';
 import {Offer, readBack} from './offer.js';
 import {Partner, textOf} from './partner.js';
 
 const UUID = 'clip@devlab.by';
 const bus = Gio.DBus.session;
-const askShell = (iface, method, args) => ask(bus, 'org.gnome.Shell', '/org/gnome/Shell', iface, method, args);
 const askHelper = (method, args) => ask(bus, 'org.gnome.Shell', '/org/clip/Test', 'org.clip.Test1', method, args);
-const setExtension = on => askShell('org.gnome.Shell.Extensions', on ? 'EnableExtension' : 'DisableExtension', new GLib.Variant('(s)', [UUID]));
 
 async function extension() {
     const [info] = await askShell('org.gnome.Shell.Extensions', 'GetExtensionInfo', new GLib.Variant('(s)', [UUID]));

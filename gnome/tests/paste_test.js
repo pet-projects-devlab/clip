@@ -1,0 +1,165 @@
+// The sequence of a paste with a played Shell and a played clock, which note every key.
+import {PasteSequence} from '../extension/paste.js';
+import {check, equal, run, test} from './harness.js';
+
+const [TARGET, OWN, OTHER] = [7, 1, 9]; // windows
+
+class PlayedShell {
+    constructor(state) {
+        Object.assign(this, {time: 0, timers: [], keys: [], held: new Set(), activated: [], logged: [], calls: 0,
+            active: OWN, windows: [TARGET, OTHER], allowed: true, taken: false, normal: true, mark: true, modifiers: false, failing: null}, state);
+        this.sequence = new PasteSequence({
+            now: () => this.time * 1000,
+            later: (ms, action) => this.at(this.time + ms, action),
+            gapMs: () => 20,
+            isAllowed: () => this.allowed,
+            isTaken: (key, hasShift) => this.taken === `${key} ${hasShift}`,
+            needsActivation: () => this.active === OWN || this.active === 0,
+            activate: window => {
+                this.activated.push(window);
+                if (!this.windows.includes(window))
+                    return false;
+                this.active = window;
+                return true;
+            },
+            isActive: window => this.active === window,
+            isNormal: () => this.normal,
+            hasMark: () => this.mark,
+            hasModifiers: () => this.modifiers,
+            key: (code, isDown) => {
+                if (this.failing?.includes(++this.calls))
+                    throw new Error('the key fails');
+                this.keys.push(`${isDown ? '+' : '-'}${code}@${this.time}`);
+                if (isDown)
+                    this.held.add(code);
+                else
+                    this.held.delete(code);
+            },
+            dropKeyboard: () => {
+                this.keys.push(`dropped@${this.time}`);
+                this.held.clear();
+            },
+            log: text => this.logged.push(text),
+        });
+    }
+    at(time, action) {
+        const timer = {time, action};
+        this.timers.push(timer);
+        return () => {
+            this.timers = this.timers.filter(each => each !== timer);
+        };
+    }
+    // The keyboard goes to another window, and the Shell says so.
+    focus(window) {
+        this.active = window;
+        this.sequence.focusChanged();
+    }
+    run() {
+        while (this.timers.length > 0) {
+            const next = this.timers.toSorted((a, b) => a.time - b.time)[0];
+            this.timers = this.timers.filter(each => each !== next);
+            this.time = next.time;
+            next.action();
+        }
+    }
+}
+
+const V = ['+29@30', '+47@50', '-47@70', '-29@90'];
+// `events`: [ms, action], each before what the sequence does at that time. `end`: result, time, time of the last key.
+const ROWS = [
+    {name: 'Ctrl+V', end: ['sent', 90, 50], keys: V},
+    {name: 'Ctrl+Shift+V', combination: 'ctrl-shift-v', end: ['sent', 130, 70], keys: ['+29@30', '+54@50', '+47@70', '-47@90', '-54@110', '-29@130']},
+    {name: 'Ctrl+Shift+Insert', combination: 'ctrl-shift-insert', end: ['sent', 130, 70], keys: ['+29@30', '+54@50', '+110@70', '-110@90', '-54@110', '-29@130']},
+    {name: 'target already active', state: {active: TARGET}, end: ['sent', 90, 50], keys: V, activated: []},
+    {name: 'no window active', state: {active: 0}, end: ['sent', 90, 50], keys: V},
+
+    {name: 'client without a choice', state: {allowed: false}, end: ['refused', 0, 0], activated: []},
+    {name: 'other keys', combination: 'ctrl-w', end: ['refused', 0, 0], activated: []},
+    {name: 'name of a function as keys', combination: 'toString', end: ['refused', 0, 0], activated: []},
+    {name: 'too much time asked for', msLeft: 3001, end: ['refused', 0, 0], activated: []},
+    {name: 'shortcut on Ctrl+V', state: {taken: '47 false'}, end: ['taken', 0, 0], activated: []},
+    {name: 'shortcut on Ctrl+Shift+Insert', combination: 'ctrl-shift-insert', state: {taken: '110 true'}, end: ['taken', 0, 0], activated: []},
+    {name: 'shortcut on other keys', state: {taken: '47 true'}, end: ['sent', 90, 50], keys: V},
+    {name: 'target has gone', state: {windows: [OTHER]}, end: ['gone', 0, 0]},
+
+    {name: 'another program is active', state: {active: OTHER}, end: ['not-active', 1000, 0], activated: []},
+    {name: 'overview, menu or dialog', state: {normal: false}, end: ['mode', 1000, 0]},
+    {name: 'no mark of Clip', state: {mark: false}, end: ['clipboard', 1000, 0]},
+    {name: 'modifier held', state: {modifiers: true}, end: ['keys-down', 1000, 0]},
+    {name: 'the first fault counts', state: {normal: false, mark: false, modifiers: true}, end: ['mode', 1000, 0]},
+    {name: 'modifier released in time', state: {modifiers: true}, events: [[600, shell => { shell.modifiers = false; }]],
+        end: ['sent', 690, 650], keys: ['+29@630', '+47@650', '-47@670', '-29@690']},
+
+    {name: 'another window while it settles', events: [[10, shell => shell.focus(OTHER)]], end: ['not-active', 30, 0]},
+    {name: 'target closes while it settles', events: [[10, shell => { shell.windows = [OTHER]; shell.focus(OTHER); }]], end: ['not-active', 30, 0]},
+    {name: 'dialog while it settles', events: [[10, shell => { shell.normal = false; }]], end: ['mode', 30, 0]},
+    {name: 'another copy while it settles', events: [[10, shell => { shell.mark = false; }]], end: ['clipboard', 30, 0]},
+    {name: 'modifier while it settles', events: [[10, shell => { shell.modifiers = true; }]], end: ['keys-down', 30, 0]},
+
+    {name: 'another window after Ctrl', events: [[40, shell => shell.focus(OTHER)]], end: ['lost', 40, 0], keys: ['+29@30', '-29@40']},
+    {name: 'target closes after Ctrl', events: [[40, shell => { shell.windows = [OTHER]; shell.focus(0); shell.focus(OTHER); }]],
+        end: ['lost', 40, 0], keys: ['+29@30', '-29@40']},
+    {name: 'another window after Shift', combination: 'ctrl-shift-v', events: [[60, shell => shell.focus(OTHER)]],
+        end: ['lost', 60, 0], keys: ['+29@30', '+54@50', '-54@60', '-29@60']},
+    {name: 'dialog after Ctrl', events: [[40, shell => { shell.normal = false; }]], end: ['lost', 50, 0], keys: ['+29@30', '-29@50']},
+    {name: 'another copy after Ctrl', events: [[40, shell => { shell.mark = false; }]], end: ['lost', 50, 0], keys: ['+29@30', '-29@50']},
+    {name: 'own Ctrl is no modifier of the user', events: [[40, shell => { shell.modifiers = true; }]], end: ['sent', 90, 50], keys: V},
+    {name: 'the target is told once more that it is active', events: [[40, shell => shell.focus(TARGET)]], end: ['sent', 90, 50], keys: V},
+    {name: 'another window after V', events: [[60, shell => shell.focus(OTHER)]], end: ['sent', 60, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
+    {name: 'another window after V with Shift', combination: 'ctrl-shift-v', events: [[80, shell => shell.focus(OTHER)]],
+        end: ['sent', 80, 70], keys: ['+29@30', '+54@50', '+47@70', '-47@80', '-54@80', '-29@80']},
+    {name: 'another window when only Ctrl is left', events: [[80, shell => shell.focus(OTHER)]], end: ['sent', 80, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@80']},
+
+    {name: 'time is up while waiting', msLeft: 500, state: {modifiers: true}, end: ['late', 520, 0]},
+    {name: 'time is up while it settles', msLeft: 100, state: {modifiers: true}, events: [[90, shell => { shell.modifiers = false; }]], end: ['late', 130, 0]},
+    {name: 'no time left', msLeft: 0, end: ['late', 30, 0]},
+
+    {name: 'cancelled while waiting', state: {modifiers: true}, events: [[500, shell => shell.sequence.cancel()]], end: ['cancelled', 500, 0]},
+    {name: 'cancelled while it settles', events: [[10, shell => shell.sequence.cancel()]], end: ['cancelled', 10, 0]},
+    {name: 'cancelled after Ctrl', events: [[40, shell => shell.sequence.cancel()]], end: ['cancelled', 40, 0], keys: ['+29@30', '-29@40']},
+    {name: 'cancelled after V', events: [[60, shell => shell.sequence.cancel()]], end: ['sent', 90, 50], keys: V},
+    {name: 'stopped while it settles', events: [[10, shell => shell.sequence.stop()]], end: ['cancelled', 10, 0]},
+    {name: 'stopped after Ctrl, as by the lock screen', events: [[40, shell => { shell.normal = false; shell.sequence.stop(); }]],
+        end: ['cancelled', 40, 0], keys: ['+29@30', '-29@40']},
+    {name: 'stopped after V', events: [[60, shell => shell.sequence.stop()]], end: ['sent', 60, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
+
+    {name: 'pressing Ctrl fails', state: {failing: [1]}, end: ['failed', 30, 0], keys: ['-29@30'], faults: 1},
+    {name: 'pressing V fails', state: {failing: [2]}, end: ['sent', 50, 50], keys: ['+29@30', '-47@50', '-29@50'], faults: 1},
+    {name: 'releasing V fails', state: {failing: [3]}, end: ['sent', 70, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@70'], faults: 1},
+    {name: 'releasing fails twice', state: {failing: [3, 4]}, end: ['sent', 70, 50], keys: ['+29@30', '+47@50', 'dropped@70'], faults: 2},
+    {name: 'a check fails', events: [[10, shell => { Object.defineProperty(shell, 'mark', {get: () => { throw new Error('no clipboard'); }}); }]],
+        end: ['failed', 30, 0], faults: 1},
+];
+
+test('Sequence of a paste', async () => {
+    const wrong = [];
+    for (const {name, combination = 'ctrl-v', msLeft = 3000, state = {}, events = [], end, keys = [], activated = [TARGET], faults = 0} of ROWS) {
+        const shell = new PlayedShell(state);
+        const ends = [];
+        for (const [ms, action] of events)
+            shell.at(ms, () => action(shell));
+        if (state.active === TARGET || state.active === OTHER)
+            equal(activated, [], `${name}: nothing to activate`);
+        shell.sequence.paste(TARGET, combination, msLeft, (result, pressedAt) => ends.push([result, shell.time, pressedAt / 1000]));
+        shell.run();
+        const seen = {ends, keys: shell.keys, activated: shell.activated, faults: shell.logged.length, held: shell.held.size, isRunning: shell.sequence.isRunning};
+        const expected = {ends: [end], keys, activated, faults, held: 0, isRunning: false};
+        if (JSON.stringify(seen) !== JSON.stringify(expected))
+            wrong.push(`${name}\n      got      ${JSON.stringify(seen)}\n      expected ${JSON.stringify(expected)}`);
+    }
+    check(wrong.length === 0, `every row\n    ${wrong.join('\n    ')}`);
+
+    // A second request while the first one runs, and one after it.
+    const shell = new PlayedShell({});
+    const results = [];
+    const paste = () => shell.sequence.paste(TARGET, 'ctrl-v', 3000, result => results.push(result));
+    paste();
+    shell.at(60, paste);
+    shell.run();
+    equal([results, shell.keys], [['busy', 'sent'], V], 'two at the same time');
+    paste();
+    shell.run();
+    equal([results.length, shell.keys.length], [3, 8], 'one after the other');
+});
+
+run(ARGV);

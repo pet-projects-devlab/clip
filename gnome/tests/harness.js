@@ -69,6 +69,11 @@ export async function ask(bus, name, path, iface, method, args = null, fds = nul
     return values;
 }
 
+export const askShell = (iface, method, args) => ask(Gio.DBus.session, 'org.gnome.Shell', '/org/gnome/Shell', iface, method, args);
+// As GNOME does it for the lock screen.
+export const setExtension = on => askShell('org.gnome.Shell.Extensions', on ? 'EnableExtension' : 'DisableExtension',
+    new GLib.Variant('(s)', ['clip@devlab.by']));
+
 // A program with its input and output; it ends with its input.
 export class Program {
     constructor(...command) {
