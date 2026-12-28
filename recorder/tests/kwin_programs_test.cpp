@@ -227,7 +227,11 @@ TEST_CASE("Script that is loaded with difficulties")
         CHECK(kwin.permissions() == (QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser));
         CHECK_FALSE(QFile::exists(test.script()));
         CHECK(kwin.script().contains("workspace.windowActivated.connect(report)"));
-        CHECK_FALSE(kwin.script().contains("caption"));
+        // The title is only compared; it is in no call to Clip.
+        const QByteArray script = kwin.script();
+        const qsizetype call = script.indexOf("callDBus("), end = script.indexOf(");", call);
+        REQUIRE((call >= 0 && end > call && script.count("callDBus(") == 1));
+        CHECK_FALSE(script.sliced(call, end - call).contains("caption"));
     }
 }
 
