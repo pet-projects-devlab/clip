@@ -7,6 +7,7 @@ BASE=$HOME/clip-test                       # on the laptop
 PLACES=3                                   # containers at once; 1 allows no run beside another
 PATIENCE=180                               # seconds a run waits for the whole laptop before nobody new gets in ahead of it
 LONGEST_WAIT=3600                          # seconds
+LONGEST_RUN=45                             # minutes one container may take, build included
 
 say() { echo "laptop: $*" >&2; }
 
@@ -153,7 +154,7 @@ in_place() {                 # in_place first|later|alone <options, image and co
   take_place "$when" || return
   [ "$when" != alone ] || alone=1
   # core=1 keeps crashes of test programs out of the laptop's own crash handler (0 would not).
-  watched podman run --rm --name "$name" --cpus=$cpus --cpu-shares=128 --memory=8g --timeout=1800 --ulimit core=1:1 "$@"; rc=$?
+  watched podman run --rm --name "$name" --cpus=$cpus --cpu-shares=128 --memory=8g --timeout=$((LONGEST_RUN * 60)) --ulimit core=1:1 "$@"; rc=$?
   leave_place
   # podman gives 255 when the time limit ends the run; ssh uses 255 for a broken connection.
   return $rc

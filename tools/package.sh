@@ -56,7 +56,7 @@ step() {                     # step <options, image and command of podman run>: 
   in_place "$when" "$@"; rc=$?
   when=later                 # the next one waits for a place
   case $rc in 0 | 1 | 2 | 70 | 75 | 76) return $rc ;; esac
-  say "the container failed or reached the limit of 30 minutes (code $rc)"; return 70
+  say "the container failed or reached the limit of $LONGEST_RUN minutes (code $rc)"; return 70
 }
 
 cache() {                    # the options that keep the downloads of the package manager

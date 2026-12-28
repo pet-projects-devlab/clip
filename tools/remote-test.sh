@@ -26,7 +26,7 @@ container() {                # container first|later|alone <what...>: take a pla
     -v "$work/src:/src:ro" -v "$work/build:/build" -v "$BASE/ccache:/ccache" -w /src \
     "$IMAGE:$tag" bash "/src/$SCRIPT" --in-container "$variant" "$@"; rc=$?
   [ $rc -lt 125 ] || { [ "$1" = --exec ] && [ $rc != 255 ]; } ||
-    { say "the container failed or reached the limit of 30 minutes (code $rc)"; return 70; }
+    { say "the container failed or reached the limit of $LONGEST_RUN minutes (code $rc)"; return 70; }
   return $rc
 }
 
