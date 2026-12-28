@@ -294,6 +294,22 @@ inline constexpr Text clearingFailed{u"Удалить удалось не всё
 inline constexpr Text waitingEntries{u"Скрыто, но ещё не стёрто из файла: %1. Clip стирает их в фоне.",
                                      u"Hidden, but not yet erased from the file: %1. Clip erases them in the background."};
 inline constexpr Text erasingFails{u"Стереть пока не удаётся: %1. Clip попробует снова.", u"Erasing does not work yet: %1. Clip will try again."};
+inline constexpr Text deleteHistory{u"Удалить всю историю", u"Delete the whole history"};
+inline constexpr Text deleteHistoryHint{u"Закреплённые записи тоже будут удалены.", u"Pinned entries are deleted too."};
+inline constexpr Text deleteAllMore{u"Удалить всё…", u"Delete everything…"};
+inline constexpr Text deleteAll{u"Удалить всё", u"Delete everything"};
+inline constexpr Text deleteEverything{
+    u"Удалить всю историю, вместе с закреплёнными записями? Вернуть её нельзя. Старый файл будет перезаписан и удалён. На SSD, в "
+    u"файловых системах вроде Btrfs, в снимках системы и резервных копиях старые данные могут остаться: этого Clip изменить не может.",
+    u"Delete the whole history, pinned entries included? It cannot be brought back. The old file is overwritten and removed. On SSDs, "
+    u"on file systems such as Btrfs, in snapshots and in backups old data can remain; Clip cannot change that."};
+inline constexpr Text keptFilesToo{u"Сохранённые повреждённые файлы истории тоже будут удалены: %1.",
+                                   u"Damaged history files that were kept are deleted too: %1."};
+inline constexpr Text overwriting{u"Старый файл перезаписывается…", u"The old file is being overwritten…"};
+inline constexpr Text deletingFailed{u"Не удалось удалить историю: %1", u"The history could not be deleted: %1"};
+inline constexpr Text historyLarge{u"История занимает %1. Можно ограничить её размер или срок хранения.",
+                                   u"The history takes %1. You can limit its size or age."};
+inline constexpr Text setUp{u"Настроить", u"Settings"};
 inline constexpr Text historyDamaged{u"История повреждена.", u"The history is damaged."};
 inline constexpr Text settingsSetAside{u"Файл настроек был повреждён. Он сохранён как %1, действуют обычные настройки.",
                                        u"The settings file was damaged. It is kept as %1; the defaults are in use."};

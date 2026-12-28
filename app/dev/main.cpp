@@ -29,6 +29,7 @@ struct Options {
     Language language = Language::Russian;
     bool isDamaged = false;
     QStringList added = {};
+    bool isLarge = false; // the size of the history is invented too
     bool isAtHome = false; // the files of the sample are shown as if they were in the home folder
 };
 
@@ -61,7 +62,12 @@ public:
         m_settings = std::make_unique<Settings>(m_folder.path() + "/clip.conf");
         Retention::Times times;
         times.wallMs = [clock] { return clock().toMSecsSinceEpoch(); };
+        if (options.isLarge) {
+            times.bytes = [] { return qint64(1'040'000'000); };
+            times.everyMs = 100;
+        }
         m_retention = std::make_unique<Retention>(*m_service, nullptr, *m_settings, times);
+        m_window->attach(*m_retention);
         QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock] {
             if (!m_page)
                 m_page = std::make_unique<SettingsWindow>(*m_retention, m_window->scheme(), wording, clock);
@@ -225,6 +231,48 @@ void takePictures(const QString& folder)
             press(sample, Qt::Key_Delete);
             waitFor([&] { return sample.child<QLabel>("undoOffer")->isVisible(); });
             save(sample, "undo-" + theme);
+        }
+        for (const Language language : {Language::Russian, Language::English}) {
+            const QString suffix = theme + (language == Language::English ? "-english" : "");
+            Sample sample({.language = language, .isLarge = true, .isAtHome = true}, scheme, day);
+            waitFor([&] { return sample.child<QLabel>("historyLarge")->isVisible(); });
+            save(sample, "history-large-" + suffix);
+            QMetaObject::invokeMethod(&sample.window(), &MainWindow::settingsWanted);
+            waitFor([&] { return sample.retention().overview().has_value(); });
+            const auto saveWidget = [&](QWidget* widget, const QString& name) {
+                letPass(200);
+                if (!widget->grab().save(folder + '/' + name + '-' + suffix + ".png"))
+                    std::exit(1);
+            };
+            saveWidget(sample.page(), "settings-history");
+            const auto question = [&](const char* button, const char* name) {
+                sample.page()->findChild<QPushButton*>(QString::fromLatin1(button))->click();
+                const auto dialog = [] { return QApplication::activeModalWidget(); };
+                waitFor([&] { return dialog() && !dialog()->findChild<QLabel*>("question")->text().isEmpty(); });
+                saveWidget(dialog(), name);
+                dialog()->close();
+                waitFor([&] { return !dialog(); });
+            };
+            question("clearPart", "question-clear");
+            question("deleteAll", "question-delete-all");
+            sample.page()->findChild<QPushButton*>("keepEntries")->click();
+            waitFor([] { return QApplication::activePopupWidget() != nullptr; });
+            QWidget* menu = QApplication::activePopupWidget();
+            saveWidget(menu, "choices");
+            menu->findChildren<QAction*>().last()->trigger(); // the shortest
+            menu->close();
+            waitFor([] { return QApplication::activeModalWidget() != nullptr; });
+            saveWidget(QApplication::activeModalWidget(), "question-limit");
+            QApplication::activeModalWidget()->close();
+            // Everything that can be said below the rows.
+            sample.service().setErasePace(10, 60'000, 60'000);
+            sample.service().failErasing(StoreError::DiskFull);
+            sample.retention().setKeepRules({.pictureDays = 90, .entries = 10'000});
+            HistoryStore::Range today;
+            today.fromMs = day().date().startOfDay().toMSecsSinceEpoch();
+            sample.retention().clear(today);
+            waitFor([&] { return sample.retention().erasingTrouble().has_value(); });
+            saveWidget(sample.page(), "settings-waiting");
         }
         {
             Sample sample({.entries = 0}, scheme, day);

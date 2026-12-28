@@ -130,6 +130,7 @@ ClipApp::Start ClipApp::start(Show show)
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
             m_retention = std::make_unique<Retention>(*m_service, m_recording.get(), *m_settings);
+            m_window->attach(*m_retention);
             if (m_settings->damagedFile())
                 m_window->showSettingsSetAside(*m_settings->damagedFile());
             m_recording->start();

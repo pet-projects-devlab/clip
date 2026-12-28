@@ -91,6 +91,13 @@ HistoryPage::HistoryPage(Retention& retention, const Wording& wording, const Clo
     m_waiting = addLine("waiting", &Colours::mute);
     m_trouble = addLine("erasingTrouble", &Colours::later);
     m_clearingFailed = addLine("clearingFailed", &Colours::later);
+    m_deleteAll = new Button(Button::Kind::Warning, QStringLiteral("deleteAll"));
+    m_deleteAll->setLabel(m_wording(text::deleteAllMore));
+    connect(m_deleteAll, &Button::clicked, this, &HistoryPage::openDeletion);
+    addRow(&text::deleteHistory, &text::deleteHistoryHint, nullptr, nullptr, m_deleteAll);
+    m_overwriting = addLine("overwriting", &Colours::mute);
+    m_overwriting->setText(m_wording(text::overwriting));
+    m_deletingFailed = addLine("deletingFailed", &Colours::later);
     m_rows->addStretch();
 
     connect(&m_retention, &Retention::changed, this, &HistoryPage::show);
@@ -376,6 +383,26 @@ void HistoryPage::openClearing()
     dialog->open();
 }
 
+void HistoryPage::openDeletion()
+{
+    QBoxLayout* rows = nullptr;
+    QDialog* dialog = dialogWith("deletion", rows, text::deleteHistory);
+    auto* question = new Label(QStringLiteral("question"), 15, &Colours::ink);
+    question->setWordWrap(true);
+    question->setText(m_wording(text::deleteEverything));
+    rows->addWidget(question);
+    if (const qsizetype kept = m_retention.keptFiles().size(); kept > 0) {
+        auto* files = new Label(QStringLiteral("keptFiles"), 14, &Colours::mute);
+        files->setWordWrap(true);
+        files->setText(m_wording(text::keptFilesToo, m_wording.number(kept)));
+        rows->addWidget(files);
+    }
+    addButtons(dialog, rows, text::deleteAll);
+    connect(dialog, &QDialog::accepted, this, [this] { m_retention.deleteAll(); });
+    applyLook(dialog, m_look);
+    dialog->open();
+}
+
 void HistoryPage::show()
 {
     const KeepRules& rules = m_retention.settings().keepRules();
@@ -403,9 +430,12 @@ void HistoryPage::show()
     };
     say(m_trouble, text::erasingFails, waiting > 0 ? m_retention.erasingTrouble() : std::nullopt);
     say(m_clearingFailed, text::clearingFailed, m_retention.clearingTrouble());
+    say(m_deletingFailed, text::deletingFailed, m_retention.deletingTrouble());
+    m_overwriting->setVisible(m_retention.isOverwriting());
 
     const bool isBusy = m_retention.isDeletingAll();
     m_clear->setEnabled(!trouble && overview && !isBusy);
+    m_deleteAll->setEnabled(!isBusy && (trouble ? trouble == StoreError::Damaged : overview.has_value()));
 }
 
 } // namespace clip::app

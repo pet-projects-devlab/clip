@@ -36,6 +36,7 @@ private:
     void openChoices(Button* button, Limit limit);
     void choose(Limit limit, std::optional<qint64> value);
     void openClearing();
+    void openDeletion();
     void show(); // the state as it is now
     QDialog* dialogWith(const char* name, QBoxLayout*& rows, const Text& title);
     // "Cancel", which has the focus, and the one that deletes.
@@ -54,7 +55,10 @@ private:
     Label* m_waiting;
     Label* m_trouble; // of erasing
     Label* m_clearingFailed;
+    Label* m_deletingFailed;
+    Label* m_overwriting;
     Button* m_clear;
+    Button* m_deleteAll;
 };
 
 } // namespace clip::app
