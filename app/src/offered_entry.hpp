@@ -6,7 +6,7 @@
 
 namespace clip::app {
 
-// An entry on the clipboard. It tells when somebody asks for its data, before they go out.
+// An entry on the clipboard. It tells when somebody asks for its data, before they go out. Who gets nothing does not count.
 class OfferedEntry : public QMimeData {
     Q_OBJECT
 public:

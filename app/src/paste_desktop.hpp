@@ -38,7 +38,8 @@ struct Sent {
         Done,          // V has been pressed; whether the target has seen it is another question
         NotSent,       // V has not been pressed
         ClipboardLost, // the same, because somebody else has copied
-        KeyTaken       // the same, because the combination belongs to the desktop
+        KeyTaken,      // the same, because the combination belongs to the desktop
+        Unsure         // V has been pressed, and nobody knows which window got it
     };
     Result result = Result::NotSent;
     qint64 pressedAt = 0; // of V or Insert, by monotonicNow()
@@ -86,6 +87,8 @@ public:
     // Makes certain that the target has the keyboard and Clip the clipboard, presses the keys and releases them. It
     // begins no later than `end`. Then it says once what has become of it.
     virtual void send(const Target& target, PasteKeys keys, QDeadlineTimer end, std::function<void(Sent)> done) = 0;
+    // Whether another window or none has had the keyboard since the target got it for this.
+    virtual bool hasLeftTarget() const { return false; }
     // Clip is about to hand over so much that the keys would stay down for long: ends the sending before it returns.
     virtual void releaseEarly() {}
     // Those of a Clip that has crashed, where the desktop does not do it by itself.

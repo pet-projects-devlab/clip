@@ -8,7 +8,7 @@ class PlayedShell {
     constructor(state) {
         Object.assign(this, {time: 0, timers: [], keys: [], held: new Set(), activated: [], logged: [], calls: 0,
             active: OWN, windows: [TARGET, OTHER], allowed: true, taken: false, normal: true, mark: true, modifiers: false, failing: null,
-            delay: 0, watched: null, isDeaf: false, arrived: [], swallowed: 0}, state);
+            delay: 0, watched: null, isX11: false, unasked: '', isStuck: false, arrived: [], swallowed: 0}, state);
         this.sequence = new PasteSequence({
             now: () => this.time * 1000,
             later: (ms, action) => this.at(this.time + ms, action),
@@ -24,6 +24,7 @@ class PlayedShell {
                 return true;
             },
             isActive: window => this.active === window,
+            isX11: () => this.isX11,
             isNormal: () => this.normal,
             hasMark: () => this.mark,
             hasModifiers: () => this.modifiers,
@@ -33,6 +34,8 @@ class PlayedShell {
                 this.watched = {key, hasShift, mayPass};
                 return () => {
                     this.watched = null;
+                    if (this.isStuck)
+                        throw new Error('giving it back fails');
                 };
             },
             key: (code, isDown) => {
@@ -60,9 +63,15 @@ class PlayedShell {
             this.timers = this.timers.filter(each => each !== timer);
         };
     }
-    // The last key has come through the Shell. A deaf one does not ask about it.
+    // The last key has come through the Shell, which asks about it unless `unasked` is "both" or "press".
     handOver(isDown) {
-        const passes = this.isDeaf || !this.watched || this.watched.mayPass();
+        const isAsked = this.watched && this.unasked !== 'both' && (this.unasked !== 'press' || !isDown);
+        let passes = true;
+        try {
+            passes = !isAsked || this.watched.mayPass(isDown);
+        } catch {
+            passes = false; // as GJS takes it
+        }
         if (!passes)
             ++this.swallowed;
         else if (isDown)
@@ -77,7 +86,7 @@ class PlayedShell {
         while (this.timers.length > 0) {
             const next = this.timers.toSorted((a, b) => a.time - b.time)[0];
             this.timers = this.timers.filter(each => each !== next);
-            this.time = next.time;
+            this.time = Math.max(this.time, next.time); // an event may take long
             next.action();
         }
     }
@@ -122,7 +131,7 @@ const ROWS = [
     {name: 'another window after Shift', combination: 'ctrl-shift-v', events: [[60, shell => shell.focus(OTHER)]],
         end: ['lost', 60, 0], keys: ['+29@30', '+54@50', '-54@60', '-29@60']},
     {name: 'dialog after Ctrl', events: [[40, shell => { shell.normal = false; }]], end: ['lost', 50, 0], keys: ['+29@30', '-29@50']},
-    {name: 'another copy after Ctrl', events: [[40, shell => { shell.mark = false; }]], end: ['lost', 50, 0], keys: ['+29@30', '-29@50']},
+    {name: 'another copy after Ctrl', events: [[40, shell => { shell.mark = false; }]], end: ['clipboard', 50, 0], keys: ['+29@30', '-29@50']},
     {name: 'own Ctrl is no modifier of the user', events: [[40, shell => { shell.modifiers = true; }]], end: ['sent', 90, 50], keys: V},
     {name: 'the target is told once more that it is active', events: [[40, shell => shell.focus(TARGET)]], end: ['sent', 90, 50], keys: V},
     {name: 'another window after V', events: [[60, shell => shell.focus(OTHER)]], end: ['sent', 65, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
@@ -133,13 +142,34 @@ const ROWS = [
     {name: 'another window before V arrives, with all keys up', state: {delay: 100}, events: [[95, shell => shell.focus(OTHER)]],
         end: ['lost', 170, 50], keys: V, swallowed: 2},
     {name: 'another window when V has arrived late', state: {delay: 30}, events: [[85, shell => shell.focus(OTHER)]],
-        end: ['sent', 100, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@85']},
+        end: ['sent', 100, 80], keys: ['+29@30', '+47@50', '-47@70', '-29@85']},
     {name: 'dialog before V arrives', state: {delay: 30}, events: [[60, shell => { shell.normal = false; }]], end: ['lost', 100, 50], keys: V, swallowed: 2},
-    {name: 'another copy before V arrives', state: {delay: 30}, events: [[60, shell => { shell.mark = false; }]], end: ['lost', 100, 50], keys: V, swallowed: 2},
-    {name: 'V arrives late', state: {delay: 400}, end: ['sent', 470, 50], keys: V},
-    {name: 'nobody asks about V', state: {isDeaf: true}, end: ['unsure', 1090, 50], keys: V, arrived: [TARGET]},
+    {name: 'another copy before V arrives', state: {delay: 30}, events: [[60, shell => { shell.mark = false; }]], end: ['clipboard', 100, 50], keys: V, swallowed: 2},
+    {name: 'a check fails when V arrives', state: {delay: 30}, events: [[60, shell => { Object.defineProperty(shell, 'mark', {get: () => { throw new Error('no clipboard'); }}); }]],
+        end: ['lost', 100, 50], keys: V, swallowed: 2, faults: 1},
+    {name: 'V is repeated', state: {delay: 30}, events: [[85, shell => shell.handOver(true)]], end: ['sent', 100, 80], keys: V, arrived: [TARGET, TARGET]},
+    {name: 'V arrives late', state: {delay: 400}, end: ['sent', 470, 450], keys: V},
+    {name: 'nobody asks about V', state: {unasked: 'both'}, end: ['unsure', 1095, 50], keys: V, arrived: [TARGET]},
+    {name: 'nobody asks about V, only about its release', state: {unasked: 'press', delay: 30}, events: [[95, shell => shell.focus(OTHER)]],
+        end: ['unsure', 100, 50], keys: V, arrived: [TARGET]},
+    {name: 'the Shell stands still for longer than a second', state: {delay: 70}, events: [[100, shell => { shell.time = 2000; }]],
+        end: ['sent', 2005, 2000], keys: V},
+    {name: 'giving the combination back fails', state: {isStuck: true}, end: ['sent', 90, 50], keys: V, faults: 1},
     {name: 'somebody takes the combination at the last moment', state: {taken: 'at the last moment'}, end: ['taken', 30, 0]},
     {name: 'another window when only Ctrl is left', events: [[80, shell => shell.focus(OTHER)]], end: ['sent', 80, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@80']},
+
+    // The X server can deliver V after a change of the keyboard that came later.
+    {name: 'X11 window', state: {isX11: true}, end: ['sent', 200, 50], keys: V},
+    {name: 'X11, another window at once', state: {isX11: true}, events: [[51, shell => shell.focus(OTHER)]], end: ['unsure', 56, 50],
+        keys: ['+29@30', '+47@50', '-47@51', '-29@51'], arrived: [TARGET]},
+    {name: 'X11, another window and back', state: {isX11: true}, events: [[60, shell => shell.focus(OTHER)], [61, shell => shell.focus(TARGET)]],
+        end: ['unsure', 65, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60'], arrived: [TARGET]},
+    {name: 'X11, another window with all keys up', state: {isX11: true}, events: [[195, shell => shell.focus(OTHER)]], end: ['unsure', 195, 50], keys: V, arrived: [TARGET]},
+    {name: 'X11, another window later', state: {isX11: true}, events: [[205, shell => shell.focus(OTHER)]], end: ['sent', 200, 50], keys: V},
+    {name: 'X11, counted from the hand-over', state: {isX11: true, delay: 100}, events: [[295, shell => shell.focus(OTHER)]], end: ['unsure', 295, 150], keys: V, arrived: [TARGET]},
+    {name: 'X11, another window before V arrives', state: {isX11: true, delay: 30}, events: [[60, shell => shell.focus(OTHER)]],
+        end: ['lost', 90, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60'], swallowed: 2},
+    {name: 'X11, stopped before it is certain', state: {isX11: true}, events: [[100, shell => shell.sequence.stop()]], end: ['unsure', 100, 50], keys: V, arrived: [TARGET]},
 
     {name: 'time is up while waiting', msLeft: 500, state: {modifiers: true}, end: ['late', 520, 0]},
     {name: 'time is up while it settles', msLeft: 100, state: {modifiers: true}, events: [[90, shell => { shell.modifiers = false; }]], end: ['late', 130, 0]},
@@ -183,6 +213,14 @@ test('Sequence of a paste', async () => {
             wrong.push(`${name}\n      got      ${JSON.stringify(seen)}\n      expected ${JSON.stringify(expected)}`);
     }
     check(wrong.length === 0, `every row\n    ${wrong.join('\n    ')}`);
+
+    // The combination is not kept for as long as an X11 window is watched.
+    const slow = new PlayedShell({isX11: true});
+    let isFree = false;
+    slow.at(100, () => { isFree = slow.watched === null; });
+    slow.sequence.paste(TARGET, 'ctrl-v', 3000, () => {});
+    slow.run();
+    check(isFree, 'the combination is free while the window is watched');
 
     // A second request while the first one runs, and one after it.
     const shell = new PlayedShell({});

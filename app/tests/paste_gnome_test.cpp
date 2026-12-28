@@ -7,9 +7,16 @@
 #include "service_fixture.hpp"
 
 #include <QDBusConnectionInterface>
+#include <QDBusMetaType>
+#include <QDBusUnixFileDescriptor>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+
+#include <cstdio>
+
+#include <unistd.h>
 
 using namespace clip;
 using namespace clip::app;
@@ -18,6 +25,32 @@ using namespace clip::test;
 namespace {
 
 const QString clipName = QStringLiteral("org.clip.Clip");
+
+class PlayedPortal : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.FileTransfer")
+public:
+    QString failing; // the function that does not work
+    int files = 0;
+public slots:
+    QString StartTransfer(const QVariantMap&)
+    {
+        fail("StartTransfer");
+        return "42";
+    }
+    void AddFiles(const QString& key, const QList<QDBusUnixFileDescriptor>& added, const QVariantMap&)
+    {
+        fail("AddFiles");
+        files += key == "42" ? static_cast<int>(added.size()) : 0;
+    }
+
+private:
+    void fail(const QString& name)
+    {
+        if (failing == name)
+            sendErrorReply(QDBusError::Failed, name);
+    }
+};
 
 // The extension's end of the connection.
 class PlayedShell : public QObject, protected QDBusContext {
@@ -487,6 +520,49 @@ TEST_CASE("Second choice at every step on GNOME")
     CHECK_FALSE(isFirstTold);
 }
 
+// A program without a desktop entry can use the title of its window as its window class.
+TEST_CASE("Window class that is a title on GNOME")
+{
+    GnomeTest test;
+    const QString title = QStringLiteral("Secret title 1");
+    ShellWindow window = hidden();
+    window.program = window.name = {};
+    window.windowClass = title;
+    test.shell->active(window);
+    REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "7"; }));
+    const Target found = *test.desktop->active();
+    CHECK(found.name.isEmpty());
+    CHECK(found.program.isEmpty());
+    CHECK(found.windowClass.isEmpty());
+    CHECK(found.canPaste);
+    CHECK(found.keys == PasteKeys::CtrlV);
+
+    // Nor is it in the log.
+    QTemporaryFile log;
+    REQUIRE(log.open());
+    std::fflush(stderr);
+    const int before = dup(STDERR_FILENO);
+    REQUIRE(dup2(log.handle(), STDERR_FILENO) >= 0);
+    qputenv("CLIP_TEST_TIMES", "log=1");
+    GnomeTest::offer(1);
+    test.sendTo(window);
+    const ReaderIs reader = test.reader();
+    qunsetenv("CLIP_TEST_TIMES");
+    std::fflush(stderr);
+    dup2(before, STDERR_FILENO);
+    close(before);
+    CHECK(reader == ReaderIs::Unproved);
+    log.seek(0);
+    const QByteArray said = log.readAll();
+    CHECK(said.contains("its open files cannot be read"));
+    CHECK_FALSE(said.contains(title.toUtf8()));
+
+    // The class of an installed program names it.
+    window.windowClass = "org.example.Editor";
+    test.shell->active(window);
+    CHECK(eventually([&] { return test.desktop->active() && test.desktop->active()->name == u"Editor"; }));
+}
+
 TEST_CASE("Who has asked for the data on GNOME")
 {
     GnomeTest test;
@@ -497,19 +573,88 @@ TEST_CASE("Who has asked for the data on GNOME")
     CHECK(test.reader() == ReaderIs::Other);
     program.openPipe();
     CHECK(test.reader() == ReaderIs::Target);
-    test.shell->active(other); // it has the keyboard now
+    // Another window has the keyboard by now. The pipe proves the paste all the same: the extension has said that the keys went there.
+    test.shell->active(other);
     REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "8"; }));
-    CHECK(test.reader() == ReaderIs::Other);
+    CHECK(test.reader() == ReaderIs::Target);
 
     test.sendTo(hidden());
     CHECK(test.reader() == ReaderIs::Unproved);
+    test.shell->active(other); // so that the next one is not taken for the one before
+    REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "8"; }));
     test.sendTo(onX11());
     CHECK(test.reader() == ReaderIs::Unproved);
+    CHECK_FALSE(test.desktop->hasLeftTarget());
     test.shell->active(other);
     REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "8"; }));
-    CHECK(test.reader() == ReaderIs::Other);
+    CHECK(test.reader() == ReaderIs::Unproved); // it can have been on its way
+    CHECK(test.desktop->hasLeftTarget());
+    test.shell->active(onX11());
+    REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "7"; }));
+    CHECK(test.desktop->hasLeftTarget()); // it was away
     test.desktop->cancel();
     CHECK(test.reader() == ReaderIs::Other);
+    CHECK_FALSE(test.desktop->hasLeftTarget());
+
+    // Before the target gets the keyboard for the paste others have it: none, and Clip.
+    test.sendTo(editor);
+    CHECK_FALSE(test.desktop->hasLeftTarget());
+    test.shell->active({});
+    CHECK(eventually([&] { return test.desktop->hasLeftTarget(); }));
+}
+
+// Qt 6.12 offers this format by itself beside files and asks for it instead of the list. When it cannot redeem the answer,
+// 6.12.1 takes the answer itself for the list, and later ones ask for the list.
+TEST_CASE("List of files and the portal for files")
+{
+    const QString ofPortal = "application/vnd.portal.filetransfer", path = "/org/freedesktop/portal/documents";
+    const QTemporaryDir folder;
+    QByteArray list;
+    for (int i = 0; i < 20; ++i) { // the portal takes no more than 16 at once
+        QFile file(folder.filePath(QString::number(i)));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        list += QUrl::fromLocalFile(file.fileName()).toEncoded() + "\r\n";
+    }
+    list += "file:///tmp/is/gone\r\n";
+    const auto offered = std::make_unique<OfferedEntry>(1);
+    offered->setData("text/uri-list", list);
+    QList<qint64> asked;
+    QObject::connect(offered.get(), &OfferedEntry::asked, offered.get(), [&](qint64 bytes) { asked << bytes; });
+    const auto answersWithList = [&] {
+        asked.clear();
+        CHECK(offered->data(ofPortal) == list);
+        CHECK(offered->data("text/uri-list") == list);
+        CHECK(asked == QList<qint64>(2, list.size()));
+    };
+    answersWithList();
+
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    PlayedPortal portal;
+    REQUIRE(bus.registerService("org.freedesktop.portal.Documents")); // by the connection itself, else its own call would wait for itself
+    answersWithList(); // the portal has the name and nothing behind it
+    REQUIRE(bus.registerObject(path, &portal, QDBusConnection::ExportAllSlots));
+    for (const char* failing : {"StartTransfer", "AddFiles"}) {
+        portal.failing = failing;
+        answersWithList();
+    }
+    portal.failing.clear();
+    portal.files = 0;
+    asked.clear();
+    CHECK(offered->data(ofPortal) == "42");
+    CHECK(portal.files == 20);
+    CHECK(asked == QList<qint64>{2});
+    bus.unregisterObject(path);
+    bus.unregisterService("org.freedesktop.portal.Documents");
+
+    // Who gets nothing has not got the entry.
+    asked.clear();
+    CHECK(offered->data("text/html").isEmpty());
+    CHECK(asked.isEmpty());
+    const auto text = std::make_unique<OfferedEntry>(2);
+    text->setData("text/plain", "words");
+    QObject::connect(text.get(), &OfferedEntry::asked, text.get(), [&](qint64 bytes) { asked << bytes; });
+    CHECK(text->data(ofPortal).isEmpty());
+    CHECK(asked.isEmpty());
 }
 
 TEST_CASE("Proof by the time on GNOME")
@@ -606,6 +751,22 @@ TEST_CASE("Connection breaks after the keys")
         breaks();
         takes();
         CHECK(test.endsAs(isHidden ? Sent::Result::NotSent : Sent::Result::Done, 1'500));
+    }
+    // The pipe proves the program and not the window, and nobody says any more which one got V.
+    SECTION("another window of the program has the keyboard")
+    {
+        ShellWindow second = program.window();
+        second.number = 11;
+        test.shell->active(second);
+        REQUIRE(eventually([&] { return windowOf(test.desktop->active()) == "11"; }));
+        const bool isAskedBefore = GENERATE(true, false);
+        INFO(isAskedBefore);
+        if (isAskedBefore)
+            takes();
+        breaks();
+        if (!isAskedBefore)
+            takes();
+        CHECK(test.endsAs(isHidden ? Sent::Result::NotSent : Sent::Result::Unsure, 1'500));
     }
 }
 

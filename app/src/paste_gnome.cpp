@@ -49,7 +49,8 @@ Sent::Result resultOf(const QString& word)
     return word == u"sent" ? Sent::Result::Done
         : word == u"clipboard" ? Sent::Result::ClipboardLost
         : word == u"taken" ? Sent::Result::KeyTaken
-                           : Sent::Result::NotSent;
+        : word == u"unsure" ? Sent::Result::Unsure
+                            : Sent::Result::NotSent;
 }
 
 } // namespace
@@ -84,7 +85,9 @@ std::optional<Target> PasteGnome::targetOf(const ShellWindow& window) const
     const PasteRule rule = ruleFor(window.program, window.windowClass, window.isSkippedByTaskbar, *m_entries());
     if (rule.kind == PasteRule::Kind::Refused)
         return std::nullopt;
-    return Target{QByteArray::number(window.number), window.program, window.windowClass, rule.name, window.pid, rule.keys, rule.canPaste()};
+    // The class of a window can be its title. It helps to find the program, and goes no further.
+    const QString name = m_entries()->find(window.program, window.windowClass) ? rule.name : window.program.isEmpty() ? QString() : ruleFor(window.program, {}, false, *m_entries()).name;
+    return Target{QByteArray::number(window.number), window.program, {}, name, window.pid, rule.keys, rule.canPaste()};
 }
 
 std::optional<Target> PasteGnome::targetOf(quint64 number) const
@@ -124,6 +127,7 @@ void PasteGnome::windowActive(const ShellWindow& window)
 {
     note(window);
     m_active = window.number;
+    noteKeyboard();
     if (window.number != 0 && window.pid != QCoreApplication::applicationPid()) {
         if (!m_entries()) {
             m_unjudged.removeOne(window.number);
@@ -202,11 +206,12 @@ void PasteGnome::request(const Target& target, PasteKeys keys, QDeadlineTimer en
         return;
     }
     const auto window = m_windows.constFind(target.window.toULongLong());
-    m_sending = Sending{target, window != m_windows.cend() && window->isX11, 0, false};
+    m_sending = Sending{target, window != m_windows.cend() && window->isX11};
     if (m_sending->isX11)
         m_late.ambiguous();
     else
         m_pipes.prepare(target.pid);
+    noteKeyboard();
     m_sending->since = monotonicNow();
     m_isRequested = true;
     m_call = m_desktop.call(QStringLiteral("Paste"), {target.window.toULongLong(), wordOf(keys), static_cast<uint>(leftMs)}, static_cast<int>(leftMs) + afterMs,
@@ -247,11 +252,12 @@ void PasteGnome::cancel()
         m_desktop.call(QStringLiteral("Cancel"), {}, afterMs, [](const QDBusMessage&) {});
 }
 
-// Nobody says any more whether the keys were pressed. Only the target itself can prove it.
+// Nobody says any more whether the keys were pressed, and in which window. Only the target itself can prove it, and only
+// if no other window had the keyboard: that could be one of the same program.
 void PasteGnome::connectionBroken()
 {
     m_isRequested = false;
-    const auto done = [this] { finish(Sent::Result::Done, m_sending->since); };
+    const auto done = [this] { finish(m_sending->hasLeft ? Sent::Result::Unsure : Sent::Result::Done, m_sending->since); };
     if (m_sending->hasAsked) {
         done();
         return;
@@ -295,6 +301,18 @@ void PasteGnome::requested()
                      static_cast<int>(m_late.state(monotonicNow() / 1'000)));
 }
 
+void PasteGnome::noteKeyboard()
+{
+    if (!m_sending)
+        return;
+    if (m_active == m_sending->target.window.toULongLong())
+        m_sending->isThere = true;
+    else if (m_sending->isThere)
+        m_sending->hasLeft = true;
+}
+
+bool PasteGnome::hasLeftTarget() const { return m_sending && m_sending->hasLeft; }
+
 ReaderIs PasteGnome::reader()
 {
     if (!m_found)
@@ -306,15 +324,14 @@ ReaderIs PasteGnome::find()
 {
     if (!m_sending || monotonicNow() > m_sending->since + meantMs * 1'000)
         return ReaderIs::Other;
-    const auto now = active();
-    if (now && now->window != m_sending->target.window)
-        return ReaderIs::Other;
     if (m_sending->isX11)
         return ReaderIs::Unproved;
+    // Which window has the keyboard by now says nothing: the request can be on its way while the keyboard moves. The
+    // extension says whether V went to the target.
     QElapsedTimer clock;
     clock.start();
     const TargetPipes::Look look = m_pipes.look();
-    const QString& program = m_sending->target.program.isEmpty() ? m_sending->target.windowClass : m_sending->target.program;
+    const QString program = m_sending->target.program.isEmpty() ? QStringLiteral("a program without a desktop entry") : m_sending->target.program;
     if (handover::timeFor("log", 0) != 0)
         std::fprintf(stderr, "clip: look into %s: %s, %lld us\n", qUtf8Printable(program), nameOf(look), static_cast<long long>(clock.nsecsElapsed() / 1'000));
     switch (look) {

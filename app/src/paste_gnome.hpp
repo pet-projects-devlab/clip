@@ -40,6 +40,7 @@ public:
     void send(const Target& target, PasteKeys keys, QDeadlineTimer end, std::function<void(Sent)> done) override;
     void cancel() override;
     void releaseEarly() override;
+    bool hasLeftTarget() const override;
     void programsKnown() override;
 
     // While a request for the entry on the clipboard is being answered: who has asked. Takes at most 20 ms.
@@ -59,6 +60,7 @@ private:
     void entryOffered();
     void requested();
     ReaderIs find();
+    void noteKeyboard();
     void connectionBroken();
 
     GnomeDesktop& m_desktop;
@@ -82,6 +84,8 @@ private:
         bool isX11 = false;
         qint64 since = 0; // the extension has been asked, by monotonicNow()
         bool hasAsked = false; // the target, for the data
+        bool isThere = false; // the target has the keyboard, or has had it
+        bool hasLeft = false; // and then another window or none
     };
     std::optional<Sending> m_sending;
     TargetPipes m_pipes;

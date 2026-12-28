@@ -29,7 +29,7 @@ from previews import active_window
 LOG = WORK / 'paste.log'
 FOLDER = WORK / 'paste'
 ON_WAYLAND = bool(os.environ.get('WAYLAND_DISPLAY'))
-OUTCOMES = ('arrived', 'not sent', 'combination taken', 'clipboard lost', 'not taken')  # the numbers in the log of Clip
+OUTCOMES = ('arrived', 'not sent', 'combination taken', 'clipboard lost', 'not taken', 'unsure', 'maybe elsewhere')  # the numbers in the log of Clip
 number = int(time.time()) % 100_000 * 100  # also as the word to search for: digits are the same in both layouts
 
 

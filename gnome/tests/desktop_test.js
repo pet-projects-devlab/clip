@@ -502,6 +502,7 @@ test('Another window takes the keyboard before the last key arrives', () => with
     keys.length = 0;
     equal((await paste())[0], 'sent', 'a late key');
     await until(() => keys.includes('Ctrl+v'), 'the late key');
+    await sleep(200); // the release of Ctrl is late, too
     await helper('Delay', '(i)', 0);
     await typesLetter('afterwards');
     other.end();
@@ -593,6 +594,13 @@ test('Window without the shortcuts of the Shell', () => withClip([EDITOR], async
     await sleep(200);
     equal(lines.flat().filter(key => key === 'Ctrl+v'), [], 'pastes in the two windows');
     await helper('Delay', '(i)', 0);
+    // It has got the key without a question, and the release of the key goes to the ordinary window.
+    await choose();
+    await helper('SetGap', '(s)', '100');
+    await helper('AfterV', '(si)', EDITOR, 20);
+    equal((await paste())[0], 'unsure', 'the keyboard has moved after the key');
+    await helper('SetGap', '(s)', '');
+    equal([lines[0].includes('Ctrl+v'), lines[1].includes('Ctrl+v')], [true, false], 'the window that got the key');
     program.end();
     await copy.close();
     await listening[0];

@@ -17,7 +17,8 @@ enum class Outcome {
     KeyTaken,
     ClipboardLost,
     NotTaken, // the keys were pressed, and the target has not asked for the data
-    Unsure // somebody has asked, and perhaps it was not the target
+    Unsure, // somebody has asked, and perhaps it was not the target
+    MaybeElsewhere // the keys were pressed, and perhaps another window got them; whoever asks proves nothing
 };
 
 // What the user is to know of it; empty if the entry has arrived.

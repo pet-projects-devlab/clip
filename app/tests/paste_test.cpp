@@ -61,6 +61,8 @@ protected:
 
 public:
     QSet<PasteKey> ownAtCheck;
+    bool hasLeft = false;
+    bool hasLeftTarget() const override { return hasLeft; }
 
 private:
     void later(const std::function<void()>& answer)
@@ -176,6 +178,15 @@ TEST_CASE("Program ignores the paste")
     QTest::qWait(100);
     CHECK(test.desktop.keys == ctrlV); // once only
     CHECK(test.withdrawals == 0);
+}
+
+TEST_CASE("Program ignores the paste, and the keyboard goes elsewhere")
+{
+    PasteTest test;
+    test.desktop.hasLeft = true;
+    test.choose();
+    CHECK(test.ends(Outcome::Unsure)); // it may read later, so nobody is told to press the keys again
+    CHECK(test.desktop.keys == ctrlV);
 }
 
 TEST_CASE("Program takes the entry late")

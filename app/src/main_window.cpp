@@ -361,7 +361,7 @@ std::optional<Target> MainWindow::target() const
 void MainWindow::showHint()
 {
     const auto into = target();
-    const QString hint = into ? m_wording(text::keyPasteInto, into->name) : m_wording(text::keyCopy);
+    const QString hint = !into ? m_wording(text::keyCopy) : into->name.isEmpty() ? m_wording(text::keyPaste) : m_wording(text::keyPasteInto, into->name);
     if (hint == m_enter->text())
         return;
     m_preview->setEnterCopies(!into);

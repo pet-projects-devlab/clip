@@ -135,6 +135,10 @@ inline constexpr Text picturesNotTaken{u"Скопировано. Похоже, �
 inline constexpr Text filesNotTaken{u"Скопировано. Похоже, программа не принимает файлы", u"Copied. The program does not seem to take files"};
 inline constexpr Text textUnsure{u"Если текст не появился, нажмите %1", u"If the text did not appear, press %1"};
 inline constexpr Text entryUnsure{u"Если запись не появилась, нажмите %1", u"If the entry did not appear, press %1"};
+inline constexpr Text textElsewhere{u"Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                                    u"The text may have gone to another window. Check before you paste again"};
+inline constexpr Text entryElsewhere{u"Запись могла попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                                     u"The entry may have gone to another window. Check before you paste again"};
 inline constexpr Text pasteKeyTaken{u"Скопировано. Clip не может вставить: сочетание %1 занято в системе",
                                     u"Copied. Clip cannot paste: %1 is taken by a global shortcut"};
 inline constexpr Text clipboardLost{u"Не вставлено: буфер обмена изменила другая программа",

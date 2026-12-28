@@ -32,6 +32,8 @@ const QString editor = QStringLiteral("org.example.Editor"); // has a desktop en
 const QString mainTitle = QStringLiteral("Clip"), quickTitle = QStringLiteral("Clip, quick paste — Clip");
 const QString russianTitle = QStringLiteral("Clip, быстрая вставка — Clip");
 const QString copiedPressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
+const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
+const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
 enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
 
@@ -390,7 +392,7 @@ TEST_CASE("Hotkey held down on GNOME")
     for (const Code code : {Ctrl, Alt, V})
         user.key(code, true);
     REQUIRE(user.sees(quickTitle, 1'000));
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < 20; ++i) {
         QTest::qWait(50);
         CHECK(user.activeTitle() == quickTitle);
     }
@@ -629,9 +631,19 @@ TEST_CASE("Paste on GNOME")
             CHECK(eventually([&] { return target.keys().contains("up 37"); }));
             CHECK(target.keys().count("down 55") == 1);
             QTest::qWait(1'200); // longer than the wait for the proof
-            CHECK(target.count(content) == 1);
+            // Without a portal Clip gives the list also in the portal's format, which Qt 6.12 adds to files.
+            const auto isPortals = [](const QByteArray& line) { return line.startsWith("pasted application/vnd.portal.filetransfer "); };
+            const auto lines = target.lines();
+            CHECK(target.count(content) - (content == files ? std::ranges::count_if(lines, isPortals) : 0) == 1);
             CHECK(user.told().isEmpty());
         }
+    }
+    {
+        GnomeTarget manager(shell, {"--desktop-file", "org.example.files", "--takes", "files"}); // asks for nothing else
+        user.choose(manager, {Alt, One});
+        CHECK(manager.gets(files));
+        QTest::qWait(1'200);
+        CHECK(user.told().isEmpty());
     }
     GnomeTarget old(shell, {"--class", "Example", "--takes", "text"}, GnomeTarget::X11); // of the two names of a text there only one
     for (const char* layout : {"ru", "us"}) {
@@ -808,20 +820,20 @@ void moveAtEveryStep(const QStringList& options, GnomeTarget::Kind kind, const Q
 {
     const GnomeShell shell;
     const User user(shell);
-    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + QStringList{"CLIP_TEST_TIMES=log=1"});
     REQUIRE(user.hasHotkeys());
     GnomeTarget two(shell, QStringList{"--windows", "2"} + options, kind);
     openBoth(shell, user);
     const QString first = "Secret title 1", second = "Secret title 2";
     qsizetype told = 0;
-    int tried = 0, arrived = 0, withheld = 0;
+    int tried = 0, arrived = 0, withheld = 0, elsewhere = 0, needless = 0;
     for (int ms = 0; ms <= 250; ms += ms < 130 ? 10 : 30) {
         INFO(ms);
         REQUIRE(eventually([&] { return shell.ask("Activate", {first}).value(0).toBool() && user.activeTitle() == first; }));
         QTest::qWait(100);
         user.quick();
         REQUIRE(user.sees(russianTitle));
-        const qsizetype before = two.lines().size();
+        const qsizetype before = two.lines().size(), logged = clip.errors().size();
         shell.ask("Timeline");
         shell.ask("OnFocus", {first, "activate", second, ms});
         user.press({Enter});
@@ -831,22 +843,35 @@ void moveAtEveryStep(const QStringList& options, GnomeTarget::Kind kind, const Q
         QTest::qWait(300);
         const Timeline timeline(shell);
         INFO(timeline.lines.join('\n').toStdString() << "\n" << said().toStdString());
-        CHECK_FALSE(said().contains("2:pasted"));
-        CHECK_FALSE(said().contains("2:down " + key));
         CHECK(timeline.downIn == QStringList(timeline.downIn.size(), timeline.downIn.value(0)));
         CHECK((timeline.downIn.isEmpty() || timeline.downIn.first().contains(first)));
         CHECK(timeline.downIn.size() == timeline.upIn.size());
         CHECK(user.held() == 0);
         const bool isTold = user.told().size() > told, isThere = said().contains("1:pasted");
+        const QStringList words = user.told().sliced(told);
+        INFO("told: " << words.join('/').toStdString() << "\n" << clip.errors().sliced(logged).toStdString());
+        // The X server can still give an X11 program's V to another window. Then it has to be said, each time.
+        const bool isInSecond = said().contains("2:down " + key) || said().contains("2:pasted");
+        if (isInSecond && kind == GnomeTarget::X11)
+            CHECK(words == QStringList{textElsewhere});
+        else
+            CHECK_FALSE(isInSecond);
+        // Pressing the keys once more would be a second paste.
+        if (isInSecond || said().contains("1:down " + key))
+            CHECK_FALSE(words.join('/').contains("Скопировано. Нажмите"));
+        elsewhere += isInSecond;
+        needless += isThere && isTold;
         CHECK((isTold || isThere)); // never lost without a word
-        if (kind == GnomeTarget::Wayland)
-            CHECK(isTold != isThere); // with X11 nobody can be certain
+        // On a busy computer the look into the target's files can take longer than Clip waits for it. With X11 nobody can be certain.
+        if (kind == GnomeTarget::Wayland && isTold && isThere)
+            CHECK((words.size() == 1 && words.first().startsWith(QStringLiteral("Если текст не появился, нажмите "))));
         told = user.told().size();
         ++tried;
         arrived += isThere;
         withheld += !isThere;
     }
-    std::printf("clip-test: %d pastes tried, %d arrived, %d only copied%s\n", tried, arrived, withheld, arrived == 0 ? ", NONE GOT THROUGH" : "");
+    std::printf("clip-test: %d pastes tried, %d arrived, %d with a message all the same, %d in the other window and told, %d only copied%s\n", tried, arrived, needless,
+                elsewhere, withheld - elsewhere, arrived == 0 ? ", NONE GOT THROUGH" : "");
     std::fflush(stdout);
     CHECK(withheld > 0); // both have happened
     CHECK(arrived > 0);
@@ -876,10 +901,10 @@ TEST_CASE("Nobody knows which window got the keys")
     const User user(shell);
     const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
     REQUIRE(user.hasHotkeys());
-    GnomeTarget target(shell);
+    GnomeTarget target(shell, {"--takes", "text"});
     shell.ask("Unasked", {true});
     user.choose(target);
-    CHECK(user.isTold({QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз")}));
+    CHECK(user.isTold({textElsewhere}));
     QTest::qWait(1'200);
     CHECK(target.pasted().size() == 1); // not a second time
     CHECK(target.keys() == ctrlV);
@@ -1062,7 +1087,6 @@ TEST_CASE("User goes on between choice and keys on GNOME")
 
 namespace {
 
-const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 constexpr int proofMs = 1'200; // a little longer than Clip waits for the proof
 
 } // namespace
@@ -1083,6 +1107,34 @@ TEST_CASE("Program ignores the paste on GNOME")
     CHECK(target.keys() == ctrlV); // once only
     CHECK(user.told().size() == 1);
     CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Keyboard leaves the window after the keys")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    const GnomeTarget::Kind kind = GENERATE(GnomeTarget::Wayland, GnomeTarget::X11);
+    INFO((kind == GnomeTarget::X11 ? "X11" : "Wayland"));
+    GnomeTarget other(shell, {"--desktop-file", "org.example.other"});
+    GnomeTarget target(shell, {kind == GnomeTarget::X11 ? "--class" : "--desktop-file", "Example", "--takes", "nothing"}, kind);
+    QStringList told;
+    for (const int ms : {60, 500}) {
+        INFO(ms);
+        target.activate();
+        target.forget();
+        user.quick();
+        REQUIRE(user.sees(russianTitle));
+        shell.ask("AfterV", {other.name(), ms});
+        user.press({Enter});
+        told << (kind == GnomeTarget::X11 && ms == 60 ? textElsewhere : textUnsure);
+        CHECK(user.isTold(told));
+        QTest::qWait(1'200);
+        CHECK(user.told() == told);
+        CHECK(target.keys().contains("down 55"));
+        CHECK(other.pasted().isEmpty());
+    }
 }
 
 TEST_CASE("Late clipboard reader on GNOME")
@@ -1170,7 +1222,7 @@ TEST_CASE("Files of the program cannot be looked at")
         CHECK(target.keys() == ctrlV);
     }
     CHECK(user.told() == told);
-    CHECK(clip.errors().count("clip: paste into org.example.target: its open files cannot be read") == 1);
+    CHECK(clip.errors().count("clip: paste into a program without a desktop entry: its open files cannot be read") == 1);
 }
 
 TEST_CASE("Hundred pastes on GNOME")

@@ -54,9 +54,10 @@ export class Desktop {
         this._isOwnActive = false; // a window of `clip`
         this._ownUntil = -Infinity; // it was, until this time
         const now = () => GLib.get_monotonic_time();
-        const {isNormal, hasMark, hasModifiers, isTaken, key, dropKeyboard, gapMs, display} = shell;
+        const {isNormal, hasMark, hasModifiers, isTaken, watch, key, dropKeyboard, gapMs, display} = shell;
+        const windowOf = number => display.list_all_windows().find(each => each.get_id() === number);
         this._sequence = new PasteSequence({
-            isNormal, hasMark, hasModifiers, isTaken, key, dropKeyboard, gapMs, now, log,
+            isNormal, hasMark, hasModifiers, isTaken, watch, key, dropKeyboard, gapMs, now, log,
             later: (ms, action) => {
                 const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
                     action();
@@ -67,11 +68,15 @@ export class Desktop {
             isAllowed: () => this._isOwnActive || now() - this._ownUntil <= CHOICE,
             needsActivation: () => !display.focus_window || this._isOwn(display.focus_window),
             activate: number => {
-                const window = display.list_all_windows().find(each => each.get_id() === number);
+                const window = windowOf(number);
                 window?.activate(display.get_current_time_roundtrip());
                 return window !== undefined;
             },
             isActive: number => display.focus_window?.get_id() === number,
+            isX11: number => {
+                const window = windowOf(number);
+                return window !== undefined && shell.isX11(window);
+            },
         });
     }
 
@@ -80,9 +85,15 @@ export class Desktop {
     }
 
     stop() {
-        this._sequence.stop(); // releases its keys as long as there is a keyboard
-        this._channel.stop();
-        this._shell.dropKeyboard();
+        try {
+            this._sequence.stop(); // releases its keys as long as there is a keyboard
+        } finally {
+            try {
+                this._channel.stop();
+            } finally {
+                this._shell.dropKeyboard();
+            }
+        }
     }
 
     _isOwn(window) {

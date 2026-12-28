@@ -366,6 +366,7 @@ TEST_CASE("Hint for Enter in the main window")
     CHECK(change(std::nullopt) == copies);
     CHECK(keysOnButtons() == QStringList{"Enter", "Shift+Enter"});
     CHECK(change(PlayedPasteDesktop::target("Почта")) == (isRussian ? u"вставить в «Почта»" : u"paste into “Почта”"));
+    CHECK(change(PlayedPasteDesktop::target("")) == (isRussian ? u"вставить" : u"paste")); // nobody knows its name
     CHECK(change(PlayedPasteDesktop::target(), PasteDesktop::Access::Refused) == copies);
     // As long as a name can be, with signs that could mean something.
     const QString name = "A&B <b>длинное</b> имя програ…";

@@ -54,6 +54,7 @@ export default class ClipExtension extends Extension {
                 hasModifiers: () => (global.get_pointer()[2] & MODIFIERS) !== 0,
                 // By the position of the key, as the Shell itself looks for its shortcuts.
                 isTaken: (key, hasShift) => global.display.get_keybinding_action(key + 8, CONTROL_MASK | (hasShift ? SHIFT_MASK : 0)) !== Meta.KeyBindingAction.NONE,
+                watch: (...values) => this._watch(...values),
                 key: (code, isDown) => this._key(code, isDown),
                 dropKeyboard: () => this._dropKeyboard(),
                 gapMs: () => Number(GLib.getenv('CLIP_TEST_PASTE_GAP') ?? 20),
@@ -72,14 +73,21 @@ export default class ClipExtension extends Extension {
     }
 
     disable() {
-        if (this._ownerHandler)
-            this._selection.disconnect(this._ownerHandler);
-        if (this._appHandler)
-            this._tracker.disconnect(this._appHandler);
+        // Each of them also if one before has failed.
+        for (const stop of [
+            () => this._ownerHandler && this._selection.disconnect(this._ownerHandler),
+            () => this._appHandler && this._tracker.disconnect(this._appHandler),
+            () => this._desktop?.stop(),
+            () => this._link?.stop(),
+            () => this._watcher?.stop(),
+        ]) {
+            try {
+                stop();
+            } catch (error) {
+                console.warn(`${this.uuid}: ${error?.message ?? error}`);
+            }
+        }
         this._ownerHandler = this._appHandler = 0;
-        this._desktop?.stop();
-        this._link?.stop();
-        this._watcher?.stop();
         this._desktop = this._link = this._watcher = this._selection = this._tracker = null;
     }
 
@@ -108,8 +116,40 @@ export default class ClipExtension extends Extension {
     }
 
     _release(action) {
-        global.display.ungrab_accelerator(action);
-        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+        try {
+            global.display.ungrab_accelerator(action);
+        } finally {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+        }
+    }
+
+    // The Shell asks before it hands a combination that somebody has grabbed to the window with the keyboard. So this one
+    // is grabbed for a moment, and each time `mayPass` says whether it goes on to the window. Nothing else is touched.
+    _watch(key, hasShift, mayPass) {
+        const {display, window_manager: manager} = global;
+        const action = display.grab_accelerator(`<Control>${hasShift ? '<Shift>' : ''}0x${(key + 8).toString(16)}`,
+            Meta.KeyBindingFlags.IGNORE_AUTOREPEAT | Meta.KeyBindingFlags.TRIGGER_RELEASE);
+        if (action === Meta.KeyBindingAction.NONE)
+            return null;
+        const name = Meta.external_binding_name_for_action(action);
+        let handler = 0;
+        const end = () => {
+            try {
+                this._release(action);
+            } finally {
+                if (handler)
+                    manager.disconnect(handler);
+            }
+        };
+        try {
+            Main.wm.allowKeybinding(name, Shell.ActionMode.ALL); // else the Shell itself says yes for us
+            handler = manager.connect('filter-keybinding', (_manager, binding) =>
+                binding.get_name() === name && mayPass(Clutter.get_current_event()?.type() === Clutter.EventType.KEY_PRESS));
+        } catch (error) {
+            end();
+            throw error;
+        }
+        return end;
     }
 
     _key(code, isDown) {
