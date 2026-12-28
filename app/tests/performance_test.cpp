@@ -439,3 +439,93 @@ TEST_CASE("window performance with pictures and files")
     report.line(QStringLiteral("memory: %1 MB before scrolling, %2 MB at the end; %3 thumbnails kept")
                     .arg(before / 1'000'000).arg(residentBytes() / 1'000'000).arg(test.window->contents().pictureCount()));
 }
+
+namespace {
+
+void fillWithCopies(const HistoryFile& file, Report& report)
+{
+    Copies copies;
+    QElapsedTimer clock;
+    clock.start();
+    prepare(file, [&](HistoryStore& store) {
+        StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+        for (int i = 0; i < entryCount; ++i) {
+            if (!store.add(copies.next()))
+                FAIL("copy " << i << " was not saved");
+        }
+    });
+    report.line(QStringLiteral("filled in %1 s").arg(clock.elapsed() / 1'000));
+}
+
+} // namespace
+
+TEST_CASE("Copies while much is erased")
+{
+    Report report("erasing-while-copying.txt");
+    limitProcessors(report);
+    WindowTest test;
+    test.file = HistoryFile(QStringLiteral("performance-XXXXXX"));
+    fillWithCopies(test.file, report);
+    test.open();
+    QTest::qWait(1'000);
+
+    Overview last;
+    QObject::connect(test.service.get(), &HistoryService::waitingChanged, test.window.get(), [&](const Overview& now) { last = now; });
+    PauseMeter pauses;
+    QElapsedTimer clock, whole;
+    KeepRules rules;
+    rules.entries = 10'000;
+    qint64 hiddenAfter = -1;
+    whole.start();
+    test.service->applyLimits(rules, 1, test.window.get(), [&](const Result<qint64>& count) {
+        CHECK(valueOf(count) == 90'000);
+        hiddenAfter = whole.elapsed();
+    });
+    QList<double> times;
+    for (int copy = 0; copy < 30; ++copy) {
+        // The first ones come while entries are hidden, the others while they are erased.
+        QTest::qWait(copy < 8 ? 40 : 700 + copy * 60);
+        clock.start();
+        bool isSaved = false;
+        test.service->add(textCopy(QStringLiteral("copy %1").arg(copy), QDateTime::currentMSecsSinceEpoch()), test.window.get(),
+                          [&](const Result<qint64>& result) { isSaved = result.ok(); });
+        waitFor([&] { return isSaved; });
+        times << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    }
+    std::ranges::sort(times);
+    report.line(QStringLiteral("hidden after %1 ms; %2 still waiting after the last copy, %3 s").arg(hiddenAfter).arg(last.waiting.entries).arg(whole.elapsed() / 1'000));
+    check(report, "copy saved, median", times[15], 1'000);
+    check(report, "copy saved, the slowest", times.last(), 1'000);
+    check(report, "longest pause of the window", static_cast<double>(pauses.longestMs()), 100);
+    // For information: how long it takes when nobody wants anything.
+    whole.start();
+    while (last.waiting.entries > 0 && whole.elapsed() < 90'000)
+        QTest::qWait(50);
+    report.line(QStringLiteral("for information, the rest without any request: %1 s, %2 left").arg(whole.elapsed() / 1'000).arg(last.waiting.entries));
+}
+
+TEST_CASE("Deleting everything is quick")
+{
+    Report report("deleting-everything.txt");
+    limitProcessors(report);
+    WindowTest test;
+    test.file = HistoryFile(QStringLiteral("performance-XXXXXX"));
+    fillWithCopies(test.file, report);
+    test.open();
+    QTest::qWait(1'000);
+    PauseMeter pauses;
+    QElapsedTimer clock;
+    clock.start();
+    bool isEmpty = false, isSaved = false;
+    test.service->startEmpty(test.window.get(), [&](const Result<Opening>& result) { isEmpty = valueOf(result).isEmptied; });
+    test.service->add(textCopy("afterwards", 1), test.window.get(), [&](const Result<qint64>& result) { isSaved = result.ok(); });
+    waitFor([&] { return isEmpty && isSaved; });
+    check(report, "empty, and a copy saved", static_cast<double>(clock.elapsed()), 2'000);
+    std::jthread overwriting([path = test.file.path()] {
+        for (const QString& old : HistoryStore::replacedFiles(path))
+            (void)HistoryStore::overwrite(old);
+    });
+    waitFor([&] { return HistoryStore::replacedFiles(test.file.path()).isEmpty(); }, 60'000);
+    check(report, "the old file is gone", static_cast<double>(clock.elapsed()), 15'000);
+    check(report, "longest pause of the window", static_cast<double>(pauses.longestMs()), 100);
+}

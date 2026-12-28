@@ -28,6 +28,7 @@ add_executable(clip_app_tests
     program_icons_test.cpp
     program_test.cpp
     recording_window_test.cpp
+    retention_test.cpp
     row_contents_test.cpp
     texts_test.cpp
     theme_test.cpp

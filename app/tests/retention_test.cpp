@@ -1,0 +1,326 @@
+#include "made_up_copies.hpp"
+#include "service_fixture.hpp"
+
+#include <QFileInfo>
+
+#include <catch2/generators/catch_generators.hpp>
+
+#include <sys/stat.h>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+constexpr qint64 minute = 60'000;
+
+// A service on a history of its own, with everything it tells about erasing.
+class Erasing {
+public:
+    explicit Erasing(const std::function<void(HistoryStore&)>& fill)
+    {
+        prepare(file, [&](HistoryStore& store) {
+            StoreAccess::database(store).exec("PRAGMA synchronous = OFF");
+            fill(store);
+        });
+        create();
+    }
+    void create()
+    {
+        service = std::make_unique<HistoryService>(file.path());
+        QObject::connect(service.get(), &HistoryService::waitingChanged, service.get(), [this](const Overview& now) { overviews << now; });
+        QObject::connect(service.get(), &HistoryService::eraseFailed, service.get(), [this](StoreError error) { failures << error; });
+        bool isOpen = false;
+        service->open(service.get(), [&](const Result<Opening>& result) { isOpen = result.ok(); });
+        REQUIRE(eventually([&] { return isOpen && !overviews.isEmpty(); }));
+    }
+    // Waits for the answer of a request with one number.
+    template <class Request>
+    qint64 number(Request request)
+    {
+        std::optional<qint64> answer;
+        request([&](const Result<qint64>& result) { answer = valueOf(result); });
+        REQUIRE(eventually([&] { return answer.has_value(); }, 20'000));
+        return *answer;
+    }
+    qint64 clear(const HistoryStore::Range& range = {})
+    {
+        return number([&](auto callback) { service->clear(range, service.get(), callback); });
+    }
+    qint64 keep(qint64 entries)
+    {
+        KeepRules rules;
+        rules.entries = entries;
+        return number([&](auto callback) { service->applyLimits(rules, 1, service.get(), callback); });
+    }
+    [[nodiscard]] bool isNothingLeft() const
+    {
+        return !overviews.isEmpty() && overviews.last().waiting.entries == 0 && !overviews.last().waiting.isCleanUpLeft;
+    }
+    ino_t inode() const
+    {
+        struct stat info {};
+        REQUIRE(::stat(QFile::encodeName(file.path()).constData(), &info) == 0);
+        return info.st_ino;
+    }
+
+    HistoryFile file;
+    std::unique_ptr<HistoryService> service;
+    QList<Overview> overviews;
+    QList<StoreError> failures;
+};
+
+void fill(HistoryStore& store, int count, const QString& name = QStringLiteral("old"), qint64 copiedAtMs = 1)
+{
+    for (int i = 1; i <= count; ++i)
+        REQUIRE(store.add(textCopy(QStringLiteral("%1 %2").arg(name).arg(i), copiedAtMs)));
+}
+
+// Stops the store's thread in the middle of its next commit until the test lets it go.
+class CommitGate {
+public:
+    explicit CommitGate(HistoryService& service)
+    {
+        std::binary_semaphore installed(0);
+        service.occupy([&installed, state = m_state](HistoryStore* store) {
+            sqlite3_commit_hook(StoreAccess::database(*store).handle(), [](void* data) {
+                auto* state = static_cast<State*>(data);
+                if (!std::exchange(state->isUsed, true)) {
+                    state->reached.release();
+                    state->goOn.acquire();
+                }
+                return 0;
+            }, state.get());
+            installed.release();
+        });
+        installed.acquire();
+    }
+    void wait() { REQUIRE(eventually([&] { return m_state->reached.try_acquire(); }, 20'000)); }
+    void letGo() { m_state->goOn.release(); }
+
+private:
+    struct State {
+        std::binary_semaphore reached{0}, goOn{0};
+        bool isUsed = false; // in the store's thread only
+    };
+    std::shared_ptr<State> m_state = std::make_shared<State>(); // must live as long as the store
+};
+
+} // namespace
+
+TEST_CASE("Erasing gets on although interrupted")
+{
+    // Ten times as fast as in life: a copy every 0.3 s instead of 3 s, and 30 s instead of 5 minutes.
+    Copies copies;
+    Erasing test([&](HistoryStore& store) {
+        for (int i = 0; i < 200; ++i)
+            REQUIRE(store.add(textCopy(copies.text(20'000))));
+    });
+    test.service->setErasePace(100, 500, 1'000);
+    CHECK(test.clear() == 200);
+    QElapsedTimer clock;
+    clock.start();
+    int copied = 0;
+    for (; !test.isNothingLeft() && clock.elapsed() < 30'000; ++copied) {
+        test.service->add(textCopy(QStringLiteral("new %1").arg(copied), 2), nullptr, {});
+        QTest::qWait(300);
+    }
+    CHECK(test.isNothingLeft());
+    CHECK(copied > 0);
+    CHECK(test.failures.isEmpty());
+    test.service.reset();
+    CHECK(listed(*test.file.open()).size() == copied);
+}
+
+TEST_CASE("Cleared entries are erased first")
+{
+    Erasing test([](HistoryStore& store) {
+        fill(store, 5'000);
+        fill(store, 20, "secret", 60 * minute);
+    });
+    test.service->setErasePace(60'000, 60'000, 60'000);
+    CHECK(test.keep(20) == 5'000);
+    HistoryStore::Range lastHour;
+    lastHour.fromMs = 30 * minute;
+    CHECK(test.clear(lastHour) == 20);
+    REQUIRE(eventually([&] { return !test.overviews.isEmpty() && test.overviews.last().waiting.entries < 5'000; }));
+    bool wereWaiting = false;
+    for (const Overview& now : test.overviews) {
+        if (now.waiting.cleared == 0)
+            continue;
+        wereWaiting = true;
+        CHECK(now.waiting.entries == 5'000 + now.waiting.cleared);
+    }
+    CHECK(wereWaiting);
+}
+
+TEST_CASE("Many cleared entries go at once")
+{
+    Erasing test([](HistoryStore& store) {
+        for (int i = 0; i < 300; ++i)
+            REQUIRE(store.add(textCopy(QStringLiteral("secret %1 ").arg(i) + QString(2'000, u'x'), 60 * minute)));
+        fill(store, 50);
+    });
+    const ino_t before = test.inode();
+    HistoryStore::Range range;
+    range.fromMs = 30 * minute;
+    CHECK(test.clear(range) == 300);
+    // The rewrite follows although the user has not been idle for a minute.
+    CHECK(eventually([&] { return test.isNothingLeft() && test.inode() != before; }, 20'000));
+    test.service.reset();
+    CHECK_FALSE(test.file.allBytes().contains("secret"));
+    Query query;
+    query.words = "old";
+    CHECK(listed(*test.file.open(), query).size() == 50);
+}
+
+TEST_CASE("Rewrite waits until everything is erased")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 100); });
+    test.service->setErasePace(1'500, 60'000, 60'000);
+    test.service->setIdleTime(200);
+    const ino_t before = test.inode();
+    CHECK(test.keep(50) == 50);
+    QTest::qWait(700);
+    CHECK(test.inode() == before);
+    CHECK(eventually([&] { return test.inode() != before; }, 20'000));
+    CHECK(test.isNothingLeft());
+}
+
+TEST_CASE("Another history takes the place while entries go")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 6'000); });
+    test.service->setErasePace(100, 60'000, 60'000);
+    std::optional<qint64> cleared;
+    std::optional<Opening> opening;
+    const auto startEmpty = [&] {
+        test.service->startEmpty(test.service.get(), [&](const Result<Opening>& result) { opening = valueOf(result); });
+        test.service->add(textCopy("new", 1), nullptr, {}); // has a number that an old entry had, too
+    };
+    const auto clear = [&] {
+        test.service->clear({}, test.service.get(), [&](const Result<qint64>& result) { cleared = valueOf(result); });
+    };
+    std::optional<CommitGate> gate;
+
+    SECTION("between two blocks of the hiding")
+    {
+        gate.emplace(*test.service);
+        clear();
+    }
+    SECTION("while a piece is erased")
+    {
+        clear();
+        REQUIRE(eventually([&] { return cleared.has_value(); }, 20'000));
+        CHECK(*cleared == 6'000);
+        gate.emplace(*test.service);
+    }
+    gate->wait();
+    startEmpty();
+    gate->letGo();
+    REQUIRE(eventually([&] { return cleared.has_value() && opening.has_value() && test.isNothingLeft(); }, 20'000));
+    CHECK(opening->isEmptied);
+    QTest::qWait(500);
+    CHECK(test.failures.isEmpty());
+    test.service.reset();
+    CHECK(titles(listed(*test.file.open())) == QStringList{"new"});
+}
+
+TEST_CASE("Ending finishes a clearing")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 6'000); });
+    Occupied busy(*test.service);
+    test.service->clear({}, test.service.get(), {});
+    busy.release();
+    test.service.reset();
+    CHECK(listed(*test.file.open()).isEmpty());
+}
+
+TEST_CASE("Ending does not wait for the erasing")
+{
+    Copies copies;
+    Erasing test([&](HistoryStore& store) {
+        for (int i = 0; i < 1'000; ++i)
+            REQUIRE(store.add(textCopy(copies.text(20'000))));
+    });
+    test.service->clear({}, test.service.get(), {});
+    REQUIRE(eventually([&] { return !test.overviews.isEmpty() && test.overviews.last().waiting.entries > 0; }, 20'000));
+    QTest::qWait(GENERATE(0, 100, 300));
+    QElapsedTimer clock;
+    clock.start();
+    test.service.reset();
+    CHECK(clock.elapsed() < 1'000);
+}
+
+TEST_CASE("Erasing that fails is reported and tried again")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 30); });
+    test.service->setErasePace(50, 60'000, 400);
+    test.service->failErasing(StoreError::DiskFull);
+    CHECK(test.clear() == 30);
+    REQUIRE(eventually([&] { return test.failures.size() == 2; }));
+    CHECK(test.failures == QList{StoreError::DiskFull, StoreError::DiskFull});
+    test.service->failErasing({});
+    CHECK(eventually([&] { return test.isNothingLeft(); }));
+}
+
+TEST_CASE("Clearing that fails after the first block")
+{
+    Erasing test([](HistoryStore& store) { fill(store, 6'000); });
+    test.service->setErasePace(60'000, 60'000, 60'000);
+    std::binary_semaphore isReady(0);
+    test.service->occupy([&](HistoryStore* store) {
+        StoreAccess::database(*store).exec("CREATE TEMP TRIGGER no_more BEFORE UPDATE OF deletion ON entry WHEN OLD.id = 5500"
+                                           " BEGIN SELECT RAISE(ABORT, 'no'); END");
+        isReady.release();
+    });
+    isReady.acquire();
+    std::optional<StoreError> reason;
+    int hidings = 0;
+    QObject::connect(test.service.get(), &HistoryService::entriesHidden, test.service.get(), [&] { ++hidings; });
+    test.service->clear({}, test.service.get(), [&](const Result<qint64>& result) { reason = errorOf(result); });
+    REQUIRE(eventually([&] { return reason.has_value(); }, 20'000));
+    CHECK(hidings == 1);
+    CHECK_FALSE(test.service->hasWaitingChanges());
+    std::optional<qint64> total;
+    test.service->count({}, test.service.get(), [&](const Result<Counts>& counts) { total = valueOf(counts).total; });
+    REQUIRE(eventually([&] { return total.has_value(); }));
+    CHECK(*total == 1'000); // what was hidden stays so
+}
+
+TEST_CASE("Numbers for the settings")
+{
+    Erasing test([](HistoryStore& store) {
+        fill(store, 10);
+        REQUIRE(store.setPinned(valueOf(store.add(textCopy(QString(50'000, u'x')))), true));
+    });
+    CHECK(test.overviews.last().total == 11);
+    CHECK(test.overviews.last().bytes > 50'000);
+    CHECK(test.overviews.last().pinnedBytes > 50'000);
+    CHECK(test.overviews.last().pinnedBytes < 500'000);
+    KeepRules rules;
+    rules.entries = 4;
+    CHECK(test.number([&](auto callback) { test.service->outdated(rules, 1, test.service.get(), callback); }) == 6);
+    CHECK(test.number([&](auto callback) { test.service->inRange({}, test.service.get(), callback); }) == 10);
+}
+
+TEST_CASE("History that cannot be emptied stays open")
+{
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) { fill(store, 3); });
+    OtherProcess other(file.path(), "BEGIN; SELECT count(*) FROM entry");
+    other.begin();
+    HistoryService service(file.path());
+    QList<bool> openings;
+    QObject::connect(&service, &HistoryService::opened, &service, [&](const Result<Opening>& result) { openings << valueOf(result).isEmptied; });
+    service.open(nullptr, {});
+    std::optional<StoreError> reason;
+    service.startEmpty(&service, [&](const Result<Opening>& result) { reason = errorOf(result); });
+    REQUIRE(eventually([&] { return openings.size() == 2; }, 20'000));
+    CHECK(reason == StoreError::Busy);
+    CHECK_FALSE(openings.last());
+    qint64 total = 0;
+    service.count({}, &service, [&](const Result<Counts>& counts) { total = valueOf(counts).total; });
+    CHECK(eventually([&] { return total == 3; }));
+    other.finish();
+}
