@@ -20,6 +20,8 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 
+#include <utility>
+
 namespace clip::app {
 
 bool openPlasmaHotkeys()
@@ -316,6 +318,22 @@ void MainWindow::attach(Hotkeys& hotkeys)
     showHotkeys();
 }
 
+void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
+{
+    m_desktop = &desktop;
+    m_paste = &paste;
+    connect(&desktop, &PasteDesktop::changed, this, &MainWindow::showPasting);
+    showPasting();
+}
+
+void MainWindow::showPasting()
+{
+    if (!m_desktop || !isVisible())
+        return;
+    if (m_desktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalTold, true))
+        m_notices->show(Notices::Kind::PasteRefused, m_wording(text::pasteRefused));
+}
+
 void MainWindow::showHotkeys()
 {
     const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
@@ -496,6 +514,7 @@ void MainWindow::showFresh()
     show();
     raise();
     activateWindow();
+    showPasting();
 }
 
 void MainWindow::showWith(const QString& words)
@@ -1324,6 +1343,7 @@ void MainWindow::changeEvent(QEvent* event)
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_waitingCopy.reset();
+    m_notices->hide(Notices::Kind::PasteRefused); // once is enough
     endOffer();
     m_actions.cancel();
     m_preview->setWaiting(false);

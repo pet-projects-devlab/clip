@@ -125,6 +125,8 @@ inline constexpr Text pasteKeyTaken{u"Скопировано. Clip не може
                                     u"Copied. Clip cannot paste: %1 is taken by a global shortcut"};
 inline constexpr Text clipboardLost{u"Не вставлено: буфер обмена изменила другая программа",
                                     u"Not pasted: another program has changed the clipboard"};
+inline constexpr Text pasteRefused{u"Рабочий стол не даёт Clip вставлять записи. Clip копирует их, вставляйте сочетанием Ctrl+V.",
+                                   u"The desktop does not let Clip paste. Clip copies the entries; press Ctrl+V to paste them."};
 inline constexpr Text entryDeleted{u"Запись удалена", u"Entry deleted"};
 inline constexpr Text entriesDeleted{u"Удалено записей: %1", u"Entries deleted: %1"};
 inline constexpr Text undo{u"Отменить", u"Undo"};
@@ -274,6 +276,7 @@ inline constexpr Text copiedTooOften{u"Одна из программ менял
 
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
+inline constexpr Text keyPaste{u"вставить", u"paste"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
 inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
 inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};

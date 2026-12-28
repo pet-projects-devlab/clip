@@ -68,6 +68,7 @@ private:
     std::unique_ptr<TroubleNotification> m_notification;
     std::unique_ptr<Hotkeys> m_hotkeys;
     bool m_isRunning = false;
+    bool m_isRefusalNoted = false; // in the error output
 };
 
 // Runs the program inside the QApplication and returns its exit code.

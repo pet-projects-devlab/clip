@@ -7,6 +7,7 @@
 #include "filter_bar.hpp"
 #include "hotkeys.hpp"
 #include "notices.hpp"
+#include "paste.hpp"
 #include "picture_saver.hpp"
 #include "preview.hpp"
 #include "program_icons.hpp"
@@ -65,6 +66,8 @@ public:
     void attach(Recording& recording);
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
+    // Says once if the desktop does not let Clip paste. Both must live longer.
+    void attach(PasteDesktop& desktop, Paste& paste);
     void openHistory();
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
@@ -158,6 +161,7 @@ private:
     void fitStatus(); // the hints go when there is no room for them beside the state
     void openMenu();
     void showHotkeys();
+    void showPasting();
     void openHotkeySettings();
     void showPage();
     void select(int row);
@@ -167,6 +171,9 @@ private:
     HistoryService& m_service;
     QPointer<Recording> m_recording;
     QPointer<Hotkeys> m_hotkeys;
+    PasteDesktop* m_desktop = nullptr;
+    Paste* m_paste = nullptr;
+    bool m_isRefusalTold = false;
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;

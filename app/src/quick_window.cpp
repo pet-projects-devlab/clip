@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace clip::app {
 
@@ -153,10 +154,12 @@ QWidget* QuickWindow::buildBottom()
         label->setText(m_wording(meaning));
         row->addWidget(label);
         columns->addWidget(part);
-        return part;
+        return std::pair(part, label);
     };
-    QWidget* copy = hint(QStringLiteral("Enter"), text::keyCopy);
-    QWidget* plain = hint(QStringLiteral("Shift+Enter"), text::keyPlain);
+    const auto [copy, enter] = hint(QStringLiteral("Enter"), text::keyCopy);
+    m_enter = enter;
+    m_enter->setObjectName(QStringLiteral("quickEnter"));
+    QWidget* plain = hint(QStringLiteral("Shift+Enter"), text::keyPlain).first;
     columns->addStretch();
     hint(QStringLiteral("Tab"), text::keyWholeHistory);
     m_hints = {plain, copy};
@@ -261,6 +264,10 @@ void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
     m_paste = &paste;
     connect(m_paste, &Paste::closeWindow, this, &QuickWindow::closeForPaste);
     connect(m_paste, &Paste::finished, this, &QuickWindow::pasteFinished);
+    connect(m_paste, &Paste::takenLate, this, [this] {
+        if (std::exchange(m_isLastNotTaken, false))
+            m_notification.withdraw();
+    });
 }
 
 void QuickWindow::open()
@@ -268,6 +275,7 @@ void QuickWindow::open()
     if (!isVisible()) {
         ++m_opening;
         m_target = m_desktop ? m_desktop->active() : std::nullopt; // before this window takes its place
+        m_enter->setText(m_wording(m_target && m_target->canPaste ? text::keyPaste : text::keyCopy));
         m_icons.refresh();
         m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
         m_waiting.clear();
@@ -604,6 +612,7 @@ void QuickWindow::closeForPaste()
 
 void QuickWindow::pasteFinished(Outcome outcome)
 {
+    m_isLastNotTaken = false;
     if (m_pasting == 0)
         return; // it was begun by somebody else
     const bool isStillOpen = isVisible() && m_isBusy && m_pasting == m_choice;
@@ -614,6 +623,7 @@ void QuickWindow::pasteFinished(Outcome outcome)
         closeIfDone();
     } else if (!words.isEmpty()) {
         m_notification.show(words);
+        m_isLastNotTaken = outcome == Outcome::NotTaken;
     }
 }
 
@@ -704,6 +714,7 @@ void QuickWindow::choose(int row, bool plain)
     const EntrySummary& entry = m_list->at(row);
     const qint64 id = entry.id;
     ++m_choice;
+    m_isLastNotTaken = false;
     m_closingWords = copiedWords(m_target, m_wording);
     if (m_paste && m_target && m_target->canPaste) {
         m_pasting = m_choice;

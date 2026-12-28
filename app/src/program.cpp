@@ -18,6 +18,7 @@
 #include <QWindow>
 
 #include <cstdio>
+#include <utility>
 
 namespace clip::app {
 
@@ -92,8 +93,13 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
             });
         });
     }
+    connect(m_pasteDesktop.get(), &PasteDesktop::changed, this, [this] {
+        if (m_pasteDesktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalNoted, true))
+            std::fputs("clip: KWin does not let Clip paste\n", stderr);
+    });
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
+    m_window->attach(*m_pasteDesktop, *m_paste);
     new Activation(this);
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);

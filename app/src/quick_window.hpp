@@ -137,6 +137,8 @@ private:
     bool m_isPasteGoingOn = false;  // although the window closes
     QString m_closingWords;         // for the user, when it closes after copying
     CopyNotification m_notification;
+    bool m_isLastNotTaken = false; // it says that the program below has not taken the entry
+    Label* m_enter;                // what Enter does
     QList<Action> m_waiting; // keys for the list that is on its way
     QString m_words;         // that the list was asked for with
     std::optional<qint64> m_matches; // if there are more than the list has rows

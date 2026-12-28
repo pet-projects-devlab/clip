@@ -15,7 +15,7 @@ class Notices : public QWidget {
     Q_OBJECT
 public:
     enum class Kind {
-        SetAside, DamageFound, RecorderGone, Extension, HotkeyTaken, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved,
+        SetAside, DamageFound, RecorderGone, Extension, HotkeyTaken, PasteRefused, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved,
         HotkeyHelp
     };
 
