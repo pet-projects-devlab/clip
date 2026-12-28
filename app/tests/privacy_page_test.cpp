@@ -310,7 +310,7 @@ TEST_CASE("Program is chosen from the list")
     test.programDialog();
     REQUIRE(eventually([&] { return test.offered().size() == 5; }));
     CHECK(test.offered().first(4) == QStringList{"Есть в истории", "Mail", "Установленные", "Writer"});
-    CHECK(QApplication::focusWidget()->objectName() == u"programSearch");
+    CHECK(eventually([] { return QApplication::focusWidget() && QApplication::focusWidget()->objectName() == u"programSearch"; }));
     test.find("ma");
     CHECK(test.offered() == QStringList{"Есть в истории", "Mail"});
     test.answer("choose");
@@ -487,6 +487,7 @@ TEST_CASE("Privacy page with the keyboard alone")
     test.press(Qt::Key_Space);
     CHECK(test.isExcluded(notes.id));
     CHECK(focused() == "remove:" + notes.id);
+    goTo("privacyItem");
     const QStringList order = around();
     CHECK(order.indexOf(keepass) < order.indexOf("delete:" + notes.id));
     CHECK(order.indexOf("delete:" + notes.id) + 1 == order.indexOf("remove:" + notes.id));

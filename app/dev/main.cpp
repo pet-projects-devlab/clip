@@ -68,9 +68,10 @@ public:
         }
         m_retention = std::make_unique<Retention>(*m_service, nullptr, *m_settings, times);
         m_window->attach(*m_retention);
-        QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock] {
+        QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock](SettingsPage page) {
             if (!m_page)
-                m_page = std::make_unique<SettingsWindow>(*m_retention, m_window->scheme(), wording, clock);
+                m_page = std::make_unique<SettingsWindow>(*m_retention, nullptr, m_window->icons(), m_window->scheme(), wording, clock);
+            m_page->showPage(page);
             m_page->show();
             m_page->activateWindow();
         });
@@ -237,7 +238,7 @@ void takePictures(const QString& folder)
             Sample sample({.language = language, .isLarge = true, .isAtHome = true}, scheme, day);
             waitFor([&] { return sample.child<QLabel>("historyLarge")->isVisible(); });
             save(sample, "history-large-" + suffix);
-            QMetaObject::invokeMethod(&sample.window(), &MainWindow::settingsWanted);
+            emit sample.window().settingsWanted();
             waitFor([&] { return sample.retention().overview().has_value(); });
             const auto saveWidget = [&](QWidget* widget, const QString& name) {
                 letPass(200);

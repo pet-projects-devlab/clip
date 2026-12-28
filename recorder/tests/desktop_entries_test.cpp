@@ -61,6 +61,7 @@ TEST_CASE("Name from the desktop entry")
     applications.add("system/a-helper.desktop", "Name=Helper\nNoDisplay=true\nStartupWMClass=Shared\n");
     applications.add("system/c-main.desktop", "Name=Third\nStartupWMClass=Shared\n");
     applications.add("system/b-main.desktop", "Name=Second\nStartupWMClass=Shared\n");
+    applications.add("system/com.bitwarden.desktop.desktop", "Name=Bitwarden\n");
     const DesktopEntries entries = applications.read();
 
     struct Case { QString desktopFile, windowClass; Program program; };
@@ -69,6 +70,9 @@ TEST_CASE("Name from the desktop entry")
                           Case{"", "Firefox-Esr", {"firefox-esr", "Файрфокс"}},
                           Case{"", "xterm", {"debian-xterm", "XTerm"}},
                           Case{"unknown", "XTerm", {"debian-xterm", "XTerm"}},
+                          Case{"com.bitwarden.desktop", "Electron", {"com.bitwarden.desktop", "Bitwarden"}}, // the ending is a part of the id
+                          Case{"Com.Bitwarden.desktop", "", {"com.bitwarden.desktop", "Bitwarden"}},
+                          Case{"com.bitwarden.desktop.desktop", "", {"com.bitwarden.desktop", "Bitwarden"}},
                           Case{"", "shared", {"b-main", "Second"}},
                           Case{"kde-tool", "", {"kde-tool", "Tool"}},
                           Case{"/usr/share/applications/org.kde.kate.desktop", "", {"org.kde.kate", "Кейт по-русски"}},

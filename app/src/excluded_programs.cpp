@@ -30,10 +30,11 @@ const Exclusion* coveringOne(const QList<Exclusion>& exclusions, const QString& 
 const QList<Exclusion>& knownManagers()
 {
     // Those of the form <a>_<b> are snaps.
+    // "com.bitwarden" is what is left of the id before it where the ending ".desktop" is taken for that of a file.
     static const QList<Exclusion> managers{
         {QStringLiteral("KeePassXC"), {QStringLiteral("org.keepassxc.keepassxc"), QStringLiteral("keepassxc"), QStringLiteral("keepassxc_keepassxc")}, QStringLiteral("keepassxc")},
         {QStringLiteral("KeePass"), {QStringLiteral("keepass2"), QStringLiteral("keepass")}, QStringLiteral("keepass")},
-        {QStringLiteral("Bitwarden"), {QStringLiteral("bitwarden"), QStringLiteral("com.bitwarden.desktop"), QStringLiteral("bitwarden_bitwarden")}, QStringLiteral("bitwarden")},
+        {QStringLiteral("Bitwarden"), {QStringLiteral("bitwarden"), QStringLiteral("com.bitwarden.desktop"), QStringLiteral("com.bitwarden"), QStringLiteral("bitwarden_bitwarden")}, QStringLiteral("bitwarden")},
         {QStringLiteral("1Password"), {QStringLiteral("com.onepassword.onepassword"), QStringLiteral("1password"), QStringLiteral("1password_1password")}, QStringLiteral("1password")},
         {QStringLiteral("Enpass"), {QStringLiteral("enpass"), QStringLiteral("io.enpass.enpass"), QStringLiteral("enpass_enpass")}, QStringLiteral("enpass")},
         {QStringLiteral("Proton Pass"), {QStringLiteral("proton-pass"), QStringLiteral("me.proton.pass"), QStringLiteral("proton pass"), QStringLiteral("proton-pass_proton-pass")}, QStringLiteral("protonpass")},

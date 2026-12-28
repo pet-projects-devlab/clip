@@ -28,7 +28,7 @@ TEST_CASE("Ids of the known managers")
     const QList<std::pair<QString, QStringList>> expected{
         {"KeePassXC", {"org.keepassxc.KeePassXC", "keepassxc", "keepassxc_keepassxc"}},
         {"KeePass", {"keepass2", "keepass"}},
-        {"Bitwarden", {"bitwarden", "com.bitwarden.desktop", "bitwarden_bitwarden"}},
+        {"Bitwarden", {"bitwarden", "com.bitwarden.desktop", "com.bitwarden", "bitwarden_bitwarden"}},
         {"1Password", {"com.onepassword.OnePassword", "1password", "1password_1password"}},
         {"Enpass", {"enpass", "io.enpass.Enpass", "enpass_enpass"}},
         {"Proton Pass", {"proton-pass", "me.proton.Pass", "Proton Pass", "proton-pass_proton-pass"}},

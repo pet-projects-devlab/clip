@@ -13,6 +13,9 @@ namespace clip::app {
 // `clip/clip.conf` in the user's configuration folder.
 QString defaultSettingsPath();
 
+// The pages of the settings window.
+enum class SettingsPage { History, Privacy };
+
 // What the user has set. Only the one running Clip may use it, because a damaged file is renamed. Changes are used and
 // written at once; settings that this version does not know stay in the file.
 class Settings : public QObject {

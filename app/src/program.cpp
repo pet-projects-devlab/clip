@@ -121,7 +121,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->attach(*m_recording);
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
-    connect(m_window.get(), &MainWindow::settingsWanted, this, [this] { openSettings(); });
+    connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
     connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
     connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), [this](const QString& words) {
         qunsetenv("XDG_ACTIVATION_TOKEN"); // that of the command, which the small window may have left; Clip has the keyboard now
@@ -177,6 +177,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_window->attach(*m_retention);
             if (m_settings->damagedFile())
                 m_window->showSettingsSetAside(*m_settings->damagedFile());
+            sendRules(); // before the recorder can ask
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::sendRules);
             m_recording->start();
             m_tray = std::make_unique<Tray>(*m_recording, m_wording);
             connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);
@@ -232,15 +234,26 @@ void ClipApp::activate(const QString& token)
     m_window->showFresh();
 }
 
-void ClipApp::openSettings(const QString& token)
+void ClipApp::sendRules()
+{
+    handover::Rules rules;
+    for (const Exclusion& exclusion : m_settings->exclusions())
+        rules.excluded << exclusion.ids;
+    rules.maxBytes = m_settings->maxCopyBytes();
+    m_recording->setRules(rules);
+}
+
+void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> page)
 {
     if (!m_retention)
         return;
     takeToken(token);
     if (!m_settingsWindow) {
-        m_settingsWindow = new SettingsWindow(*m_retention, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
+        m_settingsWindow = new SettingsWindow(*m_retention, m_recording.get(), m_window->icons(), m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
         m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
     }
+    if (page)
+        m_settingsWindow->showPage(*page);
     m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
     m_settingsWindow->show();
     m_settingsWindow->raise();

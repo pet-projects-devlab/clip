@@ -95,7 +95,7 @@ public:
 signals:
     void closed();
     void quitWanted();
-    void settingsWanted();
+    void settingsWanted(clip::app::SettingsPage page = SettingsPage::History);
 
 protected:
     bool event(QEvent* event) override;

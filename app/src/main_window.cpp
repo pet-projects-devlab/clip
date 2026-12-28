@@ -480,7 +480,7 @@ void MainWindow::openMenu()
     QAction* settings = menu->addAction(m_wording(text::settingsMore));
     settings->setObjectName(QStringLiteral("settings"));
     settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
-    connect(settings, &QAction::triggered, this, &MainWindow::settingsWanted, Qt::QueuedConnection); // after the menu has gone
+    connect(settings, &QAction::triggered, this, [this] { emit settingsWanted(); }, Qt::QueuedConnection); // after the menu has gone
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));

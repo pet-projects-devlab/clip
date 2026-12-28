@@ -683,10 +683,13 @@ TEST_CASE("Copies from known managers stay out")
     const X11Client desk;
     RunningClip clip;
     for (const app::Exclusion& manager : app::knownManagers()) {
-        for (const QString& id : manager.ids) {
+        QStringList ids = manager.ids;
+        for (const QString& id : manager.ids)
+            ids << id.toUpper();
+        for (const QString& id : std::as_const(ids)) {
             INFO(id.toStdString());
-            Offering offer(window(id.toUpper(), "hunter2"));
-            desk.activate(id.toUpper().toUtf8());
+            Offering offer(window(id, "hunter2"));
+            desk.activate(id.toUtf8());
             offer.copy();
             QTest::qWait(200);
             CHECK(offer.requests() == QByteArrayList{});

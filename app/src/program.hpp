@@ -51,7 +51,7 @@ public:
 
     // Called by a further start.
     void activate(const QString& token);
-    void openSettings(const QString& token = {});
+    void openSettings(const QString& token = {}, std::optional<SettingsPage> page = {}); // else the one that it shows
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
     void pastePlain(); // what is on the clipboard
@@ -62,6 +62,7 @@ signals:
 
 private:
     void openFromTray();
+    void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     bool isWindowVisible() const; // one of them

@@ -45,6 +45,8 @@ add_library(clip_app STATIC
     src/flow_layout.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
+    src/privacy_page.cpp
+    src/program_dialog.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
