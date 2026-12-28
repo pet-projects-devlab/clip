@@ -358,9 +358,12 @@ TEST_CASE("Hint for Enter in the main window")
         return test.label("enterHint");
     };
     const QString copies = isRussian ? "копировать" : "copy";
+    const auto keysOnButtons = [&] { return QStringList{test.child<Button>("copy")->key(), test.child<Button>("copyPlain")->key()}; };
+    CHECK(keysOnButtons() == QStringList{"Ctrl+C", ""}); // they only copy
     CHECK(test.label("enterHint") == (isRussian ? u"вставить в «Редактор»" : u"paste into “Редактор”"));
     test.window->grab().save(isRussian ? "main-hint-ru.png" : "main-hint-en.png");
     CHECK(change(std::nullopt) == copies);
+    CHECK(keysOnButtons() == QStringList{"Enter", "Shift+Enter"});
     CHECK(change(PlayedPasteDesktop::target("Почта")) == (isRussian ? u"вставить в «Почта»" : u"paste into “Почта”"));
     CHECK(change(PlayedPasteDesktop::target(), PasteDesktop::Access::Refused) == copies);
     // As long as a name can be, with signs that could mean something.
