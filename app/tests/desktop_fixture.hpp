@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 
 #include <xcb/xcb.h>
 
@@ -110,6 +111,16 @@ private:
     }
     xcb_connection_t* m_connection;
 };
+
+// Sets a combination of Clip as the page of Plasma's settings does it. Plasma tells Clip.
+inline void setInPlasma(const QString& action, const QKeySequence& keys, const QString& component = "org.clip.Clip")
+{
+    QDBusMessage call = QDBusMessage::createMethodCall("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", "setForeignShortcut");
+    call << QStringList{component, action, component, action} << QVariant::fromValue(QList<int>{keys.isEmpty() ? 0 : keys[0].toCombined()});
+    const QDBusMessage answer = QDBusConnection::sessionBus().call(call);
+    INFO(answer.errorMessage().toStdString());
+    REQUIRE(answer.type() == QDBusMessage::ReplyMessage);
+}
 
 // Where a test runs: headless KWin as in Plasma, or X11 with openbox: the display of the tests, or one of another size.
 struct Desktop {

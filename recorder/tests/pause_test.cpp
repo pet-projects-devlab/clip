@@ -132,7 +132,7 @@ TEST_CASE("Recorder of another version is replaced")
             old->close();
         }
     });
-    old->send(Hello{2, 4'000'000});
+    old->send(Hello{protocolVersion - 1, 4'000'000});
     clip.service->open(clip.service.get(), {});
     CHECK(eventually([&] { return finish == 1 && settled == 1; }));
     CHECK(eventually([&] { return clip.isReady; }, 4'000)); // its own one

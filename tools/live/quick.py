@@ -447,7 +447,7 @@ def plasma(method, signature, *arguments):
     return output('busctl', '--user', 'call', 'org.kde.kglobalaccel', '/kglobalaccel', 'org.kde.KGlobalAccel', method, signature, *arguments)
 
 
-def combination(action, code=None, component='clip'):
+def combination(action, code=None, component='org.clip.Clip'):
     """Sets it as the settings page does, or says what is set now. 0 removes it."""
     names = ('4', component, action, component, action)
     if code is None:

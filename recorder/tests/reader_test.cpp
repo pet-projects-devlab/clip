@@ -264,3 +264,88 @@ TEST_CASE("Present content is reported again")
         CHECK(reading.problems.isEmpty());
     }
 }
+
+TEST_CASE("Which copy is on the clipboard")
+{
+    using Content = QList<MadeClipboard::Answer>;
+    const Content text{{"text/plain", "text"}}, other{{"text/plain", "other"}}, silent{{"text/plain", {}, Outcome::NoAnswer}},
+        password{{"text/plain", "hunter2"}, {"x-kde-passwordManagerHint", "secret"}},
+        refill{{"application/x-kde-onlyReplaceEmpty", ""}, {"text/plain", "text"}};
+    struct Row {
+        std::string name;
+        std::function<void(MadeReading&)> then; // after the copy 1
+        quint64 expected;
+    };
+    const QList<Row> rows{
+        {"nothing more", [](MadeReading&) {}, 1},
+        {"another copy", [&](MadeReading& r) { r.clipboard.copy(other); }, 2},
+        {"a pause without a copy", [](MadeReading& r) { r.reader.setPaused(true), r.reader.setPaused(false); }, 1},
+        {"copied during a pause", [&](MadeReading& r) { r.reader.setPaused(true), r.clipboard.copy(other); }, 0},
+        {"copied during a pause that is over", [&](MadeReading& r) { r.reader.setPaused(true), r.clipboard.copy(other), r.reader.setPaused(false); }, 0},
+        {"kept out", [&](MadeReading& r) { r.clipboard.copy(password); }, 0},
+        {"no answer", [&](MadeReading& r) { r.clipboard.copy(silent); }, 0},
+        {"emptied", [](MadeReading& r) { r.clipboard.empty(); }, 0},
+        {"refill after emptying", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(refill); }, 1},
+        {"refill told by the source", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(text, {.refill = true}); }, 1},
+        {"refill without emptying", [&](MadeReading& r) { r.clipboard.copy(refill); }, 0},
+        {"refill after more than one change", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(refill, {.changes = 2}); }, 0},
+        {"refill later", [&](MadeReading& r) { r.clipboard.empty(), r.clipboard.copy(password), r.clipboard.copy(refill); }, 0},
+        {"refill of a content that did not answer", [&](MadeReading& r) { r.clipboard.copy(silent), r.clipboard.empty(), r.clipboard.copy(refill); }, 2},
+        {"refill during a pause",
+         [&](MadeReading& r) { r.reader.setPaused(true), r.clipboard.empty(), r.clipboard.copy(refill), r.reader.setPaused(false); }, 0},
+        {"emptied during a pause, refill after it",
+         [&](MadeReading& r) { r.reader.setPaused(true), r.clipboard.copy(other), r.clipboard.empty(), r.reader.setPaused(false), r.clipboard.copy(refill); }, 0},
+        {"another copy during the reading",
+         [&](MadeReading& r) { r.clipboard.whileReading = [&] { r.clipboard.copy(other); }, r.clipboard.copy(text); }, 3},
+        {"emptied during the reading", [&](MadeReading& r) { r.clipboard.whileReading = [&] { r.clipboard.empty(); }, r.clipboard.copy(text); }, 0},
+        {"copied just before the question", [&](MadeReading& r) { r.clipboard.whileCatchingUp = [&] { r.clipboard.copy(other); }; }, 2},
+        {"emptied just before the question", [](MadeReading& r) { r.clipboard.whileCatchingUp = [&] { r.clipboard.empty(); }; }, 0},
+        {"told anew", [&](MadeReading& r) { r.clipboard.copy(text, {.present = true}); }, 2},
+    };
+    SECTION("after what has happened since")
+    {
+        for (const Row& row : rows) {
+            INFO(row.name);
+            MadeReading reading;
+            CHECK(reading.present() == 0);
+            reading.clipboard.copy(text);
+            REQUIRE(reading.present() == 1);
+            row.then(reading);
+            CHECK(reading.present() == row.expected);
+        }
+    }
+    SECTION("a program that copies in a loop")
+    {
+        MadeReading reading;
+        for (int i = 0; i < 30; ++i)
+            reading.clipboard.copy(text);
+        // The answer waits until the last one has been read.
+        const quint64 last = reading.present();
+        const qsizetype read = reading.entries.size();
+        CHECK(last == static_cast<quint64>(read));
+        reading.clipboard.copy(other); // the reading may have caused it, so it is passed over
+        CHECK(reading.present() == 0);
+        CHECK(reading.entries.size() == read);
+    }
+    SECTION("a question during a reading")
+    {
+        MadeReading reading;
+        std::optional<quint64> answer;
+        reading.clipboard.whileReading = [&] {
+            reading.reader.askCurrent([&](quint64 copy) { answer = copy; });
+            QCoreApplication::processEvents();
+            CHECK_FALSE(answer);
+        };
+        reading.clipboard.copy(text);
+        CHECK(eventually([&] { return answer == quint64(1); }));
+    }
+    SECTION("after a restart of the recorder")
+    {
+        MadeReading reading;
+        reading.clipboard.content = text;
+        Welcome known;
+        known.keptOut = GENERATE(true, false);
+        reading.reader.begin(known);
+        CHECK(reading.present() == (known.keptOut ? 0 : 1));
+    }
+}

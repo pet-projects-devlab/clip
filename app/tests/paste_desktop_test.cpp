@@ -623,6 +623,26 @@ TEST_CASE("Enter pastes from the small window")
     CHECK(test.told().isEmpty());
 }
 
+TEST_CASE("Combination is taken in the system")
+{
+    Desktop desktop(true, {.hasShortcuts = true});
+    PastingClip test(desktop, {"alpha"});
+    QTest::qWait(500); // until its functions are known there
+    setInPlasma("paste-plain", QKeySequence("Ctrl+Shift+V"));
+    PasteTarget target(desktop, {"--desktop-file", "org.kde.konsole", "--terminal"});
+    test.choose(target);
+    CHECK(test.tells("Скопировано. Clip не может вставить: сочетание Ctrl+Shift+V занято в системе"));
+    QTest::qWait(1'200);
+    CHECK(test.told().size() == 1); // the function would have said something, too
+    CHECK(target.keys().isEmpty());
+    CHECK(pasted().value("text/plain") == "alpha");
+    // Other programs get Ctrl+V, which is free.
+    PasteTarget editor(desktop);
+    test.choose(editor);
+    CHECK(editor.gets("alpha"));
+    CHECK(test.told().size() == 1);
+}
+
 TEST_CASE("KWin refuses access")
 {
     SECTION("the real one")
