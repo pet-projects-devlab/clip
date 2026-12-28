@@ -4,8 +4,11 @@
 #include "main_window.hpp"
 #include "recording_fixture.hpp"
 #include "running_clip.hpp"
+#include "target_output.hpp"
 
+#include <QBuffer>
 #include <QDBusConnectionInterface>
+#include <QImage>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLocalSocket>
@@ -22,8 +25,10 @@ QString windowSocket(const GnomeShell& shell) { return shell.runtime() + "/clip/
 
 const QString editor = QStringLiteral("org.example.Editor"); // has a desktop entry in gnome/tests/programs
 const QString mainTitle = QStringLiteral("Clip"), quickTitle = QStringLiteral("Clip, quick paste — Clip");
+const QString russianTitle = QStringLiteral("Clip, быстрая вставка — Clip");
+const QString copiedPressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
 
-enum Code : uint { Esc = 1, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -45,6 +50,15 @@ public:
     }
     void quick() const { press({Ctrl, Alt, V}); }
     void history() const { press({Ctrl, Alt, H}); }
+    // Opens the small window of a Russian Clip and presses these keys there.
+    void choose(const QList<Code>& keys = {Enter}) const
+    {
+        quick();
+        REQUIRE(sees(russianTitle));
+        press(keys);
+    }
+    // The modifiers that GNOME takes for held down.
+    uint held() const { return m_shell.ask("Held").value(0).toUInt(); }
 
     QString activeTitle() const { return m_shell.ask("ActiveTitle").value(0).toString(); }
     [[nodiscard]] bool sees(const QString& title, int ms = 5'000) const // with the keyboard
@@ -58,6 +72,9 @@ public:
     QString clipboard() const { return m_shell.ask("ClipboardText").value(0).toString(); }
     int workspace() const { return m_shell.ask("Workspace").value(0).toInt(); }
     QStringList notifications() const { return m_shell.ask("Notifications").value(0).toStringList(); }
+    // What Clip tells the user.
+    QStringList told() const { return m_shell.ask("Told").value(0).toStringList(); }
+    [[nodiscard]] bool isTold(const QStringList& expected) const { return eventually([&] { return told() == expected; }); }
     void scene(const QString& name) const { m_shell.ask("Scene", {name}); }
 
     // Whether Ctrl+Alt+V and Ctrl+Alt+H are anybody's.
@@ -105,6 +122,55 @@ struct GnomeClip : RunningClip {
         CHECK(second.exitCode() == 0);
     }
 };
+
+const QStringList inRussian{"LANG=ru_RU.UTF-8"};
+
+// clip-target in the session of a Shell.
+class GnomeTarget : public TargetOutput {
+public:
+    enum Kind { Wayland, X11 };
+
+    explicit GnomeTarget(const GnomeShell& shell, const QStringList& options = {}, Kind kind = Wayland) : m_shell(shell)
+    {
+        for (const char* option : {"--desktop-file", "--class"}) {
+            if (options.contains(option))
+                m_class = options[options.indexOf(option) + 1];
+        }
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("QT_QPA_PLATFORM", kind == X11 ? "xcb" : "wayland");
+        m_process.setProcessEnvironment(environment);
+        m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        m_process.start(QStringLiteral(CLIP_TARGET), options);
+        if (options.contains("--windows"))
+            return; // the test does the rest
+        activate();
+    }
+    ~GnomeTarget()
+    {
+        m_process.kill();
+        m_process.waitForFinished();
+    }
+    void activate()
+    {
+        m_shell.activate(m_class);
+        REQUIRE(becomesActive());
+    }
+    void write(const QByteArray& input) { m_process.write(input); }
+    QString name() const { return m_class; }
+
+private:
+    QByteArray newOutput() override
+    {
+        QCoreApplication::processEvents();
+        return m_process.readAllStandardOutput();
+    }
+
+    const GnomeShell& m_shell;
+    QString m_class = QStringLiteral("org.example.target");
+    QProcess m_process;
+};
+
+const QByteArrayList ctrlV{"down 37", "down 55", "up 55", "up 37"};
 
 bool saysReady(const User& user)
 {
@@ -463,4 +529,365 @@ TEST_CASE("Main window in front on GNOME")
     CHECK(user.sees(mainTitle));
     CHECK(user.isGone(quickTitle));
     CHECK_FALSE(saysReady(user));
+}
+
+TEST_CASE("Paste on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"plain words"}, RunningClip::Real, inRussian);
+    const QByteArray html = "<b>bold words</b>", files = "file:///tmp/one\r\nfile:///tmp/two\r\n";
+    QByteArray picture;
+    QBuffer buffer(&picture);
+    QImage image(20, 10, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    REQUIRE(image.save(&buffer, "PNG"));
+    QString escaped;
+    for (const char byte : std::as_const(picture))
+        escaped += "\\x" + QString::fromLatin1(QByteArray(1, byte).toHex());
+    int entries = 1;
+    for (const QStringList& copy : {QStringList{"--text", "bold words", "--html", html}, QStringList{"--format", "image/png=" + escaped},
+                                    QStringList{"--files", "file:///tmp/one", "file:///tmp/two"}}) {
+        const Offering offer(copy);
+        REQUIRE(eventually([&, wanted = ++entries] { return clip.titles().size() == wanted; }));
+    }
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    for (const char* layout : {"us", "ru"}) {
+        user.setLayout(layout);
+        // The files are the newest entry and stay so: a choice moves nothing.
+        for (const auto& [digit, content] : {std::pair(Four, QByteArray("plain words")), std::pair(Three, html), std::pair(Two, picture), std::pair(One, files)}) {
+            INFO(layout << ", " << content.size() << " bytes");
+            target.forget();
+            user.choose({Alt, digit});
+            CHECK(target.gets(content));
+            CHECK(target.becomesActive());
+            CHECK(eventually([&] { return target.keys().contains("up 37"); }));
+            CHECK(target.keys().count("down 55") == 1);
+            QTest::qWait(1'200); // longer than the wait for the proof
+            CHECK(target.count(content) == 1);
+            CHECK(user.told().isEmpty());
+        }
+    }
+    GnomeTarget old(shell, {"--class", "Example"}, GnomeTarget::X11);
+    for (const char* layout : {"ru", "us"}) {
+        INFO(layout << ", X11");
+        user.setLayout(layout);
+        old.forget();
+        user.choose({Alt, Four});
+        CHECK(old.gets("plain words"));
+        CHECK(old.becomesActive());
+        CHECK(eventually([&] { return old.keys().contains("up 37"); }));
+        QTest::qWait(1'200);
+        CHECK(old.keys().count("down 55") == 1);
+        CHECK(old.count("plain words") == 1);
+    }
+    CHECK(clip.titles().size() == 4);
+    CHECK_FALSE(clip.errors().contains("Secret title"));
+}
+
+TEST_CASE("Program below is the target on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget two(shell, {"--windows", "2"});
+    for (const QByteArray number : {"1", "2", "1"}) {
+        INFO(number.toStdString());
+        const QString title = "Secret title " + number;
+        REQUIRE(eventually([&] { return shell.ask("Activate", {title}).value(0).toBool() && user.activeTitle() == title; }));
+        QTest::qWait(200);
+        const qsizetype before = two.lines().size();
+        user.choose();
+        CHECK(eventually([&] { return two.lines().sliced(before).join('\n').count(number + ":pasted text/plain ") == 1; }));
+        QTest::qWait(300);
+        const QByteArray all = two.lines().sliced(before).join('\n');
+        CHECK_FALSE(all.contains((number == "1" ? "2" : "1") + QByteArray(":pasted")));
+        CHECK(user.activeTitle() == title);
+    }
+}
+
+TEST_CASE("No target on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget first(shell);
+    QStringList told;
+    const auto onlyCopies = [&](bool isCommand) {
+        shell.ask("SetPicture", {QByteArray("something else")});
+        if (isCommand) {
+            clip.command({"--quick"});
+            REQUIRE(user.sees(russianTitle));
+            user.press({Enter});
+        } else {
+            user.choose();
+        }
+        told << copiedPressCtrlV;
+        CHECK(user.isTold(told));
+        CHECK(user.clipboard() == "alpha");
+    };
+    user.scene("next-workspace");
+    REQUIRE(user.sees({}));
+    first.forget();
+    onlyCopies(false);
+    REQUIRE(user.sees({}));
+    onlyCopies(true);
+    CHECK(first.keys().isEmpty());
+    CHECK(user.workspace() == 1);
+    user.scene("first-workspace");
+    {
+        GnomeTarget dialog(shell, {"--desktop-file", "gcr4-ssh-askpass"});
+        first.forget();
+        onlyCopies(false);
+        CHECK(dialog.keys().isEmpty());
+    }
+    GnomeTarget closing(shell, {"--desktop-file", "org.example.other"});
+    first.forget();
+    user.quick();
+    REQUIRE(user.sees(russianTitle));
+    closing.write("close\n");
+    REQUIRE(eventually([&] { return closing.lines().contains("closed"); }));
+    REQUIRE(user.isGone(closing.name()));
+    user.press({Enter});
+    told << copiedPressCtrlV;
+    CHECK(user.isTold(told));
+    QTest::qWait(300);
+    CHECK(first.pasted().isEmpty());
+    CHECK_FALSE(first.keys().contains("down 55"));
+}
+
+TEST_CASE("Terminals get the keys that work")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    const QByteArrayList insert{"down 37", "down 62", "down 118", "up 118", "up 62", "up 37"}, shiftV{"down 37", "down 62", "down 55", "up 55", "up 62", "up 37"};
+    QStringList told;
+    for (const auto& [id, option, keys, name] : {std::tuple("org.gnome.Ptyxis", "--insert", insert, "Ctrl+Shift+Insert"),
+                                                 std::tuple("org.gnome.Console", "--insert", insert, "Ctrl+Shift+Insert"),
+                                                 std::tuple("org.gnome.Terminal", "--terminal", shiftV, "Ctrl+Shift+V")}) {
+        INFO(id);
+        {
+            GnomeTarget target(shell, {"--desktop-file", id, option});
+            target.forget();
+            user.choose();
+            CHECK(target.gets("alpha"));
+            CHECK(eventually([&, wanted = keys] { return target.keys() == wanted; }));
+            QTest::qWait(1'200);
+            CHECK(user.told() == told);
+        }
+        GnomeTarget target(shell, {"--desktop-file", id, "--takes", "nothing"});
+        user.choose();
+        told << QStringLiteral("Скопировано. Нажмите ") + name;
+        CHECK(user.isTold(told));
+    }
+}
+
+TEST_CASE("Another window takes the keyboard on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget other(shell, {"--desktop-file", "org.example.other"});
+    GnomeTarget target(shell);
+    QStringList told;
+    // The first check comes within 20 ms after the keyboard, the second one 30 ms after the first.
+    for (const int ms : {0, 25}) {
+        INFO(ms);
+        target.activate();
+        target.forget();
+        other.forget();
+        user.quick();
+        REQUIRE(user.sees(russianTitle));
+        shell.ask("OnFocus", {target.name(), "activate", other.name(), ms});
+        user.press({Enter});
+        told << copiedPressCtrlV;
+        CHECK(user.isTold(told));
+        CHECK(other.isActive());
+        for (GnomeTarget* one : {&target, &other}) {
+            CHECK(one->pasted().isEmpty());
+            CHECK_FALSE(one->keys().contains("down 55"));
+        }
+    }
+}
+
+TEST_CASE("Modifier held on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    const auto holdAlt = [&](int ms) {
+        target.forget();
+        user.quick();
+        REQUIRE(user.sees(russianTitle));
+        user.key(Enter, true);
+        user.key(Alt, true);
+        user.key(Enter, false);
+        QTest::qWait(ms);
+        CHECK(target.pasted().isEmpty());
+        CHECK_FALSE(target.keys().contains("down 55"));
+        user.key(Alt, false);
+    };
+    holdAlt(600);
+    CHECK(target.gets("alpha"));
+    CHECK(user.told().isEmpty());
+    QTest::qWait(1'200);
+    holdAlt(2'000);
+    CHECK(user.isTold({copiedPressCtrlV}));
+    QTest::qWait(500);
+    CHECK(target.pasted().isEmpty());
+    CHECK_FALSE(target.keys().contains("down 55"));
+}
+
+TEST_CASE("Another program copies in between on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    target.forget();
+    user.quick();
+    REQUIRE(user.sees(russianTitle));
+    shell.ask("OnFocus", {target.name(), "copy", "somebody else's", 0});
+    user.press({Enter});
+    CHECK(user.isTold({"Не вставлено: буфер обмена изменила другая программа"}));
+    CHECK(target.keys().isEmpty());
+    CHECK(user.clipboard() == "somebody else's");
+}
+
+TEST_CASE("Paste combination is taken on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    target.forget();
+    REQUIRE(user.takes("<Control>v"));
+    user.choose();
+    CHECK(user.isTold({"Скопировано. Clip не может вставить: сочетание Ctrl+V занято в системе"}));
+    CHECK(shell.ask("TakenPresses").value(0).toInt() == 0);
+    CHECK(target.keys().isEmpty());
+    CHECK(user.clipboard() == "alpha");
+}
+
+TEST_CASE("Target lost between the keys on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeWindow other(shell, editor);
+    GnomeTarget target(shell);
+    shell.ask("SetGap", {"400"});
+    for (const char* key : {"down 37", "down 55"}) {
+        INFO(key);
+        target.activate();
+        target.forget();
+        user.choose();
+        REQUIRE(eventually([&] { return target.keys().contains(key); }));
+        const qsizetype before = other.keys().size();
+        shell.ask("Activate", {editor});
+        REQUIRE(user.sees(GnomeWindow::title, 1'000));
+        CHECK(eventually([&] { return user.held() == 0; }, 100));
+        CHECK(target.keys().contains("down 55") == (QByteArray(key) == "down 55"));
+        QTest::qWait(1'000); // longer than the rest of the sequence
+        user.press({A});
+        REQUIRE(eventually([&] { return other.keys().size() > before; }));
+        CHECK(other.keys().sliced(before) == QByteArrayList{"a"});
+    }
+}
+
+TEST_CASE("Clip ends between the keys on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    target.forget();
+    shell.ask("SetGap", {"400"});
+    user.choose();
+    REQUIRE(eventually([&] { return target.keys().contains("down 37"); }));
+    CHECK(user.held() != 0);
+    killProcess(clip.clips().value(0));
+    CHECK(eventually([&] { return user.held() == 0 && target.keys().contains("up 37"); }, 1'000));
+    QTest::qWait(1'000);
+    CHECK_FALSE(target.keys().contains("down 55"));
+    CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("No titles leave the Shell")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget other(shell, {"--desktop-file", "org.example.other"});
+    GnomeTarget target(shell);
+    QProcess monitor;
+    monitor.start("dbus-monitor", {"--session"});
+    REQUIRE(eventually([&] { return monitor.bytesAvailable() > 0; }));
+    // From here on the test asks for no title.
+    other.activate();
+    target.activate();
+    user.quick();
+    REQUIRE(target.becomesActive(false));
+    QTest::qWait(500);
+    user.press({Enter});
+    CHECK(target.gets("alpha"));
+    QTest::qWait(1'200);
+    shell.ask("Workspace"); // the monitor sees it
+    QByteArray messages;
+    CHECK(eventually([&] { return (messages += monitor.readAll()).contains("member=Workspace"); }));
+    for (const char* secret : {"Secret title", "org.clip.Window1", "org.clip.Desktop1", "ctrl-v"})
+        CHECK_FALSE(messages.contains(secret));
+    CHECK_FALSE(clip.errors().contains("Secret title"));
+    monitor.kill();
+    monitor.waitForFinished();
+}
+
+TEST_CASE("User goes on between choice and keys on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    user.setLayout("us");
+    GnomeTarget target(shell);
+    // The layout is switched: the keys go by their places.
+    for (const char* layout : {"ru", "us", "ru", "us"}) {
+        INFO(layout);
+        target.forget();
+        user.choose();
+        shell.ask("Layout", {layout});
+        CHECK(target.gets("alpha"));
+        CHECK(eventually([&] { return target.keys().contains("up 37"); }));
+        CHECK(target.keys().join(' ').count("down") == 2);
+        QTest::qWait(1'200);
+    }
+    CHECK(user.told().isEmpty());
+    // The main window is called: the entry arrives before, or it is told. No V is lost in a window of Clip.
+    for (int i = 0; i < 5; ++i) {
+        INFO(i);
+        target.activate();
+        target.forget();
+        const qsizetype told = user.told().size();
+        user.choose();
+        user.history();
+        CHECK(user.sees("Clip"));
+        CHECK(eventually([&] { return target.count("alpha") == 1 || user.told().size() > told; }));
+        QTest::qWait(1'200);
+        CHECK((target.count("alpha") == 1) != (user.told().size() > told));
+        user.press({Alt, F4});
+        REQUIRE(user.isGone("Clip"));
+    }
 }

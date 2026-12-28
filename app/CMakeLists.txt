@@ -55,6 +55,7 @@ add_library(clip_app STATIC
     src/offered_entry.cpp
     src/paste.cpp
     src/paste_desktop.cpp
+    src/paste_gnome.cpp
     src/paste_kwin.cpp
     src/paste_rules.cpp
     src/paste_x11.cpp

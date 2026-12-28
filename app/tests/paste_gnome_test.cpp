@@ -1,0 +1,407 @@
+#include "clipboard.hpp"
+#include "helpers.hpp"
+#include "offered_entry.hpp"
+#include "paste.hpp"
+#include "paste_gnome.hpp"
+#include "printing.hpp"
+#include "service_fixture.hpp"
+
+#include <QDBusConnectionInterface>
+#include <QTemporaryDir>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+const QString clipName = QStringLiteral("org.clip.Clip");
+
+// The extension's end of the connection.
+class PlayedShell : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.clip.Desktop1")
+public:
+    explicit PlayedShell(const QString& runtime)
+        : m_connection(QDBusConnection::connectToPeer("unix:path=" + runtime + "/clip/window.sock", "played-shell"))
+    {
+        REQUIRE(m_connection.isConnected());
+        REQUIRE(m_connection.registerObject("/org/clip/Desktop", this, QDBusConnection::ExportScriptableInvokables));
+        tell("Hello", {uint{1}, "played"});
+    }
+    ~PlayedShell() { end(); }
+    void end() { QDBusConnection::disconnectFromPeer("played-shell"); }
+
+    void tell(const QString& method, const QVariantList& values)
+    {
+        QDBusMessage call = QDBusMessage::createMethodCall({}, "/org/clip/Window", "org.clip.Window1", method);
+        call.setArguments(values);
+        m_connection.asyncCall(call);
+    }
+    void active(const ShellWindow& window) { tell("Active", {QVariant::fromValue(window)}); }
+    void gone(quint64 number) { tell("Gone", {number}); }
+    void press(const ShellWindow& window) { tell("Pressed", {"quick", QVariant::fromValue(window)}); }
+
+    void answer(const QString& word, qint64 pressedAt = 0) { m_connection.send(m_call.createReply(QVariantList{word, pressedAt})); }
+    void fail() { m_connection.send(m_call.createErrorReply(QDBusError::Failed, "failed")); }
+
+    QStringList asked; // "paste 7 ctrl-v", "cancel", "active"
+    QList<uint> leftMs;
+    std::optional<ShellWindow> activeNow; // else it does not answer
+
+    Q_SCRIPTABLE void Paste(qulonglong window, const QString& keys, uint ms)
+    {
+        asked << QStringLiteral("paste %1 %2").arg(window).arg(keys);
+        leftMs << ms;
+        setDelayedReply(true);
+        m_call = message();
+    }
+    Q_SCRIPTABLE void Cancel() { asked << "cancel"; }
+    Q_SCRIPTABLE clip::app::ShellWindow ActiveWindow()
+    {
+        asked << "active";
+        if (!activeNow)
+            setDelayedReply(true);
+        return activeNow.value_or(ShellWindow());
+    }
+
+private:
+    QDBusConnection m_connection;
+    QDBusMessage m_call; // the last one of Paste
+};
+
+recorder::DesktopEntries installed()
+{
+    const QTemporaryDir folder;
+    const auto add = [&](const QString& id, const QByteArray& name) {
+        QFile file(folder.filePath(id + ".desktop"));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write("[Desktop Entry]\nType=Application\nName=" + name + "\n");
+    };
+    add("org.example.Editor", "Editor");
+    add("org.example.Other", "Other");
+    return recorder::DesktopEntries::read({folder.path()}, {"en"});
+}
+
+ShellWindow windowOf(quint64 number, const QString& program) { return {number, 42, program, "a name", program, false, false}; }
+const ShellWindow editor = windowOf(7, "org.example.Editor"), other = windowOf(8, "org.example.Other"), refused = windowOf(9, "gcr-prompter");
+const Target target{"7", "org.example.Editor", "org.example.Editor", "Editor", 42};
+
+class GnomeTest {
+public:
+    explicit GnomeTest(bool isConnected = true, const Desktop& ask = {}) : m_before(qgetenv("XDG_RUNTIME_DIR"))
+    {
+        qputenv("XDG_RUNTIME_DIR", m_runtime.path().toUtf8());
+        REQUIRE(names()->registerService(clipName).value() == QDBusConnectionInterface::ServiceRegistered);
+        REQUIRE(gnome.listen());
+        desktop = std::make_unique<PasteGnome>(gnome, [this] { return areProgramsKnown ? &m_entries : nullptr; }, PasteGnome::Timings{500, 300}, ask);
+        QObject::connect(desktop.get(), &PasteDesktop::changed, desktop.get(), [this] { ++changes; });
+        if (isConnected)
+            connectShell();
+    }
+    ~GnomeTest()
+    {
+        desktop.reset();
+        gnome.stop();
+        names()->unregisterService(clipName);
+        qputenv("XDG_RUNTIME_DIR", m_before);
+    }
+    void connectShell()
+    {
+        shell = std::make_unique<PlayedShell>(m_runtime.path());
+        REQUIRE(eventually([&] { return gnome.isConnected(); }));
+    }
+    // What becomes of a paste; more than one answer is a fault.
+    void send(int ms = 3'000, PasteKeys keys = PasteKeys::CtrlV)
+    {
+        desktop->send(target, keys, QDeadlineTimer(ms, Qt::PreciseTimer), [this](const Sent& sent) { answers << sent; });
+    }
+    [[nodiscard]] bool isAsked(const QStringList& expected) { return eventually([&] { return shell->asked == expected; }); }
+    [[nodiscard]] bool endsAs(Sent::Result result, int ms = 5'000)
+    {
+        if (!eventually([&] { return !answers.isEmpty(); }, ms))
+            return false;
+        QTest::qWait(50);
+        return answers.size() == 1 && answers.first().result == result;
+    }
+
+    static void offer(qint64 id)
+    {
+        auto entry = std::make_unique<OfferedEntry>(id);
+        entry->setData("text/plain", "entry " + QByteArray::number(id));
+        OfferedEntry::offer(std::move(entry));
+    }
+
+    bool areProgramsKnown = true;
+    int changes = 0;
+    QList<Sent> answers;
+    GnomeDesktop gnome;
+    std::unique_ptr<PasteGnome> desktop;
+    std::unique_ptr<PlayedShell> shell;
+
+private:
+    static QDBusConnectionInterface* names() { return QDBusConnection::sessionBus().interface(); }
+
+    QTemporaryDir m_runtime;
+    const QByteArray m_before;
+    const recorder::DesktopEntries m_entries = installed();
+};
+
+QByteArray windowOf(const std::optional<Target>& found) { return found ? found->window : QByteArray("none"); }
+
+} // namespace
+
+TEST_CASE("Windows that the extension reports")
+{
+    GnomeTest test;
+    const auto are = [&](const QByteArray& active, const QByteArray& lastUsed) {
+        const bool isSo = eventually([&] { return windowOf(test.desktop->active()) == active && windowOf(test.desktop->lastUsed()) == lastUsed; }, 1'000);
+        INFO("active " << windowOf(test.desktop->active()).toStdString() << ", last used " << windowOf(test.desktop->lastUsed()).toStdString());
+        CHECK(isSo);
+    };
+    ShellWindow own = windowOf(10, "org.clip.Clip");
+    own.pid = static_cast<int>(QCoreApplication::applicationPid());
+
+    are("none", "none");
+    test.shell->active(editor);
+    are("7", "7");
+    CHECK(test.desktop->active()->name == u"Editor");
+    CHECK(test.desktop->active()->program == u"org.example.Editor");
+    CHECK(test.desktop->active()->pid == 42);
+    CHECK(test.desktop->active()->canPaste);
+    test.shell->active(own);
+    are("none", "7");
+    test.shell->active(refused);
+    are("none", "7");
+    test.shell->active({}); // no window
+    are("none", "7");
+    test.shell->active(other);
+    are("8", "8");
+    test.shell->active(own);
+    are("none", "8");
+    const int before = test.changes;
+    test.shell->gone(8);
+    are("none", "none"); // and not the one before it
+    CHECK(test.changes > before);
+    test.shell->active(editor);
+    are("7", "7");
+    test.shell->gone(7);
+    are("none", "none");
+
+    // Before the programs are known.
+    test.areProgramsKnown = false;
+    for (const ShellWindow& window : {other, editor, refused, own})
+        test.shell->active(window);
+    QTest::qWait(200);
+    CHECK(test.desktop->access() == PasteDesktop::Access::Pending);
+    are("none", "none");
+    test.areProgramsKnown = true;
+    test.desktop->programsKnown();
+    are("none", "7");
+
+    test.shell->end();
+    are("none", "none");
+}
+
+TEST_CASE("Active window is asked for")
+{
+    GnomeTest test;
+    QByteArrayList found;
+    const auto ask = [&] { test.desktop->askActive([&](const std::optional<Target>& window) { found << windowOf(window); }); };
+    // The window that the hotkey brings along counts, whatever was reported before.
+    test.shell->active(other);
+    QObject::connect(&test.gnome, &GnomeDesktop::pressed, test.desktop.get(), ask);
+    test.shell->press(editor);
+    REQUIRE(eventually([&] { return found.size() == 1; }));
+    test.shell->press(refused);
+    REQUIRE(eventually([&] { return found.size() == 2; }));
+    CHECK(found == QByteArrayList{"7", "none"});
+    CHECK(test.shell->asked.isEmpty());
+    // Else the extension is asked.
+    test.shell->activeNow = editor;
+    ask();
+    REQUIRE(eventually([&] { return found.size() == 3; }));
+    test.shell->activeNow = ShellWindow();
+    ask();
+    REQUIRE(eventually([&] { return found.size() == 4; }));
+    CHECK(found.sliced(2) == QByteArrayList{"7", "none"});
+    test.shell->activeNow.reset(); // it does not answer
+    ask();
+    CHECK(found.size() == 4);
+    CHECK(eventually([&] { return found.size() == 5; }, 1'000));
+    CHECK(found.last() == "none");
+    test.shell->end();
+    REQUIRE(eventually([&] { return !test.gnome.isConnected(); }));
+    ask();
+    CHECK(eventually([&] { return found.size() == 6; }, 100));
+    CHECK(found.last() == "none");
+}
+
+TEST_CASE("Extension is waited for after the start")
+{
+    GnomeTest test(false);
+    CHECK(test.desktop->access() == PasteDesktop::Access::Pending);
+    CHECK(eventually([&] { return test.desktop->access() == PasteDesktop::Access::None; }, 1'000));
+    CHECK(test.changes == 1);
+    test.connectShell();
+    CHECK(eventually([&] { return test.desktop->access() == PasteDesktop::Access::Ready; }, 1'000));
+    test.shell->end();
+    CHECK(eventually([&] { return test.desktop->access() == PasteDesktop::Access::None; }, 1'000));
+}
+
+TEST_CASE("Answers of the extension")
+{
+    using Result = Sent::Result;
+    GnomeTest test;
+    GnomeTest::offer(1);
+    for (const auto& [word, result] : {std::pair("sent", Result::Done), std::pair("clipboard", Result::ClipboardLost), std::pair("taken", Result::KeyTaken),
+                                       std::pair("refused", Result::NotSent), std::pair("gone", Result::NotSent), std::pair("mode", Result::NotSent),
+                                       std::pair("not-active", Result::NotSent), std::pair("keys-down", Result::NotSent), std::pair("late", Result::NotSent),
+                                       std::pair("lost", Result::NotSent), std::pair("busy", Result::NotSent), std::pair("cancelled", Result::NotSent),
+                                       std::pair("failed", Result::NotSent), std::pair("unheard-of", Result::NotSent)}) {
+        INFO(word);
+        test.answers.clear();
+        test.shell->asked.clear();
+        test.send();
+        REQUIRE(test.isAsked({"paste 7 ctrl-v"}));
+        test.shell->answer(word, 123);
+        CHECK(test.endsAs(result));
+        CHECK(test.answers.value(0).pressedAt == 123);
+    }
+    for (const auto& [keys, word] : {std::pair(PasteKeys::CtrlShiftV, "ctrl-shift-v"), std::pair(PasteKeys::CtrlShiftInsert, "ctrl-shift-insert")}) {
+        test.shell->asked.clear();
+        test.send(3'000, keys);
+        REQUIRE(test.isAsked({QStringLiteral("paste 7 ") + word}));
+    }
+    test.desktop->cancel();
+    REQUIRE(eventually([&] { return test.shell->asked.contains("cancel"); }));
+
+    // An error, no answer, and no connection any more.
+    test.answers.clear();
+    test.send();
+    REQUIRE(eventually([&] { return test.shell->asked.last().startsWith("paste"); }));
+    test.shell->fail();
+    CHECK(test.endsAs(Result::NotSent));
+    test.answers.clear();
+    test.send(200);
+    CHECK(test.endsAs(Result::NotSent, 3'000));
+    CHECK(test.shell->leftMs.last() <= 200);
+    test.answers.clear();
+    test.shell->asked.clear();
+    test.send();
+    REQUIRE(test.isAsked({"paste 7 ctrl-v"}));
+    test.shell->end();
+    CHECK(test.endsAs(Result::NotSent, 3'000));
+    test.answers.clear();
+    test.send();
+    CHECK(test.endsAs(Result::NotSent));
+}
+
+TEST_CASE("New entry not yet known to GNOME")
+{
+    std::function<void()> confirm;
+    GnomeTest test(true, {[&](std::function<void()> answered) { confirm = std::move(answered); return true; }, 500});
+    GnomeTest::offer(1);
+    GnomeTest::offer(2);
+    SECTION("it is confirmed late")
+    {
+        test.send();
+        QTest::qWait(300);
+        CHECK(test.shell->asked.isEmpty());
+        confirm();
+        REQUIRE(test.isAsked({"paste 7 ctrl-v"}));
+        CHECK(test.shell->leftMs.first() <= 2'700);
+        test.shell->answer("sent", 5);
+        CHECK(test.endsAs(Sent::Result::Done));
+        CHECK(pasted().value("text/plain") == "entry 2");
+    }
+    SECTION("it is refused")
+    {
+        test.send();
+        const OtherCopy copy("somebody else's");
+        REQUIRE(eventually([] { return OfferedEntry::current() == nullptr; }));
+        confirm();
+        CHECK(test.endsAs(Sent::Result::ClipboardLost));
+        CHECK(test.shell->asked.isEmpty());
+    }
+    SECTION("another entry of Clip has taken its place")
+    {
+        test.send();
+        GnomeTest::offer(3);
+        confirm();
+        CHECK(test.endsAs(Sent::Result::ClipboardLost));
+        CHECK(test.shell->asked.isEmpty());
+    }
+    SECTION("no answer")
+    {
+        test.send();
+        CHECK(test.endsAs(Sent::Result::NotSent, 1'000));
+        confirm(); // too late
+        QTest::qWait(100);
+        CHECK(test.answers.size() == 1);
+        CHECK(test.shell->asked.isEmpty());
+    }
+}
+
+TEST_CASE("Too late for the keys on GNOME")
+{
+    GnomeTest test;
+    GnomeTest::offer(1);
+    SECTION("the entry is ready after 3.5 seconds")
+    {
+        Paste paste(*test.desktop);
+        QList<Outcome> outcomes;
+        QObject::connect(&paste, &Paste::finished, &paste, [&](Outcome outcome) { outcomes << outcome; });
+        paste.begin({target}, [] { return true; });
+        QTest::qWait(3'500);
+        paste.copied();
+        CHECK(outcomes == QList<Outcome>{Outcome::NotSent});
+        CHECK(pasteWords(Outcome::NotSent, EntryType::Text, PasteKeys::CtrlV, Wording(Language::Russian)) == u"Скопировано. Нажмите Ctrl+V");
+    }
+    SECTION("the time ends while GNOME is asked")
+    {
+        test.send(0);
+        CHECK(test.endsAs(Sent::Result::NotSent));
+    }
+    QTest::qWait(100);
+    CHECK(test.shell->asked.isEmpty());
+}
+
+TEST_CASE("Second choice at every step on GNOME")
+{
+    std::function<void()> confirm;
+    GnomeTest test(true, {[&](std::function<void()> answered) { confirm = std::move(answered); return true; }, 500});
+    GnomeTest::offer(1);
+    bool isFirstTold = false;
+    const auto first = [&] { test.desktop->send(target, PasteKeys::CtrlV, QDeadlineTimer(3'000), [&](const Sent&) { isFirstTold = true; }); };
+    QStringList before;
+    SECTION("while GNOME is asked")
+    {
+        first();
+        const auto confirmFirst = confirm;
+        test.send();
+        confirmFirst();
+        QTest::qWait(100);
+        CHECK(test.shell->asked.isEmpty());
+    }
+    SECTION("while the extension pastes")
+    {
+        first();
+        confirm();
+        before = {"paste 7 ctrl-v"};
+        REQUIRE(test.isAsked(before));
+        test.send();
+        before << "cancel";
+        REQUIRE(test.isAsked(before));
+        test.shell->answer("cancelled");
+        QTest::qWait(100);
+    }
+    CHECK(test.answers.isEmpty());
+    confirm();
+    REQUIRE(test.isAsked(before + QStringList{"paste 7 ctrl-v"}));
+    test.shell->answer("sent", 5);
+    CHECK(test.endsAs(Sent::Result::Done));
+    CHECK_FALSE(isFirstTold);
+}
+
+#include "paste_gnome_test.moc"

@@ -22,6 +22,7 @@ add_executable(clip_app_tests
     live_list_test.cpp
     main.cpp
     main_window_test.cpp
+    paste_gnome_test.cpp
     paste_rules_test.cpp
     paste_test.cpp
     picture_reader_test.cpp

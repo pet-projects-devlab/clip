@@ -37,6 +37,8 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="GiveBack"/>
   <method name="HasAction"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Told"><arg type="as" direction="out"/></method>
   <method name="ClipboardText"><arg type="s" direction="out"/></method>
 </interface></node>`;
 
@@ -73,6 +75,16 @@ export default class ClipTestHelper extends Extension {
         this._notifications = [];
         Main.messageTray.connect('source-added', (_tray, source) =>
             source.connect('notification-added', (_source, each) => this._notifications.push(each)));
+        // Of ordinary programs, also those that take the place of one before.
+        this._told = [];
+        const daemon = Main.notificationDaemon?._fdoNotificationDaemon;
+        if (daemon) {
+            const notify = daemon.NotifyAsync;
+            daemon.NotifyAsync = (values, invocation) => {
+                this._told.push(values[3]);
+                return notify.call(daemon, values, invocation);
+            };
+        }
         this._object = Gio.DBusExportedObject.wrapJSObject(TEST, this);
         this._object.export(Gio.DBus.session, '/org/clip/Test');
     }
@@ -145,7 +157,7 @@ export default class ClipTestHelper extends Extension {
         return global.display.focus_window?.get_wm_class() ?? '';
     }
     Activate(id) {
-        const window = global.get_window_actors().map(actor => actor.meta_window).find(each => each.get_wm_class() === id);
+        const window = this._window(id);
         window?.activate(global.get_current_time());
         return window !== undefined;
     }
@@ -245,6 +257,23 @@ export default class ClipTestHelper extends Extension {
         const source = Object.values(manager.inputSources).find(each => each.id === name);
         source?.activate(false);
         return source !== undefined && manager.currentSource === source;
+    }
+    Told() {
+        return this._told;
+    }
+    // So many ms after this window has got the keyboard for the next time: another one becomes active, or another program copies.
+    OnFocus(name, what, value, ms) {
+        const handler = global.display.connect('notify::focus-window', () => {
+            if (!global.display.focus_window || global.display.focus_window !== this._window(name))
+                return;
+            global.display.disconnect(handler);
+            setTimeout(() => {
+                if (what === 'activate')
+                    this.Activate(value);
+                else
+                    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, value);
+            }, ms);
+        });
     }
     ClipboardTextAsync(_values, invocation) {
         St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) =>
