@@ -2,7 +2,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {ask, call, check, equal, run, sleep, test, until} from './harness.js';
+import {Program, ask, call, check, equal, run, sleep, test, until} from './harness.js';
 import {Offer, readBack} from './offer.js';
 import {Partner, textOf} from './partner.js';
 
@@ -25,20 +25,6 @@ function openFiles() {
         ++count;
     files.close(null);
     return count;
-}
-
-class Program {
-    constructor(...command) {
-        this.process = Gio.Subprocess.new(command, Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-        this.output = new Gio.DataInputStream({base_stream: this.process.get_stdout_pipe()});
-    }
-    async line() {
-        const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
-        return line;
-    }
-    end() {
-        this.process.get_stdin_pipe().close(null);
-    }
 }
 
 async function withPartner(body) {

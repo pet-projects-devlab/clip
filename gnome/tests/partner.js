@@ -14,6 +14,9 @@ const RECORDER = `<node><interface name="org.clip.Recorder1">
 
 const WINDOW = `<node><interface name="org.clip.Window1">
   <method name="Hello"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
+  <method name="Pressed"><arg type="s" direction="in"/><arg type="(tisssbb)" direction="in"/></method>
+  <method name="Active"><arg type="(tisssbb)" direction="in"/></method>
+  <method name="Gone"><arg type="t" direction="in"/></method>
 </interface></node>`;
 
 const socketFolder = `${GLib.get_user_runtime_dir()}/clip`;
@@ -160,6 +163,13 @@ export class PlayedClip extends Peer {
     constructor({interfaceNumber} = {}) {
         super({name: 'org.clip.Clip', socket: 'window.sock', xml: WINDOW, path: '/org/clip/Window',
             theirs: {path: '/org/clip/Desktop', iface: 'org.clip.Desktop1'}, interfaceNumber});
+        this.said = []; // every message after the first, as {method, values}
+        for (const method of ['Pressed', 'Active', 'Gone']) {
+            this[`${method}Async`] = (values, invocation) => {
+                this.said.push({method, values});
+                this.reported(invocation);
+            };
+        }
     }
 }
 

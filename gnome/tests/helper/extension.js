@@ -1,6 +1,8 @@
 // Only for the tests: lets them look into the Shell and make it fail.
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -18,6 +20,17 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Notifications"><arg type="as" direction="out"/></method>
   <method name="ChooseNotification"/>
   <method name="ActivateInTurn"><arg type="as" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="ActiveTitle"><arg type="s" direction="out"/></method>
+  <method name="Frame"><arg type="s" direction="in"/><arg type="(iiii)" direction="out"/></method>
+  <method name="WorkArea"><arg type="i" direction="in"/><arg type="(iiii)" direction="out"/></method>
+  <method name="MoveTo"><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Minimise"><arg type="s" direction="in"/></method>
+  <method name="Workspace"><arg type="i" direction="out"/></method>
+  <method name="Scene"><arg type="s" direction="in"/></method>
+  <method name="Key"><arg type="u" direction="in"/><arg type="b" direction="in"/></method>
+  <method name="Take"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="TakenPresses"><arg type="i" direction="out"/></method>
+  <method name="GiveBack"/>
 </interface></node>`;
 
 const isClips = () => new Error().stack.includes('clip@devlab.by');
@@ -31,7 +44,7 @@ export default class ClipTestHelper extends Extension {
         this._timers = new Set();
         this._selection = global.display.get_selection(); // kept, or the changes below would be lost
         this._tracker = Shell.WindowTracker.get_default();
-        for (const object of [this._selection, this._tracker])
+        for (const object of [this._selection, this._tracker, global.display])
             this._count(object);
         for (const name of ['timeout_add', 'idle_add'])
             this._countTimers(name);
@@ -40,6 +53,14 @@ export default class ClipTestHelper extends Extension {
             this._timers.delete(id);
             return remove(id);
         };
+        // The keys of the user.
+        this._keyboard = global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        this._taken = new Set(); // the combinations of another extension
+        this._takenPresses = 0;
+        global.display.connect('accelerator-activated', (_display, action) => {
+            if (this._taken.has(action))
+                ++this._takenPresses;
+        });
         this._notifications = [];
         Main.messageTray.connect('source-added', (_tray, source) =>
             source.connect('notification-added', (_source, each) => this._notifications.push(each)));
@@ -112,6 +133,64 @@ export default class ClipTestHelper extends Extension {
     // As a click on the newest one.
     ChooseNotification() {
         this._notifications.at(-1).activate();
+    }
+    // By the class of a window or by its title.
+    _window(name) {
+        return global.display.list_all_windows().find(each => each.get_wm_class() === name || each.get_title() === name);
+    }
+    ActiveTitle() {
+        return global.display.focus_window?.get_title() ?? '';
+    }
+    Frame(name) {
+        const frame = this._window(name)?.get_frame_rect();
+        return frame ? [frame.x, frame.y, frame.width, frame.height] : [0, 0, 0, 0];
+    }
+    WorkArea(monitor) {
+        const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(monitor);
+        return [area.x, area.y, area.width, area.height];
+    }
+    MoveTo(name, monitor) {
+        this._window(name).move_to_monitor(monitor);
+    }
+    Minimise(name) {
+        this._window(name).minimize();
+    }
+    Workspace() {
+        return global.workspace_manager.get_active_workspace_index();
+    }
+    Scene(name) {
+        const {quickSettings} = Main.panel.statusArea;
+        const goTo = index => global.workspace_manager.get_workspace_by_index(index).activate(global.get_current_time());
+        const scenes = {
+            overview: () => Main.overview.show(),
+            desktop: () => Main.overview.hide(),
+            menu: () => quickSettings.menu.open(false),
+            'menu-off': () => quickSettings.menu.close(false),
+            dialog: () => Main.openRunDialog(),
+            'dialog-off': () => Main.runDialog.close(),
+            'next-workspace': () => goTo(1), // there is always an empty one at the end
+            'first-workspace': () => goTo(0),
+        };
+        scenes[name]();
+    }
+    Key(code, isDown) {
+        this._keyboard.notify_key(GLib.get_monotonic_time(), code, isDown ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+    }
+    Take(accelerator) {
+        const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+        if (action === Meta.KeyBindingAction.NONE)
+            return false;
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.ALL);
+        this._taken.add(action);
+        return true;
+    }
+    TakenPresses() {
+        return this._takenPresses;
+    }
+    GiveBack() {
+        for (const action of this._taken)
+            global.display.ungrab_accelerator(action);
+        this._taken.clear();
     }
     FailNext(name) {
         this._selection[name] = () => {

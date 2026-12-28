@@ -17,7 +17,12 @@ clip_shell_tests(shell_test.js
     "Desktop answers during slow and large copies"
     "Time for 63 MB")
 clip_shell_tests(desktop_test.js
-    "Clips come and go")
+    "Clips come and go"
+    "Hotkeys for Clip"
+    "Windows for Clip"
+    "Reports about windows"
+    "Only own windows are brought forward")
+set_tests_properties("Windows for Clip" PROPERTIES ENVIRONMENT CLIP_SHELL_MONITORS=2)
 
 add_test(NAME "Installed extension" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/installed.sh ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR}/gnome)
 set_tests_properties("Installed extension" PROPERTIES LABELS gnome)

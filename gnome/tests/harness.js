@@ -69,6 +69,21 @@ export async function ask(bus, name, path, iface, method, args = null, fds = nul
     return values;
 }
 
+// A program with its input and output; it ends with its input.
+export class Program {
+    constructor(...command) {
+        this.process = Gio.Subprocess.new(command, Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        this.output = new Gio.DataInputStream({base_stream: this.process.get_stdout_pipe()});
+    }
+    async line() {
+        const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
+        return line;
+    }
+    end() {
+        this.process.get_stdin_pipe().close(null);
+    }
+}
+
 function inTime(promise, ms) {
     return new Promise((resolve, reject) => {
         const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
