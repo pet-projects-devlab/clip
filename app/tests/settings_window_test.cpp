@@ -152,6 +152,54 @@ TEST_CASE("Limit that deletes nothing")
     CHECK(test.stored().size() == 1);
 }
 
+TEST_CASE("Two limits chosen quickly")
+{
+    SettingsTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("new", now - day))); });
+    test.open();
+    test.openSettings();
+    {
+        Occupied busy(*test.service); // so that both wait for their number
+        test.choose("keepEntries", "30 дней");
+        test.choose("keepPictures", "7 дней");
+        busy.release();
+    }
+    CHECK(eventually([&] { return test.values->keepRules() == KeepRules{.days = 30, .pictureDays = 7}; }));
+}
+
+TEST_CASE("Number for a limit cannot be read")
+{
+    SettingsTest test;
+    test.open();
+    test.openSettings();
+    REQUIRE(eventually([&] { return test.settled(); }));
+    test.service->failNext(StoreError::Busy);
+    test.choose("keepEntries", "30 дней");
+    CHECK(eventually([&] { return test.said("clearingFailed") == u"Не удалось прочитать историю: история занята другой программой."; }));
+    CHECK((test.values->keepRules() == KeepRules()));
+    CHECK_FALSE(test.dialog());
+    // The next attempt takes the sentence away.
+    test.choose("keepEntries", "30 дней");
+    REQUIRE(eventually([&] { return test.values->keepRules().days == 30; }));
+    CHECK(test.said("clearingFailed").isEmpty());
+}
+
+TEST_CASE("Old file that stays is told")
+{
+    SettingsTest test;
+    test.times.everyMs = 40;
+    test.open();
+    test.openSettings();
+    CHECK(test.said("overwritingFailed").isEmpty());
+    const QString old = test.file.path() + ".erasing-1";
+    REQUIRE(QFile::link(test.file.path(), old));
+    CHECK(eventually([&] {
+        return test.said("overwritingFailed") == u"Старый файл пока не удалось перезаписать и удалить: неизвестная ошибка. Clip попробует снова.";
+    }));
+    REQUIRE(QFile::remove(old));
+    CHECK(eventually([&] { return test.said("overwritingFailed").isEmpty(); }));
+}
+
 TEST_CASE("Pinned entries exceed the size")
 {
     SettingsTest test;
@@ -185,14 +233,25 @@ TEST_CASE("Clear the last hour")
     CHECK(test.question() == u"Будет удалено записей: 3. Вернуть их нельзя.");
 
     SECTION("at once") {}
+    QStringList left{"2 hours", "pinned"};
     SECTION("with a copy that comes while the question is open")
     {
+        auto* remove = test.dialog()->findChild<QPushButton*>("delete");
+        remove->setFocus();
         test.connectRecorder();
         test.copy("meanwhile");
         CHECK(eventually([&] { return test.question() == u"Будет удалено записей: 4. Вернуть их нельзя."; }));
+        CHECK(remove->hasFocus());
+    }
+    SECTION("with an old entry that is copied again meanwhile")
+    {
+        test.connectRecorder();
+        test.copy("2 hours"); // the history has as many entries as before
+        CHECK(eventually([&] { return test.question() == u"Будет удалено записей: 4. Вернуть их нельзя."; }));
+        left.removeFirst();
     }
     test.answer("delete");
-    CHECK(eventually([&] { return test.stored() == QStringList{"2 hours", "pinned"}; }));
+    CHECK(eventually([&] { return test.stored() == left; }));
 }
 
 TEST_CASE("Clear only pictures")

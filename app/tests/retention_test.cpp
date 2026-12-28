@@ -5,7 +5,9 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -350,19 +352,25 @@ namespace {
 
 constexpr qint64 day = 24 * 60 * minute;
 
+// A recorder that never comes.
+Recording::Settings noRecorder()
+{
+    Recording::Settings result;
+    result.recorder = QStringLiteral("/nonexistent");
+    result.adoptMs = 60'000;
+    return result;
+}
+
 // Everything but the window, with clocks that the test sets. A check comes every 40 ms.
 class Retained {
 public:
-    explicit Retained(const std::function<void(HistoryStore&)>& fill, const KeepRules& rules = {})
+    explicit Retained(const std::function<void(HistoryStore&)>& fill, const KeepRules& rules = {}, int everyMs = 40)
     {
         qputenv("XDG_RUNTIME_DIR", folder.path().toUtf8());
         prepare(file, fill);
         service = std::make_unique<HistoryService>(file.path());
         service->setErasePace(50, 60'000, 100);
-        Recording::Settings recorder;
-        recorder.recorder = QStringLiteral("/nonexistent");
-        recorder.adoptMs = 60'000;
-        recording = std::make_unique<Recording>(*service, [] { return false; }, recorder);
+        recording = std::make_unique<Recording>(*service, [] { return false; }, noRecorder());
         settings = std::make_unique<Settings>(settingsPath());
         if (rules != KeepRules())
             settings->setKeepRules(rules);
@@ -370,7 +378,7 @@ public:
         times.wallMs = [this] { return wall; };
         times.awakeMs = [this] { return awake; };
         times.bytes = [this] { return bytes; };
-        times.everyMs = 40;
+        times.everyMs = everyMs;
         retention = std::make_unique<Retention>(*service, recording.get(), *settings, times);
         service->open(service.get(), {});
         REQUIRE(eventually([&] { return retention->overview().has_value(); }));
@@ -471,11 +479,13 @@ TEST_CASE("Computer was asleep")
     CHECK(test.titles().isEmpty());
 }
 
-TEST_CASE("Times of the checks")
+TEST_CASE("Age does not count right after the start")
 {
-    const Retention::Times times;
-    CHECK(times.everyMs == 600'000);
-    CHECK(times.restMs == 3'600'000);
+    CHECK(Retention::Times().everyMs == 600'000); // which is a second here
+    Retained test(entriesOfDays({31, 1}), {.days = 30}, 1'000);
+    QTest::qWait(300);
+    CHECK(test.titles().size() == 2);
+    CHECK(eventually([&] { return test.titles() == QStringList{"1 days"}; }));
 }
 
 TEST_CASE("Erasing cannot write")
@@ -519,11 +529,91 @@ TEST_CASE("Overwriting goes on after a restart")
     }
     const QTemporaryDir folder;
     HistoryService service(file.path());
-    Recording recording(service, [] { return false; }, {.recorder = "/nonexistent", .adoptMs = 60'000});
+    Recording recording(service, [] { return false; }, noRecorder());
     Settings settings(folder.path() + "/clip.conf");
     Retention retention(service, &recording, settings);
     service.open(&service, {});
     CHECK(eventually([&] { return !QFileInfo::exists(old) && !retention.isOverwriting(); }));
+}
+
+TEST_CASE("Everything is deleted again during the overwriting")
+{
+    const HistoryFile file;
+    prepare(file, entriesOfDays({1}));
+    {
+        QFile left(file.path() + ".erasing-1");
+        REQUIRE(left.open(QIODevice::WriteOnly));
+        REQUIRE(left.resize(400'000'000));
+    }
+    const QTemporaryDir folder;
+    HistoryService service(file.path());
+    Recording recording(service, [] { return false; }, noRecorder());
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(service, &recording, settings); // its next look at the old files is 10 minutes away
+    service.open(&service, {});
+    REQUIRE(eventually([&] { return retention.isOverwriting(); }));
+    retention.deleteAll();
+    REQUIRE(eventually([&] { return !retention.isDeletingAll(); }));
+    REQUIRE(retention.isOverwriting()); // still the first one
+    CHECK(eventually([&] { return HistoryStore::replacedFiles(file.path()).isEmpty() && !retention.isOverwriting(); }, 60'000));
+    CHECK_FALSE(retention.overwritingTrouble());
+}
+
+TEST_CASE("Old file cannot be overwritten")
+{
+    Retained test(entriesOfDays({1}));
+    const QString old = test.file.path() + ".erasing-1", other = test.folder.path() + "/other";
+    {
+        QFile file(other);
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        REQUIRE(file.write("somebody's") > 0);
+    }
+    REQUIRE(QFile::link(other, old)); // not followed, so it cannot be done
+    REQUIRE(eventually([&] { return test.retention->overwritingTrouble().has_value(); }));
+    QTest::qWait(300);
+    CHECK(test.retention->overwritingTrouble());
+    CHECK(bytesOf(other) == "somebody's");
+    CHECK(test.titles().size() == 1);
+
+    REQUIRE(QFile::remove(old));
+    CHECK(eventually([&] { return !test.retention->overwritingTrouble(); }));
+}
+
+TEST_CASE("Check in the middle of a deletion that is taken back")
+{
+    Retained test(entriesOfDays({3, 2, 1}));
+    StoreAccess::onReplacementStep([](ReplacementStep step) {
+        if (step != ReplacementStep::KeptMoved)
+            return;
+        QThread::msleep(400); // several checks see the history under the name of an old file
+        throw StoreError::Failed;
+    });
+    const auto restore = qScopeGuard([] { StoreAccess::onReplacementStep({}); });
+    test.retention->deleteAll();
+    REQUIRE(eventually([&] { return !test.retention->isDeletingAll(); }));
+    CHECK(test.retention->deletingTrouble() == StoreError::Failed);
+    CHECK(test.titles() == QStringList{"1 days", "2 days", "3 days"});
+}
+
+TEST_CASE("History behind a link is deleted where it is")
+{
+    const HistoryFile file;
+    prepare(file, entriesOfDays({1}));
+    const QTemporaryDir folder;
+    const QString link = folder.path() + "/history.db";
+    REQUIRE(QFile::link(file.path(), link));
+    HistoryService service(link);
+    Recording recording(service, [] { return false; }, noRecorder());
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(service, &recording, settings);
+    service.open(&service, {});
+    REQUIRE(eventually([&] { return retention.overview().has_value(); }));
+    CHECK(QFileInfo(service.path()).canonicalFilePath() == QFileInfo(file.path()).canonicalFilePath());
+    retention.deleteAll();
+    REQUIRE(eventually([&] { return !retention.isDeletingAll() && !retention.isOverwriting(); }));
+    CHECK_FALSE(retention.deletingTrouble());
+    CHECK(eventually([&] { return !file.allBytes().contains("1 days"); }));
+    CHECK(QFileInfo(link).isSymLink());
 }
 
 TEST_CASE("Copies that arrive after the clearing of their time")
@@ -565,13 +655,64 @@ TEST_CASE("Copies that arrive after the clearing of their time")
         Occupied busy(*test.service);
         test.copy(textCopy("text", now - 1'000));
         test.copy(pictureCopy("pixels", QSize(3, 2), "image/png", now - 1'000));
-        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 2; }));
+        NewEntry fromBrowser = pictureCopy("more pixels", QSize(4, 2), "image/png", now - 1'000);
+        fromBrowser.formats.prepend(Format{"text/html", "<img src='x'>"}); // for the history a picture like the other
+        test.copy(fromBrowser);
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == 3; }));
         retention.clear(lastHour);
         CHECK(test.recording->waitingCopies() == 1);
         busy.release();
         CHECK(eventually([&] { return test.titles() == QStringList{"text"}; }));
     }
     CHECK(test.recording->report() == Recording::Report());
+}
+
+TEST_CASE("Copy that could not be saved is cleared")
+{
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const QTemporaryDir folder;
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(*test.service, test.recording.get(), settings);
+    test.service->failNext(StoreError::DiskFull);
+    test.copy("secret");
+    REQUIRE(eventually([&] { return test.recording->trouble() == StoreError::DiskFull; }));
+    {
+        Occupied busy(*test.service);
+        test.service->failNext(StoreError::DiskFull);
+        QTest::qWait(300); // it is tried again meanwhile
+        retention.clear({});
+        busy.release();
+    }
+    CHECK(eventually([&] { return test.recording->waitingCopies() == 0 && !test.recording->trouble(); }));
+    CHECK(test.titles().isEmpty());
+}
+
+TEST_CASE("Copy while a damaged history is deleted")
+{
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const QTemporaryDir folder;
+    Settings settings(folder.path() + "/clip.conf");
+    Retention retention(*test.service, test.recording.get(), settings);
+    test.service->failNext(StoreError::Damaged);
+    test.copy("before");
+    REQUIRE(eventually([&] { return test.recording->trouble() == StoreError::Damaged; }));
+    {
+        Occupied busy(*test.service);
+        retention.deleteAll();
+        test.window->hide(); // from now on a damaged history would be replaced at once
+        test.copy("afterwards");
+        QTest::qWait(200);
+        busy.release();
+    }
+    CHECK(eventually([&] { return !retention.isDeletingAll() && test.recording->waitingCopies() == 0; }));
+    CHECK(eventually([&] { return !retention.isOverwriting(); }));
+    CHECK(test.file.names().filter("damaged").isEmpty()); // the new one was not put aside
+    test.window->showFresh();
+    CHECK(eventually([&] { return test.titles() == QStringList{"afterwards"}; }));
 }
 
 namespace {

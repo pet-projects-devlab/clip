@@ -1,6 +1,7 @@
 #include "recording_window_fixture.hpp"
 
 #include <QScrollBar>
+#include <QSet>
 #include <QTextEdit>
 
 using namespace clip;
@@ -304,14 +305,20 @@ TEST_CASE("Open list follows")
     CHECK_FALSE(test.titles().contains(goes.last()));
     CHECK(test.selected() == kept);
     CHECK(eventually([&] { return test.label("status").startsWith("58 "); }));
-    // What is in view has not moved, but for the rows on one side of the one that has gone.
+    // What is in view has not moved, but for the rows on one side of the one that has gone: they close the gap.
+    REQUIRE_FALSE(before.contains(goes.last()));
+    const bool wasInView = before.contains(goes.first());
+    const int gap = before.value(goes.first()), height = test.view()->visualRect(test.view()->currentIndex()).height();
     const auto after = places(test);
-    int moved = 0;
-    for (auto [title, top] : before.asKeyValueRange())
-        moved += after.contains(title) && after[title] != top;
-    CHECK((moved == 0 || before.contains(goes.first()) || before.contains(goes.last())));
-    if (before.contains(kept) && after.contains(kept))
-        CHECK(std::abs(after[kept] - before[kept]) <= test.view()->visualRect(test.view()->currentIndex()).height());
+    QSet<int> above, below;
+    for (auto [title, top] : before.asKeyValueRange()) {
+        if (after.contains(title))
+            (wasInView && top > gap ? below : above) << after[title] - top;
+    }
+    if (wasInView)
+        CHECK(((above == QSet{0} && below == QSet{-height}) || (above == QSet{height} && below == QSet{0})));
+    else
+        CHECK(above == QSet{0});
 }
 
 TEST_CASE("Selected entry is deleted")
