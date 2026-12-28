@@ -25,14 +25,24 @@ until_true() {               # until_true <seconds> <command...>
   until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.2; done
 }
 # In a container root may not see what other users' processes were started from, so each user looks at their own.
-running() {                  # running <program>: its process, by the file it was started from
-  local process
+# Before the old Clip takes over it starts the new one for about 0.1 s with --check, and that one its recorder: these do
+# not count, nor does a process that is just being started and has no arguments yet.
+running() {                  # running <program>: all its processes in one line, by the file they were started from
+  local process words found=
   for process in /proc/[0-9]*; do
-    [ "$(readlink "$process/exe" 2>/dev/null)" != "/usr/bin/$1" ] || { echo "${process#/proc/}"; return; }
+    [ "$(readlink "$process/exe" 2>/dev/null)" = "/usr/bin/$1" ] || continue
+    words=$(tr '\0' ' ' 2>/dev/null < "$process/cmdline")
+    case $words in '' | *' --check '*) continue ;; esac
+    found+="${found:+ }${process#/proc/}"
   done
-  return 1
+  [ -n "$found" ] && echo "$found"
 }
-any_of_clip() { ls -l /proc/[0-9]*/exe 2>/dev/null | grep -q -- '-> /usr/bin/clip'; }     # also of a file that is gone
+of_clip() { ls -l /proc/[0-9]*/exe 2>/dev/null | sed -n 's|.*/proc/\([0-9]*\)/exe -> \(/usr/bin/clip.*\)|\1 \2|p'; }     # also of a file that is gone
+is_only() {                  # is_only <process>: this is the only Clip; there is one recorder, and nothing of another version
+  local recorder; recorder=$(running clip-recorder) || return
+  [ "$(running clip)" = "$1" ] && [ "$recorder" = "${recorder%% *}" ] && [ -z "$(of_clip | grep '(deleted)$')" ]
+}
+any_of_clip() { [ -n "$(of_clip)" ]; }
 
 # ----- in the session of an ordinary user
 
@@ -173,7 +183,10 @@ changes_to() {               # changes_to <version>: every user's Clip becomes t
     for program in clip clip-recorder; do
       until_true $((until - SECONDS)) as_user "$user" bash /tmp/check.sh --running $program >/dev/null || { echo "$program of $user does not change to $1"; ps -eo user,pid,args | grep clip; return 1; }
     done
-    [ "$(as_user "$user" bash /tmp/check.sh --running clip)" = "${process[$user]}" ] || { echo "another process of $user"; return 1; }
+    if ! until_true 5 as_user "$user" bash /tmp/check.sh --is-only "${process[$user]}"; then
+      echo "Clip of $user was process ${process[$user]}; now there are:"; as_user "$user" bash /tmp/check.sh --of-clip; ps -eo user,pid,ppid,etimes,args | grep '[c]lip'
+      return 1
+    fi
     as_user "$user" bash /tmp/check.sh --copy "copied with $1" || return 1
     as_user "$user" bash /tmp/check.sh --has "copied in a package check" || return 1
   done
@@ -242,6 +255,8 @@ case ${1-} in
   --session) session "${2-}"; exit ;;
   --running) running "$2"; exit ;;
   --any) any_of_clip; exit ;;
+  --of-clip) of_clip; exit ;;
+  --is-only) is_only "$2"; exit ;;
   --copy) copy_and_look "$2"; exit ;;
   --has) [ "$(sqlite3 -readonly "$HOME/.local/share/clip/history.db" "SELECT count(*) FROM entry WHERE title = '$2'")" = 1 ] || { echo "not once in the history: $2"; exit 1; }; exit ;;
   --everything) everything; exit ;;
