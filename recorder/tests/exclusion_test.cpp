@@ -56,7 +56,7 @@ public:
     {
         const bool are = eventually([&] { return results.size() >= expected.size(); }, ms);
         QTest::qWait(300); // nothing more follows
-        INFO(results.size());
+        UNSCOPED_INFO("results: " << Catch::Detail::stringify(results));
         return are && results == expected;
     }
 };
@@ -119,9 +119,14 @@ TEST_CASE("Excluded program closes its window while copying")
         desk.activate(secret.toUtf8(), isBusy ? 100 : 700);
     }
     desk.activate("org.example.other", 50);
-    other.copy();
+    // KWin refuses a copy without a key press from a window if there is a newer one. Without a window it takes it, and the active one counts.
+    std::unique_ptr<Offering> copy;
+    if (isWayland)
+        copy = std::make_unique<Offering>(QStringList{"--text", "text"});
+    else
+        other.copy();
     CHECK(reading.resultsAre(isBusy ? QList{ReadingResult::Failed, ReadingResult::KeptOut} : QList{ReadingResult::KeptOut}));
-    CHECK(other.requests() == QByteArrayList{});
+    CHECK((copy ? *copy : other).requests() == QByteArrayList{});
     CHECK(reading.titles() == QStringList{});
 }
 
@@ -383,8 +388,9 @@ TEST_CASE("Refill with an earlier copy stays out")
     const Content password{{"text/plain", "hunter2"}}, klippers{{refillMark, ""}, {"text/plain", "hunter2"}}, text{{"text/plain", "hunter3"}},
         closed{{"text/plain", "", Outcome::Empty}};
     const Change other = from({"org.example.other"});
-    MadeReading reading;
+    MadeReading reading(MadeReading::Later);
     reading.reader.setRules({.excluded = {"org.example.else"}, .areRefillsRead = true});
+    reading.reader.begin({});
     const auto [name, isKeptOut, happens] = GENERATE_COPY(table<std::string, bool, std::function<void(MadeReading&)>>({
         {"excluded copy", true, [=](MadeReading& reading) { reading.reader.setRules({.excluded = {"org.example.else", secret}, .areRefillsRead = true}); reading.clipboard.copy(password, from({secret})); }},
         {"excluded only after it", true, [=](MadeReading& reading) { reading.clipboard.copy(password, from({secret})), reading.reader.setRules({.excluded = {"org.example.else", secret}, .areRefillsRead = true}); }},

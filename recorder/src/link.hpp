@@ -79,8 +79,14 @@ private:
         bool isPresent = false; // it was there already at the start
         bool isReported = false; // that it cannot be read, by an earlier recorder
         std::optional<NewEntry> soFar;
+        std::optional<QStringList> programs; // it can be from; nothing if that is not known yet
+        bool areRulesNew = false; // others are excluded than at its beginning
+        QList<handover::ProblemKind> problems; // told at its end
     };
+    // Whether its program was excluded meanwhile, or that cannot be told; under the lock.
+    bool isKeptOutNow() const;
     std::optional<Current> m_current;
+    QStringList m_excluded;
     bool m_hasGivenUp = false;
     bool m_isClipAway = true;
     handover::Welcome m_known;

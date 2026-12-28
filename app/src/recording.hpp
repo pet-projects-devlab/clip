@@ -143,6 +143,7 @@ private:
 
     static Identity identityOf(const QList<Format>& formats, const QList<FileDetails>& files, const std::optional<QSize>& imageSize);
 
+    void sendRules();
     void historyOpened(const Result<Opening>& opening);
     void startRecorder();
     void connected();

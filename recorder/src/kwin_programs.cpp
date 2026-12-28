@@ -184,6 +184,8 @@ public:
             const QString value = values.at(i).toString();
             return value.size() > longestText ? QString() : value;
         };
+        if (m_isTellingWindows)
+            std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(text(1)), qUtf8Printable(text(2)));
         take(time, {.desktopFile = text(1), .windowClass = text(2), .isHiddenFromTaskbar = text(3) == u"true",
                     .isDesktop = text(4) == u"true", .isWindow = text(0) == u"window"});
         if (message.isReplyRequired())
@@ -332,6 +334,7 @@ private:
     const QString m_busName;
     QDBusConnection m_bus;
     const bool m_isTelling = handover::timeFor("sources", 0) != 0; // for checks in real sessions
+    const bool m_isTellingWindows = handover::timeFor("windows", 0) != 0;
     std::optional<WindowKinds> m_kinds; // read in the thread
     QString m_owner; // of KWin's name
     bool m_isOurs = false; // it is the KWin of this session

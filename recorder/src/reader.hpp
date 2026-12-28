@@ -81,7 +81,10 @@ private:
     bool isFromLastSession(const Change& change, bool isPresent);
     bool isLoop(const Change& change);
     void compareRefill();
-    // What the mark lets do: read everything, or nothing.
+    bool hasExclusions();
+    // Whether one of these programs is excluded. Then refills are not read any more in this login.
+    bool isExcluded(const FoundProgram& found);
+    // What the password mark lets do: read everything, or nothing.
     bool isReadable(const QList<QByteArray>& names, QDeadlineTimer deadline);
     bool isSameText(const QList<QByteArray>& names);
     void answerQuestions();
@@ -94,7 +97,10 @@ private:
     const FileLookup m_lookUp;
     std::atomic<bool> m_isPaused = false;
     std::mutex m_rulesMutex;
-    handover::Rules m_rules; // under it
+    std::optional<handover::Rules> m_rules; // under it
+    // Klipper does not keep every copy, so what it puts back can be an earlier one, and it does not tell whose.
+    std::atomic<bool> m_areRefillsRead = false;
+    std::atomic<int> m_additions = 0; // to the list
     bool m_hasBegun = false;
     struct Early {
         Change change;
@@ -108,7 +114,7 @@ private:
     // The last content that was no refill: whether it could not be read, without having a password mark. Only then a
     // refill has to replace it. Unknown contents count as no.
     bool m_hasFailed = false;
-    std::optional<Program> m_failedProgram; // that copied it, for the refill
+    FoundProgram m_failedProgram; // that copied it, for the refill
     std::deque<std::pair<QDeadlineTimer, int>> m_lastSecond; // changes, until when they count
     bool m_isLoop = false;
     bool m_wasReadInLoop = false; // the present or last content
@@ -125,8 +131,10 @@ private:
     quint64 m_current = 0; // the copy that is on the clipboard
     quint64 m_refilled = 0; // the one that the desktop has probably put back; compared only when somebody asks
     QList<QByteArray> m_refillNames;
+    bool m_isRefillUnread = false; // somebody has asked, but it must not be compared
     QByteArray m_plainText; // of the copy read last, as a hash
     qsizetype m_plainSize = -1; // -1: it has none
+    int m_plainAdditions = 0; // m_additions when it was read
     quint64 m_beforeEmptied = 0; // the one before the last change, if that has emptied the clipboard
     quint64 m_changes = 0;
     quint64 m_changesBefore = 0; // the present or last reading

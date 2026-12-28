@@ -118,6 +118,7 @@ public:
 
     bool hasOwner() const { return !m_owner || *m_owner != XCB_NONE; } // not known yet: Qt told of a change
     uint32_t owner() const { return m_owner.value_or(XCB_NONE); }
+    uint32_t changedAt() const { return m_changedAt; }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override
     {
@@ -136,8 +137,10 @@ public:
                 m_wait->quit();
             return true;
         }
-        if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent)
+        if (m_selectionEvent != 0 && (event->type & 0x7f) == m_selectionEvent) {
             m_owner = event->owner;
+            m_changedAt = event->time;
+        }
         return false;
     }
 
@@ -149,6 +152,7 @@ private:
     QEventLoop* m_wait = nullptr;
     uint8_t m_selectionEvent = 0;
     std::optional<uint32_t> m_owner;
+    uint32_t m_changedAt = 0;
 };
 
 // Since when a change may have been made that is received now. Changes wait as long as the reader is busy. So a reading's
@@ -224,6 +228,7 @@ KguiSource::KguiSource(QObject* parent)
     if (m_isX11) {
         m_ownerWatch = std::make_unique<OwnerWatch>();
         m_x11Programs = std::make_unique<X11Programs>(qApp->nativeInterface<QNativeInterface::QX11Application>()->connection());
+        m_x11Programs->watch();
     } else {
         wl_display* const display = waylandConnection();
         if (display)
@@ -232,7 +237,9 @@ KguiSource::KguiSource(QObject* parent)
         m_x11Change = m_changes; // who copied the present content cannot be known
         if (display) {
             m_readingTimes = std::make_unique<ReadingTimes>(display);
-            m_programs = std::make_unique<KWinPrograms>(compositorOf(display));
+            KWinPrograms::Times times;
+            times.firstReportMs = handover::timeFor("firstreport", times.firstReportMs);
+            m_programs = std::make_unique<KWinPrograms>(compositorOf(display), times);
         } else {
             std::fprintf(stderr, "clip-recorder: copies get no program name: built for another version of Qt\n");
         }
@@ -250,8 +257,11 @@ KguiSource::KguiSource(QObject* parent)
             reportChange({.emptied = true}); // a program has closed; that is no copy, and a refill may follow
             return;
         }
-        if (m_x11Programs)
-            m_x11Windows = m_x11Programs->look(m_ownerWatch->owner());
+        if (m_x11Programs) {
+            if (m_undelivered == 0)
+                m_x11ChangedAt = m_ownerWatch->changedAt();
+            m_x11Windows = m_x11Programs->look(m_ownerWatch->owner(), m_x11ChangedAt);
+        }
         // Later, because a reading must not begin inside the handling of the display's events.
         if (m_undelivered++ == 0) {
             m_from = from;

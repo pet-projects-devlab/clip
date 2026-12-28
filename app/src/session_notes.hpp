@@ -12,6 +12,8 @@ public:
 
     void set(const QString& name, bool on) const;
     bool has(const QString& name) const;
+    // The same, but in doubt it is not there.
+    bool hasForSure(const QString& name) const;
 
 private:
     // Empty if it is not known.

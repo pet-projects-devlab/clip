@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QProcess>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -144,7 +145,10 @@ void Link::take(const Message& message)
 {
     if (const auto* rules = std::get_if<Rules>(&message)) {
         m_hasRules = true;
-        emit rulesChanged(*rules);
+        emit rulesChanged(*rules); // first, so that a reading that begins now has them, or is marked below
+        const std::scoped_lock lock(m_mutex);
+        if (std::exchange(m_excluded, rules->excluded) != rules->excluded && m_current)
+            m_current->areRulesNew = true;
     } else if (const auto* welcome = std::get_if<Welcome>(&message)) {
         m_isWelcomed = true;
         sendEverything();
@@ -247,7 +251,7 @@ void Link::readingBegins(const QByteArray& fingerprint, Stage stage, QDeadlineTi
 {
     const auto lock = lockUnlessGivenUp();
     if (!m_current)
-        m_current = Current{deadline, usedMemory(), isPresent, isPresent && m_known.isReported && m_known.fingerprint == fingerprint, {}};
+        m_current = Current{deadline, usedMemory(), isPresent, isPresent && m_known.isReported && m_known.fingerprint == fingerprint, {}, {}, false, {}};
     m_lastReading = Reading{fingerprint, stage, isPresent};
     m_lastDone.reset();
     QMetaObject::invokeMethod(this, [this, reading = *m_lastReading] { send(reading); }, Qt::QueuedConnection);
@@ -260,17 +264,35 @@ void Link::readSoFar(const NewEntry& entry)
         m_current->soFar = entry;
 }
 
-void Link::programsKnown(const QStringList&) {}
+void Link::programsKnown(const QStringList& ids)
+{
+    const auto lock = lockUnlessGivenUp();
+    if (m_current)
+        m_current->programs = ids;
+}
+
+bool Link::isKeptOutNow() const
+{
+    if (!m_current->areRulesNew || m_excluded.isEmpty())
+        return false;
+    return !m_current->programs
+        || std::ranges::any_of(*m_current->programs, [&](const QString& id) { return m_excluded.contains(id, Qt::CaseInsensitive); });
+}
 
 Link::Ended Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     const auto lock = lockUnlessGivenUp();
+    const bool isKeptOut = m_current && result != ReadingResult::NotACopy && isKeptOutNow();
+    if (m_current && !isKeptOut) {
+        for (const ProblemKind kind : std::as_const(m_current->problems))
+            count(kind, 1);
+    }
     m_current.reset();
     // The copy goes first: if this process ends in between, the content is read once more, which does no harm.
-    const quint64 number = entry ? keep(*entry, onlyIfNew) : 0;
-    m_lastDone = ReadingDone{result};
+    const quint64 number = entry && !isKeptOut ? keep(*entry, onlyIfNew) : 0;
+    m_lastDone = ReadingDone{isKeptOut ? ReadingResult::KeptOut : result};
     QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
-    return {number};
+    return {number, isKeptOut};
 }
 
 void Link::answerCurrent(quint64 question, const PresentCopy& present)
@@ -282,8 +304,10 @@ void Link::answerCurrent(quint64 question, const PresentCopy& present)
 void Link::problem(ProblemKind kind)
 {
     const auto lock = lockUnlessGivenUp();
-    if (!m_current || !m_current->isReported)
+    if (!m_current || kind == ProblemKind::Loop)
         count(kind, 1);
+    else if (!m_current->isReported)
+        m_current->problems << kind; // nothing is told of a program that is excluded meanwhile
 }
 
 quint64 Link::keep(const NewEntry& entry, bool onlyIfNew)
@@ -323,11 +347,18 @@ void Link::watch()
     if (!isTooLarge && !m_current->deadline.hasExpired())
         return;
     m_hasGivenUp = true;
-    if (m_current->soFar)
-        keep(*m_current->soFar, m_current->isPresent);
-    if (!m_current->isReported && (isTooLarge || !m_current->soFar))
-        count(!isTooLarge ? ProblemKind::NoAnswer : m_current->soFar ? ProblemKind::FormattingLeftOut : ProblemKind::TooLarge, 1);
-    // Behind the two messages above; the answer means that clip has everything.
+    if (isKeptOutNow()) { // the next recorder must not try it again
+        m_lastDone = ReadingDone{ReadingResult::KeptOut};
+        QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
+    } else {
+        for (const ProblemKind kind : std::as_const(m_current->problems))
+            count(kind, 1);
+        if (m_current->soFar)
+            keep(*m_current->soFar, m_current->isPresent);
+        if (!m_current->isReported && (isTooLarge || !m_current->soFar))
+            count(!isTooLarge ? ProblemKind::NoAnswer : m_current->soFar ? ProblemKind::FormattingLeftOut : ProblemKind::TooLarge, 1);
+    }
+    // Behind the messages above; the answer means that clip has everything.
     QMetaObject::invokeMethod(this, [this] { send(Ping{}); }, Qt::QueuedConnection);
 }
 

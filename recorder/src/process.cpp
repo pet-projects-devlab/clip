@@ -1,13 +1,16 @@
 #include "process.hpp"
+#include "handover.hpp"
 
 #include <QByteArray>
 #include <QFile>
+#include <QFileInfo>
 #include <QList>
 
 #include <algorithm>
 
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
 
 #include <fcntl.h>
 #include <sys/resource.h>
@@ -35,6 +38,15 @@ void noteRequest([[maybe_unused]] const QByteArray& name)
     if (file.open(QIODevice::Append))
         file.write(name + '\n');
 #endif
+}
+
+void forbidRefills()
+{
+    QFile note(QFileInfo(socketPath()).path() + u'/' + QLatin1StringView(refillNote));
+    if (!note.exists() || note.remove())
+        return;
+    if (!note.open(QIODevice::WriteOnly) || note.write("no") < 0) // which is no login
+        std::fputs("clip-recorder: a note could not be removed\n", stderr);
 }
 
 void switchOffCrashDumps()

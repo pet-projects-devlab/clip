@@ -89,7 +89,10 @@ void Recording::start()
     QDir().mkdir(QFileInfo(path).path(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     m_present.paused = m_notes.has(pausedNote);
     m_present.keptOut = m_present.paused || m_notes.has(keptOutNote);
-    m_present.isLogin = m_isLogin = m_settings.isSessionStart && !m_notes.has(startedNote);
+    const bool isFirst = !m_notes.has(startedNote); // in this login
+    m_present.isLogin = m_isLogin = m_settings.isSessionStart && isFirst;
+    if (isFirst)
+        m_notes.set(QLatin1StringView(refillNote), true);
     m_notes.set(startedNote, true);
     QLocalServer::removeServer(path); // this is the only clip, so it is a leftover
     if (!m_server.listen(path))
@@ -137,8 +140,21 @@ void Recording::setPaused(bool on)
 
 void Recording::setRules(const Rules& rules)
 {
-    if (std::exchange(m_rules, rules) != rules && m_connection && m_canAnswer)
-        m_connection->send(m_rules);
+    if (m_rules == rules)
+        return;
+    // A program that is added may have copied before; not at the start, when the list is only read.
+    if (m_server.isListening() && std::ranges::any_of(rules.excluded, [&](const QString& id) { return !m_rules.excluded.contains(id, Qt::CaseInsensitive); }))
+        forbidRefills();
+    m_rules = rules;
+    if (m_connection && m_canAnswer)
+        sendRules();
+}
+
+void Recording::sendRules()
+{
+    Rules rules = m_rules;
+    rules.areRefillsRead = m_notes.hasForSure(QLatin1StringView(refillNote));
+    m_connection->send(rules);
 }
 
 void Recording::forget(const HistoryStore::Range& range, qint64 nowMs)
@@ -348,7 +364,7 @@ void Recording::take(const Hello& hello)
     // After an update the old one is still running. It hands over what it has and makes room.
     m_isOutdated = hello.version != protocolVersion;
     if (!m_isOutdated) // else it would end the connection, and its copies would be lost
-        m_connection->send(m_rules);
+        sendRules();
     m_connection->send(m_present);
     m_present.isLogin = false; // for the first recorder only
     m_canAnswer = !m_isOutdated;

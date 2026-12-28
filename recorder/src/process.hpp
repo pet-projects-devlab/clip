@@ -15,6 +15,12 @@ int timeFor(const char* name, int normal);
 // In builds with the developer programs: adds this name of a format to the file named by CLIP_TEST_REQUESTS, if there is one.
 void noteRequest(const QByteArray& name);
 
+// A note in the runtime folder. It says that in this login no copy was kept out because of its program, so that what Klipper
+// puts back may be read. clip makes it at the start of the login; without it nothing is read of that.
+inline constexpr char refillNote[] = "refills-readable";
+// Takes it away for the rest of the login. From any thread.
+void forbidRefills();
+
 // What waits in memory must not reach the disk. 1 instead of 0, because with 0 the content would still go to a crash
 // handler that reads from a pipe.
 void switchOffCrashDumps();

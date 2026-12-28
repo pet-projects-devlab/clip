@@ -44,6 +44,7 @@ private:
     std::unique_ptr<OwnerWatch> m_ownerWatch; // on X11
     std::unique_ptr<X11Programs> m_x11Programs; // on X11
     X11Programs::Windows m_x11Windows; // of the last undelivered change
+    uint32_t m_x11ChangedAt = 0; // the first undelivered change, by the time of the X server
     std::unique_ptr<X11Mark> m_x11Mark; // on Wayland
     bool m_isMarkedOnX11 = false; // the last offer
     std::unique_ptr<ReadingTimes> m_readingTimes; // on Wayland

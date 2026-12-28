@@ -66,7 +66,11 @@ void PlainPaste::look()
             return;
         }
         m_recording.presentEntry(this, [this, run](const Recording::Present& present) {
-            if (!isOver(run))
+            if (isOver(run))
+                return;
+            if (present.isRefillUnread)
+                refuse(m_wording(text::refillUnread));
+            else
                 found(present.entry);
         });
     };

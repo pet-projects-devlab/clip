@@ -1,10 +1,17 @@
 #include "x11_program.hpp"
+#include "process.hpp"
 
 #include <xcb/xcb.h>
 
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
 
 namespace clip::recorder {
 
@@ -45,6 +52,66 @@ X11Programs::X11Programs(xcb_connection_t* x)
     noteActive(0); // the time counts only for the one before
 }
 
+X11Programs::~X11Programs()
+{
+    if (m_thread.joinable()) {
+        ::eventfd_write(m_stop, 1);
+        m_thread.join();
+    }
+    if (m_stop >= 0)
+        ::close(m_stop);
+}
+
+void X11Programs::watch()
+{
+    xcb_connection_t* const x = xcb_connect(nullptr, nullptr);
+    m_stop = ::eventfd(0, EFD_CLOEXEC);
+    if (xcb_connection_has_error(x) != 0 || m_stop < 0) {
+        std::fputs("clip-recorder: the active windows cannot be followed\n", stderr);
+        xcb_disconnect(x);
+        return;
+    }
+    const uint32_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
+    const uint32_t events = XCB_EVENT_MASK_PROPERTY_CHANGE;
+    xcb_change_window_attributes(x, root, XCB_CW_EVENT_MASK, &events);
+    // Not every window manager says that the active window has closed. The server does, but without the time; that comes
+    // with the change of a property of this window.
+    const uint32_t clock = xcb_generate_id(x);
+    xcb_create_window(x, XCB_COPY_FROM_PARENT, clock, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT,
+                      XCB_CW_EVENT_MASK, &events);
+    std::free(xcb_get_input_focus_reply(x, xcb_get_input_focus(x), nullptr)); // from now on every change is told
+    const auto note = [this, x](uint32_t time) {
+        if (const uint32_t active = noteActive(time); active != XCB_NONE) {
+            const uint32_t closing = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+            xcb_change_window_attributes(x, active, XCB_CW_EVENT_MASK, &closing); // an error if it has closed already
+            xcb_flush(x);
+        }
+    };
+    note(0);
+    m_thread = std::thread([this, x, clock, note] {
+        const auto askTime = [&] {
+            xcb_change_property(x, XCB_PROP_MODE_APPEND, clock, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, 0, nullptr);
+            xcb_flush(x);
+        };
+        pollfd waits[] = {{xcb_get_file_descriptor(x), POLLIN, 0}, {m_stop, POLLIN, 0}};
+        while (true) {
+            while (const std::unique_ptr<xcb_generic_event_t, decltype(&std::free)> event{xcb_poll_for_event(x), &std::free}) {
+                const int type = event->response_type & 0x7f;
+                const auto* change = reinterpret_cast<const xcb_property_notify_event_t*>(event.get());
+                if (type == XCB_PROPERTY_NOTIFY && change->window == clock)
+                    noteActive(change->time);
+                else if (type == XCB_PROPERTY_NOTIFY && change->atom == m_activeWindow)
+                    note(change->time);
+                else if (type == XCB_DESTROY_NOTIFY || type == 0)
+                    askTime();
+            }
+            if (xcb_connection_has_error(x) != 0 || (::poll(waits, 2, -1) < 0 && errno != EINTR) || waits[1].revents != 0)
+                break;
+        }
+        xcb_disconnect(x);
+    });
+}
+
 // Empty also if the window has gone: a reply without an error pointer swallows the error.
 QByteArray X11Programs::property(uint32_t window, uint32_t name) const
 {
@@ -71,13 +138,18 @@ uint32_t X11Programs::activeWindow() const
     return numbersIn(property(xcb_setup_roots_iterator(xcb_get_setup(m_x)).data->root, m_activeWindow)).value(0);
 }
 
-void X11Programs::noteActive(uint32_t time)
+uint32_t X11Programs::noteActive(uint32_t time)
 {
     const uint32_t active = activeWindow();
+    const WindowReport window = active == XCB_NONE ? WindowReport{.isWindow = false} : windowOf(active);
+    if (handover::timeFor("windows", 0) != 0) // for checks in real sessions
+        std::fprintf(stderr, "clip-recorder: window: %s, %s\n", qUtf8Printable(window.desktopFile), qUtf8Printable(window.windowClass));
+    const std::scoped_lock lock(m_mutex);
     if (!m_noted.isEmpty())
         m_noted.last().end = time;
-    m_noted << Noted{.window = active == XCB_NONE ? WindowReport{.isWindow = false} : windowOf(active), .end = {}};
+    m_noted << Noted{.window = window, .end = {}};
     forgetBefore(time);
+    return active;
 }
 
 void X11Programs::forgetBefore(uint32_t time)
@@ -90,6 +162,7 @@ X11Programs::Windows X11Programs::look(uint32_t owner, std::optional<uint32_t> c
     const uint32_t active = activeWindow();
     Windows windows{.owner = windowOf(owner)};
     if (changedAt) {
+        const std::scoped_lock lock(m_mutex);
         forgetBefore(*changedAt);
         for (const Noted& noted : std::as_const(m_noted)) {
             if (!noted.end || msBetween(*noted.end, *changedAt) <= beforeCopyMs)
