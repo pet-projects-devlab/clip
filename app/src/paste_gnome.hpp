@@ -2,11 +2,14 @@
 
 #include "entry_copy.hpp"
 #include "gnome_desktop.hpp"
+#include "late_readers.hpp"
 #include "paste.hpp"
 #include "paste_rules.hpp"
+#include "target_pipes.hpp"
 
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 
 namespace clip::app {
 
@@ -36,6 +39,7 @@ public:
     void askReleased(std::function<void(bool)> answer) override;
     void send(const Target& target, PasteKeys keys, QDeadlineTimer end, std::function<void(Sent)> done) override;
     void cancel() override;
+    void releaseEarly() override;
     void programsKnown() override;
 
     // While a request for the entry on the clipboard is being answered: who has asked. Takes at most 20 ms.
@@ -52,6 +56,10 @@ private:
     void forget();
     void request(const Target& target, PasteKeys keys, QDeadlineTimer end);
     void finish(Sent::Result result, qint64 pressedAt = 0);
+    void entryOffered();
+    void requested();
+    ReaderIs find();
+    void connectionBroken();
 
     GnomeDesktop& m_desktop;
     const Entries m_entries;
@@ -66,6 +74,23 @@ private:
     quint64 m_run = 0; // what belongs to an earlier one means nothing
     std::function<void(Sent)> m_done;
     bool m_isRequested = false; // and not answered
+    std::optional<QDBusPendingCall> m_call; // that
+
+    // Of the paste that was sent last.
+    struct Sending {
+        Target target;
+        bool isX11 = false;
+        qint64 since = 0; // the extension has been asked, by monotonicNow()
+        bool hasAsked = false; // the target, for the data
+    };
+    std::optional<Sending> m_sending;
+    TargetPipes m_pipes;
+    LateReaders m_late;
+    qint64 m_offeredAt = 0;         // the entry on the clipboard, by monotonicNow()
+    QPointer<const QObject> m_entry; // that
+    bool m_isOffering = false;       // Clip, that entry or one that has gone
+    std::optional<ReaderIs> m_found; // for the request that is being answered
+    QSet<QString> m_unreadable;      // the programs that have been noted in the error output
 };
 
 } // namespace clip::app

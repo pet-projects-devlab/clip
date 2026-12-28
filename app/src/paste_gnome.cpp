@@ -1,10 +1,15 @@
 #include "paste_gnome.hpp"
 #include "offered_entry.hpp"
 
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <cstdio>
 #include <utility>
 
 namespace clip::app {
@@ -13,6 +18,21 @@ namespace {
 
 constexpr int afterMs = 2'000; // the extension may need so much longer than it is given for beginning
 constexpr qint64 mostMs = 3'000; // it refuses to be given more
+constexpr int upMs = 150; // all keys are, so long after the last one was pressed
+constexpr int brokenMs = 1'000; // after the end of the connection the target may still ask
+constexpr qint64 proofMs = 150; // from the last key; a late reader is later, or it is known
+constexpr qint64 observedMs = LateReaders::observationMs - proofMs; // from the offering to the last key: until then somebody late has been seen
+constexpr qint64 meantMs = 10'000; // from the keys, until a request means nothing any more
+
+const char* nameOf(TargetPipes::Look look)
+{
+    switch (look) {
+    case TargetPipes::Look::New: return "new pipe";
+    case TargetPipes::Look::None: return "no new pipe";
+    case TargetPipes::Look::Unreadable: break;
+    }
+    return "unreadable";
+}
 
 QString wordOf(PasteKeys keys)
 {
@@ -41,6 +61,7 @@ PasteGnome::PasteGnome(GnomeDesktop& desktop, Entries entries, const Timings& ti
     connect(&desktop, &GnomeDesktop::disconnected, this, &PasteGnome::forget);
     connect(&desktop, &GnomeDesktop::windowActive, this, &PasteGnome::windowActive);
     connect(&desktop, &GnomeDesktop::windowGone, this, &PasteGnome::windowGone);
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &PasteGnome::entryOffered);
     QTimer::singleShot(m_timings.startMs, this, [this] {
         m_isStarting = false;
         emit changed();
@@ -139,7 +160,7 @@ void PasteGnome::forget()
     m_unjudged.clear();
     m_active = m_lastUsed = 0;
     if (m_isRequested)
-        finish(Sent::Result::NotSent);
+        connectionBroken();
     emit changed();
 }
 
@@ -156,7 +177,7 @@ void PasteGnome::send(const Target& target, PasteKeys keys, QDeadlineTimer end, 
     m_done = std::move(done);
     const auto isStill = [that = QPointer(this), run = m_run] { return that && run == that->m_run; };
     QTimer::singleShot(m_ask.limitMs, this, [this, isStill] {
-        if (isStill() && !m_isRequested)
+        if (isStill() && !m_sending)
             finish(Sent::Result::NotSent);
     });
     // The request goes another way than the clipboard and could be there first. Then the mark of the entry before would
@@ -176,15 +197,22 @@ void PasteGnome::send(const Target& target, PasteKeys keys, QDeadlineTimer end, 
 void PasteGnome::request(const Target& target, PasteKeys keys, QDeadlineTimer end)
 {
     const qint64 leftMs = std::min(end.remainingTime(), mostMs);
-    if (leftMs <= 0) {
+    if (leftMs <= 0 || !m_desktop.isConnected()) {
         finish(Sent::Result::NotSent);
         return;
     }
+    const auto window = m_windows.constFind(target.window.toULongLong());
+    m_sending = Sending{target, window != m_windows.cend() && window->isX11, 0, false};
+    if (m_sending->isX11)
+        m_late.ambiguous();
+    else
+        m_pipes.prepare(target.pid);
+    m_sending->since = monotonicNow();
     m_isRequested = true;
-    m_desktop.call(QStringLiteral("Paste"), {target.window.toULongLong(), wordOf(keys), static_cast<uint>(leftMs)}, static_cast<int>(leftMs) + afterMs,
+    m_call = m_desktop.call(QStringLiteral("Paste"), {target.window.toULongLong(), wordOf(keys), static_cast<uint>(leftMs)}, static_cast<int>(leftMs) + afterMs,
                    [that = QPointer(this), run = m_run](const QDBusMessage& answer) {
-        if (!that || run != that->m_run)
-            return;
+        if (!that || run != that->m_run || !that->m_desktop.isConnected())
+            return; // the end of the connection has been told before
         if (answer.type() != QDBusMessage::ReplyMessage) {
             that->finish(Sent::Result::NotSent);
             return;
@@ -201,16 +229,110 @@ void PasteGnome::finish(Sent::Result result, qint64 pressedAt)
         done({result, pressedAt});
 }
 
+// Something large is about to be handed over. It goes through GNOME Shell, which stands still while a slow program reads;
+// so the keys have to be up before.
+void PasteGnome::releaseEarly()
+{
+    const QDeadlineTimer end(upMs);
+    while (m_isRequested && m_call && !m_call->isFinished() && !end.hasExpired())
+        QThread::msleep(2);
+}
+
 void PasteGnome::cancel()
 {
+    m_sending.reset();
     ++m_run;
     m_done = {};
     if (std::exchange(m_isRequested, false))
         m_desktop.call(QStringLiteral("Cancel"), {}, afterMs, [](const QDBusMessage&) {});
 }
 
-ReaderIs PasteGnome::reader() { return ReaderIs::Target; }
+// Nobody says any more whether the keys were pressed. Only the target itself can prove it.
+void PasteGnome::connectionBroken()
+{
+    m_isRequested = false;
+    const auto done = [this] { finish(Sent::Result::Done, m_sending->since); };
+    if (m_sending->hasAsked) {
+        done();
+        return;
+    }
+    QTimer::singleShot(brokenMs, this, [this, done, run = m_run] {
+        if (run != m_run)
+            return;
+        m_sending->hasAsked ? done() : finish(Sent::Result::NotSent);
+    });
+}
 
-bool PasteGnome::isProvedByTime(qint64, qint64) const { return false; }
+// Whatever is on the clipboard now. Connected before the paste connects to the same entry, so requested() comes first.
+void PasteGnome::entryOffered()
+{
+    const OfferedEntry* const entry = OfferedEntry::current();
+    if (entry && entry == m_entry)
+        return;
+    m_entry = entry;
+    if (!entry) {
+        if (std::exchange(m_isOffering, false))
+            m_late.lost(monotonicNow() / 1'000);
+        return;
+    }
+    m_isOffering = true;
+    m_offeredAt = monotonicNow();
+    m_late.offered(m_offeredAt / 1'000);
+    connect(entry, &OfferedEntry::asked, this, &PasteGnome::requested, Qt::DirectConnection);
+}
+
+void PasteGnome::requested()
+{
+    m_found = find();
+    if (m_found == ReaderIs::Unproved)
+        m_late.ambiguous();
+    m_late.request(monotonicNow() / 1'000, m_found == ReaderIs::Target);
+    if (m_sending && m_found == ReaderIs::Target)
+        m_sending->hasAsked = true;
+    if (handover::timeFor("log", 0) != 0)
+        std::fprintf(stderr, "clip: asked %lld ms after the offering by %s, late readers: %d\n", static_cast<long long>((monotonicNow() - m_offeredAt) / 1'000),
+                     m_found == ReaderIs::Target ? "the target" : m_found == ReaderIs::Other ? "another one" : "somebody",
+                     static_cast<int>(m_late.state(monotonicNow() / 1'000)));
+}
+
+ReaderIs PasteGnome::reader()
+{
+    if (!m_found)
+        requested();
+    return *std::exchange(m_found, std::nullopt);
+}
+
+ReaderIs PasteGnome::find()
+{
+    if (!m_sending || monotonicNow() > m_sending->since + meantMs * 1'000)
+        return ReaderIs::Other;
+    const auto now = active();
+    if (now && now->window != m_sending->target.window)
+        return ReaderIs::Other;
+    if (m_sending->isX11)
+        return ReaderIs::Unproved;
+    QElapsedTimer clock;
+    clock.start();
+    const TargetPipes::Look look = m_pipes.look();
+    const QString& program = m_sending->target.program.isEmpty() ? m_sending->target.windowClass : m_sending->target.program;
+    if (handover::timeFor("log", 0) != 0)
+        std::fprintf(stderr, "clip: look into %s: %s, %lld us\n", qUtf8Printable(program), nameOf(look), static_cast<long long>(clock.nsecsElapsed() / 1'000));
+    switch (look) {
+    case TargetPipes::Look::New: return ReaderIs::Target;
+    case TargetPipes::Look::None: return ReaderIs::Other;
+    case TargetPipes::Look::Unreadable: break;
+    }
+    if (!m_unreadable.contains(program)) {
+        m_unreadable << program;
+        std::fprintf(stderr, "clip: paste into %s: its open files cannot be read\n", qUtf8Printable(program));
+    }
+    return ReaderIs::Unproved;
+}
+
+bool PasteGnome::isProvedByTime(qint64 askedAt, qint64 pressedAt) const
+{
+    return askedAt <= pressedAt + proofMs * 1'000 && pressedAt <= m_offeredAt + observedMs * 1'000
+        && m_late.state(monotonicNow() / 1'000) == LateReaders::State::Nobody;
+}
 
 } // namespace clip::app

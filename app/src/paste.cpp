@@ -37,7 +37,7 @@ QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wordin
         if (type == EntryType::Files)
             return wording(text::filesNotTaken);
         break;
-    case Outcome::Unsure:
+    case Outcome::Unsure: return wording(type == EntryType::Text || type == EntryType::Link ? text::textUnsure : text::entryUnsure, nameOf(keys));
     case Outcome::NotSent: break;
     }
     return wording(text::copiedPress, nameOf(keys));
@@ -226,6 +226,12 @@ void Paste::judge(bool isLimitReached)
     for (const Asked& one : std::as_const(m_asked)) {
         if (one.at < m_pressedAt || one.at > end || one.reader == ReaderIs::Other || (!one.reader && !isLimitReached))
             continue;
+        if (one.reader == ReaderIs::Unproved) {
+            if (m_step == Step::Late)
+                continue; // much too late to prove anything
+            finish(m_prove && m_prove(one.at, m_pressedAt) ? Outcome::Arrived : Outcome::Unsure);
+            return;
+        }
         const bool isUnknown = one.reader != ReaderIs::Target;
         if (m_step == Step::Late) {
             m_step = Step::Idle;

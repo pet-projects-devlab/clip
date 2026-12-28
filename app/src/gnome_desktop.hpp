@@ -3,6 +3,7 @@
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QDBusServer>
 #include <QObject>
 #include <QVariantList>
@@ -48,7 +49,7 @@ public:
 
     // A method of the extension. `answered` comes later, in this thread: with the answer, or with an error if there is
     // none within this time.
-    void call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered);
+    QDBusPendingCall call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered);
 
     // Which of these combinations nobody else has, as their words; empty if the extension does not answer. Each word comes
     // back with pressed(). Replaces those of the call before.

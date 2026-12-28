@@ -125,6 +125,8 @@ inline constexpr Text copiedPress{u"Скопировано. Нажмите %1", 
 inline constexpr Text copiedOwnCommand{u"Скопировано. Вставьте командой самой программы", u"Copied. Paste with the program's own command"};
 inline constexpr Text picturesNotTaken{u"Скопировано. Похоже, программа не принимает картинки", u"Copied. The program does not seem to take pictures"};
 inline constexpr Text filesNotTaken{u"Скопировано. Похоже, программа не принимает файлы", u"Copied. The program does not seem to take files"};
+inline constexpr Text textUnsure{u"Если текст не появился, нажмите %1", u"If the text did not appear, press %1"};
+inline constexpr Text entryUnsure{u"Если запись не появилась, нажмите %1", u"If the entry did not appear, press %1"};
 inline constexpr Text pasteKeyTaken{u"Скопировано. Clip не может вставить: сочетание %1 занято в системе",
                                     u"Copied. Clip cannot paste: %1 is taken by a global shortcut"};
 inline constexpr Text clipboardLost{u"Не вставлено: буфер обмена изменила другая программа",

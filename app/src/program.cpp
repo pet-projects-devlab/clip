@@ -109,9 +109,12 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
         std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
     });
-    if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
+    if (auto* gnome = qobject_cast<PasteGnome*>(m_pasteDesktop.get())) {
+        m_paste->findReaderWith([](qint64) {}, [gnome](const std::function<void(ReaderIs)>& answer) { answer(gnome->reader()); });
+        m_paste->proveWith([gnome](qint64 askedAt, qint64 pressedAt) { return gnome->isProvedByTime(askedAt, pressedAt); });
+    } else if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
         m_paste->findReaderWith([](qint64) {}, [x11](const std::function<void(ReaderIs)>& answer) { x11->findReader(answer); });
-    } else if (!m_gnome && m_pasteDesktop->access() != PasteDesktop::Access::None) {
+    } else if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
         m_readers = std::make_unique<ReaderLookup>();
         m_paste->findReaderWith([this](qint64 pid) { m_readers->prepare(pid); }, [this](const std::function<void(ReaderIs)>& answer) {
             m_readers->find([answer](Reader reader) {

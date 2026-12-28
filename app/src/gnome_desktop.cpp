@@ -5,7 +5,6 @@
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusMetaType>
-#include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 
 namespace clip::app {
@@ -167,7 +166,7 @@ void GnomeDesktop::askActive(int timeoutMs, std::function<void(std::optional<She
     });
 }
 
-void GnomeDesktop::call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered)
+QDBusPendingCall GnomeDesktop::call(const QString& method, const QVariantList& values, int timeoutMs, std::function<void(const QDBusMessage&)> answered)
 {
     QDBusMessage message = QDBusMessage::createMethodCall({}, QStringLiteral("/org/clip/Desktop"), QStringLiteral("org.clip.Desktop1"), method);
     message.setArguments(values);
@@ -175,13 +174,14 @@ void GnomeDesktop::call(const QString& method, const QVariantList& values, int t
         QMetaObject::invokeMethod(this, [message, answered = std::move(answered)] {
             answered(message.createErrorReply(QDBusError::Disconnected, QStringLiteral("no extension")));
         }, Qt::QueuedConnection);
-        return;
+        return QDBusPendingCall::fromError(QDBusError(QDBusError::Disconnected, QStringLiteral("no extension")));
     }
     auto* const watcher = new QDBusPendingCallWatcher(m_connection->asyncCall(message, timeoutMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, answered = std::move(answered)] {
         watcher->deleteLater();
         answered(watcher->reply());
     });
+    return *watcher;
 }
 
 } // namespace clip::app
