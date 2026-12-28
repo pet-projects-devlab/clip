@@ -97,6 +97,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
         if (m_pasteDesktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalNoted, true))
             std::fputs("clip: KWin does not let Clip paste\n", stderr);
     });
+    connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);

@@ -134,6 +134,7 @@ private:
     Paste* m_paste = nullptr;
     std::optional<Target> m_target; // the program below, since the window was opened
     quint64 m_pasting = 0;          // the choice that is being pasted, 0: none
+    quint64 m_pasteRun = 0;         // its number in Paste
     bool m_isPasteGoingOn = false;  // although the window closes
     QString m_closingWords;         // for the user, when it closes after copying
     CopyNotification m_notification;

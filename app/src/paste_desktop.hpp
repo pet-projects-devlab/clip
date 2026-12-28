@@ -85,6 +85,8 @@ public:
     virtual void releaseEarly() {}
     // Those of a Clip that has crashed, where the desktop does not do it by itself.
     virtual void releaseLeftKeys() {}
+    // The installed programs have been read, so windows can be told apart from now on.
+    virtual void programsKnown() {}
     // Releases what is down. `done` is not called any more.
     virtual void cancel() = 0;
 

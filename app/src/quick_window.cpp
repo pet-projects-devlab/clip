@@ -1,5 +1,6 @@
 #include "quick_window.hpp"
 #include "entry_copy.hpp"
+#include "held_keys.hpp"
 #include "offered_entry.hpp"
 #include "program_icons.hpp"
 
@@ -265,7 +266,7 @@ void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
     connect(m_paste, &Paste::closeWindow, this, &QuickWindow::closeForPaste);
     connect(m_paste, &Paste::finished, this, &QuickWindow::pasteFinished);
     connect(m_paste, &Paste::takenLate, this, [this] {
-        if (std::exchange(m_isLastNotTaken, false))
+        if (std::exchange(m_isLastNotTaken, false) && m_paste->run() == m_pasteRun)
             m_notification.withdraw();
     });
 }
@@ -580,8 +581,7 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
     if (watched != m_search || (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease))
         return QWidget::eventFilter(watched, event);
     const auto& key = *static_cast<QKeyEvent*>(event);
-    // The place of the key, because Shift changes its meaning.
-    const quint32 place = key.nativeScanCode() != 0 ? key.nativeScanCode() : static_cast<quint32>(key.key()) | 0x8000'0000U;
+    const quint32 place = placeOf(key);
     if (event->type() == QEvent::KeyRelease) {
         if (!key.isAutoRepeat() && !m_place.isStillDown(key.nativeScanCode())) {
             m_pressed.erase(place);
@@ -603,7 +603,7 @@ void QuickWindow::closeIfDone()
 
 void QuickWindow::closeForPaste()
 {
-    if (m_pasting == 0 || m_pasting != m_choice || !isVisible())
+    if (m_pasting == 0 || m_pasting != m_choice || m_paste->run() != m_pasteRun || !isVisible())
         return;
     m_isPasteGoingOn = true;
     close();
@@ -613,7 +613,7 @@ void QuickWindow::closeForPaste()
 void QuickWindow::pasteFinished(Outcome outcome)
 {
     m_isLastNotTaken = false;
-    if (m_pasting == 0)
+    if (m_pasting == 0 || m_paste->run() != m_pasteRun)
         return; // it was begun by somebody else
     const bool isStillOpen = isVisible() && m_isBusy && m_pasting == m_choice;
     m_pasting = 0;
@@ -716,9 +716,12 @@ void QuickWindow::choose(int row, bool plain)
     ++m_choice;
     m_isLastNotTaken = false;
     m_closingWords = copiedWords(m_target, m_wording);
+    m_pasting = 0;
+    if (m_paste)
+        m_paste->end(); // the one before must not paste this entry
     if (m_paste && m_target && m_target->canPaste) {
         m_pasting = m_choice;
-        m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
+        m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
     }
     emit chosen(id, plain);
     copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) { copied(choice, outcome); });

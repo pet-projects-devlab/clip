@@ -149,8 +149,24 @@ std::optional<Target> PasteX11::active() const { return targetOf(numbers(m_x, m_
 
 void PasteX11::noteLastUsed()
 {
-    if (const auto target = active())
-        m_lastUsed = target->window.toUInt();
+    const quint32 window = numbers(m_x, m_root, m_activeWindow).value(0);
+    if (window == XCB_NONE)
+        return;
+    if (!m_entries()) {
+        if (m_unjudged.isEmpty() || m_unjudged.last() != window)
+            m_unjudged << window;
+    } else if (targetOf(window)) {
+        m_lastUsed = window;
+    }
+}
+
+void PasteX11::programsKnown()
+{
+    for (const quint32 window : std::exchange(m_unjudged, {})) {
+        if (targetOf(window))
+            m_lastUsed = window;
+    }
+    emit changed();
 }
 
 std::optional<Target> PasteX11::lastUsed() const

@@ -47,7 +47,9 @@ public:
     void findReaderWith(std::function<void(qint64)> prepare, FindReader find);
 
     // At the choice, while the entry is being copied. A paste that is still on its way ends without a word.
-    void begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow);
+    // Returns its number, by which one of several windows knows its own.
+    quint64 begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow);
+    quint64 run() const { return m_run; } // another one after each end()
     void copied(); // the entry is on the clipboard now
     // The window has lost the keyboard by itself: nothing is closed or made active any more.
     void windowClosed();

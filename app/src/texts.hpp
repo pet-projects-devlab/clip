@@ -277,6 +277,7 @@ inline constexpr Text copiedTooOften{u"Одна из программ менял
 inline constexpr Text entriesAndSize{u"%1, %2", u"%1, %2"}; // 12 480 entries, 318 MB
 inline constexpr Text keysSelect{u"выбор", u"select"};
 inline constexpr Text keyPaste{u"вставить", u"paste"};
+inline constexpr Text keyPasteInto{u"вставить в «%1»", u"paste into “%1”"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
 inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
 inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};

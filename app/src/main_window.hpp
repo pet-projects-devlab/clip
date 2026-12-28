@@ -5,8 +5,10 @@
 #include "entry_list.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
+#include "held_keys.hpp"
 #include "hotkeys.hpp"
 #include "notices.hpp"
+#include "notification.hpp"
 #include "paste.hpp"
 #include "picture_saver.hpp"
 #include "preview.hpp"
@@ -26,6 +28,8 @@ class QSplitter;
 class QStackedWidget;
 
 namespace clip::app {
+
+struct CopyOutcome;
 
 bool openPlasmaHotkeys();
 
@@ -66,7 +70,7 @@ public:
     void attach(Recording& recording);
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
-    // Says once if the desktop does not let Clip paste. Both must live longer.
+    // Enter pastes from now on, if there is a program to paste into. Both must live longer.
     void attach(PasteDesktop& desktop, Paste& paste);
     void openHistory();
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
@@ -135,8 +139,19 @@ private:
     void copyPaths();
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
     void acted(const FileDetails& file, FileActions::Outcome outcome);
+    struct Choice {
+        bool plain = false;
+        bool pastes = false; // if there is a target
+    };
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
-    void copy(bool plain);
+    void copy(const Choice& choice);
+    void copied(quint64 number, const CopyOutcome& outcome);
+    std::optional<Target> target() const; // of Enter
+    bool isPastingHere() const { return m_pasting == Pasting::Choosing || m_pasting == Pasting::Ending; }
+    void closeForPaste();
+    void pasteFinished(Outcome outcome);
+    void dropPaste(); // the entry is only copied, and the window stays
+    void closeIfDone();
     void changePin();
     void deleteEntry();
     void deletionDone(const Result<qint64>& deletion, const EntrySummary& entry, quint64 offer);
@@ -158,10 +173,11 @@ private:
     void refreshCounts(HistoryService::Sender sender = HistoryService::Sender::User);
     void showCounts();
     void showRecording();
-    void fitStatus(); // the hints go when there is no room for them beside the state
+    void fitStatus(); // hints go when there is no room for them beside the state, that of Enter last
     void openMenu();
     void showHotkeys();
     void showPasting();
+    void showHint();
     void openHotkeySettings();
     void showPage();
     void select(int row);
@@ -174,6 +190,20 @@ private:
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
     bool m_isRefusalTold = false;
+    enum class Pasting {
+        No,
+        Choosing, // the window is open, and nothing else can be done in it
+        Ending,   // the same, but the keys are not sent any more: it closes when the entry is copied and no key is held
+        Sent      // the window has closed
+    };
+    Pasting m_pasting = Pasting::No;
+    quint64 m_pasteRun = 0; // its number in Paste
+    quint64 m_choice = 0;   // the number of the last one
+    bool m_isCopied = false; // the entry that is being pasted
+    QString m_closingWords;
+    HeldKeys m_held;
+    CopyNotification m_notification;
+    bool m_isLastNotTaken = false; // it says that the program has not taken the entry
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
@@ -223,7 +253,7 @@ private:
     std::optional<Counts> m_counts;
     bool m_isPreviewOutdated = true;
     QTimer m_previewDelay;
-    std::optional<bool> m_waitingCopy; // whether plain
+    std::optional<Choice> m_waitingCopy;
 
     // Deletions that can be undone together.
     struct Offer {
@@ -260,6 +290,8 @@ private:
     Label* m_recordingState;
     Label* m_status;
     QWidget* m_hints;
+    QList<QWidget*> m_hintParts; // the first one goes first
+    Label* m_enter;              // what Enter does
     Notices* m_notices;
 };
 

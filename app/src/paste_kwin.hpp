@@ -25,6 +25,7 @@ public:
     void activate(const Target& target) override;
     void askReleased(std::function<void(bool)> answer) override;
     void askTaken(PasteKeys keys, std::function<void(bool)> answer) override;
+    void programsKnown() override;
 
 protected:
     void check(const Target& target, const QSet<PasteKey>& own, std::function<void(Check)> answer) override;
@@ -38,6 +39,7 @@ private:
     PlasmaWindows& m_windows;
     const Entries m_entries;
     QByteArray m_lastUsed;
+    QList<QByteArray> m_unjudged; // active before the programs were known, the last one at the end
 };
 
 } // namespace clip::app

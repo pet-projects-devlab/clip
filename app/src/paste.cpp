@@ -63,7 +63,7 @@ void Paste::findReaderWith(std::function<void(qint64)> prepare, FindReader find)
     m_findReader = std::move(find);
 }
 
-void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow)
+quint64 Paste::begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow)
 {
     end();
     m_request = request;
@@ -73,6 +73,7 @@ void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysRele
     m_pressedAt = m_heldMs = 0;
     m_asked.clear();
     m_step = Step::Waiting;
+    const quint64 begun = m_run;
     m_limit.start(m_timings.limitMs);
     m_desktop.askTaken(request.keys, [this, run = m_run](bool isTaken) {
         if (run != m_run || m_step != Step::Waiting)
@@ -86,6 +87,7 @@ void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysRele
     });
     if (m_step == Step::Waiting)
         askReleased();
+    return begun;
 }
 
 void Paste::copied()

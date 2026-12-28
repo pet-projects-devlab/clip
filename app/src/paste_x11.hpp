@@ -22,6 +22,7 @@ public:
     void activate(const Target& target) override;
     void askReleased(std::function<void(bool)> answer) override;
     void askTaken(PasteKeys keys, std::function<void(bool)> answer) override;
+    void programsKnown() override;
     // The X server keeps the keys of a program that has crashed down. Only the one running Clip may do this.
     void releaseLeftKeys() override;
 
@@ -48,6 +49,7 @@ private:
     quint32 m_activeWindow = 0; // the numbers of names
     quint32 m_clipboard = 0;
     quint32 m_lastUsed = 0;
+    QList<quint32> m_unjudged; // active before the programs were known, the last one at the end
     quint32 m_requestor = 0; // of the request that Qt handles now
     Target m_target;         // of the last keys
     bool m_isLocked = false;

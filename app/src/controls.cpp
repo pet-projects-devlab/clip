@@ -35,6 +35,13 @@ Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(pa
     setAttribute(Qt::WA_Hover);
 }
 
+void Button::setKey(const QString& key)
+{
+    m_key = key;
+    updateGeometry();
+    update();
+}
+
 void Button::setLabel(const QString& label)
 {
     m_label = label;

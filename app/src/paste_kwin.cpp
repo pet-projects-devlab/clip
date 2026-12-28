@@ -10,6 +10,7 @@
 #include <linux/input-event-codes.h>
 
 #include <array>
+#include <utility>
 
 namespace clip::app {
 
@@ -78,8 +79,24 @@ std::optional<Target> PasteKWin::active() const
 
 void PasteKWin::noteLastUsed()
 {
-    if (const auto target = active())
-        m_lastUsed = target->window;
+    const auto window = m_windows.active();
+    if (!window || window->pid == QCoreApplication::applicationPid())
+        return;
+    if (!m_entries()) {
+        if (m_unjudged.isEmpty() || m_unjudged.last() != window->id)
+            m_unjudged << window->id;
+    } else if (targetOf(*window)) {
+        m_lastUsed = window->id;
+    }
+}
+
+void PasteKWin::programsKnown()
+{
+    for (const QByteArray& id : std::exchange(m_unjudged, {})) {
+        if (const auto window = m_windows.find(id); window && targetOf(*window))
+            m_lastUsed = id;
+    }
+    emit changed();
 }
 
 std::optional<Target> PasteKWin::lastUsed() const

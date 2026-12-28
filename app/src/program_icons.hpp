@@ -35,6 +35,7 @@ public:
 
 signals:
     void changed(); // at most every 50 ms
+    void entriesRead();
 
 private:
     struct Wanted {
