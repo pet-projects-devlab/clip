@@ -91,7 +91,7 @@ TEST_CASE("Variants of one program are one choice")
     SECTION("one was installed after the exclusion")
     {
         const QList<Choice> offered = choices({}, programs, {{.name = "Firefox", .ids = {"FIREFOX", "org.mozilla.firefox"}}});
-        CHECK(names(offered) == QStringList{"Firefox", "Terminal", "Terminal"});
+        CHECK(names(offered) == QStringList{"firefox", "Terminal", "Terminal"});
         CHECK(offered[0].exclusion.ids == QStringList{"firefox_firefox"});
     }
 }
