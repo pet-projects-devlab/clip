@@ -1,6 +1,7 @@
 #include "paste.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace clip::app {
 
@@ -55,6 +56,12 @@ Paste::Paste(PasteDesktop& desktop, const PasteTimings& timings, QObject* parent
 
 Paste::~Paste() { end(); }
 
+void Paste::findReaderWith(std::function<void(qint64)> prepare, FindReader find)
+{
+    m_prepareReader = std::move(prepare);
+    m_findReader = std::move(find);
+}
+
 void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow)
 {
     end();
@@ -62,7 +69,8 @@ void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysRele
     m_areKeysReleasedInWindow = std::move(areKeysReleasedInWindow);
     m_end = QDeadlineTimer(m_timings.choiceMs, Qt::PreciseTimer);
     m_isReleased = m_isKeyFree = m_isCopied = m_isWindowClosed = false;
-    m_pressedAt = m_lastRequest = 0;
+    m_pressedAt = 0;
+    m_asked.clear();
     m_step = Step::Waiting;
     m_limit.start(m_timings.limitMs);
     m_desktop.askTaken(request.keys, [this, run = m_run](bool isTaken) {
@@ -123,6 +131,8 @@ void Paste::proceed()
         return;
     }
     m_step = Step::Sending;
+    if (m_prepareReader)
+        m_prepareReader(m_request.target.pid);
     if (!m_isWindowClosed)
         m_desktop.activate(m_request.target);
     m_desktop.send(m_request.target, m_request.keys, m_end, [this, run](const Sent& result) {
@@ -140,27 +150,57 @@ void Paste::sent(const Sent& sent)
     case Sent::Result::Done: break;
     }
     m_pressedAt = sent.pressedAt;
-    if (m_lastRequest >= m_pressedAt) {
-        finish(Outcome::Arrived);
-        return;
-    }
     m_step = Step::Proof;
+    judge();
+    if (m_step != Step::Proof)
+        return;
     const qint64 passedMs = (monotonicNow() - m_pressedAt) / 1'000;
     m_limit.start(static_cast<int>(std::max<qint64>(0, m_timings.limitMs - passedMs)));
 }
 
 void Paste::requested(qint64 bytes)
 {
-    m_lastRequest = monotonicNow();
-    if (m_step == Step::Sending) {
-        if (bytes > pipeSize)
-            m_desktop.releaseEarly();
-    } else if (m_step == Step::Proof) {
-        finish(Outcome::Arrived);
-    } else if (m_step == Step::Late) {
-        m_step = Step::Idle;
-        if (m_lastRequest - m_pressedAt <= m_timings.lateMs * 1'000LL)
+    if (m_step != Step::Sending && m_step != Step::Proof && m_step != Step::Late)
+        return;
+    if (m_step == Step::Late && monotonicNow() > m_pressedAt + m_timings.lateMs * 1'000LL) {
+        m_step = Step::Idle; // nobody is looked for any more
+        return;
+    }
+    const qsizetype place = m_asked.size();
+    m_asked << Asked{monotonicNow(), std::nullopt};
+    const auto answered = [this, run = m_run, place](ReaderIs reader) {
+        if (run != m_run)
+            return;
+        m_asked[place].reader = reader;
+        judge();
+    };
+    if (m_findReader)
+        m_findReader(answered); // first, because the pipe is open only now
+    else
+        answered(ReaderIs::Target);
+    if (m_step == Step::Sending && bytes > pipeSize)
+        m_desktop.releaseEarly();
+}
+
+// Whether a request counts by now. At the limit one whose program is still looked for is as good as one that cannot be found.
+void Paste::judge(bool isLimitReached)
+{
+    if (m_step != Step::Proof && m_step != Step::Late)
+        return;
+    const qint64 end = m_pressedAt + m_timings.lateMs * 1'000LL;
+    for (const Asked& one : std::as_const(m_asked)) {
+        if (one.at < m_pressedAt || one.at > end || one.reader == ReaderIs::Other || (!one.reader && !isLimitReached))
+            continue;
+        const bool isUnknown = one.reader != ReaderIs::Target;
+        if (m_step == Step::Late) {
+            m_step = Step::Idle;
             emit takenLate();
+        } else {
+            finish(Outcome::Arrived);
+        }
+        if (isUnknown)
+            emit readerUnknown();
+        return;
     }
 }
 
@@ -176,7 +216,10 @@ void Paste::limitReached()
     } else if (m_step == Step::Proof) {
         // Clip may have been held up by handing over something, and a request may wait behind it.
         const auto decide = [this, run = m_run] {
-            if (run == m_run && m_step == Step::Proof)
+            if (run != m_run || m_step != Step::Proof)
+                return;
+            judge(true);
+            if (m_step == Step::Proof)
                 finish(Outcome::NotTaken);
         };
         m_desktop.askReleased([decide](bool) { decide(); });

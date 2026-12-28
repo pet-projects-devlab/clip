@@ -6,6 +6,7 @@
 #include "paste.hpp"
 #include "plasma_windows.hpp"
 #include "quick_window.hpp"
+#include "reader_lookup.hpp"
 #include "recording.hpp"
 #include "tray.hpp"
 
@@ -56,6 +57,7 @@ private:
     SchemeSource m_scheme; // follows the desktop
     PlasmaWindows m_plasmaWindows;
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
+    std::unique_ptr<ReaderLookup> m_readers; // only on Wayland
     std::unique_ptr<Paste> m_paste; // the windows use it
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;

@@ -70,6 +70,22 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     else
         m_pasteDesktop = std::make_unique<NoPasteDesktop>();
     m_paste = std::make_unique<Paste>(*m_pasteDesktop);
+    if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
+        m_readers = std::make_unique<ReaderLookup>();
+        m_paste->findReaderWith([this](qint64 pid) { m_readers->prepare(pid); }, [this](const std::function<void(ReaderIs)>& answer) {
+            m_readers->find([answer](Reader reader) {
+                switch (reader.kind) {
+                case Reader::Kind::Target:
+                case Reader::Kind::KWin: answer(ReaderIs::Target); break; // it gives nothing to X11 while a Wayland window is active
+                case Reader::Kind::Other: answer(ReaderIs::Other); break;
+                case Reader::Kind::NotFound: answer(ReaderIs::Unknown); break;
+                }
+            });
+        });
+        connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
+            std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
+        });
+    }
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     new Activation(this);

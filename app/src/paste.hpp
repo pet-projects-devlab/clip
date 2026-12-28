@@ -20,6 +20,13 @@ QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wordin
 // When the entry is only copied for this window.
 QString copiedWords(const std::optional<Target>& target, const Wording& wording);
 
+// Who has asked for the data.
+enum class ReaderIs {
+    Target,
+    Other,  // does not count
+    Unknown // counts, because the target may hide its open files
+};
+
 struct PasteRequest {
     Target target;
     EntryType type = EntryType::Text;
@@ -33,6 +40,11 @@ class Paste : public QObject {
 public:
     explicit Paste(PasteDesktop& desktop, const PasteTimings& timings = {}, QObject* parent = nullptr);
     ~Paste() override;
+
+    // How to find out who asks: before the keys the first is called with the target's process, for each request the second.
+    // Its answer may come later. Without them every request is one of the target.
+    using FindReader = std::function<void(std::function<void(ReaderIs)>)>;
+    void findReaderWith(std::function<void(qint64)> prepare, FindReader find);
 
     // At the choice, while the entry is being copied. A paste that is still on its way ends without a word.
     void begin(const PasteRequest& request, std::function<bool()> areKeysReleasedInWindow);
@@ -49,10 +61,17 @@ signals:
     void closeWindow(); // now, before the keys
     void finished(clip::app::Outcome outcome);
     void takenLate(); // after NotTaken
+    void readerUnknown(); // the entry is taken for arrived without knowing who has asked
 
 private:
     enum class Step { Idle, Waiting, Sending, Proof, Late };
 
+    struct Asked {
+        qint64 at;
+        std::optional<ReaderIs> reader; // none: still looked for
+    };
+
+    void judge(bool isLimitReached = false);
     void askReleased();
     void proceed();
     void sent(const Sent& sent);
@@ -71,7 +90,9 @@ private:
     bool m_isCopied = false;
     bool m_isWindowClosed = false;
     qint64 m_pressedAt = 0;
-    qint64 m_lastRequest = 0;
+    QList<Asked> m_asked; // since the keys were begun
+    std::function<void(qint64)> m_prepareReader;
+    FindReader m_findReader;
     QTimer m_limit;
     QTimer m_again;
 };

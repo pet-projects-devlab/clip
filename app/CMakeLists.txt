@@ -63,6 +63,7 @@ add_library(clip_app STATIC
     src/program_icons.cpp
     src/quick_place.cpp
     src/quick_window.cpp
+    src/reader_lookup.cpp
     src/recording.cpp
     src/recording_text.cpp
     src/row_contents.cpp
