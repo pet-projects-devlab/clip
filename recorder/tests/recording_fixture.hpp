@@ -53,6 +53,7 @@ public:
                 isReady = isReady || state->state != handover::RecorderState::NotWorking; // on GNOME it waits for the extension
             }
         });
+        recording->setRules(rules);
         recording->start();
     }
     // As if both programs had been killed.
@@ -132,6 +133,7 @@ public:
 
     HistoryFile file;
     app::Recording::Settings settings;
+    handover::Rules rules;
     bool isWindowVisible = false;
     std::unique_ptr<app::HistoryService> service;
     std::unique_ptr<app::Recording> recording;

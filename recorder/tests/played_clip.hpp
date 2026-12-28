@@ -109,7 +109,7 @@ public:
     bool holdsBack = false; // as if the history was locked
     bool isReady = false;
     bool hasSaidHello = false;
-    handover::Rules rules;
+    handover::Rules rules{.areRefillsRead = true};
     int goodbyes = 0;
 
     // The number of the copy that is on the clipboard, 0 for none.
@@ -139,8 +139,13 @@ private:
             m_welcome.isReported = false;
         }
         m_welcome.fingerprint = reading.fingerprint;
+        m_welcome.keptOut = false;
     }
-    void take(const handover::ReadingDone&) { m_welcome.tries = 0; }
+    void take(const handover::ReadingDone& done)
+    {
+        m_welcome.tries = 0;
+        m_welcome.keptOut = done.result == handover::ReadingResult::KeptOut;
+    }
     void take(const handover::Copy& copy)
     {
         if (m_numbers.contains(copy.number))

@@ -20,6 +20,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
         own_copy_test.cpp
         pause_test.cpp
         played_extension.hpp
+        program_fixture.hpp
         reader_test.cpp
         running_clip.cpp
         saving_test.cpp

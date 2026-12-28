@@ -119,8 +119,10 @@ public:
 
     explicit MadeReading(Start when = Now)
     {
-        if (when == Now)
-            reader.begin({});
+        if (when == Later)
+            return;
+        reader.setRules({.areRefillsRead = true});
+        reader.begin({});
     }
     // The number of the copy that is on the clipboard, 0 for none.
     quint64 present() { return presentCopy().copy; }
@@ -141,6 +143,7 @@ class DisplayReading : public ReadingNotes {
 public:
     DisplayReading() // what another test has left on the display is not read
     {
+        reader.setRules({.areRefillsRead = true});
         reader.begin({.paused = true});
         reader.setPaused(false);
     }

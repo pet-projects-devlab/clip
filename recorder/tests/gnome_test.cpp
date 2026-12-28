@@ -27,8 +27,9 @@ const QString editor = QStringLiteral("org.example.Editor"); // has a desktop en
 // Clip's recording in GNOME Shell.
 class GnomeRecording : public ClipRecording {
 public:
-    explicit GnomeRecording(const GnomeShell& shell) : ClipRecording(Later, shell.runtime())
+    explicit GnomeRecording(const GnomeShell& shell, const QStringList& excluded = {}) : ClipRecording(Later, shell.runtime())
     {
+        rules.excluded = excluded;
         settings.platform = "wayland";
         settings.bus = shell.bus();
         start();
@@ -174,7 +175,7 @@ TEST_CASE("Pause and own copies on GNOME")
     // What Clip's window puts on the clipboard has this mark; the window itself is checked in the real session.
     Offering own({"--text", "own", "--format", "application/x-clip-entry=1"});
     clip.wait(1);
-    CHECK(clip.results.last() == ReadingResult::KeptOut);
+    CHECK(clip.results.last() == ReadingResult::NotACopy);
     checkNotRequested(shell, own, textName.toUtf8());
     CHECK(shell.requests().isEmpty());
     CHECK(clip.listed().isEmpty());
@@ -402,6 +403,43 @@ TEST_CASE("Text closed before it could be read")
     QTest::qWait(300);
     CHECK(clip.titles() == QStringList{"ordinary"});
     CHECK(clip.copies.size() == 1);
+}
+
+TEST_CASE("Copy from an excluded program on GNOME")
+{
+    const GnomeShell shell;
+    GnomeRecording clip(shell, {editor.toUpper()});
+    {
+        const GnomeWindow window(shell, editor);
+        Offering offer({"--text", "hunter2"});
+        clip.wait(1);
+        CHECK(clip.results == QList<ReadingResult>{ReadingResult::KeptOut});
+        waitForCopyOfTheShell(offer);
+        closeAndWait(offer);
+    }
+    CHECK(shell.requests().isEmpty());
+    CHECK(clip.titles().isEmpty());
+    checkInNoFile(shell.runtime(), "hunter2");
+    REQUIRE(eventually([&] { return shell.ask("Active").value(0).toString().isEmpty(); }));
+    QTest::qWait(700);
+
+    // The Shell puts back only the last content, so what could not be read may still be taken from it.
+    const qint64 recorder = clip.recording->recorderPid();
+    killProcess(recorder, SIGSTOP);
+    Offering offer({"--text", "ordinary"});
+    waitForCopyOfTheShell(offer);
+    closeAndWait(offer);
+    killProcess(recorder, SIGCONT);
+    CHECK(eventually([&] { return clip.titles() == QStringList{"ordinary"}; }));
+    {
+        const Offering silent({"--text", "silent", "--silent", textName});
+        QTest::qWait(500);
+    }
+    QTest::qWait(1'000);
+    CHECK(clip.titles() == QStringList{"ordinary"});
+    CHECK_FALSE(clip.copies.isEmpty());
+    for (const NewEntry& copy : std::as_const(clip.copies))
+        CHECK(copy.formats.value(0).data == "ordinary");
 }
 
 TEST_CASE("Program closes during a transfer")
