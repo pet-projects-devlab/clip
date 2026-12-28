@@ -709,6 +709,14 @@ def shell(count='100'):
     say('the Shell complains about nothing of the extension', not gnome.complaints(since), gnome.complaints(since))
 
 
+def use_source(name):
+    for _ in range(3):
+        if (setting('get', SOURCES, 'mru-sources').split("'")[3:4] or ['']) == [name]:
+            return
+        keys().press('leftmeta', 'space')
+        time.sleep(0.8)
+
+
 def punto():
     """After Punto's set-up and a new login. Its two input sources take the place of the layouts."""
     paste.start_clip()
@@ -721,22 +729,18 @@ def punto():
     for name in ('text-editor', 'ptyxis', 'writer'):
         with TARGETS[name]() as target:
             for _, source in found:
-                for _ in range(3):
-                    if (setting('get', SOURCES, 'mru-sources').split("'")[3:4] or ['']) == [source]:
-                        break
-                    keys().press('leftmeta', 'space')
-                    time.sleep(0.8)
+                use_source(source)
                 rounds(target, 20, f'beside Punto, {name}, {source}', limit=1)
             if name == 'ptyxis':
                 continue
+            use_source(found[0][1])  # the English one
             paste.paste(target)
             had = target.text()
             keys().type(' ghbdtn')
             keys().press('pause')
             time.sleep(0.8)
             now = target.text()
-            print(f'    {name}: after a paste Pause made of the word: {now.removeprefix(had)!r}')
-            say(f'{name}: the word becomes "привет" or is one already', now.removeprefix(had).strip() in ('привет', 'ghbdtn'), repr(now[-40:]))
+            say(f'{name}: after a paste Pause makes "привет" of the word', now.removeprefix(had).strip() == 'привет', repr(now[-40:]))
 
 
 STEPS = {'old': old, 'setup': setup, 'hotkeys': hotkeys, 'before-login': before_login, 'taken': taken, 'before-last': before_last, 'programs': programs, 'kinds': kinds,
