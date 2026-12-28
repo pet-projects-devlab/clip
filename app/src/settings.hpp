@@ -80,7 +80,7 @@ private:
     KeepRules m_rules;
     qint64 m_sizeTold = 0;
     General m_general;
-    QSet<QString> m_chosenGeneral; // its keys that the user has changed since the start
+    QSet<QString> m_knownGeneral; // its keys that the file had with a known word, or the user has set
     QStringList m_removedManagers; // their keys, also those of a later version
     QList<Exclusion> m_programs;   // the user's own
     qint64 m_maxCopyBytes = 0;     // read() sets it

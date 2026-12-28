@@ -94,11 +94,12 @@ void TroubleNotification::look()
 
 void TroubleNotification::lookAt(Subject& subject, bool isThere, bool isAnother)
 {
-    if (isThere && !subject.isTold && m_window.isVisible() && !m_window.isMinimized()) {
+    subject.isSeen = isThere && (subject.isSeen || (m_window.isVisible() && !m_window.isMinimized()));
+    if (subject.isSeen && !subject.isTold && &subject == &m_extension) {
         subject.isTold = true;
         m_notes.set(subject.note, true);
     }
-    if (!isThere || subject.isTold || m_recording.isPaused())
+    if (!isThere || subject.isTold || subject.isSeen || m_recording.isPaused())
         subject.wait.stop();
     else if (isAnother || !subject.wait.isActive())
         subject.wait.start();

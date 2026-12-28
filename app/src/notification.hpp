@@ -27,7 +27,7 @@ private:
 };
 
 // Tells once in a login that GNOME's extension does not work, unless the window has told it already. Without an icon in the
-// tray, once more for any other reason why nothing is recorded.
+// tray, once more for any other reason why nothing is recorded; what the window has shown of that counts only until it is over.
 class TroubleNotification : public QObject {
     Q_OBJECT
 public:
@@ -50,9 +50,10 @@ private slots:
 private:
     struct Subject {
         explicit Subject(const QString& name) : note(name) {}
-        const QString note; // told in this login, by a notification or by the window
+        const QString note; // told in this login
         QTimer wait;
         bool isTold = false;
+        bool isSeen = false; // in the window, since it began
         uint id = 0;
         QString token;
     };

@@ -1,6 +1,5 @@
 #include "autostart.hpp"
 
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -8,6 +7,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <filesystem>
 
 namespace clip::app {
 
@@ -49,6 +49,8 @@ public:
     void set(const QByteArray& key, const QByteArray& value)
     {
         const QByteArray line = key + '=' + value;
+        if (group().first == m_lines.size())
+            addGroup();
         const QList<qsizetype> lines = linesOf(key);
         for (const qsizetype i : lines)
             m_lines[i] = line + endOf(m_lines[i]);
@@ -58,10 +60,9 @@ public:
         qsizetype last = end - 1;
         while (last > begin && m_lines[last].trimmed().isEmpty())
             --last;
-        const QByteArray lineEnd = m_lines.first().endsWith("\r\n") ? "\r\n" : "\n";
-        if (last >= 0 && endOf(m_lines[last]).isEmpty())
-            m_lines[last] += lineEnd;
-        m_lines.insert(last + 1, line + lineEnd);
+        if (endOf(m_lines[last]).isEmpty())
+            m_lines[last] += lineEnd();
+        m_lines.insert(last + 1, line + lineEnd());
     }
 
     void remove(const QByteArray& key)
@@ -73,8 +74,10 @@ public:
 
     bool isOn() const
     {
-        return !value(execKey).value_or(QByteArray()).isEmpty() && isProgramThere() && value(hiddenKey) != "true" && value(gnomeKey) != "false";
+        return hasCommand() && isProgramThere() && value(hiddenKey) != "true" && value(gnomeKey) != "false";
     }
+
+    bool hasCommand() const { return !value(execKey).value_or(QByteArray()).isEmpty(); }
 
     bool isProgramThere() const
     {
@@ -98,6 +101,16 @@ private:
         return sign < 0 ? QByteArray() : line.left(sign).trimmed();
     }
     static QByteArray endOf(const QByteArray& line) { return line.endsWith("\r\n") ? "\r\n" : line.endsWith('\n') ? "\n" : ""; }
+
+    QByteArray lineEnd() const { return !m_lines.isEmpty() && m_lines.first().endsWith("\r\n") ? "\r\n" : "\n"; }
+
+    void addGroup()
+    {
+        const QByteArray end = lineEnd();
+        if (!m_lines.isEmpty() && endOf(m_lines.last()).isEmpty())
+            m_lines.last() += end;
+        m_lines << header + end << "Type=Application" + end << "Name=Clip" + end;
+    }
 
     // The lines from its header to the next one.
     std::pair<qsizetype, qsizetype> group() const
@@ -150,7 +163,7 @@ std::optional<EntryFile> systemEntry(const QStringList& paths)
 {
     for (const QString& path : paths) {
         if (const auto reading = readingOf(path))
-            return reading->entry.isProgramThere() && reading->entry.value(execKey) ? std::optional(reading->entry) : std::nullopt;
+            return reading->entry.isProgramThere() && reading->entry.hasCommand() ? std::optional(reading->entry) : std::nullopt;
     }
     return {};
 }
@@ -165,7 +178,10 @@ void switchOn(EntryFile& entry)
 
 std::optional<QString> write(const QString& path, const QByteArray& bytes)
 {
-    QDir().mkpath(QFileInfo(path).path());
+    std::error_code error; // QDir gives no reason
+    std::filesystem::create_directories(QFile::encodeName(QFileInfo(path).path()).toStdString(), error);
+    if (error)
+        return qt_error_string(error.value());
     QSaveFile file(path); // goes to the target of a link
     if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
         return {};
@@ -195,7 +211,7 @@ Autostart::State Autostart::state() const
 {
     const auto user = readingOf(m_userFile);
     const auto system = systemEntry(m_systemFiles);
-    if (!system && (!user || !user->entry.value(execKey) || !user->entry.isProgramThere()))
+    if (!system && (!user || !user->entry.hasCommand() || !user->entry.isProgramThere()))
         return State::Missing;
     return (user ? user->entry : *system).isOn() ? State::On : State::Off;
 }
@@ -206,7 +222,7 @@ std::optional<QString> Autostart::set(bool on) const
     if (user && user->failure)
         return user->failure;
     if (!on) {
-        EntryFile entry = user ? user->entry : EntryFile(header + "\nType=Application\nName=Clip\n");
+        EntryFile entry = user ? user->entry : EntryFile({});
         entry.set(hiddenKey, "true");
         return write(m_userFile, entry.bytes());
     }
@@ -229,7 +245,7 @@ std::optional<QString> Autostart::set(bool on) const
     if (!entry.isOn()) { // its command is missing or not there
         if (!system)
             return nothingThere;
-        if (!entry.value(execKey))
+        if (!entry.hasCommand())
             entry.set(execKey, *system->value(execKey));
         if (!entry.isProgramThere())
             entry.remove(tryExecKey);

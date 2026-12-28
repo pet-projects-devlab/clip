@@ -194,24 +194,27 @@ void Settings::setGeneral(const General& general)
     const QMap<QString, QString> before = wordsOf(m_general), now = wordsOf(general);
     for (const auto& [key, word] : now.asKeyValueRange()) {
         if (word != before.value(key))
-            m_chosenGeneral << key;
+            m_knownGeneral << key;
     }
     m_general = general;
-    save();
-    emit changed();
+    change();
 }
 
 void Settings::readGeneral(const QSettings& file)
 {
     m_general.hasTray = file.value(trayIconKey).toString() != u"false";
     m_general.choosing = {.pastes = file.value(choiceKey).toString() != u"copy", .isPlain = file.value(formattingKey).toString() == u"leave"};
+    for (const auto& [key, word] : wordsOf(m_general).asKeyValueRange()) {
+        if (file.value(key).toString() == word)
+            m_knownGeneral << key;
+    }
 }
 
-// Only what the user has set, or a value that this version does not know would be lost.
+// Leaves out words that this version does not know, or they would be lost, and what nobody has ever set.
 void Settings::writeGeneral(QSettings& file) const
 {
     const QMap<QString, QString> words = wordsOf(m_general);
-    for (const QString& key : m_chosenGeneral)
+    for (const QString& key : m_knownGeneral)
         file.setValue(key, words.value(key));
 }
 

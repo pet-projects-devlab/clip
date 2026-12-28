@@ -378,7 +378,8 @@ inline constexpr Text pasteAtOnce{u"Сразу вставлять", u"Paste at o
 inline constexpr Text pasteAtOnceHint{u"Если вставить не получится, Clip скопирует запись и назовёт клавиши для вставки.",
                                       u"If pasting does not work, Clip copies the entry and names the keys to press."};
 inline constexpr Text onlyCopy{u"Только копировать", u"Only copy"};
-inline constexpr Text onlyCopyHint{u"Clip скопирует запись и назовёт клавиши для вставки.", u"Clip copies the entry and names the keys to press."};
+inline constexpr Text onlyCopyHint{u"Clip скопирует запись. Быстрая вставка назовёт и клавиши для вставки.",
+                                   u"Clip copies the entry. Quick paste also names the keys to press."};
 inline constexpr Text plainByDefault{u"Вставлять без оформления по умолчанию", u"Paste without formatting by default"};
 inline constexpr Text plainByDefaultHint{u"С Shift — наоборот.", u"With Shift it is the other way round."};
 inline constexpr Text factsGroup{u"Возможности на этом компьютере", u"What works on this computer"};
