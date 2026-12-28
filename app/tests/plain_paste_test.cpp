@@ -134,7 +134,9 @@ TEST_CASE("Copy made just before the function")
             if (ms > 0)
                 QTest::qWait(ms);
             callFunction();
-            REQUIRE(target.gets(text));
+            const bool isThere = target.gets(text);
+            INFO("told: " << test.told().join(u'|').toStdString() << ", pasted: " << target.pasted().size());
+            REQUIRE(isThere);
             REQUIRE(target.pasted().size() == count);
             QTest::qWait(600); // until the function may be called again
         }
