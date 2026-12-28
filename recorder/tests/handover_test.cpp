@@ -78,7 +78,11 @@ TEST_CASE("Hand-over messages survive the way")
                                   Pong{},
                                   Goodbye{Farewell::GaveUp},
                                   AreYouCurrent{11},
-                                  Current{11, 7}};
+                                  Current{11, 7},
+                                  Rules{{"org.keepassxc.KeePassXC", "программа"}, 5 * 1024 * 1024},
+                                  Naming{false},
+                                  Problem{ProblemKind::TooEarly, 2},
+                                  ReadingDone{ReadingResult::NotACopy}};
     Ends ends;
     for (const Message& message : messages) {
         ends.near->send(message);

@@ -113,12 +113,15 @@ TEST_CASE("Report of unrecorded copies in words")
     report.noAnswer = 2;
     report.lost = 3;
     report.notSaved = 4;
+    report.tooEarly = 5;
     report.withoutFormatting = 5;
     CHECK(reportText(report, Wording(Language::Russian)) ==
-          u"Не записано копий: 10 (слишком большие: 1; программа не ответила: 2; не хватило памяти: 3; ошибка сохранения: 4). "
+          u"Не записано копий: 15 (слишком большие: 1; программа не ответила: 2; не хватило памяти: 3; ошибка сохранения: 4; "
+          u"сделаны до начала записи: 5). "
           u"Без оформления записано: 5.");
     CHECK(reportText(report, Wording(Language::English)) ==
-          u"Copies not recorded: 10 (too large: 1; the program did not answer: 2; too many waiting: 3; saving failed: 4). "
+          u"Copies not recorded: 15 (too large: 1; the program did not answer: 2; too many waiting: 3; saving failed: 4; "
+          u"made before recording began: 5). "
           u"Recorded without formatting: 5.");
 }
 

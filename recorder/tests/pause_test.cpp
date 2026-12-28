@@ -140,6 +140,33 @@ TEST_CASE("Recorder of another version is replaced")
     CHECK(clip.titles() == QStringList{"from before the update"});
 }
 
+TEST_CASE("Older recorder hands over its copies")
+{
+    ClipRecording clip(ClipRecording::Later);
+    clip.settings.adoptMs = 5'000;
+    clip.create();
+    // One from before the rules. It ends the connection at every message that it does not know.
+    QLocalSocket old;
+    old.connectToServer(socketPath());
+    REQUIRE(old.waitForConnected());
+    old.write(frameOf(Hello{2, 4'000'000}));
+    const QByteArray welcome = QByteArray::fromHex("00000010" "01") + frameOf(Hello{protocolVersion, 0}).mid(5, 4)
+        + QByteArray::fromHex("00" "ffffffff" "00" "00" "00" "00"); // not paused, no fingerprint, no tries, nothing kept out
+    const QByteArray finish = frameOf(Finish{5'000});
+    QByteArray said;
+    REQUIRE(eventually([&] { return (said += old.readAll()).size() >= welcome.size() + finish.size(); }));
+    CHECK(said.toHex() == (welcome + finish).toHex());
+    old.write(frameOf(Copy{1, false, textCopy("one")}) + frameOf(Copy{2, false, textCopy("two")}));
+    clip.service->open(clip.service.get(), {});
+    CHECK(eventually([&] { return (said += old.readAll()).endsWith(frameOf(Settled{1}) + frameOf(Settled{2})); }));
+    old.write(frameOf(Goodbye{}));
+    old.disconnectFromServer();
+    CHECK(eventually([&] { return clip.isReady; }, 4'000)); // its own one
+    CHECK(clip.titles() == QStringList{"two", "one"});
+    const Offering next({"--text", "next"});
+    CHECK(eventually([&] { return clip.titles().value(0) == "next"; }));
+}
+
 TEST_CASE("Copies that wait are cleared too")
 {
     ClipRecording clip;

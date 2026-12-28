@@ -7,6 +7,7 @@ if(CLIP_DEVELOPER_PROGRAMS)
     add_executable(clip_recorder_tests
         active_programs_test.cpp
         desktop_entries_test.cpp
+        exclusion_test.cpp
         extension_source_test.cpp
         gnome_test.cpp
         handover_test.cpp

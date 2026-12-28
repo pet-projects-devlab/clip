@@ -113,6 +113,13 @@ public:
 
 class MadeReading : public ReadingNotes {
 public:
+    enum Start { Now, Later }; // the reader begins
+
+    explicit MadeReading(Start when = Now)
+    {
+        if (when == Now)
+            reader.begin({});
+    }
     // The number of the copy that is on the clipboard, 0 for none.
     quint64 present()
     {
@@ -129,6 +136,11 @@ public:
 // The reader on the test display.
 class DisplayReading : public ReadingNotes {
 public:
+    DisplayReading() // what another test has left on the display is not read
+    {
+        reader.begin({.paused = true});
+        reader.setPaused(false);
+    }
     // Waits until what was offered last has been read, whatever came of it.
     void wait(int count)
     {
