@@ -170,7 +170,9 @@ TEST_CASE("Paste on KDE Wayland")
 
 TEST_CASE("No window to paste into")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     std::unique_ptr<PasteTarget> target;
     SECTION("the empty desktop") {}
@@ -199,7 +201,9 @@ TEST_CASE("No window to paste into")
 
 TEST_CASE("Target closes during the choice")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
     PasteTarget target(desktop);
@@ -215,7 +219,9 @@ TEST_CASE("Target closes during the choice")
 
 TEST_CASE("Terminals get their own keys")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     const QString folder = test.clip.environment.value("XDG_DATA_HOME") + "/applications";
     REQUIRE(QDir().mkpath(folder));
@@ -245,7 +251,7 @@ TEST_CASE("Terminals get their own keys")
     }
     SECTION("XTerm")
     {
-        PasteTarget target(desktop, {"--class", "XTerm"}, PasteTarget::X11InKWin);
+        PasteTarget target(desktop, {"--class", "XTerm"}, isWayland ? PasteTarget::X11InKWin : PasteTarget::OfDesktop);
         test.choose(target);
         CHECK(test.tells("Скопировано. Вставьте командой самой программы"));
         CHECK(target.keys().isEmpty());
@@ -254,7 +260,9 @@ TEST_CASE("Terminals get their own keys")
 
 TEST_CASE("Another window takes the keyboard")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     const bool isEarly = GENERATE(true, false);
     PastingClip test(desktop, {"alpha"}, "paste-settle=600");
     PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
@@ -262,7 +270,7 @@ TEST_CASE("Another window takes the keyboard")
     if (isEarly) {
         test.clip.command();
         REQUIRE(target.becomesActive(false));
-        OtherProgram held(CLIP_KEYS, {"down:enter", "wait:700", "up:enter"}); // the choice waits for the release
+        OtherProgram held(CLIP_KEYS, QStringList(isWayland ? 0 : 1, "--x11") + QStringList{"down:enter", "wait:700", "up:enter"}); // the choice waits for the release
         QTest::qWait(200);
         other.activate();
         REQUIRE(other.becomesActive());
@@ -283,7 +291,9 @@ TEST_CASE("Another window takes the keyboard")
 
 TEST_CASE("Another program copies in between")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"}, "paste-settle=600");
     PasteTarget target(desktop);
     test.choose(target);
@@ -295,7 +305,9 @@ TEST_CASE("Another program copies in between")
 
 TEST_CASE("Paste goes to the window used")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PasteTarget first(desktop, {"--desktop-file", "org.example.other"}); // there before Clip
     OtherProgram two(QStringLiteral(CLIP_TARGET), {"--windows", "2"});
     QByteArray said;
@@ -326,7 +338,9 @@ TEST_CASE("Paste goes to the window used")
 
 TEST_CASE("Locks are no keys that are held")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     PasteTarget target(desktop);
     desktop.press({"capslock", "numlock"});
@@ -337,7 +351,9 @@ TEST_CASE("Locks are no keys that are held")
 
 TEST_CASE("Another program asks for the data")
 {
-    Desktop desktop(true);
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
     PastingClip test(desktop, {"alpha"});
     PasteTarget greedy(desktop, {"--greedy"});
     PasteTarget target(desktop, {"--takes", "nothing"});
@@ -394,3 +410,172 @@ TEST_CASE("Large picture is pasted")
         CHECK(test.told() == QStringList{copiedPressCtrlV});
     }
 }
+
+TEST_CASE("Paste on X11")
+{
+    Desktop desktop(false);
+    pastesEverything(desktop);
+}
+
+TEST_CASE("Paste with the Russian layout")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland, {.layouts = "ru,us"});
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"ru,us"}) == 0);
+    {
+        PastingClip test(desktop, {"alpha"});
+        PasteTarget target(desktop);
+        test.choose(target);
+        CHECK(target.gets("alpha"));
+        CHECK(eventually([&] { return target.keys() == ctrlV; })); // the place of V on the English layout
+        CHECK(test.told().isEmpty());
+    }
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"us"}) == 0);
+}
+
+namespace {
+
+// Whether a V alone is only a V: with Ctrl still down it would paste.
+void checkNoKeyIsDown(Desktop& desktop, PasteTarget& target)
+{
+    target.forget();
+    desktop.press({"v"});
+    CHECK(eventually([&] { return target.keys() == QByteArrayList{"down 55", "up 55"}; }));
+    CHECK(target.pasted().isEmpty());
+}
+
+} // namespace
+
+TEST_CASE("Target loses the keyboard between the keys")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    const bool isBeforeV = GENERATE(true, false);
+    PastingClip test(desktop, {"alpha"}, "paste-gap=600");
+    PasteTarget other(desktop, {"--desktop-file", "org.example.other"});
+    PasteTarget target(desktop, {"--takes", "nothing"});
+    test.choose(target);
+    REQUIRE(eventually([&] { return target.keys().contains(isBeforeV ? "down 37" : "down 55"); }));
+    other.forget();
+    other.activate();
+    REQUIRE(other.becomesActive());
+    QTest::qWait(100);
+    CHECK_FALSE(other.keys().contains("down 55"));
+    checkNoKeyIsDown(desktop, other);
+    CHECK(target.keys().contains("down 55") == !isBeforeV);
+    CHECK(test.tells(copiedPressCtrlV));
+}
+
+TEST_CASE("Clip ends between the keys")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    const int signal = GENERATE(SIGKILL, SIGTERM);
+    PastingClip test(desktop, {"alpha"}, "paste-gap=3000,paste-limit=5000");
+    PasteTarget target(desktop, {"--takes", "nothing"});
+    test.choose(target);
+    REQUIRE(eventually([&] { return target.keys().contains("down 55"); }, 10'000));
+    killProcess(test.clip.clips().value(0), signal);
+    // After a crash on X11 the recorder has to start Clip again first.
+    const bool isLater = !isWayland && signal == SIGKILL;
+    CHECK(eventually([&] { return target.keys().contains("up 55") && target.keys().contains("up 37"); }, isLater ? 10'000 : 300));
+    checkNoKeyIsDown(desktop, target);
+    if (!isWayland)
+        CHECK_FALSE(QFile::exists(test.clip.environment.value("XDG_RUNTIME_DIR") + "/clip/keys-down"));
+}
+
+TEST_CASE("Keys are up before a long transfer")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {}, "log=1");
+    const QByteArray picture = pngOf({20, 10});
+    {
+        const Offering offer({"--format", "image/png=" + escaped(picture), "--size", "60"});
+        REQUIRE(eventually([&] { return test.clip.titles().size() == 1; }, 30'000));
+    }
+    PasteTarget target(desktop, {"--takes", "picture", "--slow", "5000"});
+    test.choose(target);
+    CHECK(target.gets(picture.leftJustified(60 * 1024 * 1024, ' '), 30'000));
+    CHECK(target.pasted().size() == 1);
+    CHECK(eventually([&] { return target.keys() == ctrlV; }));
+    // Clip's own clock, because the target sees nothing while it reads.
+    REQUIRE(eventually([&] { return test.errors().contains(" held="); }));
+    const QByteArray errors = test.errors();
+    const int held = errors.sliced(errors.indexOf(" held=") + 6).split(' ').first().toInt();
+    INFO(held);
+    CHECK(held <= 100);
+    CHECK(test.told().isEmpty());
+}
+
+TEST_CASE("Hundred pastes in a row")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {});
+    PasteTarget target(desktop, {"--takes", "text"});
+    for (int i = 1; i <= 100; ++i) {
+        INFO(i);
+        const QByteArray text = "text " + QByteArray::number(i);
+        REQUIRE(test.clip.records(QString::fromLatin1(text)));
+        test.choose(target);
+        REQUIRE(target.gets(text));
+        REQUIRE(target.becomesActive());
+        REQUIRE(target.pasted().size() == i); // so in order, and each once
+    }
+    QTest::qWait(1'500);
+    CHECK(target.pasted().size() == 100);
+    CHECK(test.told().isEmpty());
+    CHECK(test.clip.titles().size() == 100);
+}
+
+namespace {
+
+class PlayedScreenSaver : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.ScreenSaver")
+public:
+    PlayedScreenSaver() { m_service.offer("/org/freedesktop/ScreenSaver", this); }
+public slots:
+    bool GetActive() const { return true; }
+
+private:
+    PlayedService m_service{QStringLiteral("org.freedesktop.ScreenSaver")};
+};
+
+} // namespace
+
+TEST_CASE("Locked X11 session gets no keys")
+{
+    Desktop desktop(false);
+    const PlayedScreenSaver locked;
+    PastingClip test(desktop, {"alpha"});
+    PasteTarget target(desktop);
+    test.choose(target);
+    CHECK(test.tells(copiedPressCtrlV));
+    CHECK(target.keys().isEmpty());
+}
+
+TEST_CASE("Note about keys on another display")
+{
+    Desktop desktop(false);
+    PastingClip test(desktop, {"alpha"});
+    const QString path = test.clip.environment.value("XDG_RUNTIME_DIR") + "/clip/keys-down";
+    test.clip.end();
+    QFile note(path);
+    REQUIRE(note.open(QIODevice::WriteOnly));
+    note.write(":4711");
+    note.close();
+    test.clip.start();
+    QTest::qWait(300);
+    CHECK(QFile::exists(path));
+}
+
+#include "paste_desktop_test.moc"

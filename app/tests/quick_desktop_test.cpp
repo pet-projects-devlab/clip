@@ -33,9 +33,7 @@ TEST_CASE("Opens over the active program")
     desktop.press({"enter"});
     REQUIRE(clip.isOpen(false));
     REQUIRE(field.becomesActive());
-    if (!isWayland) // there Clip pastes by itself
-        desktop.press({"ctrl+v"});
-    CHECK(field.gets("beta"));
+    CHECK(field.gets("beta")); // Clip has pasted it
     CHECK(clip.has({"gamma", "alpha", "beta"})); // not recorded again
 }
 
@@ -118,11 +116,11 @@ TEST_CASE("Keyboard returns to the program")
         desktop.press({key});
         REQUIRE(field.becomesActive());
         CHECK(clip.windows().isEmpty());
-        if (isWayland && key == std::string_view("enter"))
+        if (key == std::string_view("enter"))
             REQUIRE(field.gets("xbeta")); // Clip has pasted it
         desktop.press({"x"});
     }
-    CHECK(field.gets(isWayland ? "xbetax" : "xx"));
+    CHECK(field.gets("xbetax"));
     CHECK(field.enters() == 0);
     // Tab: the main window comes instead, with the keyboard, also when the command came with a token that is no longer good.
     clip.environment.insert("XDG_ACTIVATION_TOKEN", "from-long-ago");
