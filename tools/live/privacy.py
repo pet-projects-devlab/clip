@@ -199,18 +199,53 @@ class KeePass(WithBase):
         super().__init__('KeePass', 'keepass', [['keepass2'], ['keepass']], 12, [f'-pw:{OPENING}'])
 
     def unlock(self):
-        for _ in range(8):  # to the list of entries; Mono tells screen readers nothing
-            keys().press('end')
-            keys().press('leftctrl', 'c')
+        for _ in range(12):
+            title = output('xprop', '-id', output('xprop', '-root', '_NET_ACTIVE_WINDOW').split()[-1], 'WM_NAME')
+            if '- KeePass' in title:
+                break
+            if '"KeePass"' in title:
+                keys().press('esc')  # its question about updates
+            time.sleep(1)
+        time.sleep(1)
+        self.click(260, 146)
+
+    def click(self, x, y, button='LEFT', in_menu=False):
+        """In the active window, from its upper left corner; Mono tells screen readers nothing. An open menu can count as active itself."""
+        if in_menu:
+            sources.pointer().click(self.at[0] + x / self.at[2], self.at[1] + y / self.at[3], button)
+            time.sleep(0.6)
+            return
+        number = output('xprop', '-root', '_NET_ACTIVE_WINDOW').split()[-1]
+        facts = dict(line.strip().split(':', 1) for line in output('xwininfo', '-id', number).splitlines() if ':' in line)
+        screen = dict(line.strip().split(':', 1) for line in output('xwininfo', '-root').splitlines() if ':' in line)
+        width, height = int(screen['Width']), int(screen['Height'])
+        self.at = (int(facts['Absolute upper-left X']) / width, int(facts['Absolute upper-left Y']) / height, width, height)
+        self.click(x, y, button, True)
+
+    def by_menu(self):
+        self.click(260, 146, 'RIGHT')
+        self.click(350, 179, in_menu=True)
+
+    def in_dialog(self, copy):
+        """The window for one entry, whose title does not name KeePass; the password is made visible there and copied."""
+        def way():
+            keys().press('enter')
+            time.sleep(1.5)
+            self.click(601, 218)
+            self.click(288, 218)
+            keys().press('leftctrl', 'a')
+            copy()
             time.sleep(0.5)
-            if clipboard() == PASSWORD:
-                return
-            keys().press('tab')
+            print('    ' + output('xprop', '-id', output('xprop', '-root', '_NET_ACTIVE_WINDOW').split()[-1], 'WM_CLASS'))
+            keys().press('esc')
+            time.sleep(1)
+        return way
 
     def ways(self):
         return [('password by keyboard', lambda: keys().press('leftctrl', 'c'), PASSWORD),
                 ('user name by keyboard', lambda: keys().press('leftctrl', 'b'), PERSON),
-                ('password by menu', lambda: (keys().press('compose'), time.sleep(0.8), keys().press('down'), keys().press('down'), keys().press('enter')), PASSWORD)]
+                ('password by menu', self.by_menu, PASSWORD),
+                ('password in the window for the entry by keyboard', self.in_dialog(lambda: keys().press('leftctrl', 'c')), PASSWORD)]  # not by the menu there: KeePass 2.60 with Mono hides all its windows once that menu is open
 
 
 class Secrets(WithBase):
@@ -434,7 +469,7 @@ def ordinary(count='20'):
             with manager:
                 manager.unlock()
                 for turn in range(int(count) // len(editors)):
-                    if active_window()[0] != 'keepassxc':
+                    if active_window()[0].lower() != 'keepassxc':
                         keys().press('leftalt', 'tab')
                         time.sleep(0.5)
                     keys().press('leftctrl', 'c')  # an excluded copy
@@ -526,10 +561,8 @@ def locked():
 def open_settings(page='Приватность'):
     subprocess.run(['clip', '--settings'], timeout=10)
     came = wait(lambda: active_window()[0] == 'clip' and 'настройки' in active_window()[1], 5)
-    if came and page and not find('clip', page, 'FOCUSED'):
-        tab_to('История и хранение')
-        keys().press(*(('down',) if page == 'Приватность' else ('up',)))
-        time.sleep(0.8)
+    if came and page:
+        push(page)
     return came
 
 
@@ -567,6 +600,9 @@ def pause():
 
 def nameless():
     """As if Clip were built for another version of Qt."""
+    if check.ON_GNOME:
+        print('not checked: on GNOME the extension names the programs, whatever the version of Qt')
+        return
     start_clip(times='connection=0')
     subprocess.run(['clip'], timeout=10)
     time.sleep(12)
