@@ -73,6 +73,8 @@ contents() {
 /etc/xdg/autostart/org.clip.Clip.desktop
 /usr/share/icons/hicolor/scalable/apps/org.clip.Clip.svg"; own_files; } | sort > /tmp/expected
   files=$(comm -3 /tmp/expected /tmp/files) && [ -z "$files" ] || { echo "files that are missing, and further right those not expected:"; echo "$files"; return 1; }
+  # Debug information makes them more than ten times as big.
+  [ "$(stat -c %s /usr/bin/clip)" -lt 10000000 ] || { echo "not stripped:"; ls -l /usr/bin/clip; return 1; }
   missing_libraries || return
   clip --check > /tmp/check.txt 2>&1 || { echo "clip --check: $?"; cat /tmp/check.txt; return 1; }
   icon_is_known
@@ -147,6 +149,6 @@ step_fits() {
 
 [ "${1-}" != --session ] || { session; exit; }
 . "$here/$1/tools.sh" || exit 64
-early=$(ls "$3"/0.0.1/*) new=$(ls "$3"/new/*)
+early=$(ls "$3"/0.0.1/* 2>/dev/null) new=$(ls "$3"/new/*)
 "step_$2" || exit
 exit $failed

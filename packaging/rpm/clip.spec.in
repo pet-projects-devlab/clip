@@ -63,7 +63,8 @@ cmake -S . -B build -G Ninja \
 cmake --build build
 
 %install
-DESTDIR=%{buildroot} cmake --install build
+# openSUSE strips programs only when it makes a package with the debug information.
+DESTDIR=%{buildroot} cmake --install build --strip
 
 %check
 ctest --test-dir build -L core --no-tests=error --output-on-failure
