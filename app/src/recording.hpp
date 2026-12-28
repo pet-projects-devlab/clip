@@ -86,6 +86,8 @@ public:
     void dismissReport(); // all but the loop
     void dismissLoop();
     int waitingCopies() const { return static_cast<int>(m_waiting.size()); }
+    // The recorder runs, but the system has another Qt than the one that Clip was built for.
+    bool doesNotFitQt() const { return m_doesNotFitQt; }
     qint64 recorderPid() const { return m_connection ? m_pid : 0; }
     // It has ended too often, and is not started any more.
     bool isRecorderGivenUp() const { return m_isGivenUp; }
@@ -189,6 +191,7 @@ private:
     handover::RestartLimit m_restarts;
     bool m_isGivenUp = false;
     bool m_isUnsupported = false;
+    bool m_doesNotFitQt = false;
     bool m_isOutdated = false; // it has another version
     bool m_canAnswer = false;  // the one that is connected
     qint64 m_pid = 0;         // of the recorder that has reported last

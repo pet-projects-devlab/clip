@@ -46,6 +46,11 @@ public:
         put(QStringLiteral(CLIP_NEXT), clip.clipProgram());
         put(QStringLiteral(CLIP_NEXT_RECORDER), clip.recorderProgram());
     }
+    void remove() const
+    {
+        for (const QString& file : {clip.clipProgram(), clip.recorderProgram(), folder() + "/../share/applications/org.clip.Clip.desktop"})
+            REQUIRE(QFile::remove(file));
+    }
     // A new version of clip that is a script. It notes each of its calls in the file "calls".
     void updateToScript(const QByteArray& body, const QByteArray& interpreter = "/bin/sh") const
     {
@@ -403,4 +408,131 @@ TEST_CASE("Paste is under way after an update")
     REQUIRE(test.clip.has({"present", "before"}));
     REQUIRE(test.shows([](const QJsonObject& state) { return !state["inUse"].toBool(); }));
     CHECK(test.tell("plain")["inUse"].toBool());
+}
+
+TEST_CASE("Recorder ends after an update")
+{
+    Installed test;
+    REQUIRE(test.clip.records("one"));
+    REQUIRE(test.clip.records("two"));
+    test.openWindow();
+    test.tell("search one");
+    REQUIRE(test.shows([](const QJsonObject& state) { return state["ready"].toBool() && state["rows"].toInt() == 1; }));
+    const QJsonObject before = test.tell("state");
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    const qint64 first = test.oldRecorders().value(0);
+    REQUIRE(first > 0);
+    ::kill(pid_t(first), SIGKILL);
+    CHECK(eventually([&] { return test.oldRecorders().size() == 1 && !test.oldRecorders().contains(first); }, 3'000));
+    CHECK(test.clip.recorders().isEmpty()); // that would be the new one
+    CHECK(test.clip.records("three"));
+    CHECK(bytesOf(QStringLiteral("/proc/%1/comm").arg(test.oldRecorders().value(0))) == "clip-recorder\n");
+    const QJsonObject now = test.tell("state");
+    for (const char* what : {"windows", "search", "selected", "rows"})
+        CHECK(now[QLatin1StringView(what)] == before[QLatin1StringView(what)]);
+}
+
+TEST_CASE("Old recorder cannot start any more")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.openWindow();
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    const QString failure = QStringLiteral("Запись не работает: программа записи не запускается");
+    CHECK(eventually([&] {
+        for (const qint64 recorder : test.oldRecorders())
+            ::kill(pid_t(recorder), SIGKILL);
+        return test.tell("state")["recording"] == failure; // the tray has the same words
+    }, 20'000));
+    CHECK(test.showsNotice(failure + '.'));
+    CHECK(test.showsNotice(updateNotice));
+    test.clip.process.write("close\n");
+    CHECK(test.becomesNew());
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Old recorder beside a new Clip")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.openWindow(); // else it takes over by itself
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    if (GENERATE(false, true)) { // one that was started from the file without a name
+        const qint64 first = test.oldRecorders().value(0);
+        ::kill(pid_t(first), SIGKILL);
+        REQUIRE(eventually([&] { return test.oldRecorders().size() == 1 && !test.oldRecorders().contains(first); }));
+        REQUIRE(test.clip.records("between"));
+    }
+    const int count = int(test.clip.titles().size());
+    Database other(test.clip.history(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    Offering offer({"--text", "unsaved"});
+    REQUIRE(eventually([&] { return offer.requests().size() == 1; }));
+    QTest::qWait(200);
+    ::kill(pid_t(test.oldClips().value(0)), SIGKILL);
+    REQUIRE(eventually([&] { return test.clip.clips().size() == 1; }));
+    QTest::qWait(500);
+    other.exec("ROLLBACK");
+    CHECK(test.becomesNew());
+    CHECK(eventually([&] { return test.clip.titles().value(0) == "unsaved"; }));
+    QTest::qWait(700);
+    CHECK(test.clip.titles().size() == count + 1);
+    CHECK(test.clip.records("after"));
+}
+
+TEST_CASE("Clip is removed")
+{
+    Installed test("files-gone=1500");
+    REQUIRE(test.clip.records("kept"));
+    const bool isOpen = GENERATE(false, true);
+    if (isOpen)
+        test.openWindow();
+    test.remove();
+    CHECK(test.staysOld(700));
+    CHECK(eventually([&] { return (test.oldClips() + test.oldRecorders()).isEmpty(); }, 10'000));
+    QTest::qWait(1'000);
+    CHECK((test.clip.clips() + test.clip.recorders() + test.oldClips() + test.oldRecorders()).isEmpty());
+    CHECK(test.clip.titles() == QStringList{"kept"});
+}
+
+TEST_CASE("Files are missing during an update")
+{
+    Installed test("files-gone=6000");
+    REQUIRE(test.clip.records("before"));
+    test.remove();
+    CHECK(test.clip.records("meanwhile"));
+    CHECK(test.staysOld(3'000));
+    test.update();
+    CHECK(test.becomesNew());
+    CHECK(test.clip.titles() == QStringList{"meanwhile", "before"});
+}
+
+TEST_CASE("Recorder ends while files are missing")
+{
+    Installed test;
+    REQUIRE(test.clip.records("before"));
+    test.remove();
+    const qint64 first = test.oldRecorders().value(0);
+    REQUIRE(first > 0);
+    ::kill(pid_t(first), SIGKILL);
+    CHECK(eventually([&] { return test.oldRecorders().size() == 1 && !test.oldRecorders().contains(first); }, 3'000));
+    CHECK(test.clip.records("after"));
+    CHECK(test.isOld());
+}
+
+TEST_CASE("Recorder gives up a reading after an update")
+{
+    Installed test("reading=1000,retry=300");
+    REQUIRE(test.clip.records("before"));
+    test.openWindow();
+    test.update();
+    REQUIRE(test.showsNotice(updateNotice));
+    const Offering silent({"--text", "text", "--silent", "text/plain", "--seconds", "30"});
+    QTest::qWait(6'000);
+    CHECK(test.clip.recorders().isEmpty()); // never the new one beside the old Clip
+    CHECK(test.clip.records("after"));
+    CHECK(test.oldRecorders().size() == 1);
 }

@@ -288,6 +288,7 @@ TEST_CASE("Built for another version of Qt")
     ClipRecording reading;
     qunsetenv("CLIP_TEST_TIMES");
     const qint64 recorder = reading.recording->recorderPid();
+    CHECK(reading.recording->doesNotFitQt());
     Offering offer(window("org.example.one", "text"));
     kwin.activate("org.example.one");
     offer.copy();
