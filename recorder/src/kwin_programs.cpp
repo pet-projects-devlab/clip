@@ -85,6 +85,9 @@ struct KWinPrograms::Shared {
     std::mutex mutex;
     ActivePrograms programs;
     std::atomic<bool> isWorking = false;
+    std::function<void(bool)> workingChanged; // never replaced
+    bool hasReported = false; // ever
+    std::condition_variable reported;
     QString owner; // of KWin's name, if it is the one of this session; else empty
 };
 
@@ -228,9 +231,9 @@ private:
             const std::scoped_lock lock(m_shared->mutex);
             if (!m_owner.isEmpty())
                 m_shared->programs.add(now(), ActivePrograms::Kind::Lost);
-            m_shared->isWorking = false;
             m_shared->owner.clear();
         }
+        setWorking(false);
         m_owner = owner;
         if (owner.isEmpty())
             return;
@@ -304,10 +307,23 @@ private:
     void take(ActivePrograms::Time time, const WindowReport& window)
     {
         const auto [kind, program] = m_kinds->of(window);
-        const std::scoped_lock lock(m_shared->mutex);
-        m_shared->programs.add(time, kind, program);
-        if (!m_shared->isWorking.exchange(true))
+        {
+            const std::scoped_lock lock(m_shared->mutex);
+            m_shared->programs.add(time, kind, program);
+            m_shared->hasReported = true;
+        }
+        if (setWorking(true))
             QFile::remove(scriptPath());
+        m_shared->reported.notify_all(); // last, so that whoever waits can ask KWin
+    }
+
+    bool setWorking(bool isWorking) // true if it changes
+    {
+        if (m_shared->isWorking.exchange(isWorking) == isWorking)
+            return false;
+        if (m_shared->workingChanged)
+            m_shared->workingChanged(isWorking);
+        return true;
     }
 
     const qint64 m_compositorPid;
@@ -322,10 +338,12 @@ private:
     int m_life = 0; // counts the owners
 };
 
-KWinPrograms::KWinPrograms(qint64 compositorPid, const Times& times)
+KWinPrograms::KWinPrograms(qint64 compositorPid, const Times& times, std::function<void(bool)> workingChanged)
     : m_times(times), m_busName(QStringLiteral("clip-source-%1").arg(++s_connections)), m_shared(std::make_shared<Shared>()),
+      m_firstReportEnd(now() + std::chrono::milliseconds(times.firstReportMs)),
       m_worker(new Worker(compositorPid, times, m_shared, m_busName))
 {
+    m_shared->workingChanged = std::move(workingChanged);
     m_worker->moveToThread(&m_thread);
     QObject::connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     m_thread.start();
@@ -348,8 +366,20 @@ bool KWinPrograms::isWorking() const
     return m_shared->isWorking;
 }
 
-std::function<FoundProgram()> KWinPrograms::ask(ActivePrograms::Time from)
+std::function<FoundProgram()> KWinPrograms::ask(ActivePrograms::Time from, FirstReport first)
 {
+    if (first == FirstReport::Awaited) {
+        const std::scoped_lock lock(m_shared->mutex);
+        if (!m_shared->hasReported && now() < m_firstReportEnd) {
+            return [this, from] {
+                {
+                    std::unique_lock waiting(m_shared->mutex);
+                    m_shared->reported.wait_until(waiting, m_firstReportEnd, [this] { return m_shared->hasReported; });
+                }
+                return ask(from)();
+            };
+        }
+    }
     const auto known = [shared = m_shared, from] { // without an answer
         const std::scoped_lock lock(shared->mutex);
         FoundProgram found = shared->programs.find(from, now());
