@@ -503,7 +503,7 @@ void Recording::dropOldest()
     emit changed();
 }
 
-void Recording::presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer)
+void Recording::presentEntry(QObject* context, std::function<void(const Present&)> answer)
 {
     if (state() != State::On || !m_connection || !m_canAnswer) {
         answer({});
@@ -529,10 +529,10 @@ void Recording::take(const Current& current)
     if (copy != m_taken.end() && !copy->entry)
         question->id = copy->id; // answered when it is saved
     else
-        answer(isMeant, copy == m_taken.end() ? std::nullopt : copy->entry);
+        answer(isMeant, {copy == m_taken.end() ? std::nullopt : copy->entry, current.isRefillUnread});
 }
 
-void Recording::answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry)
+void Recording::answer(const std::function<bool(const Question&)>& isMeant, const Present& present)
 {
     QList<Question> meant;
     for (qsizetype i = 0; i < m_questions.size();) {
@@ -543,7 +543,7 @@ void Recording::answer(const std::function<bool(const Question&)>& isMeant, std:
     }
     for (const Question& question : std::as_const(meant)) { // which may ask something new
         if (question.context)
-            question.answer(entry);
+            question.answer(present);
     }
 }
 
@@ -553,7 +553,7 @@ void Recording::noteSaved(quint64 id, qint64 entry)
         if (taken.id == id)
             taken.entry = entry;
     }
-    answer([id](const Question& question) { return question.id == id; }, entry);
+    answer([id](const Question& question) { return question.id == id; }, {entry});
 }
 
 void Recording::noteLost(quint64 id)

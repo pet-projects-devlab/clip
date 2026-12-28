@@ -103,9 +103,9 @@ int main(int argc, char** argv)
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::currentAsked, &app, [&](quint64 question) {
         if (reader)
-            reader->askCurrent([&link, question](quint64 copy) { link.answerCurrent(question, copy); });
+            reader->askCurrent([&link, question](const recorder::PresentCopy& present) { link.answerCurrent(question, present); });
         else
-            link.answerCurrent(question, 0);
+            link.answerCurrent(question, {});
     }, Qt::QueuedConnection);
     QObject::connect(&link, &recorder::Link::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
     const handover::TerminationRequest termination;

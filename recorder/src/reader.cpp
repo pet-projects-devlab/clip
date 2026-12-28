@@ -211,10 +211,10 @@ void Reader::setPaused(bool on)
     }
 }
 
-void Reader::askCurrent(std::function<void(quint64)> answer)
+void Reader::askCurrent(std::function<void(const PresentCopy&)> answer)
 {
     if (!m_hasBegun) {
-        answer(0);
+        answer({});
         return;
     }
     m_questions.push_back(std::move(answer));
@@ -247,7 +247,7 @@ void Reader::answerQuestions()
     for (std::size_t i = 0; i < asked; ++i) {
         const auto answer = std::move(m_questions.front());
         m_questions.pop_front();
-        answer(m_current);
+        answer({m_current});
     }
     answerLater();
 }
@@ -384,7 +384,7 @@ void Reader::end(ReadingResult result, const std::optional<NewEntry>& entry, boo
 {
     m_known.keptOut = result == ReadingResult::KeptOut;
     m_known.tries = result == ReadingResult::Failed ? 2 : 0; // not again
-    const quint64 number = m_listener.readingEnds(result, entry, onlyIfNew);
+    const quint64 number = m_listener.readingEnds(result, entry, onlyIfNew).copy;
     if (m_changes == m_changesBefore)
         m_current = number;
 }
@@ -449,7 +449,7 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         if (isRefill) // the desktop made it, while another window may have been active
             entry.program = m_failedProgram;
         else
-            entry.program = change.findProgram ? change.findProgram().program : change.program;
+            entry.program = change.findProgram ? change.findProgram(FirstReport::NotAwaited).program : change.program;
     };
     entry.copiedAtMs = copiedAt.toMSecsSinceEpoch();
     qint64 left = m_limits.bytes;

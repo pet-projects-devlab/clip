@@ -148,7 +148,7 @@ TEST_CASE("Refill names the original program")
     QStringList order; // what was asked for, in the order of time
     const auto copied = [&](const std::optional<Program>& program) {
         Change change;
-        change.findProgram = [&, program] {
+        change.findProgram = [&, program](FirstReport) {
             for (const QByteArray& name : std::as_const(reading.clipboard.requests))
                 order << QString::fromUtf8(name);
             order << "program";
@@ -366,7 +366,7 @@ TEST_CASE("Which copy is on the clipboard")
         MadeReading reading;
         std::optional<quint64> answer;
         reading.clipboard.whileReading = [&] {
-            reading.reader.askCurrent([&](quint64 copy) { answer = copy; });
+            reading.reader.askCurrent([&](const PresentCopy& present) { answer = present.copy; });
             QCoreApplication::processEvents();
             CHECK_FALSE(answer);
         };

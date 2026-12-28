@@ -289,7 +289,7 @@ void KguiSource::deliver()
     if (m_programs)
         change.findProgram = m_programs->ask(m_from);
     else if (m_x11Programs) // later, because it may have to read desktop entries, and the program may close meanwhile
-        change.findProgram = [this, windows = m_x11Windows] { return m_x11Programs->find(windows); };
+        change.findProgram = [this, windows = m_x11Windows](FirstReport) { return m_x11Programs->find(windows); };
     reportChange(change);
 }
 

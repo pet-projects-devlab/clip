@@ -366,20 +366,25 @@ bool KWinPrograms::isWorking() const
     return m_shared->isWorking;
 }
 
-std::function<FoundProgram()> KWinPrograms::ask(ActivePrograms::Time from, FirstReport first)
+std::function<FoundProgram(FirstReport)> KWinPrograms::ask(ActivePrograms::Time from)
 {
-    if (first == FirstReport::Awaited) {
+    {
         const std::scoped_lock lock(m_shared->mutex);
         if (!m_shared->hasReported && now() < m_firstReportEnd) {
-            return [this, from] {
-                {
+            return [this, from](FirstReport first) {
+                if (first == FirstReport::Awaited) {
                     std::unique_lock waiting(m_shared->mutex);
                     m_shared->reported.wait_until(waiting, m_firstReportEnd, [this] { return m_shared->hasReported; });
                 }
-                return ask(from)();
+                return askNow(from)();
             };
         }
     }
+    return [find = askNow(from)](FirstReport) { return find(); };
+}
+
+std::function<FoundProgram()> KWinPrograms::askNow(ActivePrograms::Time from)
+{
     const auto known = [shared = m_shared, from] { // without an answer
         const std::scoped_lock lock(shared->mutex);
         FoundProgram found = shared->programs.find(from, now());

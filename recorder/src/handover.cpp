@@ -171,19 +171,19 @@ void put(QDataStream& out, const Goodbye& m) { put(out, m.reason); }
 void take(QDataStream& in, Goodbye& m) { readEnum(in, m.reason, Farewell::GaveUp); }
 void put(QDataStream& out, const AreYouCurrent& m) { out << m.number; }
 void take(QDataStream& in, AreYouCurrent& m) { in >> m.number; }
-void put(QDataStream& out, const Current& m) { out << m.number << m.copy; }
-void take(QDataStream& in, Current& m) { in >> m.number >> m.copy; }
+void put(QDataStream& out, const Current& m) { out << m.number << m.copy << m.isRefillUnread; }
+void take(QDataStream& in, Current& m) { in >> m.number >> m.copy >> m.isRefillUnread; }
 void put(QDataStream& out, const Rules& m)
 {
     out << static_cast<quint32>(m.excluded.size());
     for (const QString& id : m.excluded)
         out << id;
-    out << m.maxBytes;
+    out << m.maxBytes << m.areRefillsRead;
 }
 void take(QDataStream& in, Rules& m)
 {
     takeList(in, [&] { in >> m.excluded.emplace_back(); });
-    in >> m.maxBytes;
+    in >> m.maxBytes >> m.areRefillsRead;
 }
 void put(QDataStream& out, const Naming& m) { out << m.isWorking; }
 void take(QDataStream& in, Naming& m) { in >> m.isWorking; }

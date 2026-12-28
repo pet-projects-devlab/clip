@@ -115,7 +115,7 @@ TEST_CASE("Program of a copy from before the rules")
     const Program editor{"editor", "Editor"};
     MadeReading reading(MadeReading::Later);
     Change change;
-    change.findProgram = [&] { return FoundProgram{editor, {editor.id}}; };
+    change.findProgram = [&](FirstReport) { return FoundProgram{editor, {editor.id}}; };
     reading.clipboard.copy({{"text/plain", "text"}}, change);
     const qint64 copiedAt = QDateTime::currentMSecsSinceEpoch();
     QTest::qWait(300);

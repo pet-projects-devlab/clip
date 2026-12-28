@@ -17,15 +17,16 @@ public:
         limits << deadline.remainingTime();
     }
     void readSoFar(const NewEntry& entry) override { soFar = entry; }
-    quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
+    void programsKnown(const QStringList& ids) override { programs << ids; }
+    Ended readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
     {
         results << result;
         if (!entry)
-            return 0;
+            return {};
         entries << *entry;
         onlyIfNew << isOnlyIfNew;
         REQUIRE(store->add(*entry));
-        return static_cast<quint64>(entries.size());
+        return {static_cast<quint64>(entries.size())};
     }
     void problem(handover::ProblemKind kind) override { problems << kind; }
 
@@ -52,6 +53,7 @@ public:
     QList<NewEntry> entries;
     QList<bool> onlyIfNew;
     QList<handover::ProblemKind> problems;
+    QList<QStringList> programs;
 
 private:
     HistoryFile m_file;
@@ -121,10 +123,11 @@ public:
             reader.begin({});
     }
     // The number of the copy that is on the clipboard, 0 for none.
-    quint64 present()
+    quint64 present() { return presentCopy().copy; }
+    recorder::PresentCopy presentCopy()
     {
-        std::optional<quint64> answer;
-        reader.askCurrent([&](quint64 copy) { answer = copy; });
+        std::optional<recorder::PresentCopy> answer;
+        reader.askCurrent([&](const recorder::PresentCopy& present) { answer = present; });
         REQUIRE(eventually([&] { return answer.has_value(); }));
         return *answer;
     }

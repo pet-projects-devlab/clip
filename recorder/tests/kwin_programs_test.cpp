@@ -38,9 +38,9 @@ public:
     }
     [[nodiscard]] bool isReady() const { return eventually([&] { return programs->isWorking(); }); }
     // Of a copy that is made now.
-    FoundProgram find() const { return programs->ask(now())(); }
+    FoundProgram find() const { return programs->ask(now())(FirstReport::NotAwaited); }
     // The same, but as when programs are excluded.
-    FoundProgram findPatiently() const { return programs->ask(now(), KWinPrograms::FirstReport::Awaited)(); }
+    FoundProgram findPatiently() const { return programs->ask(now())(FirstReport::Awaited); }
     // What the listener was told.
     QList<bool> told() const
     {

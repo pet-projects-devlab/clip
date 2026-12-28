@@ -65,9 +65,9 @@ void PlainPaste::look()
             found(own == m_outdated.data() ? std::nullopt : std::optional(own->id()));
             return;
         }
-        m_recording.presentEntry(this, [this, run](std::optional<qint64> id) {
+        m_recording.presentEntry(this, [this, run](const Recording::Present& present) {
             if (!isOver(run))
-                found(id);
+                found(present.entry);
         });
     };
     QTimer::singleShot(m_clipboard.limitMs, this, [answered] { answered(false); });

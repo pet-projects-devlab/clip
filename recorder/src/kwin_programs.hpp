@@ -29,16 +29,17 @@ public:
     ~KWinPrograms();
 
     bool isWorking() const;
-    enum class FirstReport { NotAwaited, Awaited };
     // For a copy that was made at this moment or later. The answer waits for KWin, at most until 100 ms from now. If KWin has
     // reported nothing since the start, it can wait for that too, only in the first second; it must be got while this lives.
-    std::function<FoundProgram()> ask(ActivePrograms::Time from, FirstReport first = FirstReport::NotAwaited);
+    std::function<FoundProgram(FirstReport)> ask(ActivePrograms::Time from);
     // Runs this in the thread that takes the reports. For tests.
     void occupy(std::function<void()> action);
 
 private:
     class Worker;
     struct Shared;
+
+    std::function<FoundProgram()> askNow(ActivePrograms::Time from);
 
     const Times m_times;
     const QString m_busName;

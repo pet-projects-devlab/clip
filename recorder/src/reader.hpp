@@ -21,9 +21,21 @@ public:
     virtual void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) = 0;
     // What would be recorded if nothing more came.
     virtual void readSoFar(const NewEntry& entry) = 0;
-    // `entry` exists if something was taken. Returns the number of the copy that it has become, else 0.
-    virtual quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) = 0;
+    // The ids of all programs that the content can be from; once in a reading, before it is taken.
+    virtual void programsKnown(const QStringList& ids) = 0;
+    struct Ended {
+        quint64 copy = 0; // the number of the copy that it has become, else 0
+        bool isKeptOut = false; // its program was excluded meanwhile
+    };
+    // `entry` exists if something was taken.
+    virtual Ended readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) = 0;
     virtual void problem(handover::ProblemKind kind) = 0;
+};
+
+// What is on the clipboard now.
+struct PresentCopy {
+    quint64 copy = 0; // its number; 0 if it is none, or if that is not certain
+    bool isRefillUnread = false; // the desktop has put it back, and it must not be read to find out
 };
 
 struct Limits {
@@ -54,9 +66,8 @@ public:
     void begin(const handover::Welcome& known);
     void setPaused(bool on); // from any thread
 
-    // Tells the number of the copy that is on the clipboard now; 0 if it is none, or if that is not certain. While
-    // something is read the answer comes after it.
-    void askCurrent(std::function<void(quint64)> answer);
+    // Tells which copy is on the clipboard now. While something is read the answer comes after it.
+    void askCurrent(std::function<void(const PresentCopy&)> answer);
 
 private:
     void takeChange(const Change& change);
@@ -119,7 +130,7 @@ private:
     quint64 m_beforeEmptied = 0; // the one before the last change, if that has emptied the clipboard
     quint64 m_changes = 0;
     quint64 m_changesBefore = 0; // the present or last reading
-    std::deque<std::function<void(quint64)>> m_questions;
+    std::deque<std::function<void(const PresentCopy&)>> m_questions;
     bool m_isAnswering = false;
 };
 

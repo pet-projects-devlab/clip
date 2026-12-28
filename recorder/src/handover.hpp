@@ -104,6 +104,7 @@ struct AreYouCurrent { // which copy is on the clipboard now?
 struct Current {
     quint64 number = 0; // of the question
     quint64 copy = 0;   // 0: none that clip has got, or it is not certain
+    bool isRefillUnread = false; // the desktop has put it back, and it must not be read to find out
     bool operator==(const Current&) const = default;
 };
 
@@ -124,6 +125,8 @@ struct Goodbye { // the end is intended
 struct Rules {
     QStringList excluded; // ids of programs, without regard to case
     qint64 maxBytes = 64 * 1024 * 1024; // of one copy
+    // Whether what Klipper puts back may ever be read. Not once a copy of an excluded program may be among it.
+    bool areRefillsRead = false;
     bool operator==(const Rules&) const = default;
 };
 

@@ -29,9 +29,10 @@ public:
     void setState(const handover::State& state);
     void readingBegins(const QByteArray& fingerprint, handover::Stage stage, QDeadlineTimer deadline, bool isPresent) override;
     void readSoFar(const NewEntry& entry) override;
-    quint64 readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
+    void programsKnown(const QStringList& ids) override;
+    Ended readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew) override;
     void problem(handover::ProblemKind kind) override;
-    void answerCurrent(quint64 question, quint64 copy);
+    void answerCurrent(quint64 question, const PresentCopy& present);
 
 signals:
     // What is not to be read. Comes before the next one and at every change. Take it at once, in this object's thread.

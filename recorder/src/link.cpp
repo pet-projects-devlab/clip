@@ -260,7 +260,9 @@ void Link::readSoFar(const NewEntry& entry)
         m_current->soFar = entry;
 }
 
-quint64 Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
+void Link::programsKnown(const QStringList&) {}
+
+Link::Ended Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& entry, bool onlyIfNew)
 {
     const auto lock = lockUnlessGivenUp();
     m_current.reset();
@@ -268,13 +270,13 @@ quint64 Link::readingEnds(ReadingResult result, const std::optional<NewEntry>& e
     const quint64 number = entry ? keep(*entry, onlyIfNew) : 0;
     m_lastDone = ReadingDone{result};
     QMetaObject::invokeMethod(this, [this, done = *m_lastDone] { send(done); }, Qt::QueuedConnection);
-    return number;
+    return {number};
 }
 
-void Link::answerCurrent(quint64 question, quint64 copy)
+void Link::answerCurrent(quint64 question, const PresentCopy& present)
 {
     const auto lock = lockUnlessGivenUp();
-    QMetaObject::invokeMethod(this, [this, answer = handover::Current{question, copy}] { send(answer); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, answer = handover::Current{question, present.copy, present.isRefillUnread}] { send(answer); }, Qt::QueuedConnection);
 }
 
 void Link::problem(ProblemKind kind)

@@ -24,6 +24,9 @@ struct FoundProgram {
     QStringList possible; // the ids of all programs that it can have been, without order
 };
 
+// Whether it is worth waiting until the desktop has told anything at all, in the first moment after the start.
+enum class FirstReport { NotAwaited, Awaited };
+
 struct Change {
     int changes = 1; // since the last report
     bool refill = false; // the desktop put back what a closed program had copied
@@ -31,7 +34,7 @@ struct Change {
     bool emptied = false; // the program has closed, and nothing is there any more; no copy, and nothing else counts
     std::optional<Program> program = {}; // that copied it
     QStringList possible = {}; // beside `program`, from sources that fill it in themselves
-    std::function<FoundProgram()> findProgram = {}; // may wait a moment; empty if `program` says it already
+    std::function<FoundProgram(FirstReport)> findProgram = {}; // may wait a moment; empty if `program` says it already
 };
 
 struct Offer {

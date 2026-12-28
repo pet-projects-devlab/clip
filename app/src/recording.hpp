@@ -92,9 +92,13 @@ public:
     std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
     void turnOnExtension() { m_extension.turnOn(); }
 
+    struct Present {
+        std::optional<qint64> entry;
+        bool isRefillUnread = false; // Klipper has put it back, and it may be from an excluded program
+    };
     // The entry that is on the clipboard now, if another program has copied it, it is saved and nobody has copied since;
     // else none, also in doubt. Answers within a second, perhaps at once, and not if the context has gone.
-    void presentEntry(QObject* context, std::function<void(std::optional<qint64>)> answer);
+    void presentEntry(QObject* context, std::function<void(const Present&)> answer);
 
 signals:
     void changed(); // anything of the above
@@ -133,7 +137,7 @@ private:
     struct Question {
         quint64 number = 0;
         QPointer<QObject> context;
-        std::function<void(std::optional<qint64>)> answer;
+        std::function<void(const Present&)> answer;
         std::optional<quint64> id; // of the copy, which is not saved yet
     };
 
@@ -168,7 +172,7 @@ private:
     void settleFirst();
     void noteSaved(quint64 id, qint64 entry);
     void noteLost(quint64 id);
-    void answer(const std::function<bool(const Question&)>& isMeant, std::optional<qint64> entry);
+    void answer(const std::function<bool(const Question&)>& isMeant, const Present& present);
     void dropOldest();
     void setTrouble(std::optional<StoreError> trouble);
 
