@@ -3,8 +3,12 @@
 case $ID in
   fedora)
     # The repository of openh264 is on a server of another company that often does not answer.
-    dnf() { command dnf -y --disablerepo=fedora-cisco-openh264 --setopt=keepcache=True "$@"; }
-    prepare() { dnf --refresh upgrade; }
+    dnf() { command dnf -y --setopt=keepcache=True "$@"; }
+    prepare() {
+      sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/fedora-cisco-openh264.repo
+      dnf --refresh upgrade
+    }
+    remove_clip() { dnf remove clip; }
     install_bare() { dnf install --setopt=install_weak_deps=False "$1"; }        # without recommended packages
     update_to() { install_bare "$1"; }
     install_desktop() { dnf install --setopt=install_weak_deps=False kwin wl-clipboard sqlite dbus-daemon util-linux shadow-utils; }
@@ -20,6 +24,7 @@ case $ID in
     }
     install_bare() { zypper install --no-recommends --allow-unsigned-rpm "$1"; }
     update_to() { install_bare "$1"; }
+    remove_clip() { zypper remove clip; }
     install_desktop() { zypper install --no-recommends kwin6 wl-clipboard sqlite3 dbus-1-daemon util-linux shadow; }
     ;;
 esac

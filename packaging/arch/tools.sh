@@ -4,6 +4,7 @@ prepare() { pacman -Syu; }
 install_bare() { pacman -U "$1"; }           # there are no recommended packages
 update_to() { pacman -U "$1"; }
 install_desktop() { pacman -S --needed kwin wl-clipboard sqlite dbus util-linux shadow; }
+remove_clip() { pacman -R clip; }
 list_files() { command pacman -Qlq clip; }
 own_files() { echo /usr/share/licenses/clip/LICENSE; }
 requirements() { LC_ALL=C command pacman -Qi clip | sed -n 's/^Depends On *: //p' | tr -s ' ' '\n'; }

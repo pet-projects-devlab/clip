@@ -4,6 +4,7 @@
 # Steps, each for a container of its own:
 #   install   what the package contains and requires
 #   record    the installed Clip in a headless Plasma session
+#   update    install.sh installs, updates and goes back while Clip runs, on Debian for two users; then the package is removed
 #   fits      both in short, for a package that was built some time ago. If there is also a folder played/ with a package of
 #             Debian, its programs take the place of the installed ones: they do not fit, and the check has to notice it.
 # Prints "PASS: <scenario>" or "FAIL: <scenario>". Exit codes: 0, 1 a check failed, 70 the system could not be prepared.
@@ -23,6 +24,7 @@ until_true() {               # until_true <seconds> <command...>
   local end=$((SECONDS + $1)); shift
   until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.2; done
 }
+# In a container root may not see what other users' processes were started from, so each user looks at their own.
 running() {                  # running <program>: its process, by the file it was started from
   local process
   for process in /proc/[0-9]*; do
@@ -30,13 +32,14 @@ running() {                  # running <program>: its process, by the file it wa
   done
   return 1
 }
+any_of_clip() { ls -l /proc/[0-9]*/exe 2>/dev/null | grep -q -- '-> /usr/bin/clip'; }     # also of a file that is gone
 
 # ----- in the session of an ordinary user
 
 copy_and_look() {            # copy_and_look <text>: another program copies it; how often has the history it?
   local database=$HOME/.local/share/clip/history.db
   times() { sqlite3 -readonly "$database" "SELECT count(*) FROM entry WHERE title = '$1'" 2>&1; }
-  printf %s "$1" | wl-copy || return
+  printf %s "$1" | wl-copy --type text/plain || return    # else it guesses, wrongly without the tools for that
   until_true 10 eval '[ "$(times "'"$1"'")" != 0 ]'
   sleep 2
   [ "$(times "$1")" = 1 ] || { echo "in the history $(times "$1") times: $1"; return 1; }
@@ -58,8 +61,14 @@ session() {
   clip --check > "$HOME/check.txt" && [ "$(grep -c '^Wayland: fits$' "$HOME/check.txt")" = 2 ] ||
     { echo "clip --check says:"; cat "$HOME/check.txt"; return 1; }
   # On KDE the first offer within 10 seconds after a login is left out.
-  sleep 11
+  sleep 12
   copy_and_look "copied in a package check" || { cat "$HOME/clip.log"; return 1; }
+  [ "${1-}" != stay ] || { touch "$HOME/ready"; sleep infinity; }
+}
+
+everything() {               # the entries, by content: the file itself may change when it is closed
+  sqlite3 -readonly "$HOME/.local/share/clip/history.db" 'SELECT id, title, last_copied_at FROM entry ORDER BY id'
+  cat "$HOME/.config/clip/clip.conf"
 }
 
 # ----- as root
@@ -118,10 +127,16 @@ step_install() {
   if no_upper_limit; then pass "No upper limit for Qt"; else fail "No upper limit for Qt"; fi
 }
 
-in_session() {               # as an ordinary user; 0, 1 or 70
+make_user() {                # make_user <name>
   install -m 755 "$0" /tmp/check.sh         # the checkout is not readable for others
-  useradd -m tester && mkdir -pm 700 /run/tester && chown tester /run/tester || return 70
-  runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/tester dbus-run-session -- bash /tmp/check.sh --session
+  useradd -m "$1" && mkdir -pm 700 "/run/$1" && chown "$1" "/run/$1" || return 70
+}
+as_user() {                  # as_user <name> <command...>
+  local user=$1; shift
+  runuser -u "$user" -- env HOME="/home/$user" XDG_RUNTIME_DIR="/run/$user" WAYLAND_DISPLAY=clip-check "$@"
+}
+in_session() {               # as an ordinary user; 0, 1 or 70
+  make_user tester && as_user tester dbus-run-session -- bash /tmp/check.sh --session
 }
 
 step_record() {
@@ -136,6 +151,71 @@ step_record() {
   esac
 }
 
+# The folder that is handed over, with one package.
+folder_of() {                # folder_of <name> <package>
+  mkdir -p "/tmp/$1" && cp "$2" "$here/folder/install.sh" "/tmp/$1/" && (cd "/tmp/$1" && sha256sum clip* > SHA256SUMS)
+}
+changes_to() {               # changes_to <version>: every user's Clip becomes the installed version in the same process
+  local user program
+  [ "$(installed_version)" = "$1" ] || { echo "installed is $(installed_version)"; return 1; }
+  for user in $users; do
+    for program in clip clip-recorder; do
+      until_true $((until - SECONDS)) as_user "$user" bash /tmp/check.sh --running $program >/dev/null || { echo "$program of $user does not change to $1"; ps -eo user,pid,args | grep clip; return 1; }
+    done
+    [ "$(as_user "$user" bash /tmp/check.sh --running clip)" = "${process[$user]}" ] || { echo "another process of $user"; return 1; }
+    as_user "$user" bash /tmp/check.sh --copy "copied with $1" || return 1
+    as_user "$user" bash /tmp/check.sh --has "copied in a package check" || return 1
+  done
+}
+
+step_update() {
+  local user users=tester until before; declare -A process
+  [ "$1" != debian ] || users="tester second"
+  local late=$(basename "$new" | sed 's/^clip[-_]\([0-9.]*\)-.*/\1/')
+  quietly prepare || return 70
+  folder_of 1 "$early" && folder_of 2 "$new" || return 70
+  sh /tmp/1/install.sh --yes > /tmp/first 2>&1 && grep -q '^Done: Clip 0.0.1 is installed' /tmp/first ||
+    { tail -n 40 /tmp/first; fail "Install and update with one command"; return; }
+  quietly install_desktop || return 70
+  for user in $users; do
+    make_user "$user" || return
+    as_user "$user" bash -c 'mkdir -p ~/.config/clip && printf "[history]\nmaxEntries=5000\n" > ~/.config/clip/clip.conf' || return 70
+    as_user "$user" dbus-run-session -- bash /tmp/check.sh --session stay &
+  done
+  for user in $users; do
+    until_true 90 test -e "/home/$user/ready" || { fail "Update while the installed Clip runs"; return; }
+    process[$user]=$(as_user "$user" bash /tmp/check.sh --running clip)
+  done
+
+  until=$((SECONDS + 180))
+  sh /tmp/2/install.sh --yes > /tmp/second 2>&1 && grep -q "^Done: Clip $late instead of 0.0.1. If Clip is running" /tmp/second ||
+    { tail -n 40 /tmp/second; fail "Install and update with one command"; return; }
+  pass "Install and update with one command"
+  if changes_to "$late"; then pass "Update while the installed Clip runs"; else fail "Update while the installed Clip runs"; return; fi
+
+  until=$((SECONDS + 180))
+  sh /tmp/1/install.sh --yes > /tmp/third 2>&1 || { tail -n 40 /tmp/third; fail "Going back to the earlier version"; return; }
+  if changes_to 0.0.1 && as_user tester bash /tmp/check.sh --has "copied with $late"; then pass "Going back to the earlier version"
+  else fail "Going back to the earlier version"; return; fi
+
+  before=$(as_user tester bash /tmp/check.sh --everything)
+  list_files > /tmp/files
+  if quietly remove_clip && removed_well; then pass "Removed package leaves the history"; else fail "Removed package leaves the history"; fi
+}
+
+removed_well() {
+  local left entry=/etc/xdg/autostart/org.clip.Clip.desktop user
+  left=$(grep '^/usr/' /tmp/files | while read -r file; do [ ! -f "$file" ] || echo "$file"; done)
+  [ -z "$left" ] || { echo "still there: $left"; return 1; }
+  # A desktop starts nothing, and says nothing, if the program of TryExec is missing.
+  [ ! -e $entry ] || [ ! -e "$(sed -n 's/^TryExec=//p' $entry)" ] || { echo "a login would still start something"; return 1; }
+  for user in $users; do
+    kill -TERM "${process[$user]}"         # as at the end of the session
+    until_true 10 eval "! as_user $user bash /tmp/check.sh --any" || { echo "Clip of $user does not end"; return 1; }
+  done
+  [ -n "$before" ] && [ "$(as_user tester bash /tmp/check.sh --everything)" = "$before" ] || { echo "the history or the settings have changed"; return 1; }
+}
+
 step_fits() {
   quietly prepare || return 70
   quietly install_bare "$new" || { echo "the package cannot be installed"; failed=1; return; }
@@ -147,8 +227,15 @@ step_fits() {
   in_session; case $? in 0) ;; 70) return 70 ;; *) failed=1 ;; esac
 }
 
-[ "${1-}" != --session ] || { session; exit; }
+case ${1-} in
+  --session) session "${2-}"; exit ;;
+  --running) running "$2"; exit ;;
+  --any) any_of_clip; exit ;;
+  --copy) copy_and_look "$2"; exit ;;
+  --has) [ "$(sqlite3 -readonly "$HOME/.local/share/clip/history.db" "SELECT count(*) FROM entry WHERE title = '$2'")" = 1 ] || { echo "not once in the history: $2"; exit 1; }; exit ;;
+  --everything) everything; exit ;;
+esac
 . "$here/$1/tools.sh" || exit 64
 early=$(ls "$3"/0.0.1/* 2>/dev/null) new=$(ls "$3"/new/*)
-"step_$2" || exit
+"step_$2" "$1" || exit
 exit $failed

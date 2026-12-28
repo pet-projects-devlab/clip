@@ -9,6 +9,7 @@ prepare() {
 install_bare() { apt install --no-install-recommends "$1"; }          # without recommended packages
 update_to() { apt install --no-install-recommends "$1"; }
 install_desktop() { apt install --no-install-recommends kwin-wayland wl-clipboard sqlite3 dbus-daemon util-linux; }
+remove_clip() { apt remove clip; }
 list_files() { dpkg-query -L clip; }
 own_files() { printf '%s\n' /usr/share/doc/clip/copyright /usr/share/doc/clip/changelog.Debian.gz; }
 requirements() { dpkg-query -W -f '${Pre-Depends}, ${Depends}' clip | tr ',|' '\n\n' | sed 's/^ *//; /^$/d'; }

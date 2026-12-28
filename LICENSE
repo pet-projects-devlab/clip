@@ -26,3 +26,6 @@ SOFTWARE.
 
 The GNOME extension in gnome/extension/ is not under this licence but under the
 GNU General Public License, version 2 or later (SPDX: GPL-2.0-or-later).
+
+The descriptions of KDE's Wayland interfaces in app/protocols/ are those of KDE,
+under the licence that each file names (SPDX: LGPL-2.1-or-later).

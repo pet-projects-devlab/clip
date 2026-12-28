@@ -104,7 +104,7 @@ package() {                  # package <system> <release>: build, check, put int
   for on in $system $([ "$system" != manjaro ] || echo arch); do
     # The same package on the second system.
     [ "$on" = "$system" ] || { find_system "$on" "" || return 64; say "--- the package of $built on $on"; }
-    for file in install record; do
+    for file in install record update; do
       check_step $file "$work/out"; rc=$?
       case $rc in 0) ;; 1) failed=1 ;; *) return $rc ;; esac
     done
