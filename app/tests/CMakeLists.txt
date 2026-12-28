@@ -17,6 +17,7 @@ add_executable(clip_app_tests
     gnome_extension_test.cpp
     helpers.cpp
     history_service_test.cpp
+    hotkey_rules_test.cpp
     keyboard_test.cpp
     live_list_test.cpp
     main.cpp
