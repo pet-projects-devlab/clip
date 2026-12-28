@@ -1,4 +1,5 @@
 #include "general_page.hpp"
+#include "played_paste.hpp"
 #include "recording_window_fixture.hpp"
 
 #include <QAccessible>
@@ -64,7 +65,7 @@ public:
         auto* rows = new QVBoxLayout(host.get());
         rows->setContentsMargins(0, 0, 0, 0);
         rows->addWidget(new GeneralPage({.settings = *values, .autostart = autostart, .hotkeys = hotkeys, .recording = recording.get(),
-                                         .isGnome = isGnome, .desktop = "KDE Plasma, Wayland"},
+                                         .paste = paste, .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = "KDE Plasma, Wayland"},
                                         Wording(language), look));
         new FocusRing(host.get());
         host->setPalette(paletteOf(look.colours()));
@@ -96,7 +97,8 @@ public:
 
     ChosenHotkeys hotkeys;
     const Autostart autostart{userFolder(), {systemFolder()}};
-    bool isGnome = false;
+    PlayedPasteDesktop paste;
+    bool isGnome = false, isPlasmaWayland = true;
     std::unique_ptr<Settings> values;
     std::unique_ptr<QWidget> host;
 
@@ -295,6 +297,25 @@ TEST_CASE("Facts about this computer")
         test.hotkeys.present = Hotkeys::Kind::None;
         test.hotkeys.set(noKeys, noKeys);
         says("hotkeysFact", "Горячие клавиши: на этом рабочем столе недоступны.");
+    }
+    SECTION("pasting")
+    {
+        const auto change = [&](PasteDesktop::Access access) {
+            test.paste.where = access;
+            test.paste.tellChange();
+        };
+        says("pasteFact", "Вставка в программы: работает.");
+        change(PasteDesktop::Access::Pending);
+        says("pasteFact", "Вставка в программы: проверяется.");
+        change(PasteDesktop::Access::Refused);
+        says("pasteFact", "Вставка в программы: рабочий стол её не разрешает, Clip копирует.");
+        change(PasteDesktop::Access::None); // built for another Qt
+        says("pasteFact", "Вставка в программы: нужен новый пакет Clip, пока Clip копирует.");
+        test.isPlasmaWayland = false;
+        test.openPage();
+        says("pasteFact", "Вставка в программы: на этом рабочем столе недоступна, Clip копирует.");
+        change(PasteDesktop::Access::Ready);
+        says("pasteFact", "Вставка в программы: работает.");
     }
 }
 
