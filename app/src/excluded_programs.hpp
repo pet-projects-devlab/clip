@@ -22,6 +22,8 @@ struct Exclusion {
 // The password managers that are excluded from the start.
 const QList<Exclusion>& knownManagers();
 
+bool isExcluded(const QList<Exclusion>& exclusions, const QString& id);
+
 // A program that can be excluded.
 struct Choice {
     Exclusion exclusion;

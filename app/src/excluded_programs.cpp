@@ -42,11 +42,16 @@ const QList<Exclusion>& knownManagers()
     return managers;
 }
 
+bool isExcluded(const QList<Exclusion>& exclusions, const QString& id)
+{
+    return coveringOne(exclusions, id) != nullptr;
+}
+
 QList<Choice> choices(const QList<Program>& ofHistory, const QList<recorder::DesktopEntry>& installed, const QList<Exclusion>& excluded)
 {
     QList<Choice> result;
     const auto add = [&](const QString& id, const QString& name, bool isInHistory) {
-        if (id.isEmpty() || isSame(id, clipItself) || coveringOne(excluded, id))
+        if (id.isEmpty() || isSame(id, clipItself) || isExcluded(excluded, id))
             return;
         const Exclusion* const manager = coveringOne(knownManagers(), id);
         const auto same = std::ranges::find_if(result, [&](const Choice& choice) {
