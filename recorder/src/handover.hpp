@@ -123,7 +123,7 @@ struct Goodbye { // the end is intended
 // From clip: what is not to be read. It comes before Welcome and at every change, and only to a recorder of the same version.
 // Without it a recorder reads nothing.
 struct Rules {
-    QStringList excluded; // ids of programs, without regard to case
+    QStringList excluded = {}; // ids of programs, without regard to case
     qint64 maxBytes = 64 * 1024 * 1024; // of one copy
     // Whether what Klipper puts back may ever be read. Not once a copy of an excluded program may be among it.
     bool areRefillsRead = false;
