@@ -30,7 +30,10 @@ add_executable(clip_app_tests
     program_test.cpp
     quick_window_test.cpp
     recording_window_test.cpp
+    retention_test.cpp
     row_contents_test.cpp
+    settings_test.cpp
+    settings_window_test.cpp
     texts_test.cpp
     theme_test.cpp
     tray_test.cpp

@@ -89,6 +89,7 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     connect(&m_undoTime, &QTimer::timeout, this, &MainWindow::endOffer);
     new FocusRing(this);
     connect(&m_service, &HistoryService::opened, this, &MainWindow::opened);
+    connect(&m_service, &HistoryService::entriesHidden, this, &MainWindow::entriesHidden);
 
     updateLook();
     resize(m_look.px(1150), m_look.px(750));
@@ -335,6 +336,30 @@ void MainWindow::openHotkeySettings()
         m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened), m_timings.failureNoticeMs);
 }
 
+void MainWindow::attach(Retention& retention)
+{
+    m_retention = &retention;
+    connect(&retention, &Retention::changed, this, &MainWindow::showLargeSize);
+    connect(&retention, &Retention::aboutToDeleteAll, this, &MainWindow::endOffer);
+    connect(m_notices, &Notices::dismissed, &retention, [&retention](Notices::Kind kind) {
+        if (kind == Notices::Kind::HistoryLarge)
+            retention.dismissLargeSize();
+    });
+}
+
+void MainWindow::showLargeSize()
+{
+    const std::optional<qint64> size = m_retention ? m_retention->largeSize() : std::nullopt;
+    if (!size) {
+        m_notices->hide(Notices::Kind::HistoryLarge);
+        return;
+    }
+    m_notices->show(Notices::Kind::HistoryLarge, m_wording(text::historyLarge, m_wording.size(*size)), 0,
+                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(); }});
+    if (isVisible() && !isMinimized())
+        m_retention->largeSizeSeen();
+}
+
 void MainWindow::showRecording()
 {
     const Recording::State state = m_recording->state();
@@ -392,6 +417,10 @@ void MainWindow::openMenu()
         }
         menu->addSeparator();
     }
+    QAction* settings = menu->addAction(m_wording(text::settingsMore));
+    settings->setObjectName(QStringLiteral("settings"));
+    settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
+    connect(settings, &QAction::triggered, this, &MainWindow::settingsWanted, Qt::QueuedConnection); // after the menu has gone
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
@@ -400,6 +429,11 @@ void MainWindow::openMenu()
 void MainWindow::openHistory()
 {
     m_service.open(this, {}); // the answer comes by the signal, like that of an opening nobody here has asked for
+}
+
+void MainWindow::showSettingsSetAside(const QString& keptFile)
+{
+    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile));
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -412,6 +446,8 @@ void MainWindow::opened(const Result<Opening>& opening)
         return;
     }
     m_state = State::Open;
+    if (opening.value().isEmptied)
+        forgetHistory();
     if (opening.value().damagedFile) {
         forgetHistory();
         m_notices->show(Notices::Kind::SetAside, m_wording(text::setAside, *opening.value().damagedFile));
@@ -496,6 +532,7 @@ void MainWindow::showFresh()
     show();
     raise();
     activateWindow();
+    showLargeSize();
 }
 
 void MainWindow::showWith(const QString& words)
@@ -557,6 +594,14 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep, HistoryServ
     m_isSlow = false;
     m_searchingNotice.start();
     m_applied = queryFor(m_search->text(), m_filters->filters(), m_list->today());
+    std::optional<qint64> downTo = keep && !keep->pinned ? std::optional(keep->position) : std::nullopt;
+    if (m_isForNews && keep) { // what is in view must be there again, also if the user has scrolled on from the selected entry
+        for (const int row : m_view->rowsInView()) {
+            const EntrySummary& entry = m_list->at(row);
+            if (!entry.pinned && (!downTo || entry.position < *downTo))
+                downTo = entry.position;
+        }
+    }
     m_service.list(m_applied, {}, this, [this](const Result<ListPage>& page) {
         m_isListAsked = false;
         m_searchingNotice.stop();
@@ -577,8 +622,19 @@ void MainWindow::askForList(const std::optional<EntrySummary>& keep, HistoryServ
         readingWorks(Reading::List);
         m_shown = m_applied;
         takePage(page.value(), true);
-    }, keep && !keep->pinned ? std::optional(keep->position) : std::nullopt, sender);
+    }, downTo, sender);
     refreshCounts(sender);
+}
+
+void MainWindow::entriesHidden()
+{
+    // A hidden window reads everything when it is shown, and a list that is about to be asked for is without them.
+    if (m_state != State::Open || !isVisible() || m_searchDelay.isActive())
+        return;
+    const EntrySummary* entry = selected();
+    using Sender = HistoryService::Sender;
+    const bool isUserWaiting = m_isOutdated && !m_isForNews;
+    askForList(m_isOutdated || !entry ? m_keep : std::optional(*entry), isUserWaiting ? Sender::User : Sender::Recorder);
 }
 
 void MainWindow::copySaved()
@@ -624,7 +680,9 @@ void MainWindow::takeNews(const News& news)
     const QList<EntrySummary> entries = news.pinned + news.others;
     const EntrySummary* before = selected();
     const std::optional<EntrySummary> selection = before ? std::optional(*before) : std::nullopt;
-    const Place place = this->place(entries);
+    const Place place = this->place([&](const EntrySummary& entry) {
+        return std::ranges::any_of(entries, [&](const EntrySummary& other) { return other.id == entry.id && other.position != entry.position; });
+    });
     if (!m_list->takeNews(news)) {
         askForList(selection, HistoryService::Sender::Recorder);
         return;
@@ -655,15 +713,13 @@ void MainWindow::copiedAgain(const QList<EntrySummary>& entries)
         showOffer();
 }
 
-MainWindow::Place MainWindow::place(const QList<EntrySummary>& leaving) const
+MainWindow::Place MainWindow::place(const std::function<bool(const EntrySummary&)>& isLeaving) const
 {
     const QScrollBar* bar = m_view->verticalScrollBar();
     Place place{bar->value() == bar->minimum(), bar->value()};
     for (int row = m_view->indexAt({m_view->viewport()->width() / 2, 0}).row(); row >= 0 && row < m_list->rowCount(); ++row) {
         const EntrySummary& entry = m_list->at(row);
-        const bool isLeaving = std::ranges::any_of(
-            leaving, [&](const EntrySummary& other) { return other.id == entry.id && other.position != entry.position; });
-        if (!isLeaving) {
+        if (!isLeaving || !isLeaving(entry)) {
             place.id = entry.id;
             place.bottom = m_view->visualRect(m_list->index(row)).bottom(); // its top changes with the heading
             break;
@@ -683,7 +739,11 @@ void MainWindow::takePage(const ListPage& page, bool isFirst)
 {
     const std::optional<bool> waitingCopy = m_waitingCopy;
     const int scrolled = m_view->verticalScrollBar()->value();
-    const std::optional<Place> held = isFirst && m_isForNews && m_keep ? std::optional(place()) : std::nullopt;
+    const auto isGone = [&](const EntrySummary& entry) {
+        const QList<EntrySummary>& group = entry.pinned ? page.pinned : page.others;
+        return std::ranges::find(group, entry.id, &EntrySummary::id) == group.end();
+    };
+    const std::optional<Place> held = isFirst && m_isForNews && m_keep ? std::optional(place(isGone)) : std::nullopt;
     if (isFirst) {
         m_list->setWords(m_shown.words);
         m_list->reset(page);
@@ -1264,6 +1324,10 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     case Qt::Key_F:
         m_search->setFocus();
         m_search->selectAll();
+        return true;
+    case Qt::Key_Comma:
+        if (!event->isAutoRepeat())
+            emit settingsWanted();
         return true;
     case Qt::Key_P:
         if (!event->isAutoRepeat())

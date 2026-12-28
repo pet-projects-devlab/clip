@@ -58,6 +58,9 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
     m_pause->setObjectName(QStringLiteral("pause"));
     connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
     m_menu.addSeparator();
+    QAction* settings = m_menu.addAction(m_wording(text::settingsMore));
+    settings->setObjectName(QStringLiteral("settings"));
+    connect(settings, &QAction::triggered, this, &Tray::settingsWanted);
     QAction* quit = m_menu.addAction(m_wording(text::quit));
     quit->setObjectName(QStringLiteral("quit"));
     // Later, because it takes away the icon whose message is being handled.

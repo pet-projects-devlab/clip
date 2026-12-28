@@ -89,6 +89,7 @@ private:
     void startSearch();
     void askForList();
     void takePage(const ListPage& page);
+    void entriesHidden();
     void askForNews();
     void countMatches();
     void showNumber();

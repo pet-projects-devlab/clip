@@ -56,6 +56,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
     });
     connect(&m_scheme, &SchemeSource::changed, this, &QuickWindow::updateLook);
     connect(&m_service, &HistoryService::opened, this, &QuickWindow::opened);
+    connect(&m_service, &HistoryService::entriesHidden, this, &QuickWindow::entriesHidden);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
     connect(&m_contents, &RowContents::changed, this, [this](qint64 id) {
         if (const int row = m_list->rowOf(id); row >= 0)
@@ -351,7 +352,7 @@ void QuickWindow::opened(const Result<Opening>& opening)
         updateKeys();
         return;
     }
-    if (opening.value().damagedFile)
+    if (opening.value().damagedFile || opening.value().isEmptied)
         m_waiting.clear(); // the keys were meant for other entries
     startSearch();
 }
@@ -442,6 +443,33 @@ void QuickWindow::copySaved()
 {
     m_hasNews = true;
     askForNews();
+}
+
+void QuickWindow::entriesHidden()
+{
+    if (!isVisible() || m_isOutdated || m_isBusy)
+        return; // a list that is still to come is without them
+    // The rows stay usable meanwhile: a digit means the row that the user sees.
+    m_hasNews = m_areNewsAsked = false; // the list holds them, and the service drops what is on its way
+    Query query;
+    query.words = m_words;
+    m_service.list(query, {}, this, [this](const Result<ListPage>& page) {
+        if (!page || m_isOutdated || m_isBusy)
+            return;
+        const int row = m_view->currentIndex().row(), above = row - firstInView();
+        const bool isTouched = m_isTouched;
+        const qint64 id = row >= 0 ? m_list->at(row).id : 0;
+        takePage(page.value());
+        if (!isTouched || m_list->rowCount() == 0)
+            return;
+        // What the user has chosen keeps its place, or its neighbour takes it.
+        const int kept = m_list->rowOf(id);
+        const int now = kept >= 0 ? kept : std::clamp(row, 0, m_list->rowCount() - 1);
+        select(now);
+        m_view->verticalScrollBar()->setValue(now - above);
+        updateKeys();
+        showRowContents();
+    }, {}, HistoryService::Sender::Recorder);
 }
 
 void QuickWindow::askForNews()

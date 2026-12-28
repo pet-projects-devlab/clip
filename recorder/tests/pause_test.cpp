@@ -1,4 +1,5 @@
 #include "recording_fixture.hpp"
+#include "retention.hpp"
 
 using namespace clip;
 using namespace clip::handover;
@@ -137,4 +138,52 @@ TEST_CASE("Recorder of another version is replaced")
     CHECK(eventually([&] { return finish == 1 && settled == 1; }));
     CHECK(eventually([&] { return clip.isReady; }, 4'000)); // its own one
     CHECK(clip.titles() == QStringList{"from before the update"});
+}
+
+TEST_CASE("Copies that wait are cleared too")
+{
+    ClipRecording clip;
+    const QTemporaryDir folder;
+    app::Settings settings(folder.path() + "/clip.conf");
+    app::Retention retention(*clip.service, clip.recording.get(), settings);
+    Database other(clip.file.path(), SQLITE_OPEN_READWRITE);
+    other.exec("BEGIN IMMEDIATE");
+    const Offering first({"--text", "one"});
+    REQUIRE(eventually([&] { return clip.copies.size() == 1; }));
+    const Offering second({"--text", "two"});
+    REQUIRE(eventually([&] { return clip.copies.size() == 2; }));
+    HistoryStore::Range lastHour;
+    lastHour.fromMs = QDateTime::currentMSecsSinceEpoch() - 3'600'000;
+    retention.clear(lastHour);
+    other.exec("ROLLBACK");
+    REQUIRE(clip.saved());
+    QTest::qWait(500);
+    CHECK(clip.titles().isEmpty());
+    const Offering next({"--text", "afterwards"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"afterwards"}; }));
+    CHECK(clip.recording->report() == app::Recording::Report());
+}
+
+TEST_CASE("Cleared content does not come back")
+{
+    ClipRecording clip;
+    const QTemporaryDir folder;
+    app::Settings settings(folder.path() + "/clip.conf");
+    auto offer = std::make_unique<Offering>(QStringList{"--text", "private"});
+    clip.wait(1);
+    REQUIRE(clip.titles() == QStringList{"private"});
+    {
+        app::Retention retention(*clip.service, clip.recording.get(), settings);
+        HistoryStore::Range lastHour;
+        lastHour.fromMs = QDateTime::currentMSecsSinceEpoch() - 3'600'000;
+        SECTION("the last hour") { retention.clear(lastHour); }
+        SECTION("everything") { retention.deleteAll(); }
+        REQUIRE(eventually([&] { return clip.titles().isEmpty(); }));
+    }
+    clip.stop();
+    clip.start();
+    QTest::qWait(300);
+    CHECK(clip.titles().isEmpty());
+    offer = std::make_unique<Offering>(QStringList{"--text", "next"});
+    CHECK(eventually([&] { return clip.titles() == QStringList{"next"}; }));
 }

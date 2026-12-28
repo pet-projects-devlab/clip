@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -31,9 +32,6 @@ StoreError systemError()
     }
 }
 
-namespace {
-
-// Creates a folder and those above it if they are missing, all for the user alone.
 void createFolder(const QString& folder)
 {
     if (QFileInfo::exists(folder))
@@ -42,6 +40,8 @@ void createFolder(const QString& folder)
     if (::mkdir(QFile::encodeName(folder).constData(), 0700) != 0 && errno != EEXIST)
         throw systemError();
 }
+
+namespace {
 
 // Creates the folder and an empty file if they are missing. An existing file is not opened here: closing it
 // would drop the locks of a store that this process already has open on it.
@@ -58,8 +58,8 @@ void createFile(const QString& path)
         throw systemError();
 }
 
-// Refuses files that are not ours or too new, without changing anything in them.
-// Returns whether the history still has to be created.
+} // namespace
+
 bool checkOwner(const QString& path, std::size_t knownVersion)
 {
     // `immutable` keeps SQLite from creating files beside a foreign database. With a write-ahead log the
@@ -77,6 +77,8 @@ bool checkOwner(const QString& path, std::size_t knownVersion)
         throw StoreError::NewerVersion;
     return false;
 }
+
+namespace {
 
 void restrictMode(const QString& path, mode_t mode)
 {
@@ -300,6 +302,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path)
 Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const SchemaSteps& steps)
 {
     try {
+        Private::finishReplacement(path);
         return Opened{openFile(path, steps), std::nullopt};
     } catch (const SqliteError& error) {
         if (storeError(error) != StoreError::Damaged)
@@ -314,6 +317,7 @@ Result<HistoryStore::Opened> HistoryStore::open(const QString& path, const Schem
 Result<HistoryStore::Opened> HistoryStore::replaceDamaged(const QString& path)
 {
     try {
+        Private::removeUnfinishedCopy(path); // beside a missing history it would mean something else
         const QString damagedFile = putAside(path);
         return Opened{openFile(path, schemaSteps()), damagedFile};
     } catch (const SqliteError& error) {
@@ -336,13 +340,19 @@ std::unique_ptr<HistoryStore> HistoryStore::openFile(const QString& path, const 
     upgradeSchema(db, steps);
     if (!priv->withIndexRepair([&] { return priv->indexAnswers(); }))
         priv->rebuildIndex();
-    priv->lastDeletion = priv->endedDeletion = db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL");
+    // Never below 0: entries that are gone for good have the numbers of their reason.
+    priv->lastDeletion = priv->endedDeletion
+        = std::max<qint64>(0, db.number("SELECT max(deletion) FROM entry WHERE deletion IS NOT NULL"));
     try {
-        priv->withIndexRepair([&] { priv->eraseDeleted(priv->endedDeletion); });
+        // More would make the opening slow.
+        priv->withIndexRepair([&] {
+            if (priv->areLeftoversFew())
+                priv->eraseSome(Private::fewEntries, {});
+        });
         priv->cleanUp(Private::busyWaitMs);
     } catch (const SqliteError& error) {
         // Neither another process nor a full disk is a reason to refuse the history. What is deleted stays
-        // hidden, and the next erase or opening finishes the work.
+        // hidden, and the pieces finish the work.
         if (storeError(error) != StoreError::Busy && storeError(error) != StoreError::DiskFull)
             throw;
     }
@@ -415,7 +425,7 @@ Result<qint64> HistoryStore::add(const NewEntry& copy)
         }
         transaction.commit();
 
-        if (d->cleanUpPending) {
+        if (d->cleanUpPending && !d->isLogLarge()) {
             try {
                 d->cleanUp(0);
             } catch (const SqliteError&) {
@@ -487,19 +497,46 @@ Result<void> HistoryStore::erase(qint64 deletion)
 
 void HistoryStore::Private::eraseDeleted(qint64 deletion)
 {
-    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion = ? OR deletion <= ?)", deletion, endedDeletion) == 0)
+    if (db.number("SELECT EXISTS (SELECT 1 FROM entry WHERE deletion = ?)", deletion) == 0)
         return;
-    Transaction transaction(db);
+    try {
+        Transaction transaction(db);
+        chooseDoomed(integers(db.prepare("SELECT id FROM entry WHERE deletion = ?", deletion)));
+        // Taking a text out of the index costs fifty to a hundred times as much as putting one in, so for much text it is
+        // quicker to index the rest anew.
+        eraseDoomed(isMuch(db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)"),
+                           db.number("SELECT sum(octet_length(folded)) FROM entry_text")));
+        transaction.commit();
+    } catch (const SqliteError&) {
+        failedDeletions << deletion;
+        settleFailed();
+        throw;
+    }
+}
+
+void HistoryStore::Private::settleFailed()
+{
+    for (auto deletion = failedDeletions.begin(); deletion != failedDeletions.end();) {
+        try {
+            db.run("UPDATE entry SET deletion = ? WHERE deletion = ?", static_cast<int>(Reason::Limit), *deletion);
+            deletion = failedDeletions.erase(deletion);
+        } catch (const SqliteError&) {
+            return; // the next piece tries again; until then it stays hidden
+        }
+    }
+}
+
+void HistoryStore::Private::chooseDoomed(const QList<qint64>& ids)
+{
     db.exec("CREATE TEMP TABLE IF NOT EXISTS doomed(id INTEGER PRIMARY KEY); DELETE FROM doomed");
-    db.run("INSERT INTO doomed SELECT id FROM entry WHERE deletion = ? OR deletion <= ?", deletion, endedDeletion);
+    for (const qint64 id : ids)
+        db.run("INSERT INTO doomed VALUES (?)", id);
+}
+
+void HistoryStore::Private::eraseDoomed(bool refill)
+{
     const QList<qint64> payloads
         = integers(db.prepare("SELECT DISTINCT payload_id FROM entry_format WHERE entry_id IN (SELECT id FROM doomed)"));
-    // Taking a text out of the index costs fifty to a hundred times as much as putting one in, so for much text it is
-    // quicker to index the rest anew.
-    const qint64 doomedBytes
-        = db.number("SELECT sum(octet_length(folded)) FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
-    const bool refill = doomedBytes > 100'000
-        && doomedBytes > db.number("SELECT sum(octet_length(folded)) FROM entry_text") / 100;
     if (refill)
         db.exec("DROP TRIGGER entry_text_removed");
     db.exec("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM doomed)");
@@ -516,18 +553,29 @@ void HistoryStore::Private::eraseDeleted(qint64 deletion)
     removeUnused(db, payloads);
     cleanUpPending = true;
     markRewriteDue();
-    transaction.commit();
 }
 
-void HistoryStore::Private::cleanUp(int waitMs)
+void HistoryStore::Private::cleanUp(int waitMs, const std::stop_token& stop)
 {
     sqlite3_busy_timeout(db.handle(), waitMs);
     const auto restoreWait = qScopeGuard([this] { sqlite3_busy_timeout(db.handle(), busyWaitMs); });
-    db.exec("PRAGMA incremental_vacuum");
+    const Stoppable stoppable(db, stop);
+    // Writing back the log does not look at the progress handler.
+    const std::stop_callback interrupt(stop, [this] { sqlite3_interrupt(db.handle()); });
+    db.exec("PRAGMA incremental_vacuum(2000)");
+    throwIfStopped(stop);
+    reached(EraseStep::Vacuumed);
     Statement checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)");
     if (checkpoint.step() && checkpoint.integer(0) != 0)
         throw SqliteError{SQLITE_BUSY};
-    cleanUpPending = false;
+    reached(EraseStep::WrittenBack);
+    cleanUpPending = db.number("PRAGMA freelist_count") > 0;
+    db.exec("PRAGMA wal_autocheckpoint = 1000"); // eraseTexts() has switched it off
+}
+
+bool HistoryStore::Private::isLogLarge() const
+{
+    return isErasingInPieces && QFileInfo(path + walSuffix).size() > 16'000'000;
 }
 
 } // namespace clip

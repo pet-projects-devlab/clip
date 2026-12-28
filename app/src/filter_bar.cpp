@@ -203,24 +203,24 @@ void FilterBar::openTimeMenu()
     openMenu(menu, m_time);
 }
 
-void FilterBar::openDates()
+void askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
+                 std::function<void(QDate, QDate)> chosen)
 {
-    auto* dialog = new QDialog(this);
+    auto* dialog = new QDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(m_wording(text::datesTitle));
-    const bool hasDates = m_filters.time == TimeChoice::Dates;
-    auto* first = calendar(QStringLiteral("firstDay"), hasDates ? m_filters.firstDay : m_today, m_today, m_wording, m_look);
-    auto* last = calendar(QStringLiteral("lastDay"), hasDates ? m_filters.lastDay : m_today, m_today, m_wording, m_look);
+    dialog->setWindowTitle(wording(text::datesTitle));
+    auto* first = calendar(QStringLiteral("firstDay"), firstDay, today, wording, look);
+    auto* last = calendar(QStringLiteral("lastDay"), lastDay, today, wording, look);
 
     auto* rows = new QVBoxLayout(dialog);
-    rows->setContentsMargins(m_look.px(16), m_look.px(16), m_look.px(16), m_look.px(16));
-    rows->setSpacing(m_look.px(16));
+    rows->setContentsMargins(look.px(16), look.px(16), look.px(16), look.px(16));
+    rows->setSpacing(look.px(16));
     auto* calendars = new QHBoxLayout;
-    calendars->setSpacing(m_look.px(16));
+    calendars->setSpacing(look.px(16));
     for (const auto& [text, widget] : {std::pair(&text::firstDay, first), std::pair(&text::lastDay, last)}) {
         auto* column = new QVBoxLayout;
         auto* label = new Label({}, 13, &Colours::mute, QFont::DemiBold);
-        label->setText(m_wording(*text));
+        label->setText(wording(*text));
         column->addWidget(label);
         column->addWidget(widget);
         calendars->addLayout(column);
@@ -229,25 +229,34 @@ void FilterBar::openDates()
     auto* buttons = new QHBoxLayout;
     buttons->addStretch();
     auto* cancel = new Button(Button::Kind::Normal, QStringLiteral("cancel"));
-    cancel->setLabel(m_wording(text::cancel));
+    cancel->setLabel(wording(text::cancel));
     auto* choose = new Button(Button::Kind::Main, QStringLiteral("choose"));
-    choose->setLabel(m_wording(text::choose));
+    choose->setLabel(wording(text::choose));
     buttons->addWidget(cancel);
     buttons->addWidget(choose);
     rows->addLayout(buttons);
 
-    connect(cancel, &Button::clicked, dialog, &QDialog::reject);
-    connect(choose, &Button::clicked, dialog, &QDialog::accept);
-    connect(dialog, &QDialog::accepted, this, [=, this] {
-        Filters filters = m_filters;
-        filters.time = TimeChoice::Dates;
+    QObject::connect(cancel, &Button::clicked, dialog, &QDialog::reject);
+    QObject::connect(choose, &Button::clicked, dialog, &QDialog::accept);
+    QObject::connect(dialog, &QDialog::accepted, dialog, [=] {
         const QDate one = first->selectedDate(), other = last->selectedDate();
-        filters.firstDay = std::min(one, other);
-        filters.lastDay = std::max(one, other);
-        set(filters);
+        chosen(std::min(one, other), std::max(one, other));
     });
-    applyLook(dialog, m_look);
+    applyLook(dialog, look);
     dialog->open();
+}
+
+void FilterBar::openDates()
+{
+    const bool hasDates = m_filters.time == TimeChoice::Dates;
+    askForDates(this, m_wording, m_look, m_today, hasDates ? m_filters.firstDay : m_today, hasDates ? m_filters.lastDay : m_today,
+                [this](QDate first, QDate last) {
+                    Filters filters = m_filters;
+                    filters.time = TimeChoice::Dates;
+                    filters.firstDay = first;
+                    filters.lastDay = last;
+                    set(filters);
+                });
 }
 
 void FilterBar::showPrograms(const QList<Program>& programs)

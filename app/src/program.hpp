@@ -6,9 +6,13 @@
 #include "plasma_windows.hpp"
 #include "quick_window.hpp"
 #include "recording.hpp"
+#include "retention.hpp"
+#include "settings.hpp"
+#include "settings_window.hpp"
 #include "tray.hpp"
 
 #include <QObject>
+#include <QPointer>
 
 #include <functional>
 #include <memory>
@@ -26,20 +30,24 @@ public:
         NoAnswer // another Clip runs, but it does not react
     };
 
-    ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {});
+    ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings = {},
+            const QString& settingsPath = defaultSettingsPath());
     ~ClipApp() override;
 
-    enum class Show { Window, Quick, Nothing };
+    enum class Show { Window, Quick, Settings, Nothing };
     Start start(Show show = Show::Window);
     MainWindow& window() { return *m_window; }
     HistoryService& service() { return *m_service; }
     Recording& recording() { return *m_recording; }
+    Retention& retention() { return *m_retention; } // while it runs
+    SettingsWindow* settingsWindow() const { return m_settingsWindow; }
 
     // Closes the window, saves the waiting copies and ends both programs; then comes finished().
     void quit();
 
     // Called by a further start.
     void activate(const QString& token);
+    void openSettings(const QString& token = {});
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
 
@@ -48,6 +56,7 @@ signals:
 
 private:
     void openFromTray();
+    static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     bool isWindowVisible() const; // one of them
 
@@ -57,6 +66,10 @@ private:
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
     const Wording m_wording;
+    const QString m_settingsPath;
+    std::unique_ptr<Settings> m_settings; // these two while it runs
+    std::unique_ptr<Retention> m_retention;
+    QPointer<SettingsWindow> m_settingsWindow;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
     std::unique_ptr<Hotkeys> m_hotkeys;

@@ -412,7 +412,8 @@ TEST_CASE("Copy during a rewrite is saved")
     }
     SECTION("asked at any moment")
     {
-        for (int moment = 0; moment < 60; ++moment) {
+        // On a busy computer none is done after 60 ms; then the moments go on, further and further apart.
+        for (int moment = 0; moment < 60 || (finished == 0 && moment < 5'000); moment += 1 + moment / 60 * moment / 4) {
             StoreAccess::database(*store).exec("UPDATE upkeep SET rewrite_due = 1");
             std::stop_source stop;
             std::jthread window([&] {
