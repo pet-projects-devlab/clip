@@ -169,6 +169,10 @@ void put(QDataStream&, const Pong&) {}
 void take(QDataStream&, Pong&) {}
 void put(QDataStream& out, const Goodbye& m) { put(out, m.reason); }
 void take(QDataStream& in, Goodbye& m) { readEnum(in, m.reason, Farewell::GaveUp); }
+void put(QDataStream& out, const AreYouCurrent& m) { out << m.number; }
+void take(QDataStream& in, AreYouCurrent& m) { in >> m.number; }
+void put(QDataStream& out, const Current& m) { out << m.number << m.copy; }
+void take(QDataStream& in, Current& m) { in >> m.number >> m.copy; }
 
 // An empty message of the type with this number.
 std::optional<Message> messageOfType(quint8 type)

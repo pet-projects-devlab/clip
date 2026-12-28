@@ -1,4 +1,5 @@
 #include "helpers.hpp"
+#include "played_paste.hpp"
 #include "window_fixture.hpp"
 
 #include <QClipboard>
@@ -40,11 +41,18 @@ bool says(const WindowTest& test, const char* notice, const QString& words)
 
 TEST_CASE("Copy with all formats")
 {
+    PlayedPaste played;
     WindowTest test;
     prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(copyOf(rich))); });
     test.timings.copiedNoticeMs = 300;
     test.open();
-    test.press(Qt::Key_Return);
+    test.window->attach(played.desktop, played.paste);
+    if (GENERATE(true, false)) {
+        test.press(Qt::Key_Return); // without a program to paste into
+    } else {
+        played.desktop.before = PlayedPasteDesktop::target();
+        test.press(Qt::Key_C, Qt::ControlModifier);
+    }
     REQUIRE(says(test, "copied", "Скопировано"));
     const auto found = pasted();
     for (const Format& format : rich)
@@ -61,6 +69,7 @@ TEST_CASE("Copy with all formats")
     test.click("copy");
     REQUIRE(says(test, "copied", "Скопировано"));
     CHECK(QApplication::clipboard()->mimeData()->data("text/rtf") == rich[2].data);
+    CHECK(played.desktop.sent.isEmpty());
 }
 
 TEST_CASE("Copy without formatting")

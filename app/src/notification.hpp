@@ -15,10 +15,15 @@ class CopyNotification : public QObject {
 public:
     explicit CopyNotification(const QDBusConnection& bus = QDBusConnection::sessionBus()) : m_bus(bus) {}
     void show(const QString& words);
+    void withdraw(); // the last one, if it is still there
 
 private:
+    void close(uint id);
+
     QDBusConnection m_bus;
-    uint m_id = 0; // of the last one
+    uint m_id = 0;             // of the last one
+    quint64 m_number = 0;      // of the last one that has been sent
+    quint64 m_withdrawnTo = 0; // up to this one they are not wanted any more
 };
 
 // Tells once in a login that GNOME's extension does not work, unless the window has told it already.
