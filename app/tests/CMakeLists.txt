@@ -18,6 +18,7 @@ add_executable(clip_app_tests
     helpers.cpp
     history_service_test.cpp
     keyboard_test.cpp
+    late_readers_test.cpp
     live_list_test.cpp
     main.cpp
     main_window_test.cpp
@@ -34,6 +35,7 @@ add_executable(clip_app_tests
     row_contents_test.cpp
     settings_test.cpp
     settings_window_test.cpp
+    target_pipes_test.cpp
     texts_test.cpp
     theme_test.cpp
     tray_test.cpp
