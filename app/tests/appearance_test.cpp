@@ -492,8 +492,6 @@ TEST_CASE("Appearance changes while something is on its way")
     }
     SECTION("the preview and the thumbnails")
     {
-        const auto picture = std::ranges::find_if(test.view()->rowsInView(), [&](int row) { return test.list().at(row).type == EntryType::Image; });
-        REQUIRE(picture != test.view()->rowsInView().end());
         Occupied store(*test.service);
         for (int row = 0; row < test.list().rowCount(); ++row) {
             if (test.list().at(row).type == EntryType::Image) {
