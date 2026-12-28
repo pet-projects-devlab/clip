@@ -19,7 +19,7 @@ using clip::test::eventually;
 
 namespace {
 
-constexpr PasteTimings quick{.gapMs = 10, .settleMs = 10, .limitMs = 250, .againMs = 10, .choiceMs = 900, .lateMs = 600};
+constexpr PasteTimings quick{.gapMs = 10, .settleMs = 10, .limitMs = 250, .againMs = 10, .choiceMs = 900, .ownKeysMs = 500, .lateMs = 600};
 const Target target{"window 1", "org.example.target", "", "Target", 42};
 
 // Records every key; its answers come later, as those of a real desktop.

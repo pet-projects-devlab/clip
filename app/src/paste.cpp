@@ -11,7 +11,6 @@ namespace clip::app {
 
 namespace {
 
-constexpr qint64 ownKeysTime = 500'000; // microseconds until a call cannot come from Clip's own keys any more
 constexpr qint64 pipeSize = 4'096; // so much always fits, so handing it over never waits
 
 QString nameOf(PasteKeys keys)
@@ -275,7 +274,7 @@ void Paste::finish(Outcome outcome)
 
 bool Paste::mayHavePressed() const
 {
-    return m_step == Step::Sending || m_step == Step::Proof || (m_keysUpAt && monotonicNow() < *m_keysUpAt + ownKeysTime);
+    return m_step == Step::Sending || m_step == Step::Proof || (m_keysUpAt && monotonicNow() < *m_keysUpAt + m_timings.ownKeysMs * qint64{1'000});
 }
 
 void Paste::takeOver()

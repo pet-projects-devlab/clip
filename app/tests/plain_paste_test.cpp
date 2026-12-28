@@ -123,7 +123,7 @@ TEST_CASE("Copy made just before the function")
     const bool isWayland = GENERATE(true, false);
     INFO((isWayland ? "KWin" : "X11"));
     Desktop desktop(isWayland);
-    PastingClip test(desktop, {"the one before"});
+    PastingClip test(desktop, {"the one before"}, "paste-own-keys=50");
     PasteTarget target(desktop, {"--takes", "text"});
     int count = 0;
     for (const int ms : {0, 5, 50}) {
@@ -138,7 +138,7 @@ TEST_CASE("Copy made just before the function")
             INFO("told: " << test.told().join(u'|').toStdString() << ", pasted: " << target.pasted().size());
             REQUIRE(isThere);
             REQUIRE(target.pasted().size() == count);
-            QTest::qWait(600); // until the function may be called again
+            QTest::qWait(100); // until the function may be called again
         }
     }
     CHECK(test.told().isEmpty());

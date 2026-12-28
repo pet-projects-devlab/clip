@@ -56,6 +56,7 @@ struct PasteTimings {
     int limitMs = handover::timeFor("paste-limit", 1'000); // of each step
     int againMs = 50;                               // until something is asked again
     int choiceMs = 3'000;                           // from the choice; no keys later than that
+    int ownKeysMs = handover::timeFor("paste-own-keys", 500); // from the keys, until a call cannot come from them any more
     int lateMs = handover::timeFor("paste-late", 10'000); // from the keys, until a request means nothing any more
 };
 
