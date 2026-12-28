@@ -99,6 +99,8 @@ std::optional<Process> processOf(qint64 pid)
 
 bool isKWin(const Process& process) { return process.name.startsWith("kwin_wayland"); }
 
+} // namespace
+
 bool isAtOrBelow(qint64 pid, qint64 ancestor)
 {
     for (int depth = 0; ancestor > 0 && pid > 1 && depth < 50; ++depth) {
@@ -109,6 +111,8 @@ bool isAtOrBelow(qint64 pid, qint64 ancestor)
     }
     return false;
 }
+
+namespace {
 
 // The other processes of the user, the likely readers first.
 QList<qint64> inOrder(qint64 target)

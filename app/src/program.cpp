@@ -1,5 +1,6 @@
 #include "program.hpp"
 #include "paste_kwin.hpp"
+#include "paste_x11.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -65,12 +66,20 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_wording(language)
 {
     m_scheme.followDesktop();
+    const auto entries = [this] { return m_window->icons().entries(); };
     if (KWindowSystem::isPlatformWayland())
-        m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, [this] { return m_window->icons().entries(); });
+        m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, entries);
+    else if (KWindowSystem::isPlatformX11())
+        m_pasteDesktop = std::make_unique<PasteX11>(entries);
     else
         m_pasteDesktop = std::make_unique<NoPasteDesktop>();
     m_paste = std::make_unique<Paste>(*m_pasteDesktop);
-    if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
+    connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
+        std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
+    });
+    if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
+        m_paste->findReaderWith([](qint64) {}, [x11](const std::function<void(ReaderIs)>& answer) { x11->findReader(answer); });
+    } else if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
         m_readers = std::make_unique<ReaderLookup>();
         m_paste->findReaderWith([this](qint64 pid) { m_readers->prepare(pid); }, [this](const std::function<void(ReaderIs)>& answer) {
             m_readers->find([answer](Reader reader) {
@@ -81,9 +90,6 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
                 case Reader::Kind::NotFound: answer(ReaderIs::Unknown); break;
                 }
             });
-        });
-        connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
-            std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
         });
     }
     m_window->icons().prepare();
@@ -137,6 +143,7 @@ ClipApp::Start ClipApp::start(Show show)
             break;
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
+            m_pasteDesktop->releaseLeftKeys();
             m_recording->start();
             m_tray = std::make_unique<Tray>(*m_recording, m_wording);
             connect(m_tray.get(), &Tray::openWanted, this, &ClipApp::openFromTray);

@@ -1,6 +1,7 @@
 #include "paste.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <utility>
 
 namespace clip::app {
@@ -69,7 +70,7 @@ void Paste::begin(const PasteRequest& request, std::function<bool()> areKeysRele
     m_areKeysReleasedInWindow = std::move(areKeysReleasedInWindow);
     m_end = QDeadlineTimer(m_timings.choiceMs, Qt::PreciseTimer);
     m_isReleased = m_isKeyFree = m_isCopied = m_isWindowClosed = false;
-    m_pressedAt = 0;
+    m_pressedAt = m_heldMs = 0;
     m_asked.clear();
     m_step = Step::Waiting;
     m_limit.start(m_timings.limitMs);
@@ -150,6 +151,7 @@ void Paste::sent(const Sent& sent)
     case Sent::Result::Done: break;
     }
     m_pressedAt = sent.pressedAt;
+    m_heldMs = (monotonicNow() - m_pressedAt) / 1'000;
     m_step = Step::Proof;
     judge();
     if (m_step != Step::Proof)
@@ -229,6 +231,9 @@ void Paste::limitReached()
 
 void Paste::finish(Outcome outcome)
 {
+    if (handover::timeFor("log", 0) != 0)
+        std::fprintf(stderr, "clip: paste program=%s outcome=%d requests=%d held=%lld ms\n", qUtf8Printable(m_request.target.program),
+                     static_cast<int>(outcome), static_cast<int>(m_asked.size()), static_cast<long long>(m_heldMs));
     m_limit.stop();
     m_again.stop();
     m_step = outcome == Outcome::NotTaken ? Step::Late : Step::Idle;

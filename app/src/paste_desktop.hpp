@@ -83,6 +83,8 @@ public:
     virtual void send(const Target& target, PasteKeys keys, QDeadlineTimer end, std::function<void(Sent)> done) = 0;
     // Clip is about to hand over so much that the keys would stay down for long: ends the sending before it returns.
     virtual void releaseEarly() {}
+    // Those of a Clip that has crashed, where the desktop does not do it by itself.
+    virtual void releaseLeftKeys() {}
     // Releases what is down. `done` is not called any more.
     virtual void cancel() = 0;
 

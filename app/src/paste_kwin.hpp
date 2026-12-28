@@ -5,6 +5,10 @@
 
 namespace clip::app {
 
+quint32 codeOf(PasteKey key); // its number in evdev
+// Whether these keys are a global shortcut of Plasma, also of Plasma on X11. The answer comes later.
+void askGlobalShortcut(PasteKeys keys, QObject* context, std::function<void(bool)> answer);
+
 // Pastes on KDE Wayland, through KWin's own interfaces for windows and keys.
 class PasteKWin : public KeyPasteDesktop {
     Q_OBJECT

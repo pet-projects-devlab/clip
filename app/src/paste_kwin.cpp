@@ -13,8 +13,6 @@
 
 namespace clip::app {
 
-namespace {
-
 quint32 codeOf(PasteKey key)
 {
     switch (key) {
@@ -25,6 +23,8 @@ quint32 codeOf(PasteKey key)
     }
     return 0;
 }
+
+namespace {
 
 QKeyCombination combinationOf(PasteKeys keys)
 {
@@ -96,7 +96,7 @@ void PasteKWin::askReleased(std::function<void(bool)> answer)
 }
 
 // A key that Clip sends would call the global shortcut, too. KGlobalAccel's own function waits for the answer.
-void PasteKWin::askTaken(PasteKeys keys, std::function<void(bool)> answer)
+void askGlobalShortcut(PasteKeys keys, QObject* context, std::function<void(bool)> answer)
 {
     QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"), QStringLiteral("/kglobalaccel"),
                                                        QStringLiteral("org.kde.KGlobalAccel"), QStringLiteral("globalShortcutsByKey"));
@@ -113,8 +113,8 @@ void PasteKWin::askTaken(PasteKeys keys, std::function<void(bool)> answer)
     equal << 0;
     equal.endStructure();
     call << QVariant::fromValue(sequence) << QVariant::fromValue(equal);
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, answer = std::move(answer)] {
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), context);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, context, [watcher, answer = std::move(answer)] {
         watcher->deleteLater();
         bool isTaken = false;
         if (const QDBusMessage reply = watcher->reply(); reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
@@ -127,6 +127,8 @@ void PasteKWin::askTaken(PasteKeys keys, std::function<void(bool)> answer)
         answer(isTaken); // without the service there are no global shortcuts
     });
 }
+
+void PasteKWin::askTaken(PasteKeys keys, std::function<void(bool)> answer) { askGlobalShortcut(keys, this, std::move(answer)); }
 
 void PasteKWin::check(const Target& target, const QSet<PasteKey>& own, std::function<void(Check)> answer)
 {

@@ -90,6 +90,7 @@ private:
     bool m_isCopied = false;
     bool m_isWindowClosed = false;
     qint64 m_pressedAt = 0;
+    qint64 m_heldMs = 0; // from then until every key was up
     QList<Asked> m_asked; // since the keys were begun
     std::function<void(qint64)> m_prepareReader;
     FindReader m_findReader;

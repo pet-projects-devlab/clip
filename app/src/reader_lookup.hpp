@@ -26,6 +26,8 @@ struct Reader {
     qint64 pid = 0;
 };
 
+bool isAtOrBelow(qint64 pid, qint64 ancestor); // of processes
+
 // Finds out on Wayland who asks for the clipboard, by the open files of the user's processes. Nobody waits for it
 // longer than a moment.
 class ReaderLookup : public QObject {
