@@ -76,6 +76,8 @@ std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording)
     return std::make_unique<NoHotkeys>();
 }
 
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop&) { return std::make_unique<NoHotkeys>(); }
+
 bool mayAskForHotkey(HotkeyNote note, bool hasOtherOwner)
 {
     return note == HotkeyNote::Works || !hasOtherOwner;

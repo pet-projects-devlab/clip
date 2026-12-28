@@ -102,7 +102,7 @@ public:
         // Qt gives the socket its final name only after it is open, and the system lists the first one.
         const QByteArray folder = ' ' + QFile::encodeName(environment.value("XDG_RUNTIME_DIR") + "/clip/");
         for (const QByteArray& line : bytesOf("/proc/net/unix").split('\n'))
-            connections += line.contains(folder) && !line.contains("extension.sock") && line.simplified().split(' ').value(5) == "03";
+            connections += line.contains(folder) && !line.contains("extension.sock") && !line.contains("window.sock") && line.simplified().split(' ').value(5) == "03";
         return connections == 1 && clips().size() == 1 && recorders().size() == 1;
     }
 

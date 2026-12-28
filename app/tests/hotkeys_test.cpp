@@ -267,6 +267,19 @@ TEST_CASE("Menu names the hotkeys")
     }
     SECTION("on GNOME")
     {
+        const bool isConnected = GENERATE(true, false); // to the extension
+        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Gnome);
+        if (!isConnected)
+            played->quick = played->history = {};
+        WindowWithHotkeys test(std::move(played));
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+        CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
+        CHECK(test.menu(0) == (isConnected ? QStringList{"Быстрая вставка: Ctrl+Alt+V", "Вся история: Ctrl+Alt+H", "Настройки…", "Завершить Clip"}
+                                           : QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Настройки…", "Завершить Clip"}));
+        CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
+    }
+    SECTION("in another session of Wayland")
+    {
         WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::None));
         static_cast<PlayedHotkeys&>(*test.hotkeys).quick = static_cast<PlayedHotkeys&>(*test.hotkeys).history = {};
         CHECK_FALSE(test.child("hotkeyTaken")->isVisible());

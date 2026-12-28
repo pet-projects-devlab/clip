@@ -8,6 +8,7 @@ import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
 const TEST = `<node><interface name="org.clip.Test1">
   <method name="SetPicture"><arg type="ay" direction="in"/></method>
@@ -34,6 +35,9 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Take"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="TakenPresses"><arg type="i" direction="out"/></method>
   <method name="GiveBack"/>
+  <method name="HasAction"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="ClipboardText"><arg type="s" direction="out"/></method>
 </interface></node>`;
 
 const isClips = () => new Error().stack.includes('clip@devlab.by');
@@ -229,6 +233,22 @@ export default class ClipTestHelper extends Extension {
         for (const action of this._taken)
             global.display.ungrab_accelerator(action);
         this._taken.clear();
+    }
+    // Whether Ctrl+Alt with this key is anybody's shortcut.
+    HasAction(code) {
+        const {CONTROL_MASK, MOD1_MASK} = Clutter.ModifierType;
+        return global.display.get_keybinding_action(code + 8, CONTROL_MASK | MOD1_MASK) !== Meta.KeyBindingAction.NONE;
+    }
+    // Switches to one of the keyboard layouts of the settings. False as long as the Shell does not know it yet.
+    Layout(name) {
+        const manager = getInputSourceManager();
+        const source = Object.values(manager.inputSources).find(each => each.id === name);
+        source?.activate(false);
+        return source !== undefined && manager.currentSource === source;
+    }
+    ClipboardTextAsync(_values, invocation) {
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) =>
+            invocation.return_value(new GLib.Variant('(s)', [text ?? ''])));
     }
     // The next call of this function of the Shell by the extension throws.
     FailNext(name) {

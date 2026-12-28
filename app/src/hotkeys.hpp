@@ -9,6 +9,8 @@
 
 namespace clip::app {
 
+class GnomeDesktop;
+
 // What can be called from any program by a key combination.
 enum class Function {
     Quick,
@@ -32,6 +34,7 @@ public:
     enum class Kind {
         Plasma, // the user sees and changes them in the system settings
         X11,
+        Gnome, // held by the extension
         None // the desktop gives a program no way to have some
     };
 
@@ -60,6 +63,7 @@ QString helpText(Function function, const Wording& wording); // how to set one b
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);
 std::unique_ptr<Hotkeys> makeX11Hotkeys();
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop);
 
 // What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.
 enum class HotkeyNote { Never, Works, Taken };
