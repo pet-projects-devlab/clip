@@ -332,7 +332,7 @@ TEST_CASE("Answers of the extension")
     using Result = Sent::Result;
     GnomeTest test;
     GnomeTest::offer(1);
-    for (const auto& [word, result] : {std::pair("sent", Result::Done), std::pair("clipboard", Result::ClipboardLost), std::pair("taken", Result::KeyTaken),
+    for (const auto& [word, result] : {std::pair("sent", Result::Done), std::pair("clipboard", Result::ClipboardLost), std::pair("taken", Result::KeyTaken), std::pair("unsure", Result::Unsure),
                                        std::pair("refused", Result::NotSent), std::pair("gone", Result::NotSent), std::pair("mode", Result::NotSent),
                                        std::pair("not-active", Result::NotSent), std::pair("keys-down", Result::NotSent), std::pair("late", Result::NotSent),
                                        std::pair("lost", Result::NotSent), std::pair("busy", Result::NotSent), std::pair("cancelled", Result::NotSent),

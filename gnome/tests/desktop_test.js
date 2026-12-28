@@ -32,8 +32,8 @@ const grab = async (clip, ...keys) => (await clip.ask('Grab', new GLib.Variant('
 const show = async (clip, title, isCentred) => (await clip.ask('Show', new GLib.Variant('(sb)', [title, isCentred])))[0];
 const activeWindow = async clip => (await clip.ask('ActiveWindow'))[0];
 
-async function openProgram(id) {
-    const program = new Program('gjs', '-m', 'window.js', id, TITLE);
+async function openProgram(id, title = TITLE) {
+    const program = new Program('gjs', '-m', 'window.js', id, title);
     equal(await program.line(), 'shown', `window of ${id}`);
     await until(async () => await active() === id, `${id} has the keyboard`, 20_000);
     return program;
@@ -437,7 +437,7 @@ test('Paste function fails inside the Shell', () => withChoice(async ({clip, key
     }
     window.destroy();
 
-    for (const name of ['get_keybinding_action', 'get_mimetypes', 'create_virtual_device', 'notify_key']) {
+    for (const name of ['get_keybinding_action', 'get_mimetypes', 'grab_accelerator', 'allowKeybinding', 'create_virtual_device', 'notify_key']) {
         await choose();
         await sleep(100); // the report of the last copy
         keys.length = 0;
@@ -455,12 +455,150 @@ test('Paste function fails inside the Shell', () => withChoice(async ({clip, key
         equal((await paste())[0], 'sent', `the next one after ${name}`);
     }
     const log = new TextDecoder().decode(GLib.file_get_contents(GLib.getenv('CLIP_SHELL_LOG'))[1]);
-    equal(log.split('fails for the test').length - 1, 9, 'faults in the log');
+    equal(log.split('fails for the test').length - 1, 11, 'faults in the log');
     check(!log.includes(TITLE) && !log.includes('invented'), 'the log has neither titles nor contents');
     for (const copy of copies)
         await copy.close();
     await partner.stop();
 }), 80_000);
+
+// Nobody holds it, and the user's own reaches the window.
+async function isFree(keys, what) {
+    check(await take('<Control>v'), `Ctrl+V is nobody's ${what}`);
+    await helper('GiveBack');
+    await activate(EDITOR);
+    keys.length = 0;
+    await press(CTRL, V);
+    await until(() => keys.includes('Ctrl+v'), `the user's Ctrl+V ${what}`);
+}
+
+test('Another window takes the keyboard before the last key arrives', () => withChoice(async ({keys, choose, paste, typesLetter}) => {
+    const other = await openProgram(OTHER);
+    const others = [];
+    const listening = (async () => {
+        for (let line; (line = await other.line()) !== null;)
+            others.push(line);
+    })();
+    // The key is sent at 0, the keyboard moves at 20 and the key would arrive at 60.
+    await helper('Delay', '(i)', 60);
+    for (const combination of ['ctrl-v', 'ctrl-shift-v', 'ctrl-shift-insert']) {
+        for (const id of [OTHER, 'overview']) {
+            await activate(EDITOR);
+            await choose();
+            keys.length = others.length = 0;
+            await helper('AfterV', '(si)', id, 20);
+            const [result, pressedAt] = await paste(combination);
+            check(result === 'lost' && pressedAt > 0, `${combination}, ${id}: ${result} at ${pressedAt}`);
+            await sleep(200);
+            const isPaste = key => /v$|V$|Insert$/.test(key);
+            equal([keys.filter(isPaste), others.filter(isPaste)], [[], []], `${combination}, ${id}: pastes in the two windows`);
+            equal(await helper('Held'), [0], `${combination}, ${id}: modifiers`);
+            await scene('desktop');
+        }
+    }
+    // Late, but into the right window.
+    await activate(EDITOR);
+    await choose();
+    keys.length = 0;
+    equal((await paste())[0], 'sent', 'a late key');
+    await until(() => keys.includes('Ctrl+v'), 'the late key');
+    await helper('Delay', '(i)', 0);
+    await typesLetter('afterwards');
+    other.end();
+    await listening;
+}), 60_000);
+
+test('Paste combination is free after every paste', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
+    await choose();
+    equal((await paste())[0], 'sent', 'success');
+    await isFree(keys, 'after a success');
+
+    await helper('Delay', '(i)', 60);
+    await choose();
+    await helper('AfterV', '(si)', 'overview', 20);
+    equal((await paste())[0], 'lost', 'withheld');
+    await helper('Delay', '(i)', 0);
+    await scene('desktop');
+    await isFree(keys, 'after a paste that was withheld');
+
+    for (const name of ['allowKeybinding', 'notify_key']) {
+        await choose();
+        await helper('FailNext', '(s)', name);
+        equal(await paste(), ['failed', 0], `fault in ${name}`);
+        await isFree(keys, `after a fault in ${name}`);
+    }
+
+    await helper('Unasked', '(b)', true);
+    await choose();
+    keys.length = 0;
+    const before = GLib.get_monotonic_time();
+    equal((await paste())[0], 'unsure', 'nobody asks');
+    check(GLib.get_monotonic_time() - before < 1_600_000, 'given up after 1 second');
+    check(keys.includes('Ctrl+v'), 'it arrives all the same');
+    await helper('Unasked', '(b)', false);
+    await isFree(keys, 'after 1 second without a question');
+
+    // Somebody else has it: no keys at all.
+    check(await take('<Control>v'), 'taken by another extension');
+    await choose();
+    keys.length = 0;
+    equal(await paste(), ['taken', 0], 'taken');
+    await helper('GiveBack');
+    equal(keys, [], 'keys when it is taken');
+
+    await helper('SetGap', '(s)', '500');
+    for (const last of ['Control_L', 'Ctrl+v']) {
+        await choose();
+        keys.length = 0;
+        const answer = paste().catch(() => {}); // the connection ends
+        await until(() => keys.at(-1) === last, `the keys up to ${last}`);
+        await setExtension(false);
+        await answer;
+        await isFree(keys, `when the extension is off after ${last}`);
+        const count = clip.hellos.length;
+        await setExtension(true);
+        await until(() => clip.hellos.length > count, 'the extension is back');
+    }
+    await typesLetter('at the end');
+}), 60_000);
+
+// Such as a viewer of another computer. GNOME Settings is the one program that may do so without being asked about.
+test('Window without the shortcuts of the Shell', () => withClip([EDITOR], async (clip, editor) => {
+    const program = await openProgram('org.gnome.Settings', 'Alone');
+    const copy = await Offer.of({[MARK]: '7', 'text/plain': 'invented'});
+    const number = (await activeWindow(clip))[0];
+    const lines = [[], []];
+    const listening = [program, editor].map(async (each, i) => {
+        for (let line; (line = await each.line()) !== null;)
+            lines[i].push(line);
+    });
+    const choose = async () => {
+        await activate('org.gnome.Settings');
+        const window = openWindow('Small — Clip', 400, 300);
+        window.present();
+        check(await show(clip, 'Small — Clip', true), 'the small window is there');
+        await until(async () => await activeTitle() === 'Small — Clip', 'it has the keyboard');
+        window.destroy();
+        lines[0].length = lines[1].length = 0;
+    };
+    const paste = () => clip.ask('Paste', new GLib.Variant('(tsu)', [number, 'ctrl-v', 3000]));
+    await choose();
+    equal((await paste())[0], 'unsure', 'the Shell does not ask');
+    check(lines[0].includes('Ctrl+v'), 'the key arrives');
+    // The keyboard goes to an ordinary window before the key arrives: there the Shell asks.
+    await choose();
+    await helper('Delay', '(i)', 60);
+    await helper('AfterV', '(si)', EDITOR, 20);
+    equal((await paste())[0], 'lost', 'the keyboard has moved');
+    await sleep(200);
+    equal(lines.flat().filter(key => key === 'Ctrl+v'), [], 'pastes in the two windows');
+    await helper('Delay', '(i)', 0);
+    program.end();
+    await copy.close();
+    await listening[0];
+    editor.end();
+    await listening[1];
+}));
 
 test('Quick paste is switched off and on', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
     const pressed = () => clip.said.filter(({method}) => method === 'Pressed').length;

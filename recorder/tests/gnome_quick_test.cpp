@@ -649,6 +649,19 @@ TEST_CASE("Paste on GNOME")
     CHECK_FALSE(clip.errors().contains("Secret title"));
 }
 
+namespace {
+
+// The second window takes the keyboard when it opens, however late, or GNOME 50 and later leave it where it is.
+void openBoth(const GnomeShell& shell, const User& user)
+{
+    const QString second = QStringLiteral("Secret title 2");
+    REQUIRE(eventually([&] { return user.isThere("Secret title 1") && user.isThere(second); }, 20'000));
+    REQUIRE(eventually([&] { return shell.ask("Activate", {second}).value(0).toBool() && user.activeTitle() == second; }));
+    QTest::qWait(300);
+}
+
+} // namespace
+
 TEST_CASE("Program below is the target on GNOME")
 {
     const GnomeShell shell;
@@ -656,7 +669,7 @@ TEST_CASE("Program below is the target on GNOME")
     const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
     REQUIRE(user.hasHotkeys());
     GnomeTarget two(shell, {"--windows", "2"});
-    REQUIRE(eventually([&] { return two.lines().contains("2:active"); })); // it takes the keyboard when it opens, however late
+    openBoth(shell, user);
     for (const QByteArray number : {"1", "2", "1"}) {
         INFO(number.toStdString());
         const QString title = "Secret title " + number;
@@ -787,19 +800,22 @@ TEST_CASE("Another window takes the keyboard on GNOME")
     }
 }
 
-TEST_CASE("Another window of the program takes the keyboard at every step")
+namespace {
+
+// Another window of the target's program gets the keyboard at every step of a paste, from the first check over the pause and
+// each key until long after its end. `key` is the last one of the combination.
+void moveAtEveryStep(const QStringList& options, GnomeTarget::Kind kind, const QByteArray& key)
 {
     const GnomeShell shell;
     const User user(shell);
     const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
     REQUIRE(user.hasHotkeys());
-    GnomeTarget two(shell, {"--windows", "2"});
-    REQUIRE(eventually([&] { return two.lines().contains("2:active"); }));
+    GnomeTarget two(shell, QStringList{"--windows", "2"} + options, kind);
+    openBoth(shell, user);
     const QString first = "Secret title 1", second = "Secret title 2";
     qsizetype told = 0;
-    int arrived = 0;
-    // From the first check, over the pause and each key, to the end.
-    for (int ms = 0; ms <= 130; ms += 10) {
+    int tried = 0, arrived = 0, withheld = 0;
+    for (int ms = 0; ms <= 250; ms += ms < 130 ? 10 : 30) {
         INFO(ms);
         REQUIRE(eventually([&] { return shell.ask("Activate", {first}).value(0).toBool() && user.activeTitle() == first; }));
         QTest::qWait(100);
@@ -816,18 +832,58 @@ TEST_CASE("Another window of the program takes the keyboard at every step")
         const Timeline timeline(shell);
         INFO(timeline.lines.join('\n').toStdString() << "\n" << said().toStdString());
         CHECK_FALSE(said().contains("2:pasted"));
-        CHECK_FALSE(said().contains("2:down 55"));
+        CHECK_FALSE(said().contains("2:down " + key));
         CHECK(timeline.downIn == QStringList(timeline.downIn.size(), timeline.downIn.value(0)));
         CHECK((timeline.downIn.isEmpty() || timeline.downIn.first().contains(first)));
         CHECK(timeline.downIn.size() == timeline.upIn.size());
         CHECK(user.held() == 0);
-        const bool isTold = user.told().size() > told;
-        CHECK(isTold != said().contains("1:pasted"));
+        const bool isTold = user.told().size() > told, isThere = said().contains("1:pasted");
+        CHECK((isTold || isThere)); // never lost without a word
+        if (kind == GnomeTarget::Wayland)
+            CHECK(isTold != isThere); // with X11 nobody can be certain
         told = user.told().size();
-        arrived += !isTold;
+        ++tried;
+        arrived += isThere;
+        withheld += !isThere;
     }
-    CHECK(told > 0); // both have happened
+    std::printf("clip-test: %d pastes tried, %d arrived, %d only copied%s\n", tried, arrived, withheld, arrived == 0 ? ", NONE GOT THROUGH" : "");
+    std::fflush(stdout);
+    CHECK(withheld > 0); // both have happened
     CHECK(arrived > 0);
+}
+
+} // namespace
+
+TEST_CASE("Another window of the program takes the keyboard at every step")
+{
+    moveAtEveryStep({}, GnomeTarget::Wayland, "55");
+}
+
+TEST_CASE("Another window of an X11 program takes the keyboard at every step")
+{
+    moveAtEveryStep({"--class", "Example", "--takes", "text"}, GnomeTarget::X11, "55");
+}
+
+TEST_CASE("Another window of a terminal takes the keyboard at every step")
+{
+    SECTION("Ctrl+Shift+V") { moveAtEveryStep({"--desktop-file", "org.gnome.Terminal", "--terminal"}, GnomeTarget::Wayland, "55"); }
+    SECTION("Ctrl+Shift+Insert") { moveAtEveryStep({"--desktop-file", "org.gnome.Ptyxis", "--insert"}, GnomeTarget::Wayland, "118"); }
+}
+
+TEST_CASE("Nobody knows which window got the keys")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    shell.ask("Unasked", {true});
+    user.choose(target);
+    CHECK(user.isTold({QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз")}));
+    QTest::qWait(1'200);
+    CHECK(target.pasted().size() == 1); // not a second time
+    CHECK(target.keys() == ctrlV);
+    CHECK(user.held() == 0);
 }
 
 TEST_CASE("Modifier held on GNOME")
@@ -1124,6 +1180,9 @@ TEST_CASE("Hundred pastes on GNOME")
     GnomeClip clip(shell, {}, RunningClip::Real, inRussian + QStringList{"CLIP_TEST_TIMES=log=1"});
     REQUIRE(user.hasHotkeys());
     GnomeTarget target(shell, {"--takes", "text"});
+    QStringList lines;
+    QList<double> heldMs; // the paste combination by Clip
+    shell.ask("Timeline");
     for (int i = 1; i <= 100; ++i) {
         INFO(i);
         const QByteArray text = "text " + QByteArray::number(i);
@@ -1133,6 +1192,17 @@ TEST_CASE("Hundred pastes on GNOME")
         REQUIRE(target.becomesActive());
         REQUIRE(eventually([&] { return target.keys() == ctrlV; }));
         REQUIRE(target.pasted().size() == 1);
+        REQUIRE(eventually([&] {
+            lines << shell.ask("Timeline").value(0).toStringList();
+            return lines.last().contains(" ungrab ");
+        }));
+        double since = 0;
+        for (const QString& line : std::exchange(lines, {})) {
+            if (line.contains(" grab "))
+                since = line.section(' ', 0, 0).toDouble();
+            else if (line.contains(" ungrab "))
+                heldMs << line.section(' ', 0, 0).toDouble() - since;
+        }
     }
     QTest::qWait(1'500);
     CHECK(target.pasted().size() == 1);
@@ -1151,6 +1221,9 @@ TEST_CASE("Hundred pastes on GNOME")
     REQUIRE_FALSE(took.isEmpty());
     std::ranges::sort(took);
     CHECK(found >= 100);
+    std::ranges::sort(heldMs);
+    CHECK(heldMs.size() == 100);
+    WARN("combination held: median " << heldMs[heldMs.size() / 2] << " ms, longest " << heldMs.last() << " ms");
     WARN("looks: " << took.size() << ", with a new pipe: " << found << ", median " << took[took.size() / 2] << " us, longest " << took.last() << " us");
 }
 

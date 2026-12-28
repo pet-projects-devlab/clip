@@ -1,5 +1,5 @@
 // A window of a program. window.js ID [TITLE]; ends with its input. Prints "shown" and then every key that is pressed in
-// it, with the modifiers that are held.
+// it, with the modifiers that are held. TITLE "Alone": the shortcuts of the Shell are switched off while it has the keyboard.
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -19,6 +19,10 @@ app.connect('activate', () => {
         return true;
     });
     window.add_controller(keys);
+    window.connect('notify::is-active', () => {
+        if (title === 'Alone' && window.is_active)
+            window.get_surface().inhibit_system_shortcuts(null);
+    });
     window.present();
     print('shown');
 });

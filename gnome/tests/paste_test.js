@@ -7,7 +7,8 @@ const [TARGET, OWN, OTHER] = [7, 1, 9]; // windows
 class PlayedShell {
     constructor(state) {
         Object.assign(this, {time: 0, timers: [], keys: [], held: new Set(), activated: [], logged: [], calls: 0,
-            active: OWN, windows: [TARGET, OTHER], allowed: true, taken: false, normal: true, mark: true, modifiers: false, failing: null}, state);
+            active: OWN, windows: [TARGET, OTHER], allowed: true, taken: false, normal: true, mark: true, modifiers: false, failing: null,
+            delay: 0, watched: null, isDeaf: false, arrived: [], swallowed: 0}, state);
         this.sequence = new PasteSequence({
             now: () => this.time * 1000,
             later: (ms, action) => this.at(this.time + ms, action),
@@ -26,10 +27,20 @@ class PlayedShell {
             isNormal: () => this.normal,
             hasMark: () => this.mark,
             hasModifiers: () => this.modifiers,
+            watch: (key, hasShift, mayPass) => {
+                if (this.taken === 'at the last moment')
+                    return null;
+                this.watched = {key, hasShift, mayPass};
+                return () => {
+                    this.watched = null;
+                };
+            },
             key: (code, isDown) => {
                 if (this.failing?.includes(++this.calls))
                     throw new Error('the key fails');
                 this.keys.push(`${isDown ? '+' : '-'}${code}@${this.time}`);
+                if (code === this.watched?.key)
+                    this.at(this.time + this.delay, () => this.handOver(isDown));
                 if (isDown)
                     this.held.add(code);
                 else
@@ -49,6 +60,14 @@ class PlayedShell {
             this.timers = this.timers.filter(each => each !== timer);
         };
     }
+    // The last key has come through the Shell. A deaf one does not ask about it.
+    handOver(isDown) {
+        const passes = this.isDeaf || !this.watched || this.watched.mayPass();
+        if (!passes)
+            ++this.swallowed;
+        else if (isDown)
+            this.arrived.push(this.active);
+    }
     // The keyboard goes to another window, and the Shell says so.
     focus(window) {
         this.active = window;
@@ -66,6 +85,7 @@ class PlayedShell {
 
 const V = ['+29@30', '+47@50', '-47@70', '-29@90'];
 // `events`: [ms, action], each before what the sequence does at that time. `end`: result, time, time of the last key.
+// `arrived`: the windows that got the last key; the target if the result is "sent".
 const ROWS = [
     {name: 'Ctrl+V', end: ['sent', 90, 50], keys: V},
     {name: 'Ctrl+Shift+V', combination: 'ctrl-shift-v', end: ['sent', 130, 70], keys: ['+29@30', '+54@50', '+47@70', '-47@90', '-54@110', '-29@130']},
@@ -105,9 +125,20 @@ const ROWS = [
     {name: 'another copy after Ctrl', events: [[40, shell => { shell.mark = false; }]], end: ['lost', 50, 0], keys: ['+29@30', '-29@50']},
     {name: 'own Ctrl is no modifier of the user', events: [[40, shell => { shell.modifiers = true; }]], end: ['sent', 90, 50], keys: V},
     {name: 'the target is told once more that it is active', events: [[40, shell => shell.focus(TARGET)]], end: ['sent', 90, 50], keys: V},
-    {name: 'another window after V', events: [[60, shell => shell.focus(OTHER)]], end: ['sent', 60, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
+    {name: 'another window after V', events: [[60, shell => shell.focus(OTHER)]], end: ['sent', 65, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
     {name: 'another window after V with Shift', combination: 'ctrl-shift-v', events: [[80, shell => shell.focus(OTHER)]],
-        end: ['sent', 80, 70], keys: ['+29@30', '+54@50', '+47@70', '-47@80', '-54@80', '-29@80']},
+        end: ['sent', 85, 70], keys: ['+29@30', '+54@50', '+47@70', '-47@80', '-54@80', '-29@80']},
+    {name: 'another window before V arrives', state: {delay: 30}, events: [[60, shell => shell.focus(OTHER)]],
+        end: ['lost', 90, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60'], swallowed: 2},
+    {name: 'another window before V arrives, with all keys up', state: {delay: 100}, events: [[95, shell => shell.focus(OTHER)]],
+        end: ['lost', 170, 50], keys: V, swallowed: 2},
+    {name: 'another window when V has arrived late', state: {delay: 30}, events: [[85, shell => shell.focus(OTHER)]],
+        end: ['sent', 100, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@85']},
+    {name: 'dialog before V arrives', state: {delay: 30}, events: [[60, shell => { shell.normal = false; }]], end: ['lost', 100, 50], keys: V, swallowed: 2},
+    {name: 'another copy before V arrives', state: {delay: 30}, events: [[60, shell => { shell.mark = false; }]], end: ['lost', 100, 50], keys: V, swallowed: 2},
+    {name: 'V arrives late', state: {delay: 400}, end: ['sent', 470, 50], keys: V},
+    {name: 'nobody asks about V', state: {isDeaf: true}, end: ['unsure', 1090, 50], keys: V, arrived: [TARGET]},
+    {name: 'somebody takes the combination at the last moment', state: {taken: 'at the last moment'}, end: ['taken', 30, 0]},
     {name: 'another window when only Ctrl is left', events: [[80, shell => shell.focus(OTHER)]], end: ['sent', 80, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@80']},
 
     {name: 'time is up while waiting', msLeft: 500, state: {modifiers: true}, end: ['late', 520, 0]},
@@ -122,9 +153,11 @@ const ROWS = [
     {name: 'stopped after Ctrl, as by the lock screen', events: [[40, shell => { shell.normal = false; shell.sequence.stop(); }]],
         end: ['cancelled', 40, 0], keys: ['+29@30', '-29@40']},
     {name: 'stopped after V', events: [[60, shell => shell.sequence.stop()]], end: ['sent', 60, 50], keys: ['+29@30', '+47@50', '-47@60', '-29@60']},
+    {name: 'stopped before V arrives', state: {delay: 30}, events: [[60, shell => shell.sequence.stop()]], end: ['unsure', 60, 50],
+        keys: ['+29@30', '+47@50', '-47@60', '-29@60'], arrived: [TARGET]},
 
     {name: 'pressing Ctrl fails', state: {failing: [1]}, end: ['failed', 30, 0], keys: ['-29@30'], faults: 1},
-    {name: 'pressing V fails', state: {failing: [2]}, end: ['sent', 50, 50], keys: ['+29@30', '-47@50', '-29@50'], faults: 1},
+    {name: 'pressing V fails', state: {failing: [2]}, end: ['unsure', 50, 50], keys: ['+29@30', '-47@50', '-29@50'], faults: 1},
     {name: 'releasing V fails', state: {failing: [3]}, end: ['sent', 70, 50], keys: ['+29@30', '+47@50', '-47@70', '-29@70'], faults: 1},
     {name: 'releasing fails twice', state: {failing: [3, 4]}, end: ['sent', 70, 50], keys: ['+29@30', '+47@50', 'dropped@70'], faults: 2},
     {name: 'a check fails', events: [[10, shell => { Object.defineProperty(shell, 'mark', {get: () => { throw new Error('no clipboard'); }}); }]],
@@ -133,7 +166,8 @@ const ROWS = [
 
 test('Sequence of a paste', async () => {
     const wrong = [];
-    for (const {name, combination = 'ctrl-v', msLeft = 3000, state = {}, events = [], end, keys = [], activated = [TARGET], faults = 0} of ROWS) {
+    for (const {name, combination = 'ctrl-v', msLeft = 3000, state = {}, events = [], end, keys = [], activated = [TARGET], faults = 0, swallowed = 0,
+        arrived = end[0] === 'sent' ? [TARGET] : []} of ROWS) {
         const shell = new PlayedShell(state);
         const ends = [];
         for (const [ms, action] of events)
@@ -142,8 +176,9 @@ test('Sequence of a paste', async () => {
             equal(activated, [], `${name}: nothing to activate`);
         shell.sequence.paste(TARGET, combination, msLeft, (result, pressedAt) => ends.push([result, shell.time, pressedAt / 1000]));
         shell.run();
-        const seen = {ends, keys: shell.keys, activated: shell.activated, faults: shell.logged.length, held: shell.held.size, isRunning: shell.sequence.isRunning};
-        const expected = {ends: [end], keys, activated, faults, held: 0, isRunning: false};
+        const seen = {ends, keys: shell.keys, activated: shell.activated, faults: shell.logged.length, held: shell.held.size, isRunning: shell.sequence.isRunning,
+            arrived: shell.arrived, swallowed: shell.swallowed, watched: shell.watched};
+        const expected = {ends: [end], keys, activated, faults, held: 0, isRunning: false, arrived, swallowed, watched: null};
         if (JSON.stringify(seen) !== JSON.stringify(expected))
             wrong.push(`${name}\n      got      ${JSON.stringify(seen)}\n      expected ${JSON.stringify(expected)}`);
     }

@@ -25,6 +25,9 @@ clip_shell_tests(desktop_test.js
     "Request without a choice is refused"
     "Extension stops between the keys"
     "Paste function fails inside the Shell"
+    "Another window takes the keyboard before the last key arrives"
+    "Paste combination is free after every paste"
+    "Window without the shortcuts of the Shell"
     "Quick paste is switched off and on")
 set_tests_properties("Windows for Clip" PROPERTIES ENVIRONMENT CLIP_SHELL_MONITORS=2)
 

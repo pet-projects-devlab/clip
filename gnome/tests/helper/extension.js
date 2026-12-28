@@ -38,6 +38,9 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="HasAction"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Delay"><arg type="i" direction="in"/></method>
+  <method name="Unasked"><arg type="b" direction="in"/></method>
+  <method name="AfterV"><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Timeline"><arg type="as" direction="out"/></method>
   <method name="ReadLate"><arg type="i" direction="in"/></method>
   <method name="Told"><arg type="as" direction="out"/></method>
@@ -55,7 +58,7 @@ export default class ClipTestHelper extends Extension {
         this._timers = new Set();
         this._selection = global.display.get_selection(); // kept, or the changes below would be lost
         this._tracker = Shell.WindowTracker.get_default();
-        for (const object of [this._selection, this._tracker, global.display])
+        for (const object of [this._selection, this._tracker, global.display, global.window_manager])
             this._count(object);
         for (const name of ['timeout_add', 'idle_add'])
             this._countTimers(name);
@@ -78,6 +81,14 @@ export default class ClipTestHelper extends Extension {
         });
         // What a paste is made of, each with the window that has the keyboard at that moment.
         this._timeline = [];
+        for (const name of ['grab_accelerator', 'ungrab_accelerator']) {
+            const real = global.display[name];
+            global.display[name] = (...values) => {
+                if (isClips())
+                    this._note(name.split('_')[0]);
+                return real.apply(global.display, values);
+            };
+        }
         global.display.connect('notify::focus-window', () => this._note('focus'));
         const {activate} = Meta.Window.prototype;
         const helper = this;
@@ -132,7 +143,11 @@ export default class ClipTestHelper extends Extension {
                 ++this._keyboards;
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
-                    Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
+                    const send = () => Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
+                    if (this._delay)
+                        setTimeout(send, this._delay);
+                    else
+                        send();
                 };
                 const dispose = keyboard.run_dispose;
                 keyboard.run_dispose = () => {
@@ -276,7 +291,25 @@ export default class ClipTestHelper extends Extension {
         source?.activate(false);
         return source !== undefined && manager.currentSource === source;
     }
+    // The keys of the extension reach the Shell so many ms later, as on a busy computer.
+    Delay(ms) {
+        this._delay = ms;
+    }
+    // The Shell does not ask the extension about its combination, and hands it to the window.
+    Unasked(isSo) {
+        const {wm} = Main;
+        this._allow ??= wm.allowKeybinding;
+        wm.allowKeybinding = isSo ? () => {} : this._allow;
+    }
+    // So many ms after the next V or Insert of the extension this window gets the keyboard, or the overview opens.
+    AfterV(name, ms) {
+        this._afterV = () => setTimeout(() => name === 'overview' ? this.Scene(name) : this.Activate(name), ms);
+    }
     _note(what) {
+        if (what === 'down 47' || what === 'down 110') {
+            this._afterV?.();
+            this._afterV = null;
+        }
         const window = global.display.focus_window;
         const ms = GLib.get_monotonic_time() / 1000 % 1e6;
         this._timeline.push(`${ms.toFixed(1)} ${what} in ${window?.get_id() ?? 0} (${window?.get_title() ?? ''})`);
@@ -317,7 +350,7 @@ export default class ClipTestHelper extends Extension {
     }
     // The next call of this function of the Shell by the extension throws.
     FailNext(name) {
-        const object = [this._selection, global.display, this._seat, Meta.Window.prototype, Clutter.VirtualInputDevice.prototype]
+        const object = [this._selection, global.display, Main.wm, this._seat, Meta.Window.prototype, Clutter.VirtualInputDevice.prototype]
             .find(each => typeof each[name] === 'function');
         const real = object[name];
         object[name] = function (...values) {
