@@ -146,8 +146,12 @@ void GeneralPage::addFacts()
 {
     addHeading(text::factsGroup, 15, QFont::DemiBold, &Colours::ink);
     auto* panel = new Panel(m_look);
-    auto* rows = new QVBoxLayout(panel);
-    rows->setContentsMargins(m_look.px(16), m_look.px(12), m_look.px(16), m_look.px(12));
+    auto* columns = new QHBoxLayout(panel);
+    columns->setContentsMargins(m_look.px(14), m_look.px(12), m_look.px(14), m_look.px(12));
+    columns->setSpacing(m_look.px(12));
+    columns->addWidget(new Symbol(Icon::Shield, &Colours::ink), 0, Qt::AlignTop);
+    auto* rows = new QVBoxLayout;
+    columns->addLayout(rows, 1);
     rows->setSpacing(m_look.px(4));
     const auto add = [&](const char* name, QFont::Weight weight) {
         auto* label = new Label(QString::fromLatin1(name), 14, &Colours::ink, weight);
@@ -235,7 +239,10 @@ QString GeneralPage::recordingFact() const
     const Recording* const recording = m_sources.recording;
     switch (recording ? recording->state() : Recording::State::On) {
     case Recording::State::On: return m_wording(text::recordingFactOn);
-    case Recording::State::Paused: return m_wording(text::recordingFactPaused);
+    case Recording::State::Paused:
+        if (const std::optional<QDateTime> end = recording->pausedUntil())
+            return m_wording(text::recordingFactPausedUntil, m_wording.time(*end));
+        return m_wording(text::recordingFactPaused);
     case Recording::State::Starting: return m_wording(text::recordingFactStarts);
     case Recording::State::NotWorking: return m_wording(text::recordingFactFails, recordingTrouble(*recording, m_wording));
     case Recording::State::Unsupported: break;

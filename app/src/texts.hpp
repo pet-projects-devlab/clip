@@ -384,6 +384,7 @@ inline constexpr Text plainByDefaultHint{u"С Shift — наоборот.", u"Wi
 inline constexpr Text factsGroup{u"Возможности на этом компьютере", u"What works on this computer"};
 inline constexpr Text recordingFactOn{u"Запись истории: работает.", u"Recording: works."};
 inline constexpr Text recordingFactPaused{u"Запись истории: приостановлена.", u"Recording: is paused."};
+inline constexpr Text recordingFactPausedUntil{u"Запись истории: приостановлена до %1.", u"Recording: is paused until %1."};
 inline constexpr Text recordingFactStarts{u"Запись истории: запускается.", u"Recording: is starting."};
 inline constexpr Text recordingFactFails{u"Запись истории: не работает: %1.", u"Recording: does not work: %1."};
 inline constexpr Text recordingFactUnsupported{u"Запись истории: на этом рабочем столе не поддерживается.",

@@ -10,9 +10,9 @@
 
 namespace clip::app {
 
-SettingsWindow::SettingsWindow(Retention& retention, Recording* recording, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+SettingsWindow::SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
                                const Clock& clock)
-    : m_retention(retention), m_recording(recording), m_icons(icons), m_scheme(scheme), m_wording(wording), m_clock(clock), m_look(scheme.isDark(), QApplication::font())
+    : m_sources(sources), m_retention(retention), m_icons(icons), m_scheme(scheme), m_wording(wording), m_clock(clock), m_look(scheme.isDark(), QApplication::font())
 {
     setObjectName(QStringLiteral("settings"));
     setWindowTitle(m_wording(text::settingsTitle));
@@ -51,6 +51,7 @@ void SettingsWindow::build()
         items->addWidget(item);
         m_items << std::pair(item, page);
     };
+    addItem("generalItem", Icon::Home, text::generalPage, SettingsPage::General);
     addItem("historyItem", Icon::Database, text::historyPage, SettingsPage::History);
     addItem("privacyItem", Icon::Shield, text::privacyPage, SettingsPage::Privacy);
     items->addStretch();
@@ -84,8 +85,10 @@ void SettingsWindow::fillPage()
     for (const auto& [item, page] : std::as_const(m_items))
         item->setChecked(page == m_shown);
     QWidget* page = nullptr;
-    if (m_shown == SettingsPage::Privacy)
-        page = new PrivacyPage(m_privacy, m_retention, m_recording, m_icons, m_wording, m_look);
+    if (m_shown == SettingsPage::General)
+        page = new GeneralPage(m_sources, m_wording, m_look);
+    else if (m_shown == SettingsPage::Privacy)
+        page = new PrivacyPage(m_privacy, m_retention, m_sources.recording, m_icons, m_wording, m_look);
     else
         page = new HistoryPage(m_retention, m_wording, m_clock, m_look);
     applyLook(page, m_look);

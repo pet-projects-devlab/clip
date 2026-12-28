@@ -317,13 +317,16 @@ TEST_CASE("Size is still mentioned after only the general page")
     test.openPage();
     QTest::qWait(200);
     CHECK(test.values->sizeTold() == 0);
-    test.page->close();
-    test.window->showFresh();
-    CHECK(eventually([&] { return test.child("historyLarge")->isVisible(); }));
-    test.window->hide();
-    test.values->setSizeTold(0);
-    test.openPage();
-    test.page->showPage(SettingsPage::History);
+    SECTION("in the main window")
+    {
+        test.page->close();
+        test.window->showFresh();
+        CHECK(eventually([&] { return test.child("historyLarge")->isVisible(); }));
+    }
+    SECTION("on its own page")
+    {
+        test.page->showPage(SettingsPage::History);
+    }
     CHECK(test.values->sizeTold() == gigabyte);
 }
 

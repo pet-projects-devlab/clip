@@ -23,7 +23,7 @@ public:
         Settings& settings;
         const Autostart& autostart;
         const Hotkeys& hotkeys;
-        const Recording* recording; // without one, only `clip-sample` does that, it counts as on
+        Recording* recording; // without one, only `clip-sample` does that, it counts as on
         const PasteDesktop& paste;
         bool isGnome;
         bool isPlasmaWayland; // there Clip can paste, unless it was built for another Qt

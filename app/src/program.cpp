@@ -218,8 +218,8 @@ void ClipApp::endNow()
 ClipApp::~ClipApp()
 {
     m_takeOver.reset();
+    delete m_settingsWindow.data(); // it uses the hotkeys
     m_hotkeys.reset();
-    delete m_settingsWindow.data();
     m_retention.reset();
     m_notification.reset();
     m_tray.reset();
@@ -332,7 +332,13 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
     if (isForNext(Show::Settings))
         return;
     if (!m_settingsWindow) {
-        m_settingsWindow = new SettingsWindow(*m_retention, m_recording.get(), m_window->icons(), m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
+        const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+        const bool isWayland = KWindowSystem::isPlatformWayland();
+        const GeneralPage::Sources sources{.settings = *m_settings, .autostart = m_autostart, .hotkeys = *m_hotkeys, .recording = m_recording.get(),
+                                           .paste = *m_pasteDesktop, .isGnome = desktop.split(':').contains("GNOME"),
+                                           .isPlasmaWayland = isWayland && desktop.split(':').contains("KDE"),
+                                           .desktop = desktopName(desktop, isWayland)};
+        m_settingsWindow = new SettingsWindow(sources, *m_retention, m_window->icons(), m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
         m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (page)

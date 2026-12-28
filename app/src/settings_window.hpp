@@ -2,6 +2,7 @@
 
 #include "controls.hpp"
 #include "entry_list.hpp"
+#include "general_page.hpp"
 #include "privacy_page.hpp"
 #include "retention.hpp"
 #include "wording.hpp"
@@ -16,8 +17,8 @@ namespace clip::app {
 class SettingsWindow : public QWidget {
     Q_OBJECT
 public:
-    // Without a recording only in `clip-sample`.
-    SettingsWindow(Retention& retention, Recording* recording, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+    // What the sources name must live longer.
+    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
                    const Clock& clock);
 
     void showPage(SettingsPage page);
@@ -37,8 +38,8 @@ private:
     void updateLook();
     void fillPage();
 
+    const GeneralPage::Sources m_sources;
     Retention& m_retention;
-    Recording* const m_recording;
     ProgramIcons& m_icons;
     SchemeSource& m_scheme;
     const Wording m_wording;
@@ -47,7 +48,7 @@ private:
     QWidget* m_contents = nullptr;
     QScrollArea* m_page = nullptr;
     QList<std::pair<Button*, SettingsPage>> m_items; // in the list at the side
-    SettingsPage m_shown = SettingsPage::History;
+    SettingsPage m_shown = SettingsPage::General;
     PrivacyPageState m_privacy;
 };
 

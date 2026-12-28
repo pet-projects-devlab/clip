@@ -440,7 +440,7 @@ void MainWindow::showLargeSize()
         return;
     }
     m_notices->show(Notices::Kind::HistoryLarge, m_wording(text::historyLarge, m_wording.size(*size)), 0,
-                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(); }});
+                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::History); }});
     if (isVisible() && !isMinimized())
         m_retention->largeSizeSeen();
 }

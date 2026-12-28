@@ -701,11 +701,16 @@ TEST_CASE("General choices survive a restart")
         menu->actions().last()->trigger();
         menu->close();
         CHECK(eventually([&] { return !desktop.isIconThere(); }, 1'000));
+        // Ends as the user ends it. A recorder that is only just starting would else start Clip again.
+        REQUIRE(eventually([&] { return clip.recording().recorderPid() > 0; }, 10'000));
+        clip.program->quit();
+        REQUIRE(eventually([&] { return clip.finished->size() == 1; }));
     }
     // Under another name, or Qt would answer from the memory of this process instead of the file.
     REQUIRE(QFile::copy(path, later));
     PlayedTray desktop;
     const RunningClip clip({}, later);
+    REQUIRE(eventually([&] { return clip.recording().recorderPid() > 0; }, 10'000));
     QApplication::clipboard()->setText("before");
     QTest::keyClick(clip.window().findChild<QLineEdit*>("search"), Qt::Key_Return);
     REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"a"; }));

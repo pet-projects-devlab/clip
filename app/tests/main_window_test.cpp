@@ -379,6 +379,11 @@ TEST_CASE("Hint for Enter in the main window")
     CHECK(hint->width() >= hint->sizeHint().width());
     CHECK(test.window->rect().contains(QRect(hint->mapTo(test.window.get(), QPoint()), hint->size())));
     test.window->grab().save(isRussian ? "main-hint-narrow-ru.png" : "main-hint-narrow-en.png");
+    test.window->setChoosing({.isPlain = true}); // the longest words of all
+    QTest::qWait(100);
+    CHECK(hint->text().endsWith(isRussian ? "без оформления" : "without formatting"));
+    CHECK(hint->isVisible());
+    CHECK(hint->width() >= hint->sizeHint().width());
 }
 
 TEST_CASE("Paste from the main window at every step")

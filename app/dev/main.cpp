@@ -33,6 +33,18 @@ struct Options {
     bool isAtHome = false; // the files of the sample are shown as if they were in the home folder
 };
 
+// For the page "Общие": a desktop on which everything works.
+class SampleHotkeys : public Hotkeys {
+public:
+    Kind kind() const override { return Kind::Plasma; }
+    HotkeyState state(Function function) const override { return {.works = defaultHotkey(function), .isTaken = false, .owner = {}}; }
+};
+
+class SamplePasting : public NoPasteDesktop {
+public:
+    Access access() const override { return Access::Ready; }
+};
+
 // A window on its own new history.
 class Sample {
 public:
@@ -70,11 +82,20 @@ public:
         m_window->attach(*m_retention);
         QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock](SettingsPage page) {
             if (!m_page)
-                m_page = std::make_unique<SettingsWindow>(*m_retention, nullptr, m_window->icons(), m_window->scheme(), wording, clock);
+                m_page = std::make_unique<SettingsWindow>(
+                    GeneralPage::Sources{.settings = *m_settings, .autostart = *m_autostart, .hotkeys = m_hotkeys, .recording = nullptr, .paste = m_pasting,
+                                         .isGnome = false, .isPlasmaWayland = true, .desktop = QStringLiteral("KDE Plasma, Wayland")},
+                    *m_retention, m_window->icons(), m_window->scheme(), wording, clock);
             m_page->showPage(page);
             m_page->show();
             m_page->activateWindow();
         });
+        // Never the real ones: this is also started on a real desktop.
+        const QString system = m_folder.path() + "/autostart-system";
+        QFile entry(system + "/org.clip.Clip.desktop");
+        if (QDir().mkpath(system) && entry.open(QIODevice::WriteOnly))
+            entry.write("[Desktop Entry]\nType=Application\nName=Clip\nExec=clip --background\n");
+        m_autostart = std::make_unique<Autostart>(m_folder.path() + "/autostart", QStringList{system});
         m_window->openHistory();
         m_window->showFresh();
     }
@@ -89,6 +110,9 @@ private:
     QTemporaryDir m_folder; // goes last
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<Settings> m_settings;
+    std::unique_ptr<Autostart> m_autostart;
+    SampleHotkeys m_hotkeys;
+    SamplePasting m_pasting;
     std::unique_ptr<Retention> m_retention;
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<SettingsWindow> m_page;
@@ -238,7 +262,7 @@ void takePictures(const QString& folder)
             Sample sample({.language = language, .isLarge = true, .isAtHome = true}, scheme, day);
             waitFor([&] { return sample.child<QLabel>("historyLarge")->isVisible(); });
             save(sample, "history-large-" + suffix);
-            emit sample.window().settingsWanted();
+            emit sample.window().settingsWanted(SettingsPage::History);
             waitFor([&] { return sample.retention().overview().has_value(); });
             const auto saveWidget = [&](QWidget* widget, const QString& name) {
                 letPass(200);
@@ -246,6 +270,11 @@ void takePictures(const QString& folder)
                     std::exit(1);
             };
             saveWidget(sample.page(), "settings-history");
+            emit sample.window().settingsWanted();
+            saveWidget(sample.page(), "settings-general");
+            for (int i = 0; i < 2; ++i) // it changes only files of the sample
+                sample.page()->findChild<QAbstractButton*>("autostart")->click();
+            emit sample.window().settingsWanted(SettingsPage::History);
             const auto question = [&](const char* button, const char* name) {
                 sample.page()->findChild<QPushButton*>(QString::fromLatin1(button))->click();
                 const auto dialog = [] { return QApplication::activeModalWidget(); };

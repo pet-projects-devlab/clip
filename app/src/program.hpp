@@ -97,6 +97,7 @@ private:
     const QString m_settingsPath;
     std::unique_ptr<Settings> m_settings; // these two while it runs
     std::unique_ptr<Retention> m_retention;
+    const Autostart m_autostart = Autostart::ofSession();
     QPointer<SettingsWindow> m_settingsWindow;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
