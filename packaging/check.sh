@@ -101,8 +101,17 @@ icon_is_known() {
 }
 
 licence_is() {               # licence_is <name> <a line of its text>
-  [ "$(licence_name)" = "$1" ] && licence_text | grep -qxF "$2" ||
+  [ "$(licence_name)" = "$1 LGPL-2.1-or-later" ] && licence_text | grep -qxF "$2" ||
     { echo "expected $1, \"$2\"; the package shows: $(licence_name)"; licence_text | head -n 5; return 1; }
+}
+parts_are_named() {          # parts_are_named <file with copyright lines>: those of KDE's interfaces, and the text of their licence
+  local line
+  [ -s "$1" ] || return
+  while read -r line; do
+    parts_notice | grep -qF "$line" || { echo "not in the package: $line"; parts_notice; return 1; }
+  done < "$1"
+  [ "$(parts_text | grep -c '^ *GNU LESSER GENERAL PUBLIC LICENSE$\|Version 2.1, February 1999')" -ge 2 ] ||
+    { echo "the text of the LGPL is missing"; return 1; }
 }
 
 no_upper_limit() {
@@ -117,11 +126,13 @@ no_upper_limit() {
 step_install() {
   quietly prepare || return 70
   if quietly install_bare "$early"; then
-    if licence_is ISC "Licence that was changed for the check"; then pass "Licence from one place"; else fail "Licence from one place"; fi
+    sed -n 's/^ *SPDX-FileCopyrightText: //p' "$here"/../app/protocols/*.xml > /tmp/copyright
+    sed 's/^2019 .*/Somebody else for the check/' /tmp/copyright > /tmp/changed
+    if ! cmp -s /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
   else
     fail "Package brings what Clip needs"; return
   fi
-  if quietly update_to "$new" && contents && licence_is "$(sed -n '1s/.*: //p' "$here/../LICENSE")" "MIT License"; then
+  if quietly update_to "$new" && contents && licence_is "$(sed -n '1s/.*: //p' "$here/../LICENSE")" "MIT License" && parts_are_named /tmp/copyright; then
     pass "Package brings what Clip needs"
   else fail "Package brings what Clip needs"; fi
   if no_upper_limit; then pass "No upper limit for Qt"; else fail "No upper limit for Qt"; fi

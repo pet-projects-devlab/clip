@@ -29,8 +29,10 @@ case $ID in
     ;;
 esac
 list_files() { rpm -ql clip; }
-own_files() { echo /usr/share/licenses/clip/LICENSE; }
+own_files() { printf '/usr/share/licenses/clip/%s\n' LICENSE NOTICE LGPL-2.1-or-later.txt; }
 requirements() { rpm -q --requires clip; }
 installed_version() { rpm -q --qf '%{VERSION}' clip; }
-licence_name() { rpm -q --qf '%{LICENSE}' clip; }
+licence_name() { rpm -q --qf '%{LICENSE}' clip | sed 's/ AND / /g'; }
 licence_text() { cat /usr/share/licenses/clip/LICENSE; }
+parts_notice() { cat /usr/share/licenses/clip/NOTICE; }
+parts_text() { cat /usr/share/licenses/clip/LGPL-2.1-or-later.txt; }

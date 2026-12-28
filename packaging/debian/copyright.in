@@ -5,5 +5,19 @@ Files: *
 Copyright: @COPYRIGHT@
 License: @LICENCE@
 
+Files: app/protocols/*
+Copyright: @PARTS_COPYRIGHT@
+License: LGPL-2.1-or-later
+Comment: Clip's programs contain code that is generated from these files.
+
 License: @LICENCE@
 @LICENCE_PARAGRAPH@
+
+License: LGPL-2.1-or-later
+ This is free software: you can redistribute it and/or modify it under the terms
+ of the GNU Lesser General Public License as published by the Free Software
+ Foundation, either version 2.1 of the License, or (at your option) any later
+ version. It comes without any warranty.
+ .
+ On Debian and Ubuntu the complete text of the GNU Lesser General Public License,
+ version 2.1, is in /usr/share/common-licenses/LGPL-2.1.

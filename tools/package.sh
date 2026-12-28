@@ -254,19 +254,28 @@ build_inside() {             # build_inside <recipe> <version> <revision> <syste
 }
 
 build_one() {
-  local top=/build/packages/$kind source licence licence_text file values now
+  local top=/build/packages/$kind source licence licence_text parts file values now
   source=$top/clip-$version
   mkdir -p "$top" /out/$kind && cp -r /src "$source" && cd "$top" || return
   chmod -R u+w "$source"
   sed -i "s/^project(Clip VERSION [0-9.]*/project(Clip VERSION $version/" "$source/CMakeLists.txt"
   [ $kind = new ] || sed -i '1s/MIT/ISC/; s/^MIT License$/Licence that was changed for the check/' "$source/LICENSE"
+  [ $kind = new ] || sed -i 's/\(SPDX-FileCopyrightText: \).*/\1Somebody else for the check/' "$source/app/protocols/keystate.xml"
   # LICENSE: the short name, the text, and after a line "---" what is said about other parts.
   licence=$(sed -n '1s/^SPDX-License-Identifier: //p' "$source/LICENSE")
   licence_text=$(sed '1,2d; /^---$/,$d' "$source/LICENSE")
   [ -n "$licence" ] && [ -n "$licence_text" ] || return
   printf '%s\n' "$licence_text" > "$source/packaging/LICENSE"
+  # KDE's descriptions of interfaces, from which a part of the programs is generated: the copyright lines as in the files.
+  grep -L 'SPDX-License-Identifier: LGPL-2.1-or-later$' "$source"/app/protocols/*.xml | grep . && return 1
+  parts=$(sed -n 's/^ *SPDX-FileCopyrightText: //p' "$source"/app/protocols/*.xml) && [ -n "$parts" ] || return
+  { echo "Clip's programs contain code generated from descriptions of Wayland interfaces of KDE."
+    echo "These are under the GNU Lesser General Public License, version 2.1 or later (SPDX:"
+    echo "LGPL-2.1-or-later), the text of which is in LGPL-2.1-or-later.txt beside this file. Copyright:"
+    sed 's/^/  /' <<< "$parts"; } > "$source/packaging/NOTICE"
   values=("VERSION=$version" "REVISION=$revision" "LICENCE=$licence" "MAINTAINER=$MAINTAINER"
     "COPYRIGHT=$(sed -n 's/^Copyright (c) //p' <<< "$licence_text")"
+    "PARTS_COPYRIGHT=$(sed '2,$s/^/           /' <<< "$parts")"
     "LICENCE_PARAGRAPH=$(sed 's/^$/./; s/^/ /' <<< "$licence_text")")
   case $recipe in
     debian)
