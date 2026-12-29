@@ -44,6 +44,21 @@ public:
     }
     QListWidget* list() const { return child<QListWidget>("parts"); }
     QTextBrowser* text() const { return child<QTextBrowser>("text"); }
+    QLineEdit* search() const { return child<QLineEdit>("helpSearch"); }
+    QAbstractButton* turner() const { return child<QAbstractButton>("forAllDesktops"); }
+    // What is marked, in the order of the text.
+    QStringList marks() const
+    {
+        QStringList result;
+        for (const QTextEdit::ExtraSelection& mark : text()->extraSelections())
+            result << mark.cursor.selectedText();
+        return result;
+    }
+    bool isFirstMarkInView() const
+    {
+        const auto marked = text()->extraSelections();
+        return !marked.isEmpty() && text()->viewport()->rect().contains(text()->cursorRect(marked.first().cursor));
+    }
     QString chosen() const { return list()->currentItem() ? list()->currentItem()->text() : QString(); }
     QString title() const { return text()->document()->firstBlock().text(); }
     int scrolled() const { return text()->verticalScrollBar()->value(); }
@@ -141,6 +156,22 @@ TEST_CASE("Reading the help")
 TEST_CASE("Help with the keyboard alone")
 {
     HelpTest help;
+    CHECK(help.search()->hasFocus());
+    // Once around, in the order in which they are seen.
+    QList<QWidget*> around;
+    do {
+        around << QApplication::focusWidget();
+        help.press(Qt::Key_Tab);
+    } while (QApplication::focusWidget() != help.search() && around.size() < 30);
+    around.erase(std::unique(around.begin(), around.end()), around.end()); // the links are in the text
+    CHECK(around == QList<QWidget*>{help.search(), help.list(), help.turner(), help.text()});
+    // The search field moves the list.
+    help.press(Qt::Key_Down);
+    CHECK(help.title() == help.parts()[1]);
+    help.press(Qt::Key_Up);
+    CHECK(help.title() == help.parts()[0]);
+    CHECK(help.search()->hasFocus());
+
     help.list()->setFocus();
     // Every part, past the headings of the groups.
     QStringList reached{help.title()};
@@ -168,6 +199,10 @@ TEST_CASE("Help with the keyboard alone")
         widget->setFocus();
         return with != without;
     };
+    CHECK(isMarked(help.search()));
+    CHECK(isMarked(help.turner()));
+    CHECK(help.search()->accessibleName() == u"Поиск по справке");
+    CHECK(help.turner()->accessibleName() == u"Для всех рабочих столов");
     CHECK(isMarked(help.list()));
     CHECK(isMarked(help.text()));
     CHECK(help.list()->accessibleName() == u"Разделы справки");
@@ -194,6 +229,16 @@ TEST_CASE("Help with the keyboard alone")
     }
     CHECK(levels == QList{1, 2, 2, 2});
     QSignalSpy closed(help.window.get(), &HelpWindow::closed);
+    help.press(Qt::Key_F, Qt::ControlModifier);
+    CHECK(help.search()->hasFocus());
+    typeInto(help.search(), "пароль");
+    help.press(Qt::Key_Tab);
+    help.press(Qt::Key_F, Qt::ControlModifier);
+    CHECK(help.search()->selectedText() == u"пароль");
+    help.text()->setFocus();
+    help.press(Qt::Key_Escape);
+    CHECK(help.search()->text() == u"");
+    CHECK(help.window->isVisible());
     help.press(Qt::Key_Escape);
     CHECK(closed.size() == 1);
     CHECK_FALSE(help.window->isVisible());
@@ -242,4 +287,115 @@ TEST_CASE("Limits stand in a box of their own")
         QList<QTextFrame*> boxes = help.text()->document()->rootFrame()->childFrames();
         CHECK(boxes.size() == 1);
     }
+}
+
+TEST_CASE("Search finds a part")
+{
+    HelpTest help;
+    help.window->resize(help.window->minimumSize());
+    const QStringList all = help.parts();
+    help.click("Картинки и файлы");
+    help.search()->setFocus();
+    typeInto(help.search(), "ПАРОЛ браузер");
+    CHECK(help.parts() == QStringList{"Пароли"});
+    CHECK(help.title() == u"Пароли");
+    CHECK(help.chosen() == u"Пароли");
+    CHECK(help.marks().first() == u"Парол");
+    CHECK(help.marks().contains("браузер"));
+    CHECK(help.isFirstMarkInView());
+
+    // Far down in the first one of several.
+    help.search()->clear();
+    typeInto(help.search(), "backspace");
+    CHECK(help.title() == u"Сочетания клавиш");
+    CHECK(help.marks() == QStringList{"Backspace"});
+    CHECK(help.isFirstMarkInView());
+    CHECK(help.scrolled() > 0);
+    const int place = help.scrolled();
+
+    help.search()->clear();
+    CHECK(help.parts() == all);
+    CHECK(help.title() == u"Сочетания клавиш");
+    CHECK(help.chosen() == help.title());
+    CHECK(help.marks().isEmpty());
+    CHECK(help.scrolled() == place); // one goes on reading
+
+    // As in the history.
+    typeInto(help.search(), "найдет");
+    CHECK(help.marks().contains("найдёт"));
+    help.search()->clear();
+    const QString title = help.title();
+    typeInto(help.search(), "  ");
+    CHECK(help.parts() == all);
+    CHECK(help.title() == title);
+    CHECK(help.marks().isEmpty());
+
+    // A link out of what was found ends the search: the list has to show where one is.
+    help.search()->clear();
+    typeInto(help.search(), "Ptyxis Терминалы");
+    CHECK(help.parts().isEmpty()); // Ptyxis is only on GNOME
+    help.search()->clear();
+    typeInto(help.search(), "xterm");
+    CHECK(help.parts() == QStringList{"Почему запись не вставилась"});
+    help.clickLink("Подробнее");
+    CHECK(help.title() == u"Картинки и файлы");
+    CHECK(help.chosen() == help.title());
+    CHECK(help.search()->text() == u"");
+}
+
+TEST_CASE("Search without a result")
+{
+    HelpTest help;
+    const QString hint = "Это есть в текстах для других рабочих столов";
+    typeInto(help.search(), "абракадабра");
+    CHECK(help.list()->count() == 0);
+    CHECK(help.text()->toPlainText().contains("Ничего не найдено"));
+    CHECK_FALSE(help.text()->toPlainText().contains(hint));
+    CHECK(help.text()->accessibleName() == u"Ничего не найдено");
+    help.search()->clear();
+    CHECK(help.title() == u"Что умеет Clip");
+    typeInto(help.search(), "AppIndicator");
+    CHECK(help.list()->count() == 0);
+    CHECK(help.text()->toPlainText().contains("Ничего не найдено"));
+    CHECK(help.text()->toPlainText().contains(hint));
+
+    help.turner()->click(); // while the search is there
+    CHECK(help.parts() == QStringList{"Clip в GNOME"});
+    CHECK(help.marks() == QStringList{"AppIndicator"});
+    help.turner()->click();
+    CHECK(help.list()->count() == 0);
+    CHECK(help.text()->toPlainText().contains(hint));
+    help.search()->clear();
+    CHECK(help.title() == u"Что умеет Clip"); // the other one is not shown here
+}
+
+TEST_CASE("Texts for all desktops")
+{
+    AppearanceSource scheme;
+    {
+        HelpTest help;
+        const QStringList before = help.parts();
+        CHECK_FALSE(before.contains("Clip в GNOME"));
+        help.click("Что умеет Clip");
+        CHECK_FALSE(help.text()->toPlainText().contains("GNOME"));
+        help.turner()->click();
+        CHECK(help.title() == u"Что умеет Clip");
+        CHECK(help.text()->toPlainText().contains("GNOME\nВ GNOME для работы Clip нужно его расширение"));
+        CHECK(help.parts().size() == before.size() + 1);
+        help.click("Почему записи нет в истории");
+        for (const char* desktop : {"KDE Plasma\n", "GNOME\n", "Другие рабочие столы\n"})
+            CHECK(help.text()->toPlainText().contains(desktop));
+        help.click("Clip в GNOME");
+        CHECK(help.text()->toPlainText().startsWith("GNOME\nClip в GNOME\n"));
+
+        // The part that is being read goes.
+        help.turner()->click();
+        CHECK(help.parts() == before);
+        CHECK(help.title() == before.first());
+        CHECK(help.chosen() == help.title());
+        help.turner()->click();
+    }
+    HelpTest again;
+    CHECK_FALSE(again.turner()->isChecked());
+    CHECK_FALSE(again.parts().contains("Clip в GNOME"));
 }
