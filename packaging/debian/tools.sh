@@ -9,6 +9,8 @@ prepare() {
 install_bare() { apt install --no-install-recommends "$1"; }          # without recommended packages
 update_to() { apt install --no-install-recommends "$1"; }
 install_desktop() { apt install --no-install-recommends kwin-wayland wl-clipboard sqlite3 dbus-daemon util-linux; }
+install_gnome() { apt install --no-install-recommends gnome-shell xwayland gjs dbus-daemon sqlite3 libglib2.0-bin util-linux; }
+gnome_version() { dpkg-query -W -f '${Version}' gnome-shell | sed 's/^[0-9]*://'; }
 remove_clip() { apt remove clip; }
 list_files() { dpkg-query -L clip; }
 own_files() { printf '%s\n' /usr/share/doc/clip/copyright /usr/share/doc/clip/changelog.Debian.gz; }
@@ -18,4 +20,4 @@ installed_version() { dpkg-query -W -f '${Version}' clip | sed 's/-.*//'; }
 licence_name() { sed -n '/^Files: /,/^$/s/^License: //p' /usr/share/doc/clip/copyright | grep -vx Expat | paste -sd ' '; }
 licence_text() { sed -n '/^License:/,$p' /usr/share/doc/clip/copyright | sed 's/^ //; s/^\.$//'; }
 parts_notice() { sed -n '/^Files: app\/protocols/,/^$/p' /usr/share/doc/clip/copyright; }
-parts_text() { cat "$(licence_text | grep -o '/usr/share/common-licenses/[^ ]*[0-9]')"; }
+parts_text() { cat "$(licence_text | grep -o '/usr/share/common-licenses/LGPL[^ ]*[0-9]')"; }

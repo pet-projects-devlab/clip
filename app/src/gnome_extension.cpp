@@ -4,8 +4,15 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 
+#include <algorithm>
 #include <utility>
 
 namespace clip::app {
@@ -30,6 +37,50 @@ QDBusMessage questionTo(const QString& interface, const QString& method, const Q
     return question;
 }
 
+QString folderIn(const QString& dataFolder)
+{
+    return QDir::cleanPath(dataFolder + QStringLiteral("/gnome-shell/extensions/") + uuid);
+}
+
+QString metadataIn(const QString& folder)
+{
+    return folder + QStringLiteral("/metadata.json");
+}
+
+QString ownFolder()
+{
+    return folderIn(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
+}
+
+// The system's folder of the extension; empty if there is none. The user's data folder can be one of the system's through a link:
+// that one counts only if there is no other.
+QString installedFolder()
+{
+    const QString own = ownFolder();
+    const QString realOwn = QFileInfo(own).canonicalFilePath();
+    QString linked;
+    for (const QString& dataFolder : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
+        const QString folder = folderIn(dataFolder);
+        if (folder == own || !QFile::exists(metadataIn(folder)))
+            continue;
+        if (QFileInfo(folder).canonicalFilePath() != realOwn)
+            return folder;
+        linked = folder;
+    }
+    return linked;
+}
+
+// Whether the installed extension supports this version, compared as GNOME Shell does it.
+bool isNamedByInstalled(const QString& majorVersion)
+{
+    const QString folder = installedFolder();
+    QFile file(metadataIn(folder));
+    if (majorVersion.isEmpty() || folder.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonArray versions = QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("shell-version")).toArray();
+    return std::ranges::any_of(versions, [&](const QJsonValue& version) { return version.toString().startsWith(majorVersion); });
+}
+
 } // namespace
 
 GnomeExtension::GnomeExtension(const Times& times, const QDBusConnection& bus, QObject* parent) : QObject(parent), m_bus(bus)
@@ -42,7 +93,7 @@ GnomeExtension::GnomeExtension(const Times& times, const QDBusConnection& bus, Q
     m_hold.setSingleShot(true);
     m_hold.setInterval(times.holdMs);
     connect(&m_hold, &QTimer::timeout, this, [this] {
-        m_reason = m_candidate;
+        m_reason = shownReason();
         emit changed();
     });
     m_bus.connect(shellName, shellPath, shellInterface, QStringLiteral("ExtensionStateChanged"), this, SLOT(ask()));
@@ -66,6 +117,17 @@ void GnomeExtension::setCode(const QString& code)
         setCandidate(Reason{code == u"extension-version" ? Trouble::Updated : Trouble::Error});
     }
     emit changed();
+}
+
+QString GnomeExtension::ownCopy()
+{
+    const QString own = ownFolder();
+    const QString installed = installedFolder();
+    if (installed.isEmpty() || !QFile::exists(metadataIn(own))
+        || QFileInfo(own).canonicalFilePath() == QFileInfo(installed).canonicalFilePath())
+        return {};
+    const QString home = QDir::homePath() + u'/';
+    return own.startsWith(home) ? QStringLiteral("~/") + own.sliced(home.size()) : own;
 }
 
 void GnomeExtension::turnOn()
@@ -133,8 +195,10 @@ GnomeExtension::Judgement GnomeExtension::judgementOf(const QVariantMap& info) c
     const int state = info.value(QStringLiteral("state")).toInt(); // it comes as a double
     const QVariant isEnabled = info.value(QStringLiteral("enabled"));
     const QVariant areAllOn = m_properties.value(QStringLiteral("UserExtensionsEnabled"));
-    if (state == OutOfDate)
-        return {true, Reason{Trouble::Version, m_properties.value(QStringLiteral("ShellVersion")).toString().section(u'.', 0, 0)}};
+    if (state == OutOfDate) {
+        const QString version = m_properties.value(QStringLiteral("ShellVersion")).toString().section(u'.', 0, 0);
+        return {true, isNamedByInstalled(version) ? Reason{Trouble::Updated} : Reason{Trouble::Version, version}};
+    }
     if (areAllOn.typeId() == QMetaType::Bool && !areAllOn.toBool())
         return {true, Reason{Trouble::AllOff}};
     if (state == Error)
@@ -144,6 +208,15 @@ GnomeExtension::Judgement GnomeExtension::judgementOf(const QVariantMap& info) c
     if (!isEnabled.toBool())
         return {true, Reason{Trouble::Off}};
     return {state == Inactive || state == Initialised || state == Deactivating || state == Activating, {}};
+}
+
+// An own copy is named only here: judge() compares the candidate with what it has found itself.
+std::optional<GnomeExtension::Reason> GnomeExtension::shownReason() const
+{
+    const bool canComeFromCopy = m_candidate && (m_candidate->trouble == Trouble::Updated || m_candidate->trouble == Trouble::Error)
+        && m_code != u"no-connection"; // that is the recorder's trouble
+    const QString folder = canComeFromCopy ? ownCopy() : QString();
+    return folder.isEmpty() ? m_candidate : Reason{Trouble::OwnCopy, folder};
 }
 
 void GnomeExtension::setCandidate(const std::optional<Reason>& reason)

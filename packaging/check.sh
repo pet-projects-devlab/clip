@@ -5,6 +5,9 @@
 #   install   what the package contains and requires
 #   record    the installed Clip in a headless Plasma session
 #   update    install.sh installs, updates and goes back while Clip runs, on Debian for two users; then the package is removed
+#   gnome     the installed extension beside the GNOME Shell of the system, with an update and a removal while it runs
+#   names-gnome  does the extension of such a package name the GNOME of the system?
+#   fits-gnome   the same, and does it record there? Exit code 2: it names it, but it does not work.
 #   fits      both in short, for a package that was built some time ago. If there is also a folder played/ with a package of
 #             Debian, its programs take the place of the installed ones: they do not fit, and the check has to notice it.
 # Prints "PASS: <scenario>" or "FAIL: <scenario>". Exit codes: 0, 1 a check failed, 70 the system could not be prepared.
@@ -20,6 +23,7 @@ quietly() {                  # what a package manager says matters only when it 
   "$@" > /tmp/said 2>&1 && return
   tail -n 40 /tmp/said; return 1
 }
+same_text() { [ -s "$1" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; }     # Fedora has no cmp here
 until_true() {               # until_true <seconds> <command...>
   local end=$((SECONDS + $1)); shift
   until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.2; done
@@ -83,6 +87,9 @@ everything() {               # the entries, by content: the file itself may chan
 
 # ----- as root
 
+extension=/usr/share/gnome-shell/extensions/clip@devlab.by
+extension_files() { (cd "$here/../gnome/extension" && ls -- *.js COPYING && echo metadata.json) | sed "s|^|$extension/|"; }
+
 contents() {
   local files
   list_files | while read -r file; do [ -d "$file" ] || echo "$file"; done | sort > /tmp/files
@@ -90,7 +97,7 @@ contents() {
 /usr/bin/clip-recorder
 /usr/share/applications/org.clip.Clip.desktop
 /etc/xdg/autostart/org.clip.Clip.desktop
-/usr/share/icons/hicolor/scalable/apps/org.clip.Clip.svg"; own_files; } | sort > /tmp/expected
+/usr/share/icons/hicolor/scalable/apps/org.clip.Clip.svg"; own_files; extension_files; } | sort > /tmp/expected
   files=$(comm -3 /tmp/expected /tmp/files) && [ -z "$files" ] || { echo "files that are missing, and further right those not expected:"; echo "$files"; return 1; }
   # Debug information makes them more than ten times as big.
   [ "$(stat -c %s /usr/bin/clip)" -lt 10000000 ] || { echo "not stripped:"; ls -l /usr/bin/clip; return 1; }
@@ -111,7 +118,7 @@ icon_is_known() {
 }
 
 licence_is() {               # licence_is <name> <a line of its text>
-  [ "$(licence_name)" = "$1 LGPL-2.1-or-later" ] && licence_text | grep -qxF "$2" ||
+  [ "$(licence_name)" = "$1 LGPL-2.1-or-later GPL-2.0-or-later" ] && licence_text | grep -qxF "$2" ||
     { echo "expected $1, \"$2\"; the package shows: $(licence_name)"; licence_text | head -n 5; return 1; }
 }
 parts_are_named() {          # parts_are_named <file with copyright lines>: those of KDE's interfaces, and the text of their licence
@@ -122,6 +129,15 @@ parts_are_named() {          # parts_are_named <file with copyright lines>: thos
   done < "$1"
   [ "$(parts_text | grep -c '^ *GNU LESSER GENERAL PUBLIC LICENSE$\|Version 2.1, February 1999')" -ge 2 ] ||
     { echo "the text of the LGPL is missing"; return 1; }
+}
+
+has_extension() {
+  local version file; version=$(installed_version)
+  while read -r file; do [ -s "$file" ] || { echo "missing: $file"; return 1; }; done < <(extension_files)
+  grep -qF "\"version-name\": \"$version\"" $extension/metadata.json || { echo "its version is not $version:"; cat $extension/metadata.json; return 1; }
+  same_text $extension/COPYING "$here/../gnome/extension/COPYING" || { echo "COPYING is not the text of the repository"; return 1; }
+  [[ " $(licence_name) " == *" GPL-2.0-or-later "* ]] || { echo "the package names only $(licence_name)"; return 1; }
+  ! command -v gnome-shell || { echo "GNOME Shell was installed with it"; return 1; }
 }
 
 no_upper_limit() {
@@ -139,13 +155,14 @@ step_install() {
     { sed -n 's/^ *SPDX-FileCopyrightText: //p' "$here"/../app/protocols/*.xml
       sed -n 's/^ *\(Copyright © \)/\1/p' "$here"/../app/protocols/wayland/*.xml; } > /tmp/copyright
     sed 's/^2019 .*/Somebody else for the check/' /tmp/copyright > /tmp/changed
-    if ! cmp -s /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
+    if ! same_text /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
   else
     fail "Package brings what Clip needs"; return
   fi
   if quietly update_to "$new" && contents && licence_is "$(sed -n '1s/.*: //p' "$here/../LICENSE")" "MIT License" && parts_are_named /tmp/copyright; then
     pass "Package brings what Clip needs"
   else fail "Package brings what Clip needs"; fi
+  if has_extension; then pass "Extension is in the package"; else fail "Extension is in the package"; fi
   if no_upper_limit; then pass "No upper limit for Qt"; else fail "No upper limit for Qt"; fi
 }
 
@@ -174,8 +191,10 @@ step_record() {
 }
 
 # The folder that is handed over, with one package.
+supported_gnome() { sed -n 's/.*"shell-version": *\[\(.*\)\].*/\1/p' "$1" | tr -d '"'; }     # supported_gnome <metadata.json>: 48, 50, 51
 folder_of() {                # folder_of <name> <package>
-  mkdir -p "/tmp/$1" && cp "$2" "$here/folder/install.sh" "/tmp/$1/" && (cd "/tmp/$1" && sha256sum clip* > SHA256SUMS)
+  mkdir -p "/tmp/$1" && cp "$2" "/tmp/$1/" &&
+    sed "s/@GNOME@/$(supported_gnome "$here/../gnome/extension/metadata.json.in")/" "$here/folder/install.sh" > "/tmp/$1/install.sh" && (cd "/tmp/$1" && sha256sum clip* > SHA256SUMS)
 }
 changes_to() {               # changes_to <version>: every user's Clip becomes the installed version in the same process
   local user program
@@ -241,6 +260,59 @@ removed_well() {
   [ -n "$before" ] && [ "$(as_user tester bash /tmp/check.sh --everything)" = "$before" ] || { echo "the history or the settings have changed"; return 1; }
 }
 
+beside_gnome() {             # beside_gnome <arguments of gnome-check.sh>: in a session of its own, as an ordinary user
+  as_user tester CLIP_SHELL_INSTALLED=1 bash /tmp/gnome/gnome/tests/run-shell.sh bash /tmp/gnome/packaging/gnome-check.sh "$@"
+}
+user_beside_gnome() {
+  make_user tester || return
+  # The checkout is not readable for this user. Without the helper of the tests, which run-shell.sh then leaves out.
+  mkdir -p /tmp/gnome/gnome/tests /tmp/gnome/packaging /tmp/gnome/talk && chmod 1777 /tmp/gnome/talk &&
+    install -m 755 -t /tmp/gnome/gnome/tests "$here"/../gnome/tests/{run-shell.sh,harness.js,offer.js,offer_text.js} &&
+    install -m 755 -t /tmp/gnome/packaging "$here"/{check,gnome-check}.sh || return 70
+}
+
+step_gnome() {
+  local session late last="Removed while the extension is on" talk=/tmp/gnome/talk
+  quietly prepare || return 70
+  quietly install_bare "$early" || { fail "Installed extension records a copy"; return; }
+  quietly install_gnome || return 70
+  echo "GNOME Shell $(gnome_version)"
+  user_beside_gnome || return
+  late=$(basename "$new" | sed 's/^clip[-_]\([0-9.]*\)-.*/\1/')
+  CLIP_SHELL_OFF=1 beside_gnome whole $talk "$late" & session=$!
+
+  asked() { [ -e "$talk/want-$1" ] || ! kill -0 $session 2>/dev/null; }
+  until_true 300 asked update && [ -e $talk/want-update ] || { wait $session; failed=1; return; }
+  quietly update_to "$new"               # whether it worked is seen by the session: other files, another version
+  touch $talk/done-update
+  until_true 300 asked next && [ -e $talk/want-next ] || { wait $session; failed=1; return; }
+  # A Shell that starts now has the new extension; the first one still runs.
+  # The session waits with its word about the update until this file says how that went.
+  if beside_gnome loads "$late"; then touch $talk/next-loads; else echo "the next GNOME Shell does not load the new extension"; fi
+  touch $talk/done-next
+  until_true 60 asked remove && [ -e $talk/want-remove ] || { wait $session; failed=1; return; }
+  quietly remove_clip; local removed=$?
+  touch $talk/done-remove
+  if wait $session && [ $removed = 0 ] && beside_gnome gone; then pass "$last"; else fail "$last"; fi
+  [ "${ID-}" != fedora ] || if notices_newer_gnome; then pass "System has a newer GNOME"; else fail "System has a newer GNOME"; fi
+}
+
+names_gnome() {              # names_gnome <version>: does the installed extension name it? GNOME compares the first number
+  local number=${1%%[!0-9]*} list; list=$(supported_gnome $extension/metadata.json)
+  [[ ", $list," == *", ${number:-none},"* ]] || { echo "GNOME $number is not one that the extension names: $list"; return 1; }
+}
+notices_newer_gnome() {      # a GNOME that the extension does not name is played by taking its number out of the installed list
+  local number said next; number=$(gnome_version) number=${number%%[!0-9]*}
+  quietly install_bare "$new" || return
+  names_gnome "$(gnome_version)" && names_gnome "$number.beta" || { echo "a GNOME that is named was not found"; return 1; }
+  next=$(($(supported_gnome $extension/metadata.json | tr ',' '\n' | sort -n | tail -n 1) + 1))
+  sed -i "s/, \"$number\"//; s/\"$number\", //" $extension/metadata.json
+  for number in "$(gnome_version)" $next.beta $next~rc-1 ${next%?}; do
+    said=$(names_gnome "$number") && { echo "GNOME $number is not named, and nothing noticed it"; return 1; }
+    [[ $said == *"GNOME ${number%%[!0-9]*} "* ]] || { echo "the version is not in: $said"; return 1; }
+  done
+}
+
 step_fits() {
   quietly prepare || return 70
   quietly install_bare "$new" || { echo "the package cannot be installed"; failed=1; return; }
@@ -250,6 +322,22 @@ step_fits() {
   fi
   missing_libraries || { failed=1; return; }
   in_session; case $? in 0) ;; 70) return 70 ;; *) failed=1 ;; esac
+}
+
+step_names-gnome() {
+  quietly prepare || return 70
+  quietly install_bare "$new" || { echo "the package cannot be installed, so GNOME was not looked at"; return; }
+  [ -e $extension/metadata.json ] || { echo "this package has no extension, so GNOME was not looked at"; return; }
+  quietly install_gnome || return 70
+  names_gnome "$(gnome_version)" || { fail "System has a newer GNOME"; return; }
+  echo "GNOME $(gnome_version) is named"
+}
+step_fits-gnome() {          # like fits, but beside GNOME
+  step_names-gnome || return
+  [ $failed = 0 ] && command -v gnome-shell >/dev/null || return 0
+  user_beside_gnome || return
+  CLIP_SHELL_OFF=1 beside_gnome records || return 2
+  echo "GNOME $(gnome_version): Clip records there"
 }
 
 case ${1-} in

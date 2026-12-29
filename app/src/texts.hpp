@@ -311,6 +311,7 @@ inline constexpr Text reasonNewLogin{u"нужен новый вход", u"a new 
 inline constexpr Text reasonExtensionOff{u"расширение выключено", u"the extension is off"};
 inline constexpr Text reasonAllExtensionsOff{u"все расширения выключены", u"all extensions are off"};
 inline constexpr Text reasonGnomeVersion{u"GNOME %1 не поддерживается", u"GNOME %1 is not supported"};
+inline constexpr Text reasonOwnCopy{u"лишняя копия расширения", u"an extra copy of the extension"};
 inline constexpr Text reasonExtensionError{u"ошибка расширения", u"error in the extension"};
 inline constexpr Text extensionMissing{u"Расширение Clip для GNOME не найдено. Установите Clip заново.",
                                        u"Clip's extension for GNOME was not found. Install Clip again."};
@@ -323,8 +324,14 @@ inline constexpr Text turnOnExtension{u"Включить расширение", 
 inline constexpr Text allExtensionsOff{
     u"В GNOME выключены все расширения. Включите их в программе «Расширения», затем включите там Clip.",
     u"All extensions are switched off in GNOME. Turn them on in the program \"Extensions\", then turn on Clip there."};
-inline constexpr Text gnomeVersion{u"Clip пока не поддерживает GNOME %1. История сохранена, запись продолжится после обновления Clip.",
-                                   u"Clip does not support GNOME %1 yet. Your history is safe; recording goes on after an update of Clip."};
+inline constexpr Text gnomeVersion{u"Clip пока не поддерживает GNOME %1. История сохранена. Запись, горячие клавиши и вставка заработают "
+                                   u"после обновления Clip.",
+                                   u"Clip does not support GNOME %1 yet. Your history is safe. Recording, hotkeys and pasting will work after "
+                                   u"an update of Clip."};
+inline constexpr Text ownCopy{u"GNOME использует отдельную копию расширения Clip из папки %1, а не установленную вместе с Clip. "
+                              u"Удалите эту папку, выйдите из системы и войдите снова.",
+                              u"GNOME uses a separate copy of Clip's extension in the folder %1, not the one installed with Clip. "
+                              u"Delete this folder, log out and log in again."};
 inline constexpr Text extensionError{u"Расширение Clip остановилось из-за ошибки. Выйдите из системы и войдите снова. %1",
                                      u"Clip's extension stopped because of an error. Log out and log in again. %1"};
 inline constexpr Text newVersionWaits{u"Clip обновлён. Новая версия запустится, когда вы закроете это окно.",
@@ -485,6 +492,8 @@ inline constexpr Text pasteFactRefused{u"Вставка в программы: �
                                        u"Pasting into programs: the desktop does not allow it, Clip copies."};
 inline constexpr Text pasteFactExtension{u"Вставка в программы: нужно расширение Clip для GNOME, пока Clip копирует.",
                                          u"Pasting into programs: needs Clip's extension for GNOME, until then Clip copies."};
+inline constexpr Text pasteFactOwnCopy{u"Вставка в программы: мешает отдельная копия расширения Clip, пока Clip копирует.",
+                                       u"Pasting into programs: a separate copy of Clip's extension is in the way, for now Clip copies."};
 inline constexpr Text pasteFactNewLogin{u"Вставка в программы: заработает после следующего входа в систему, пока Clip копирует.",
                                         u"Pasting into programs: will work after the next login, until then Clip copies."};
 inline constexpr Text pasteFactUpdate{u"Вставка в программы: заработает после обновления Clip, пока Clip копирует.",
@@ -496,6 +505,8 @@ inline constexpr Text pasteFactUnsupported{u"Вставка в программ�
 inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
 inline constexpr Text hotkeysFactPending{u"Горячие клавиши: проверяются.", u"Hotkeys: are being checked."};
 inline constexpr Text hotkeysFactExtension{u"Горячие клавиши: нужно расширение Clip для GNOME.", u"Hotkeys: need Clip's extension for GNOME."};
+inline constexpr Text hotkeysFactOwnCopy{u"Горячие клавиши: мешает отдельная копия расширения Clip.",
+                                         u"Hotkeys: a separate copy of Clip's extension is in the way."};
 inline constexpr Text hotkeysFactNewLogin{u"Горячие клавиши: заработают после следующего входа в систему.",
                                           u"Hotkeys: will work after the next login."};
 inline constexpr Text hotkeysFactUpdate{u"Горячие клавиши: заработают после обновления Clip.", u"Hotkeys: will work after an update of Clip."};

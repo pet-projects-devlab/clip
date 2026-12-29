@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Clip VERSION 0.9.0 LANGUAGES CXX)
+project(Clip VERSION 0.10.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +47,7 @@ endif()
 if(BUILD_TESTING)
     # The script of the folder that is handed over.
     foreach(name IN ITEMS "Install and update with one command" "System without a package" "Damaged package file"
-            "GNOME is asked first" "Older than the installed version")
+            "Older than the installed version" "Steps left on GNOME" "GNOME version unknown to the extension" "Nobody answers")
         add_test(NAME "${name}" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/install_test.sh "${name}")
     endforeach()
 endif()

@@ -1,4 +1,6 @@
 #include "general_page.hpp"
+
+#include "extension_files.hpp"
 #include "played_gnome.hpp"
 #include "settings_fixture.hpp"
 
@@ -356,6 +358,15 @@ TEST_CASE("Facts about GNOME")
         connect(false);
         send(handover::RecorderState::NotWorking, "waiting-for-extension");
         say("заработают после следующего входа в систему.", "заработает после следующего входа в систему, пока Clip копирует.");
+    }
+    SECTION("an own copy is in the way")
+    {
+        const DataFolders folders;
+        const ExtensionFiles own(folders.user(), R"({"shell-version": ["48"]})"), installed(folders.system(), R"({"shell-version": ["52"]})");
+        connect(false);
+        SECTION("it does not record") { send(handover::RecorderState::NotWorking, "extension-version"); }
+        SECTION("it records, but has no hotkeys and does not paste") { REQUIRE(eventually([&] { return test.recording->isExtensionOlder(); })); }
+        say("мешает отдельная копия расширения Clip.", "мешает отдельная копия расширения Clip, пока Clip копирует."); // no login helps
     }
     SECTION("only the recorder cannot work with it")
     {

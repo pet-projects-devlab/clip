@@ -7,10 +7,10 @@ import GLibUnix from 'gi://GLibUnix';
 
 import {Channel} from './channel.js';
 
-const EXTENSION = `<node><interface name="org.clip.Extension1">
+const EXTENSION = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="org.clip.Extension1">
   <method name="Read"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="s" direction="out"/></method>
   <method name="Cancel"/>
-</interface></node>`;
+</interface></node>`);
 
 function closeAll(fds) {
     for (const fd of fds) {
@@ -32,7 +32,7 @@ export class Link {
         this._channel = new Channel({
             name: 'org.clip.Recorder', socket: 'extension.sock', who: 'clip-recorder', version, log, retryMs,
             theirs: {path: '/org/clip/Recorder', iface: 'org.clip.Recorder1'},
-            ours: {path: '/org/clip/Extension', xml: EXTENSION, object: {
+            ours: {path: '/org/clip/Extension', info: EXTENSION, object: {
                 ReadAsync: (values, invocation) => this._read(values, invocation),
                 CancelAsync: (_values, invocation) => {
                     this._endTransfer('cancelled');

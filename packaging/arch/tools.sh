@@ -4,6 +4,8 @@ prepare() { pacman -Syu; }
 install_bare() { pacman -U "$1"; }           # there are no recommended packages
 update_to() { pacman -U "$1"; }
 install_desktop() { pacman -S --needed kwin wl-clipboard sqlite dbus util-linux shadow; }
+install_gnome() { pacman -S --needed gnome-shell xorg-xwayland gjs dbus sqlite glib2 util-linux shadow; }
+gnome_version() { command pacman -Q gnome-shell | sed 's/^gnome-shell //; s/^[0-9]*://'; }
 remove_clip() { pacman -R clip; }
 list_files() { command pacman -Qlq clip; }
 own_files() { printf '/usr/share/licenses/clip/%s\n' LICENSE NOTICE LGPL-2.1-or-later.txt; }

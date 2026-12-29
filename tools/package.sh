@@ -3,7 +3,7 @@
 #   tools/package.sh <system>[:<release>] ...   these systems, for example: debian leap:16.0; the names are in packaging/systems
 #   tools/package.sh all                        every system that belongs into the folder
 #   tools/package.sh --folder                   put the folder together that is handed over, from what was built from this commit
-#   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt can change?
+#   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt and GNOME can change?
 #   tools/package.sh --still-fits --played      the same with a package that does not fit Fedora: it must be noticed, so this ends with 1
 #   tools/package.sh --exec <system>[:<release>] <command...>   any command in the bare image, as root and with network
 # Options before that: --as <version>     another version, for tests
@@ -20,6 +20,7 @@
 #   2. tools/package.sh --folder is for a whole release; for one system put the new file into the folder, take out the old one,
 #      and renew SHA256SUMS.
 #   3. Tell the users of that system. If the build fails, it is a fault to repair in a change.
+# When it reports a GNOME that the extension does not name, a new build does not help: gnome/README.md.
 set -uo pipefail
 SCRIPT=tools/package.sh
 . "$(dirname "$0")/laptop.sh" || exit 70
@@ -105,7 +106,7 @@ package() {                  # package <system> <release>: build, check, put int
   for on in $system $([ "$system" != manjaro ] || echo arch); do
     # The same package on the second system.
     [ "$on" = "$system" ] || { find_system "$on" "" || return 64; say "--- the package of $built on $on"; }
-    for file in install record update; do
+    for file in install record update gnome; do
       check_step $file "$work/out"; rc=$?
       case $rc in 0) ;; 1) failed=1 ;; *) return $rc ;; esac
     done
@@ -169,6 +170,8 @@ fill() {                     # fill <file> <NAME=value...>: the text with every 
   printf '%s\n' "$text"
 }
 
+supported_gnome() { sed -n 's/.*"shell-version": *\[\(.*\)\].*/\1/p' "$1" | tr -d '"'; }     # supported_gnome <metadata.json>: 48, 50, 51
+
 make_folder() {              # everything that is handed over, from packages of this state that have passed their checks
   local target=$dist/$folder system release image recipe container part moves words made file language
   local missing= systems= expected=(README-en.txt README-ru.txt SHA256SUMS install.sh)
@@ -183,11 +186,12 @@ make_folder() {              # everything that is handed over, from packages of 
     fi
   done < <(table)
   [ -z "$missing" ] || { say "no checked package from this state of the project for:$missing"; return 1; }
+  local gnome; gnome=$(supported_gnome "$stage/gnome/extension/metadata.json.in") && [ -n "$gnome" ] || return 70
 
   for language in ru en; do
-    fill "$stage/packaging/folder/README-$language.txt.in" "VERSION=$version" "SYSTEMS=$systems" > "$target/README-$language.txt" || return 70
+    fill "$stage/packaging/folder/README-$language.txt.in" "VERSION=$version" "SYSTEMS=$systems" "GNOME=$gnome" > "$target/README-$language.txt" || return 70
   done
-  fill "$stage/packaging/folder/install.sh" "VERSION=$version" > "$target/install.sh" && chmod 755 "$target/install.sh" || return 70
+  fill "$stage/packaging/folder/install.sh" "VERSION=$version" "GNOME=$gnome" > "$target/install.sh" && chmod 755 "$target/install.sh" || return 70
   (cd "$target" && sha256sum clip* > SHA256SUMS && sha256sum -c --strict --quiet SHA256SUMS) || return 70
   if [ "$(printf '%s\n' "${expected[@]}" | sort)" = "$(ls -A "$target" | sort)" ] &&
     [ "$(wc -l < "$target/SHA256SUMS")" = $((${#expected[@]} - 4)) ] &&
@@ -199,8 +203,8 @@ make_folder() {              # everything that is handed over, from packages of 
   say "$target"; ls -l "$target"
 }
 
-still_fits() {               # the package of the newest folder on the systems whose Qt can change
-  local system release image recipe container part moves words from file work rc bad= entries entry noticed=
+still_fits() {               # the package of the newest folder on the systems whose Qt and GNOME can change
+  local system release image recipe container part moves words from file work rc bad= gnome= broken= step entries entry noticed=
   # Only a folder that was put together; one for tests if there is no other.
   from=$(ls "$dist"/clip-*/SHA256SUMS 2>/dev/null | sed 's,/SHA256SUMS$,,' | sort -V)
   from=$(grep -v -- '-test$' <<< "$from" | grep . || cat <<< "$from")
@@ -228,8 +232,18 @@ still_fits() {               # the package of the newest folder on the systems w
       1) echo "${words}: does not fit any more"; bad+=" $system" noticed=1 ;;
       *) return $rc ;;
     esac
+    [ "$action" != played ] || continue
+    # Where the package does not fit, it would not record beside GNOME either, for another reason.
+    step=fits-gnome; [ $rc = 0 ] || step=names-gnome
+    check_step $step "$work/fits"; rc=$?
+    case $rc in 0) ;; 1) gnome+="${gnome:+, }$words" ;; 2) broken+="${broken:+, }$words" ;; *) return $rc ;; esac
   done
-  [ -n "$bad" ] || return 0
+  if [ -n "$gnome" ]; then
+    echo "On $gnome Clip's extension does not name the GNOME that is there now. A new build of the package does not help."
+    echo "What to do: gnome/README.md"
+  fi
+  [ -z "$broken" ] || echo "On $broken the extension names the GNOME that is there, but nothing was recorded beside it: see above. This is a fault to repair."
+  [ -n "$bad" ] || { [ -z "$gnome$broken" ]; return; }
   echo "What to do: build a new package for$bad and tell the users of these systems:"
   echo "  git checkout v${from##*/clip-}; tools/package.sh --refresh --revision <n+1>$bad"
   echo "More in the header of tools/package.sh."

@@ -574,7 +574,8 @@ TEST_CASE("GNOME version is not supported")
     const GnomeShell shell({"CLIP_SHELL_VERSIONS=50,51"});
     GnomeRecording clip(shell, app::Recording::State::NotWorking);
     CHECK(clip.label("recordingState") == u"Запись не работает: GNOME 48 не поддерживается");
-    CHECK(clip.label("extension") == u"Clip пока не поддерживает GNOME 48. История сохранена, запись продолжится после обновления Clip.");
+    CHECK(clip.label("extension")
+          == u"Clip пока не поддерживает GNOME 48. История сохранена. Запись, горячие клавиши и вставка заработают после обновления Clip.");
     clip.inStore([](HistoryStore& store) {
         REQUIRE(store.add(textCopy("Договор № 45")));
         REQUIRE(store.add(textCopy("other")));

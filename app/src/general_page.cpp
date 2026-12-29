@@ -235,13 +235,16 @@ GeneralPage::Extension GeneralPage::extension() const
         case GnomeExtension::Trouble::Missing:
         case GnomeExtension::Trouble::Off:
         case GnomeExtension::Trouble::AllOff: return Extension::Missing;
+        case GnomeExtension::Trouble::OwnCopy: return Extension::OwnCopy;
         case GnomeExtension::Trouble::New:
         case GnomeExtension::Trouble::Updated:
         case GnomeExtension::Trouble::Error: return Extension::AfterLogin;
         case GnomeExtension::Trouble::Version: return Extension::AfterUpdate;
         }
     }
-    return m_sources.recording->isExtensionOlder() ? Extension::AfterLogin : Extension::Works;
+    if (!m_sources.recording->isExtensionOlder())
+        return Extension::Works;
+    return GnomeExtension::ownCopy().isEmpty() ? Extension::AfterLogin : Extension::OwnCopy; // a login would load the copy again
 }
 
 QString GeneralPage::hotkeysFact() const
@@ -263,6 +266,7 @@ QString GeneralPage::hotkeysFact() const
         return m_wording(text::hotkeysFactOn);
     switch (extension()) {
     case Extension::Missing: return m_wording(text::hotkeysFactExtension);
+    case Extension::OwnCopy: return m_wording(text::hotkeysFactOwnCopy);
     case Extension::AfterLogin: return m_wording(text::hotkeysFactNewLogin);
     case Extension::AfterUpdate: return m_wording(text::hotkeysFactUpdate);
     case Extension::Works:
@@ -280,6 +284,7 @@ QString GeneralPage::pasteFact() const
     if (access != PasteDesktop::Access::Ready) {
         switch (extension()) {
         case Extension::Missing: return m_wording(text::pasteFactExtension);
+        case Extension::OwnCopy: return m_wording(text::pasteFactOwnCopy);
         case Extension::AfterLogin: return m_wording(text::pasteFactNewLogin);
         case Extension::AfterUpdate: return m_wording(text::pasteFactUpdate);
         case Extension::Works: return m_wording(text::pasteFactPending);

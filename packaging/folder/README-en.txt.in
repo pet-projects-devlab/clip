@@ -31,7 +31,10 @@ REMOVE
   This cannot be undone.
 
 GOOD TO KNOW
-  * On GNOME this version records nothing: that needs an extension which this version does not have yet.
+  * On GNOME Clip works through an extension of its own, which is in the package already. After the first installation log
+    out and log in again, then open Clip and press "Turn on the extension". Until then nothing is recorded.
+    GNOME @GNOME@ are supported. After an update of GNOME to another version Clip records nothing until you have
+    installed a new version of Clip and logged in again; the history stays.
   * The history is not encrypted. Whoever can read your files can read it.
   * A password stays out of the history only if the program it was copied from marks it as one. To be certain, pause Clip.
   * Of a copied file only the path is kept. If the file is deleted or moved, its entry is of no use.

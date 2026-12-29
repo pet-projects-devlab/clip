@@ -6,7 +6,8 @@ script=$(cd "$(dirname "$0")/../folder" && pwd)/install.sh
 root=$(mktemp -d); trap 'chmod -R u+w "$root"; rm -rf "$root"' EXIT
 folder="$root/Папка с Clip"; bin=$root/bin
 mkdir "$folder" "$bin"
-for tool in sh cat dirname grep head sed sha256sum sort tail tr cut; do ln -s "$(type -P $tool)" "$bin/"; done
+for tool in sh cat mkdir dirname grep head sed sha256sum sort tail tr cut; do ln -s "$(type -P $tool)" "$bin/"; done
+extension=$root/extension      # where the package puts it
 
 stand_in() { printf '#!%s\n%s\n' "$(command -v sh)" "$2" > "$bin/$1"; chmod +x "$bin/$1"; }
 stand_in uname 'echo "${MACHINE:-x86_64}"'
@@ -20,10 +21,14 @@ manager='for last; do :; done
 printf "%s" "MANAGER" >> "$LOG"; for word; do printf "|%s" "$word" >> "$LOG"; done; echo >> "$LOG"
 [ -z "${REFUSES-}" ] || exit 1
 [ -r "$last" ] || exit 1
-echo "${last##*/}" | sed "s/^clip[-_]//; s/_amd64.deb$//; s/.x86_64.rpm$//; s/-x86_64.*//; s/-arch.pkg.*//" > "$INSTALLED"'
+echo "${last##*/}" | sed "s/^clip[-_]//; s/_amd64.deb$//; s/.x86_64.rpm$//; s/-x86_64.*//; s/-arch.pkg.*//" > "$INSTALLED"
+mkdir -p "$CLIP_EXTENSION"'
 for name in apt-get dnf zypper; do stand_in $name "${manager/MANAGER/$name}"; done
 stand_in pacman 'case $1 in -Q) [ -s "$INSTALLED" ] && echo "clip $(cat "$INSTALLED")"; exit ;; esac
 '"${manager/MANAGER/pacman}"
+
+# Only if $SHELL_SAYS is set there is a GNOME Shell.
+shell='case $SHELL_SAYS in error) exit 1 ;; nothing) ;; *) echo "$SHELL_SAYS" ;; esac'
 
 failed=0
 fail() { echo "FAILED: $*"; echo "--- it said:"; cat "$root/said"; echo "--- calls:"; cat "$LOG"; failed=1; }
@@ -41,18 +46,21 @@ system() { { echo "ID=$1"; [ -z "${2-}" ] || echo "VERSION_ID=\"$2\""; echo "PRE
 run() {
   local answers=$1; shift
   : > "$LOG"
+  rm -f "$bin/gnome-shell"
+  [ -z "${SHELL_SAYS-}" ] || stand_in gnome-shell "$shell"
   printf '%s' "$answers" | env -i PATH="$bin" LANG="${SAYS:-en_US.UTF-8}" LOG="$LOG" INSTALLED="$INSTALLED" \
-    CLIP_OS_RELEASE="$root/os-release" ${MACHINE:+MACHINE=$MACHINE} ${USER_NUMBER:+USER_NUMBER=$USER_NUMBER} ${REFUSES:+REFUSES=1} \
+    CLIP_OS_RELEASE="$root/os-release" CLIP_EXTENSION="$extension" ${SHELL_SAYS:+SHELL_SAYS="$SHELL_SAYS"} ${MACHINE:+MACHINE=$MACHINE} ${USER_NUMBER:+USER_NUMBER=$USER_NUMBER} ${REFUSES:+REFUSES=1} \
     ${DESKTOP:+XDG_CURRENT_DESKTOP=$DESKTOP} ${SESSION:+XDG_SESSION_TYPE=$SESSION} sh "$folder/install.sh" "$@" > "$root/said" 2>&1
   code=$?
 }
 LOG=$root/log INSTALLED=$root/installed; : > "$LOG"; : > "$INSTALLED"
 says() { grep -qF -- "$1" "$root/said" || fail "it does not say: $1"; }
+says_not() { ! grep -qF -- "$1" "$root/said" || fail "it says: $1"; }
 called() { [ "$(cat "$LOG")" = "$1" ] || fail "not called like this: $1"; }
 succeeded() { [ $code = 0 ] || fail "code $code"; }
 refused() { [ $code != 0 ] || fail "it did not refuse"; [ ! -s "$LOG" ] || fail "something was called"; }
 
-cp "$script" "$folder/install.sh" || exit 1
+sed 's/@GNOME@/48, 50, 51/' "$script" > "$folder/install.sh" || exit 1
 all_packages
 case ${1-} in
   "Install and update with one command")
@@ -124,23 +132,71 @@ S
     all_packages; run "" --yes; succeeded; called "sudo
 dnf|-y|install|$folder/clip-0.9.0-1.fc45.x86_64.rpm" ;;
 
-  "GNOME is asked first")
+  "Steps left on GNOME")
+    system ubuntu 26.04
+    export SHELL_SAYS="GNOME Shell 50.1" DESKTOP=ubuntu:GNOME SESSION=wayland
+    steps_english='Two steps are left on GNOME: log out and log in again, then open Clip and press "Turn on the extension".'
+    steps_russian="В GNOME осталось два шага: выйдите из системы и войдите снова, затем откройте Clip и нажмите «Включить расширение»."
+    next_login="On GNOME the new version of the extension works from the next login on."
+    run ""; succeeded; says "$steps_english"; says_not "yes/no"; says_not "$next_login"
+    : > "$INSTALLED"; rm -r "$extension"; SAYS=ru_RU.UTF-8 run ""; succeeded; says "$steps_russian"; says_not "да/нет"
+    # Later, from the folder of a newer version.
+    echo 0.8.0-1+ubuntu26.04 > "$INSTALLED"
+    run ""; succeeded; says "$next_login"; says_not "Two steps"
+    echo 0.8.0-1+ubuntu26.04 > "$INSTALLED"
+    SAYS=ru_RU.UTF-8 run ""; succeeded; says "В GNOME новая версия расширения начнёт работать после следующего входа в систему."
+    # An installed Clip without the extension, as 0.9.0 was.
+    echo 0.8.0-1+ubuntu26.04 > "$INSTALLED"; rm -r "$extension"
+    run ""; succeeded; says "$steps_english"
+    # GNOME beside KDE, and over SSH or with sudo, where nothing of a session is known; without a version it is not judged.
+    : > "$INSTALLED"; rm -r "$extension"; DESKTOP=KDE run ""; succeeded; says "$steps_english"
+    : > "$INSTALLED"; rm -r "$extension"; DESKTOP= SESSION= USER_NUMBER=0 run ""; succeeded; says "$steps_english"
+    : > "$INSTALLED"; rm -r "$extension"; SHELL_SAYS=nothing run ""; succeeded; says "$steps_english"
+    : > "$INSTALLED"; rm -r "$extension"; SHELL_SAYS="GNOME Shell 5" DESKTOP=KDE run ""; succeeded; says_not "$steps_english"
+    # No GNOME.
+    : > "$INSTALLED"; rm -r "$extension"; SHELL_SAYS= DESKTOP=KDE run ""; succeeded; says_not GNOME
+    # What the package manager refuses leaves no steps.
+    : > "$INSTALLED"; REFUSES=1 run ""; [ $code != 0 ] || fail "it hides that nothing was installed"; says_not "$steps_english" ;;
+
+  "GNOME version unknown to the extension")
     system ubuntu 26.04
     export DESKTOP=ubuntu:GNOME SESSION=wayland
-    run "n
-"; refused; says "does not record"
-    run ""; refused; says "There is no answer, so nothing was installed. To install without questions: sh install.sh --yes"
-    SAYS=ru_RU.UTF-8 run ""; refused
-    says "Ответа нет, поэтому ничего не установлено. Чтобы установить без вопросов: sh install.sh --yes"
-    run "y
+    for SHELL_SAYS in "GNOME Shell 52.0" "GNOME Shell 52.beta" "GNOME Shell 5" "GNOME Shell 49.2"; do
+      export SHELL_SAYS; version=${SHELL_SAYS##* } version=${version%%.*}
+      : > "$INSTALLED"; rm -rf "$extension"
+      run "n
+"; refused; says "This version of Clip does not support GNOME $version, only GNOME 48, 50, 51. Clip will record nothing here. Install all the same?"
+      run "y
 "; succeeded; called "sudo
 apt-get|install|$folder/clip_0.9.0-1+ubuntu26.04_amd64.deb"
-    : > "$INSTALLED"; SAYS=ru_RU.UTF-8 run "да
-"; succeeded; says "не записывает"
-    : > "$INSTALLED"; run "" --yes; succeeded; called "sudo
-apt-get|-y|install|$folder/clip_0.9.0-1+ubuntu26.04_amd64.deb"
-    : > "$INSTALLED"; SESSION=x11 run ""; succeeded
-    : > "$INSTALLED"; DESKTOP=KDE run ""; succeeded ;;
+      says "On GNOME $version Clip records nothing until there is a version of Clip that supports it."; says_not "Turn on the extension"
+    done
+    : > "$INSTALLED"; SAYS=ru_RU.UTF-8 run "нет
+"; refused
+    says "Эта версия Clip не поддерживает GNOME 49, поддерживаются GNOME 48, 50, 51. Здесь Clip не будет ничего записывать. Установить всё равно?"
+    SAYS=ru_RU.UTF-8 run "да
+"; succeeded; says "В GNOME 49 Clip ничего не записывает, пока нет версии Clip с его поддержкой."; says_not "Включить расширение"
+    : > "$INSTALLED"; run "" --yes; succeeded; says "On GNOME 49 Clip records nothing"
+    # From KDE, on X11 and over SSH it does not ask, but says it.
+    : > "$INSTALLED"; DESKTOP=KDE run ""; succeeded; says_not "yes/no"; says "On GNOME 49 Clip records nothing"
+    : > "$INSTALLED"; SESSION=x11 run ""; succeeded; says_not "yes/no"
+    : > "$INSTALLED"; DESKTOP= SESSION= run ""; succeeded; says_not "yes/no"; says "On GNOME 49 Clip records nothing"
+    # Without a version there is nothing to ask.
+    for SHELL_SAYS in nothing error "" "Something else 49"; do : > "$INSTALLED"; run ""; succeeded; says_not "yes/no"; done ;;
+
+  "Nobody answers")
+    nobody() {               # at whatever the script asks now
+      run ""; refused; says "There is no answer, so nothing was installed. To install without questions: sh install.sh --yes"
+      SAYS=ru_RU.UTF-8 run ""; refused
+      says "Ответа нет, поэтому ничего не установлено. Чтобы установить без вопросов: sh install.sh --yes"
+      run "" --yes; succeeded
+    }
+    system ubuntu 26.04
+    SHELL_SAYS="GNOME Shell 49.2" DESKTOP=ubuntu:GNOME SESSION=wayland nobody
+    echo 0.10.0-1+ubuntu26.04 > "$INSTALLED"
+    nobody
+    # An answer without the end of its line is one.
+    : > "$INSTALLED"; SHELL_SAYS="GNOME Shell 49.2" DESKTOP=ubuntu:GNOME SESSION=wayland run "y"; succeeded ;;
 
   "Older than the installed version")
     while read -r id release newer command; do

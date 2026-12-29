@@ -6,6 +6,7 @@
 # CLIP_SHELL_MONITORS=2: with a second screen; --all and --tests have it.
 # CLIP_SHELL_VERSIONS=50,51: the extension names only these versions of GNOME. CLIP_SHELL_OFF=1: it is switched off at the start.
 # CLIP_SHELL_OLDER=1: the extension is as before it had hotkeys and pasting.
+# CLIP_SHELL_INSTALLED=1: the extension that is installed in the system, not the one of this checkout; the two above do nothing.
 # Everything happens in a temporary home with buses of its own; nothing of the user's session is touched.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,11 +36,13 @@ fi
 extensions=$XDG_DATA_HOME/gnome-shell/extensions
 mkdir -p "$extensions"
 [ ! -d "$here/programs" ] || cp -r "$here/programs" "$XDG_DATA_HOME/applications"
-cp -r "$here/../extension" "$extensions/clip@devlab.by"
-sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
-[ -z "${CLIP_SHELL_VERSIONS-}" ] ||
-  sed -i "s/\"shell-version\": \[[^]]*\]/\"shell-version\": [\"${CLIP_SHELL_VERSIONS//,/\", \"}\"]/" "$extensions/clip@devlab.by/metadata.json"
-[ -z "${CLIP_SHELL_OLDER-}" ] || sed -i '/this\._desktop\.start();/d' "$extensions/clip@devlab.by/extension.js"
+if [ -z "${CLIP_SHELL_INSTALLED-}" ]; then
+  cp -r "$here/../extension" "$extensions/clip@devlab.by"
+  sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
+  [ -z "${CLIP_SHELL_VERSIONS-}" ] ||
+    sed -i "s/\"shell-version\": \[[^]]*\]/\"shell-version\": [\"${CLIP_SHELL_VERSIONS//,/\", \"}\"]/" "$extensions/clip@devlab.by/metadata.json"
+  [ -z "${CLIP_SHELL_OLDER-}" ] || sed -i '/this\._desktop\.start();/d' "$extensions/clip@devlab.by/extension.js"
+fi
 enabled=()
 [ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled+=("'clip-test@localhost'"); }
 [ -n "${CLIP_SHELL_OFF-}" ] || enabled+=("'clip@devlab.by'")
@@ -72,6 +75,9 @@ kill -0 $shell 2>/dev/null || { echo "GNOME Shell has ended"; rc=1; }
 kill $shell 2>/dev/null
 for ((i = 0; i < 50; i++)); do kill -0 $shell 2>/dev/null || break; sleep 0.1; done
 kill -9 $shell 2>/dev/null && { echo "GNOME Shell did not end when it was asked to"; rc=1; }
+# For a package this counts too: on Wayland the end of the Shell is the end of the login.
+wait $shell 2>/dev/null; ended=$?
+[ -z "${CLIP_SHELL_INSTALLED-}" ] || [ $ended -lt 128 ] || [ $ended = 143 ] || { echo "GNOME Shell crashed when it was ended (code $ended)"; rc=1; }
 if grep -E 'JS ERROR|CRITICAL' "$log" | grep -q 'clip@devlab.by' || grep -A 8 'JS ERROR' "$log" | grep -q 'clip@devlab.by'; then
   echo "GNOME Shell complains about the extension:"; rc=1
   grep -E -A 8 'JS ERROR|CRITICAL' "$log"
