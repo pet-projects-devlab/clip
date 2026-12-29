@@ -14,7 +14,8 @@ list_files() { dpkg-query -L clip; }
 own_files() { printf '%s\n' /usr/share/doc/clip/copyright /usr/share/doc/clip/changelog.Debian.gz; }
 requirements() { dpkg-query -W -f '${Pre-Depends}, ${Depends}' clip | tr ',|' '\n\n' | sed 's/^ *//; /^$/d'; }
 installed_version() { dpkg-query -W -f '${Version}' clip | sed 's/-.*//'; }
-licence_name() { sed -n '/^Files: /,/^$/s/^License: //p' /usr/share/doc/clip/copyright | paste -sd ' '; }
+# Clip's own and that of KDE's interfaces, as elsewhere; Expat is Debian's name for MIT.
+licence_name() { sed -n '/^Files: /,/^$/s/^License: //p' /usr/share/doc/clip/copyright | grep -vx Expat | paste -sd ' '; }
 licence_text() { sed -n '/^License:/,$p' /usr/share/doc/clip/copyright | sed 's/^ //; s/^\.$//'; }
 parts_notice() { sed -n '/^Files: app\/protocols/,/^$/p' /usr/share/doc/clip/copyright; }
 parts_text() { cat "$(licence_text | grep -o '/usr/share/common-licenses/[^ ]*[0-9]')"; }

@@ -10,6 +10,12 @@ Copyright: @PARTS_COPYRIGHT@
 License: LGPL-2.1-or-later
 Comment: Clip's programs contain code that is generated from these files.
 
+Files: app/protocols/wayland/*
+Copyright: @WAYLAND_COPYRIGHT@
+License: Expat
+@WAYLAND_PARAGRAPH@
+Comment: Clip's programs contain code that is generated from these files.
+
 License: @LICENCE@
 @LICENCE_PARAGRAPH@
 

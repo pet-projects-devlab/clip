@@ -99,7 +99,7 @@ target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
     PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB_KEYS
     PkgConfig::XCB_PASTE clip_warnings)
-foreach(protocol plasma-window-management fake-input keystate keyboard-shortcuts-inhibit-unstable-v1)
+foreach(protocol plasma-window-management fake-input keystate wayland/keyboard-shortcuts-inhibit-unstable-v1)
     clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/${protocol}.xml)
 endforeach()
 

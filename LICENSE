@@ -30,3 +30,7 @@ GNU General Public License, version 2 or later (SPDX: GPL-2.0-or-later).
 The descriptions of KDE's Wayland interfaces in app/protocols/ are those of KDE,
 under the licence that each file names (SPDX: LGPL-2.1-or-later); its text is in
 LICENSES/. Clip's programs contain code that is generated from them.
+
+The descriptions in app/protocols/wayland/ come from wayland-protocols, under the
+MIT licence with the copyright that each file names. Clip's programs contain code
+that is generated from them, too.
