@@ -36,8 +36,8 @@ GOOD TO KNOW
     GNOME @GNOME@ are supported. After an update of GNOME to another version Clip records nothing until you have
     installed a new version of Clip and logged in again; the history stays.
   * The history is not encrypted. Whoever can read your files can read it.
-  * A password stays out of the history if the password manager has marked it or if the program is excluded from
-    recording. To be certain, pause Clip.
+  * A password stays out of the history if the program has marked it or if it is copied in an excluded program;
+    seven known password managers are excluded from the start. To be certain, pause Clip.
   Everything else is in the help: open Clip and press F1.
 
 IF SOMETHING DOES NOT WORK

@@ -306,6 +306,8 @@ These things are rare, but they explain small oddities.
 ## When searching and deleting
 - In a very long text the search covers only the first million characters. The text itself is kept whole.
 - While you copy more often than every 5 seconds, the final clean-up of the history file is put off.
+## When quitting
+- If the graphical system X11 or the disk hangs, Clip quits only when it works again.
 
 # about | About Clip
 Clip {version}
