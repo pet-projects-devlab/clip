@@ -7,6 +7,7 @@
 #include "printing.hpp"
 #include "program.hpp"
 #include "played_gnome.hpp"
+#include "played_paste.hpp"
 #include "program_icons.hpp"
 #include "quick_window.hpp"
 #include "recording_window_fixture.hpp"
@@ -26,6 +27,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QTextEdit>
 
 using namespace clip;
 using namespace clip::app;
@@ -398,6 +400,70 @@ TEST_CASE("Appearance changes while the user is at work")
     CHECK(eventually([&] { return !test.child("undoOffer")->isVisible(); }, 8'000));
     CHECK(sinceDeletion.elapsed() > 5'500);
     CHECK(sinceDeletion.elapsed() < 7'000);
+}
+
+// The rows of buttons and hints around the list get their new heights only a moment later.
+TEST_CASE("Selected entry at the lower edge stays in view")
+{
+    WindowTest test;
+    test.clock = [] { return noon; };
+    prepare(test.file, [](HistoryStore& store) { fillWithAll(store, 120); });
+    test.open();
+    QScrollBar* bar = test.view()->verticalScrollBar();
+    const auto selectLowest = [&] {
+        QTest::qWait(60);
+        bar->setValue(1'007);
+        for (const int row : test.view()->rowsInView()) {
+            const QRect area = test.view()->visualRect(test.list().index(row));
+            if (area.top() >= 0 && area.bottom() < test.view()->viewport()->height())
+                test.view()->setCurrentIndex(test.list().index(row));
+        }
+        REQUIRE(Looked(test).isSelectedInView);
+        REQUIRE(bar->value() == 1'007);
+    };
+    SECTION("look")
+    {
+        for (const Appearance& appearance : manyAppearances) {
+            INFO(said(appearance));
+            selectLowest();
+            test.scheme.choose(appearance);
+            QTest::qWait(60);
+            CHECK(Looked(test).isSelectedInView);
+        }
+    }
+    SECTION("language")
+    {
+        // In some of these widths the filters need two rows in one language only.
+        for (int width = 800; width <= 1'150; width += 25) {
+            test.window->resize(width, 750);
+            REQUIRE(eventually([&] { return test.window->width() == width; }));
+            for (const Language language : {Language::English, Language::Russian}) {
+                INFO("width " << width << ", language " << int(language));
+                selectLowest();
+                test.wording->setLanguage(language);
+                QTest::qWait(60);
+                CHECK(Looked(test).isSelectedInView);
+            }
+        }
+    }
+}
+
+TEST_CASE("Setting of the small window leaves the main one alone")
+{
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy(QString("word ").repeated(3'000)))); });
+    test.open();
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+    auto* text = test.child<QTextEdit>("previewText");
+    text->selectAll();
+    text->verticalScrollBar()->setValue(50);
+    test.scheme.choose({.quickEntries = 12});
+    QTest::qWait(100);
+    CHECK(text->textCursor().hasSelection());
+    CHECK(text->verticalScrollBar()->value() == 50);
+    test.scheme.choose({.density = Density::Compact, .quickEntries = 12}); // only the list
+    QTest::qWait(100);
+    CHECK(text->textCursor().hasSelection());
 }
 
 TEST_CASE("Place in the list at its ends and without a selection in view")
@@ -828,6 +894,33 @@ TEST_CASE("Small window with 12 and 100 entries")
         CHECK(eventually([&] { return QApplication::clipboard()->text() == tenth; }));
         REQUIRE(eventually([&] { return !clip.quick()->isAtWork(); }));
     }
+}
+
+TEST_CASE("Setting changed while a paste is under way")
+{
+    PlayedNotifications notifications;
+    PlayedPasteDesktop desktop;
+    Paste paste(desktop, {.limitMs = 1'500, .againMs = 10});
+    RunningClip clip([](HistoryStore& store) { REQUIRE(store.add(textCopy("first"))); });
+    desktop.below = PlayedPasteDesktop::target();
+    clip.app->window().close();
+    clip.quick()->pasteWith(desktop, paste);
+    const QPointer<QuickWindow> window = clip.openQuick();
+    QTest::keyClick(window->findChild<QLineEdit*>("quickSearch"), Qt::Key_Return);
+    // The keys are out, the entry is on the clipboard, and nobody has asked for it yet.
+    REQUIRE(eventually([&] { return !desktop.sent.isEmpty() && !window->isVisible(); }));
+    REQUIRE(paste.isBusy());
+    clip.change([](Appearance& appearance) { appearance.language = LanguageChoice::English; });
+    clip.change([](Appearance& appearance) { appearance.quickEntries = 12; });
+    QTest::qWait(100);
+    REQUIRE(window); // the paste still asks it about the keys
+    CHECK(paste.isBusy());
+    CHECK(eventually([&] { return !paste.isBusy(); }));
+    CHECK(eventually([&] { return notifications.told.size() == 1; })); // that it has not arrived
+    CHECK(desktop.sent.size() == 1);
+    const QuickWindow* next = clip.openQuick();
+    CHECK_FALSE(window);
+    CHECK(inWrongLanguage(saidIn(*next), Language::English) == QStringList());
 }
 
 TEST_CASE("Setting changed during a choice")

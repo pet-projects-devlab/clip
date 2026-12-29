@@ -597,3 +597,154 @@ TEST_CASE("Preview that is too low scrolls as one")
     CHECK(eventually([&] { return bar->maximum() == 0; }));
     CHECK(preview->focusPolicy() == Qt::NoFocus);
 }
+
+namespace {
+
+// The main window with large text and so low that its preview scrolls as one.
+class LowPreview {
+public:
+    explicit LowPreview(const std::function<void(HistoryStore&)>& fill, QSize size = {900, 420}) : m_before(QApplication::font())
+    {
+        QFont font = m_before;
+        font.setPixelSize(15);
+        QApplication::setFont(font);
+        prepare(test.file, fill);
+        test.scheme.choose({.textSize = TextSize::Large});
+        test.open();
+        preview = test.child<QScrollArea>("previewScroll");
+        resize(size);
+    }
+    ~LowPreview() { QApplication::setFont(m_before); }
+    void resize(QSize size)
+    {
+        test.window->setMinimumSize(size);
+        test.window->resize(size);
+        REQUIRE(eventually([&] { return test.window->size() == size; }));
+        settle();
+    }
+    void settle()
+    {
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        QTest::qWait(50);
+    }
+    void choose(int row)
+    {
+        test.view()->setCurrentIndex(test.list().index(row));
+        settle();
+    }
+    int scrolled() const { return preview->verticalScrollBar()->value(); }
+    bool shows(const QWidget* widget, const QRect& area) const
+    {
+        return preview->viewport()->rect().contains(QRect(widget->mapTo(preview->viewport(), area.topLeft()), area.size()));
+    }
+
+    AppearanceTest test;
+    QScrollArea* preview = nullptr;
+
+private:
+    const QFont m_before;
+};
+
+} // namespace
+
+TEST_CASE("Match far below in a low preview")
+{
+    LowPreview low([](HistoryStore& store) {
+        REQUIRE(store.add(textCopy("needle\n" + QString("line\n").repeated(300))));
+        REQUIRE(store.add(fileCopy({{"file:///home/needle/" + QByteArray("a very long name ").repeated(8).toPercentEncoding() + ".txt", false, 1'000, 1'000}})));
+        QList<FileDetails> files;
+        for (int i = 0; i < 40; ++i)
+            files << FileDetails{"file:///home/u/" + QByteArray(i == 30 ? "needle" : "other") + QByteArray::number(i) + ".txt", false, 1'000, 1'000};
+        REQUIRE(store.add(fileCopy(files)));
+        REQUIRE(store.add(textCopy(QString("line\n").repeated(300) + "needle\n" + QString("line\n").repeated(50))));
+    });
+    low.test.searchFor("needle");
+    REQUIRE(low.test.list().rowCount() == 4);
+    const auto* text = low.test.child<QTextEdit>("previewText");
+    const auto isMatchShown = [&] {
+        REQUIRE(text->extraSelections().size() == 1);
+        return low.shows(text->viewport(), text->cursorRect(text->extraSelections().first().cursor));
+    };
+    low.choose(0);
+    REQUIRE(barsIn(low.preview) == QStringList{"previewScroll"});
+    CHECK(isMatchShown());
+    CHECK(low.scrolled() > 0);
+    low.choose(1);
+    const auto* files = low.test.child<FileList>("fileList");
+    REQUIRE(files->currentIndex().row() == 30);
+    CHECK(low.shows(files->viewport(), files->visualRect(files->currentIndex())));
+    low.choose(2);
+    const QWidget* folder = low.test.child("fileFolder");
+    CHECK(low.shows(folder, folder->rect()));
+    low.choose(3); // what is in view at the top needs no scrolling
+    CHECK(isMatchShown());
+    CHECK(low.scrolled() == 0);
+    // Another word in the same entry, and a window that gets low only now.
+    low.choose(0);
+    low.test.searchFor("");
+    low.choose(0);
+    low.resize({1'150, 900});
+    low.preview->verticalScrollBar()->setValue(0);
+    low.test.searchFor("needle");
+    low.settle();
+    CHECK(isMatchShown());
+}
+
+TEST_CASE("Low preview fits its contents after each entry")
+{
+    // The same length, minute and kind, so nothing but the text itself changes.
+    LowPreview low([](HistoryStore& store) {
+        REQUIRE(store.add(textCopy(QString("a\n").repeated(200))));
+        REQUIRE(store.add(textCopy(QString("a ").repeated(200))));
+    });
+    const auto* text = low.test.child<QTextEdit>("previewText");
+    for (const int row : {0, 1, 0}) {
+        INFO("row " << row);
+        low.choose(row);
+        const int needed = int(std::ceil(text->document()->size().height()));
+        CHECK(text->viewport()->height() >= needed);
+        CHECK((text->viewport()->height() <= needed + 2 || low.preview->verticalScrollBar()->maximum() == 0));
+    }
+}
+
+TEST_CASE("Picture that cannot be shown in a low window")
+{
+    LowPreview low([](HistoryStore& store) { fillWithEachKind(store); });
+    low.choose(2);
+    const auto* picture = low.test.child("picture");
+    const auto* symbol = low.test.child("pictureSymbol");
+    const auto* note = low.test.child("pictureNote");
+    REQUIRE(eventually([&] { return symbol->isVisible() && note->isVisible(); }));
+    for (int height = 750; height >= 400; height -= 10) {
+        INFO("height " << height);
+        low.resize({900, height});
+        CHECK_FALSE(symbol->geometry().intersects(note->geometry()));
+        CHECK(note->height() >= note->heightForWidth(note->width()));
+        CHECK(symbol->height() >= symbol->sizeHint().height());
+        CHECK(picture->rect().contains(symbol->geometry().united(note->geometry())));
+    }
+}
+
+TEST_CASE("Focus ring stays with its control in a low preview")
+{
+    LowPreview low([](HistoryStore& store) { REQUIRE(store.add(textCopy(QString("line\n").repeated(300)))); });
+    low.choose(0);
+    for (int i = 0; i < 40 && focused() != u"pin"; ++i)
+        low.test.press(Qt::Key_Tab);
+    REQUIRE(focused() == u"pin");
+    const auto* ring = low.test.window->findChild<FocusRing*>();
+    REQUIRE(ring);
+    CHECK(eventually([&] { return ring->isVisible(); }));
+    const QWidget* pin = low.test.child("pin");
+    const auto shown = [&] { return ring->mask().isEmpty() ? QRegion(ring->geometry()) : ring->mask().translated(ring->pos()); };
+    // Half of the button, then all of it, goes under the upper edge.
+    const int top = low.preview->mapTo(low.test.window.get(), QPoint()).y();
+    low.preview->verticalScrollBar()->setValue(pin->mapTo(low.preview->widget(), QPoint()).y() + pin->height() / 2);
+    QTest::qWait(50);
+    CHECK(ring->isVisible());
+    CHECK(shown().boundingRect().top() >= top - 3);
+    low.preview->verticalScrollBar()->setValue(300);
+    CHECK(eventually([&] { return !ring->isVisible(); }));
+    low.preview->verticalScrollBar()->setValue(0);
+    CHECK(eventually([&] { return ring->isVisible() && shown().boundingRect() == ring->geometry(); }));
+}
