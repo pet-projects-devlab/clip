@@ -346,6 +346,23 @@ void Area::paintEvent(QPaintEvent*)
     QPainter(this).fillRect(rect(), m_shown);
 }
 
+Panel::Panel(const Look& look, QWidget* parent) : QWidget(parent), m_look(look) {}
+
+void Panel::setLook(const Look& look)
+{
+    m_look = look;
+    update();
+}
+
+void Panel::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(m_look.colours().accbg);
+    painter.drawRoundedRect(rect(), m_look.px(8), m_look.px(8));
+}
+
 FocusRing::FocusRing(QWidget* window) : QWidget(window), m_look(startingLook())
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);

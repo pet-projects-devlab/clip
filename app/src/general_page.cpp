@@ -4,35 +4,10 @@
 #include <QBoxLayout>
 #include <QEvent>
 #include <QMenu>
-#include <QPainter>
 
 namespace clip::app {
 
 namespace {
-
-// The rounded area behind the facts.
-class Panel : public QWidget, public Themed {
-public:
-    explicit Panel(const Look& look) : m_look(look) {}
-    void setLook(const Look& look) override
-    {
-        m_look = look;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(m_look.colours().accbg);
-        painter.drawRoundedRect(rect(), m_look.px(8), m_look.px(8));
-    }
-
-private:
-    Look m_look;
-};
 
 void say(Label* label, const QString& words)
 {

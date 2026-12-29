@@ -37,6 +37,7 @@ add_library(clip_app STATIC
     src/excluded_programs.cpp
     src/history_service.cpp
     src/hotkey_field.cpp
+    src/hotkeys_page.cpp
     src/hotkey_rules.cpp
     src/late_readers.cpp
     src/hotkeys.cpp

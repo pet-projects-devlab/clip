@@ -77,6 +77,8 @@ const char* fileName(Icon name)
     case Icon::Shield: return "shield";
     case Icon::Plus: return "plus";
     case Icon::Home: return "home";
+    case Icon::Back: return "back";
+    case Icon::Key: return "key";
     }
     Q_UNREACHABLE();
 }

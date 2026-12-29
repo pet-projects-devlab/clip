@@ -54,6 +54,34 @@ inline constexpr Text hotkeySwitchesLayout{u"Сочетание с %1 может
 inline constexpr Text hotkeyOpensConsole{u"%1 открывает текстовую консоль. Выберите другое.", u"%1 opens a text console. Choose another one."};
 inline constexpr Text hotkeyWrongKey{u"Подойдёт буква, цифра, знак или F1–F12.", u"A letter, a digit, a sign or F1 to F12 will do."};
 inline constexpr Text hotkeyShiftNeedsLetter{u"С Win+Shift подойдёт буква или F1–F12.", u"With Win+Shift a letter or F1 to F12 will do."};
+inline constexpr Text hotkeysPage{u"Горячие клавиши", u"Hotkeys"};
+inline constexpr Text hotkeysPageHint{u"Эти сочетания работают в любой программе.", u"These combinations work in every program."};
+inline constexpr Text hotkeysGroup{u"Во всех программах", u"In every program"};
+inline constexpr Text quickPasteHint{u"Небольшое окно с последними записями", u"A small window with the latest entries"};
+inline constexpr Text openWholeHistory{u"Открыть всю историю", u"Open the whole history"};
+inline constexpr Text hotkeyOfProgram{u"%1 уже занято: %2, «%3».", u"%1 is taken: %2, “%3”."};
+inline constexpr Text hotkeyOfOther{u"%1 уже занято другой программой или системой.", u"%1 is taken by another program or the system."};
+inline constexpr Text hotkeyOfClip{u"%1 уже занято: в Clip это «%2».", u"%1 is taken: in Clip it is “%2”."};
+inline constexpr Text hotkeyFailed{u"Задать %1 не удалось. Осталось прежнее сочетание.", u"%1 could not be set. The combination of before stays."};
+inline constexpr Text hotkeyTakenNow{u"%1 сейчас не работает: занято другой программой.", u"%1 does not work now: another program has it."};
+inline constexpr Text hotkeyTakenNowBy{u"%1 сейчас не работает: занято программой «%2».", u"%1 does not work now: “%2” has it."};
+inline constexpr Text hotkeyShared{u"%1 есть и у программы «%2». Сработает только одно из двух.", u"“%2” has %1 too. Only one of the two will act."};
+inline constexpr Text hotkeyToDefault{u"Вернуть %1", u"Back to %1"};
+inline constexpr Text hotkeyToNone{u"Вернуть «не задано»", u"Back to “not set”"};
+inline constexpr Text hotkeysToDefault{u"Вернуть стандартные сочетания", u"Back to the default combinations"};
+inline constexpr Text hotkeysOnPlasma{u"Эти же сочетания есть в параметрах системы. Изменить их можно и там, и здесь.",
+                                      u"The same combinations are in the system settings. You can change them there and here."};
+inline constexpr Text hotkeysOnGnome{
+    u"В GNOME сочетания Clip меняются только здесь. Пока вы вводите новое, сочетания самой GNOME продолжают работать, поэтому взять их для "
+    u"Clip нельзя. Если задать такое же сочетание в настройках GNOME, после следующего входа в систему оно перестанет работать в Clip.",
+    u"On GNOME the combinations of Clip can be changed only here. While you enter one, GNOME's own shortcuts go on working, so Clip cannot "
+    u"use them. If you set the same combination in GNOME's settings, it stops working in Clip after the next login."};
+inline constexpr Text hotkeyPlainInClip{u"Вставить без оформления можно в окне Clip: %1.", u"You can paste without formatting in Clip's window: %1."};
+inline constexpr Text hotkeysImpossible{u"На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду %1.",
+                                        u"Clip cannot set combinations on this desktop. Assign the command %1 in its settings."};
+inline constexpr Text hotkeysNeedExtension{
+    u"Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду %1.",
+    u"Hotkeys need Clip's extension for GNOME. Without it, assign the command %1 in GNOME's settings."};
 inline constexpr Text notSet{u"не задано", u"not set"};
 inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
 inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};

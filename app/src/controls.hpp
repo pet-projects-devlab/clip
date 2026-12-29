@@ -159,6 +159,20 @@ private:
     QColor m_shown;
 };
 
+// The rounded area behind facts and explanations.
+class Panel : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit Panel(const Look& look, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    Look m_look;
+};
+
 // Surrounds the button that has the keyboard focus, or another widget with the property `wanted`. The other controls
 // show the focus themselves.
 class FocusRing : public QWidget, public Themed {

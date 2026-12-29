@@ -65,6 +65,7 @@ public:
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;
     virtual QList<Function> functions() const { return {Function::Quick, Function::History, Function::Plain, Function::Pause}; }
+    virtual bool canBeSet() const { return kind() != Kind::None; } // now; changed() tells when that changes
     // The user looks at them now: what the desktop has not answered yet is asked for again.
     virtual void askAgain() {}
 
