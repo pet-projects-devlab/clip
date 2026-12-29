@@ -1,3 +1,4 @@
+#include "cut_off.hpp"
 #include "file_fixture.hpp"
 #include "helpers.hpp"
 #include "played_gnome.hpp"
@@ -282,45 +283,14 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     font.setPixelSize(textSize);
     QApplication::setFont(font);
     RecordingWindow test;
-    enum { Text, Picture, File, SeveralFiles };
-    const int kind = GENERATE(+Text, +Picture, +File, +SeveralFiles);
+    const int kind = GENERATE(0, 1, 2, 3);
     // The longest thing that can be said of a file.
     test.outside.lookUp = [](const QByteArray&) { return FileFacts{FileFacts::Found::Yes, false, 123'456'789, 1'800'000'000'000}; };
-    prepare(test.file, [&](HistoryStore& store) {
-        NewEntry picture = pictureCopy("not a picture", {30'000, 20'000});
-        picture.program = Program{"long", "Очень длинное название программы для обработки фотографий"};
-        const FileDetails file{"file:///home/u/" + QByteArray("Очень длинное имя папки и файла ").repeated(8).toPercentEncoding() + "/a.docx", false, 1'000, 1'000};
-        const NewEntry copies[] = {formattedCopy("договор", "<b>договор</b>"), picture, fileCopy({file}), fileCopy({file, file, file})};
-        REQUIRE(store.add(copies[kind]));
-    });
+    prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(eachKind()[kind])); });
     test.open();
     test.window->resize(test.window->minimumSize());
     QTest::qWait(300);
-
-    // Every text and button has the space it asks for, and controls of one parent do not overlap.
-    QList<QWidget*> controls;
-    for (QWidget* widget : test.window->findChildren<QWidget*>()) {
-        const auto* label = qobject_cast<QLabel*>(widget);
-        if (widget->isVisible() && ((label && !label->text().isEmpty()) || qobject_cast<QAbstractButton*>(widget)))
-            controls << widget;
-    }
-    // What scrolls cannot be cut off.
-    controls.removeIf([&](QWidget* widget) { return test.child("fileView")->isAncestorOf(widget); });
-    CHECK(controls.size() > 12);
-    for (const QWidget* control : controls) {
-        INFO(control->objectName().toStdString() << " " << control->metaObject()->className());
-        const auto* label = qobject_cast<const QLabel*>(control);
-        if (!label || label->wordWrap() || label->sizePolicy().horizontalPolicy() != QSizePolicy::Ignored) // else it is shortened
-            CHECK(control->width() >= control->minimumSizeHint().width());
-        CHECK(control->height() >= control->minimumSizeHint().height());
-        const QRect area(control->mapTo(test.window.get(), QPoint()), control->size());
-        CHECK(test.window->rect().contains(area));
-        for (const QWidget* other : controls) {
-            INFO("and " << other->objectName().toStdString());
-            if (other != control && !other->isAncestorOf(control) && !control->isAncestorOf(other))
-                CHECK_FALSE(area.intersects(QRect(other->mapTo(test.window.get(), QPoint()), other->size())));
-        }
-    }
+    CHECK(cutOff(*test.window, test.child("fileView")) == QStringList());
 }
 
 TEST_CASE("Enter without a target copies")

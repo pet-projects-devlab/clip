@@ -1,7 +1,10 @@
 #include "appearance_page.hpp"
+#include "cut_off.hpp"
 #include "settings_fixture.hpp"
 #include "words_shown.hpp"
 
+#include <QProcess>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 
@@ -353,5 +356,121 @@ TEST_CASE("Other pages keep what they offered")
         test.page->showPage(SettingsPage::History);
         CHECK(test.said("clearingFailed").isEmpty());
         CHECK_FALSE(isExcluded());
+    }
+}
+
+namespace {
+
+QSize screenSize() { return QGuiApplication::primaryScreen()->size(); }
+
+// Main window and page in every combination, each changed in place. The scaling of the screen is that of this process.
+void checkEverySize(int fontSize)
+{
+    QFont font = QApplication::font();
+    font.setPixelSize(fontSize);
+    QApplication::setFont(font);
+    AppearanceTest test;
+    // The longest thing that can be said of a file.
+    test.outside.lookUp = [](const QByteArray&) { return FileFacts{FileFacts::Found::Yes, false, 123'456'789, 1'800'000'000'000}; };
+    prepare(test.file, [](HistoryStore& store) { fillWithEachKind(store); });
+    test.openPage();
+    test.window->activateWindow();
+    REQUIRE(test.settled());
+    const double scale = test.window->devicePixelRatio();
+    const auto checkFits = [&](QWidget* window, QSize smallest, const std::function<QStringList()>& findCutOff) {
+        window->setMinimumSize(smallest);
+        window->resize(smallest);
+        // The display answers later.
+        const bool isRight = eventually([&] { return window->size() == smallest && findCutOff().isEmpty(); }, 1'500);
+        if (!isRight) {
+            window->grab().save(QString("cut-off-%1-%2.png").arg(std::lround(scale * 100)).arg(window->objectName()));
+            CHECK(window->size() == smallest);
+            CHECK(findCutOff() == QStringList());
+        }
+    };
+    const auto* area = [&] { return test.part<QScrollArea>("page"); }();
+    for (const LanguageChoice language : {LanguageChoice::Russian, LanguageChoice::English}) {
+        for (const TextSize textSize : {TextSize::Normal, TextSize::Small, TextSize::Large}) {
+            for (const Density density : {Density::Spacious, Density::Compact}) {
+                const Appearance now{.language = language, .textSize = textSize, .density = density};
+                INFO("font " << fontSize << ", scaling " << scale << ", language " << int(language) << ", text size " << int(textSize) << ", density " << int(density));
+                test.values->setAppearance(now);
+                QList<QSize> rooms{roomFor(*test.window)};
+                CHECK(test.window->minimumSize() == leastWindowSize(test.scheme.look(), 800, 500, rooms.first())); // it fits on the screen
+                if (scale == 2)
+                    rooms << QSize(900, 490);
+                for (const QSize& room : rooms) {
+                    INFO("room " << room.width() << " x " << room.height());
+                    for (int row = 0; row < test.list().rowCount(); ++row) {
+                        test.view()->setCurrentIndex(test.list().index(row));
+                        INFO("entry " << test.selected().toStdString());
+                        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+                        checkFits(test.window.get(), leastWindowSize(test.scheme.look(), 800, 500, room), [&] { return cutOff(*test.window, test.child("fileView")); });
+                    }
+                    area = test.part<QScrollArea>("page");
+                    checkFits(test.page.get(), leastWindowSize(test.scheme.look(), 760, 480, room), [&] {
+                        area = test.part<QScrollArea>("page");
+                        QStringList wrong = cutOff(*area->widget());
+                        if (area->widget()->width() > area->viewport()->width())
+                            wrong << "the page is wider than its window";
+                        for (const char* item : {"generalItem", "historyItem", "privacyItem", "appearanceItem"}) {
+                            if (!test.part<Button>(item)->isWholeLabelShown())
+                                wrong << item;
+                        }
+                        return wrong;
+                    });
+                }
+            }
+        }
+    }
+    if (fontSize == 15) { // to be looked at: large, at the end in English
+        for (int row = 0; row < test.list().rowCount(); ++row) {
+            test.view()->setCurrentIndex(test.list().index(row));
+            REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+            QTest::qWait(100);
+            test.window->grab().save(QString("size-%1-main-%2.png").arg(std::lround(scale * 100)).arg(row));
+        }
+        test.page->grab().save(QString("size-%1-page.png").arg(std::lround(scale * 100)));
+    }
+}
+
+} // namespace
+
+// At 100, 125 and 200 percent, each in a process and on a screen of its own.
+TEST_CASE("Nothing is cut off in any size")
+{
+    const char* const marker = "CLIP_TEST_SCREEN";
+    if (qEnvironmentVariableIsSet(marker)) {
+        const QSize wanted = QSizeF(QSizeF(1'920, 1'080) / qgetenv("QT_SCALE_FACTOR").toDouble()).toSize();
+        REQUIRE(screenSize() == wanted);
+        const QFont before = QApplication::font();
+        for (const int size : {11, 14, 15})
+            checkEverySize(size);
+        QApplication::setFont(before);
+        return;
+    }
+    const QString script = R"(openbox --startup "touch $0/openbox" >/dev/null 2>&1 &
+for ((i = 0; i < 100; i++)); do [ -e "$0/openbox" ] && break; sleep 0.1; done
+exec "$1" "Nothing is cut off in any size")";
+    std::vector<std::unique_ptr<QProcess>> all;
+    const QTemporaryDir folder;
+    int number = 201;
+    for (const char* scale : {"1", "1.25", "2"}) {
+        const QString home = folder.filePath(QString::number(number));
+        REQUIRE(QDir().mkpath(home));
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(marker, "1");
+        environment.insert("QT_SCALE_FACTOR", scale);
+        auto& process = all.emplace_back(std::make_unique<QProcess>());
+        process->setProcessEnvironment(environment);
+        process->setProcessChannelMode(QProcess::MergedChannels);
+        process->start("xvfb-run", {"-n", QString::number(number++), "-s", "-screen 0 1920x1080x24", "bash", "-c", script, home, QCoreApplication::applicationFilePath()});
+        REQUIRE(process->waitForStarted());
+    }
+    for (const auto& process : all) {
+        CHECK(process->waitForFinished(280'000));
+        INFO(process->readAll().toStdString());
+        CHECK(process->exitStatus() == QProcess::NormalExit);
+        CHECK(process->exitCode() == 0);
     }
 }
