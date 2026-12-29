@@ -98,4 +98,6 @@ case ${1-} in
   loads) until_true 10 is_active; says "'state': <1.0>" "'path': <'$installed'>" "'version-name': <'$2'>" ;;
   gone) [ "$(ask_shell GetExtensionInfo)" = "(@a{sv} {},)" ] || { echo "the Shell knows an extension"; ask_shell GetExtensionInfo; exit 1; } ;;
   *) echo "unknown: ${1-}" >&2; exit 64 ;;
-esac
+esac || exit
+# GNOME Shell 48 can crash by itself when it is ended in its first second (3 of 14, without any extension; after 3 s 0 of 14).
+sleep 3

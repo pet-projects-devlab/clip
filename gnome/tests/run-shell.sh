@@ -75,6 +75,9 @@ kill -0 $shell 2>/dev/null || { echo "GNOME Shell has ended"; rc=1; }
 kill $shell 2>/dev/null
 for ((i = 0; i < 50; i++)); do kill -0 $shell 2>/dev/null || break; sleep 0.1; done
 kill -9 $shell 2>/dev/null && { echo "GNOME Shell did not end when it was asked to"; rc=1; }
+# For a package this counts too: on Wayland the end of the Shell is the end of the login.
+wait $shell 2>/dev/null; ended=$?
+[ -z "${CLIP_SHELL_INSTALLED-}" ] || [ $ended -lt 128 ] || [ $ended = 143 ] || { echo "GNOME Shell crashed when it was ended (code $ended)"; rc=1; }
 if grep -E 'JS ERROR|CRITICAL' "$log" | grep -q 'clip@devlab.by' || grep -A 8 'JS ERROR' "$log" | grep -q 'clip@devlab.by'; then
   echo "GNOME Shell complains about the extension:"; rc=1
   grep -E -A 8 'JS ERROR|CRITICAL' "$log"
