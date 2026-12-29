@@ -285,7 +285,21 @@ TEST_CASE("Chosen combination is taken at the next login")
     CHECK(opens(clip, desktop, "ctrl+alt+h"));
     clip.end();
     CHECK(written.bytes().contains("quickKeys=Meta+B"));
+    // What the main window says at a start with the same settings.
+    const SettingsFile file;
+    file.write("[hotkeys]\nquickKeys=Meta+B\n");
+    Settings settings(file.path());
+    {
+        WindowWithHotkeys test(makeX11Hotkeys(settings));
+        CHECK(test.tells("Сочетание Win+B («Быстрая вставка») занято другой программой."));
+        test.checkButton();
+    }
     other.reset();
+    {
+        WindowWithHotkeys test(makeX11Hotkeys(settings));
+        CHECK(eventually([&] { return test.hotkeys->state(Function::Quick).works == QKeySequence("Meta+B"); }));
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+    }
     clip.start();
     QTest::qWait(500);
     CHECK(opens(clip, desktop, "meta+b"));
@@ -487,6 +501,45 @@ TEST_CASE("New combination cannot be set")
         CHECK(eventually([&] { return pressed.size() == 1; }));
         CHECK(test.changeTo({{Function::Quick, wanted}}).isEmpty());
     }
+    SECTION("Plasma says it is free, but does not give it")
+    {
+        PlasmaTest test([&](const QKeySequence& keys) { return keys == wanted ? QList<HotkeyOwner>() : ownersInPlasma(keys); });
+        OtherProgram program(thisProgram(), {"--plasma-hotkey", "other", "Meta+B"});
+        program.waitForOutput();
+        REQUIRE(program.output() == "has Meta+B\n");
+        CHECK(test.changeTo({{Function::Pause, wanted}}) == Refusals{{Function::Pause, Refused()}});
+        CHECK(test.state(Function::Pause) == HotkeyState()); // it had none
+        CHECK(test.changeTo({{Function::Quick, wanted}}) == Refusals{{Function::Quick, Refused()}});
+        CHECK(test.state(Function::Quick) == HotkeyState{.works = quick, .wanted = quick});
+        CHECK(ownersOf(quick) == QStringList{"org.clip.Clip"});
+        CHECK(ownersOf(wanted) == QStringList{"other"});
+    }
+}
+
+TEST_CASE("Combination stays while another one is asked for")
+{
+    const QKeySequence quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History), taken("Meta+B"), free("Meta+J");
+    QStringList before; // who has the present one while Plasma is asked about the new one
+    PlasmaTest test([&](const QKeySequence& keys) {
+        if (keys != taken)
+            return ownersInPlasma(keys);
+        before = ownersOf(quick);
+        return QList<HotkeyOwner>{{"other", "other", "Other action"}};
+    });
+    CHECK(test.changeTo({{Function::Quick, taken}}) == Refusals{{Function::Quick, ofOther}});
+    CHECK(before == QStringList{"org.clip.Clip"});
+    // Of two only the one that is not refused changes.
+    CHECK(test.changeTo({{Function::Quick, taken}, {Function::History, free}}) == Refusals{{Function::Quick, ofOther}});
+    CHECK(test.state(Function::Quick) == HotkeyState{.works = quick, .wanted = quick});
+    CHECK(test.state(Function::History) == HotkeyState{.works = free, .wanted = free});
+
+    // Another function is changed in Plasma's settings meanwhile.
+    std::optional<Refusals> done;
+    setInPlasma("history", history); // Clip has not read yet that it was
+    test.hotkeys->change({{Function::Pause, QKeySequence("Meta+P")}}, [&](const Refusals& refusals) { done = refusals; });
+    CHECK(eventually([&] { return done.has_value(); }));
+    CHECK(test.state(Function::History).works == history);
+    CHECK(ownersOf(history) == QStringList{"org.clip.Clip"});
 }
 
 TEST_CASE("Taken combination is named")
@@ -1062,6 +1115,8 @@ TEST_CASE("Start does not wait for Plasma's hotkeys")
     RunningClip clip(RunningClip::Real, {"QT_QPA_PLATFORM=xcb", "XDG_CURRENT_DESKTOP=KDE"}); // looks whether it records
     qunsetenv("XDG_CURRENT_DESKTOP");
     REQUIRE_FALSE(QDBusConnection::sessionBus().interface()->isServiceRegistered("org.kde.kglobalaccel").value());
+    const auto silent = makePlasmaHotkeys(Wording(Language::Russian));
+    CHECK_FALSE(silent->canBeSet()); // until Plasma has told what is set
     const KWin later(plasma);
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"org.clip.Clip"}; }, 10'000));
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"org.clip.Clip"}; })); // a moment later

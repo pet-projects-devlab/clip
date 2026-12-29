@@ -258,16 +258,19 @@ TEST_CASE("Hotkeys page with its defaults")
 TEST_CASE("Page where hotkeys cannot be had")
 {
     PlayedPage test;
-    const bool isGnome = GENERATE(true, false);
-    test.hotkeys.present = isGnome ? Hotkeys::Kind::Gnome : Hotkeys::Kind::None;
+    const auto& [kind, words] = GENERATE(table<Hotkeys::Kind, const char*>({
+        {Hotkeys::Kind::Gnome, "Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду clip --quick."},
+        {Hotkeys::Kind::None, "На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду clip --quick."},
+        {Hotkeys::Kind::Plasma, "Plasma пока не отвечает. Сочетания появятся здесь, как только она ответит."},
+    }));
+    test.hotkeys.present = kind;
     test.hotkeys.isPossible = false;
     test.open();
-    CHECK(test.said("impossible") == (isGnome ? u"Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду clip --quick."
-                                              : u"На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду clip --quick."));
+    CHECK(test.said("impossible") == words);
     for (const QPushButton* button : test.rows()->findChildren<QPushButton*>())
         CHECK_FALSE(button->isVisible());
     CHECK_FALSE(test.isThere("whereElse"));
-    if (isGnome) { // it is switched on while the page is open
+    if (kind != Hotkeys::Kind::None) { // the extension is switched on, or Plasma answers, while the page is open
         test.hotkeys.isPossible = true;
         emit test.hotkeys.changed();
         CHECK(test.said("impossible").isEmpty());
@@ -330,6 +333,49 @@ TEST_CASE("Reasons below a row")
         test.page->showPage(SettingsPage::Hotkeys);
         test.page->show();
         CHECK(test.said("historyReason").isEmpty());
+    }
+    SECTION("removing fails")
+    {
+        test.open();
+        test.hotkeys.denied = {{QKeySequence(), Refused()}};
+        QTest::mouseClick(test.part("quickKeys"), Qt::LeftButton);
+        PlayedPage::tap(Qt::Key_Backspace);
+        CHECK(test.said("quickReason") == u"Убрать сочетание не удалось. Осталось прежнее.");
+        CHECK(test.hotkeys.has.value(Function::Quick) == quickDefault);
+    }
+    SECTION("what an attempt has met is no longer so")
+    {
+        test.open();
+        test.enter("quick", historyDefault);
+        CHECK(test.said("quickReason") == u"Ctrl+Alt+H уже занято: в Clip это «Открыть всю историю».");
+        test.enter("history", QKeySequence("Meta+H"));
+        CHECK(test.said("quickReason").isEmpty());
+        // In the desktop's settings the user has set the one that failed here.
+        test.hotkeys.denied = {{wanted, Refused()}};
+        test.enter("quick", wanted);
+        CHECK_FALSE(test.said("quickReason").isEmpty());
+        PlayedPage::tap(Qt::Key_Escape);
+        test.hotkeys.has[Function::Quick] = wanted;
+        emit test.hotkeys.changed();
+        CHECK(test.shown("quick") == u"Win+B");
+        CHECK(test.said("quickReason").isEmpty());
+    }
+    SECTION("the answer to an earlier attempt comes while a later one waits")
+    {
+        test.open();
+        test.hotkeys.denied = {{QKeySequence("Meta+A"), Refused()}};
+        test.hotkeys.late = [] {};
+        const auto answer = [&] { std::exchange(*test.hotkeys.late, [] {})(); };
+        test.enter("quick", QKeySequence("Meta+A"));
+        test.part("historyKeys")->setFocus();
+        test.enter("quick", wanted);
+        answer(); // refused, so what was before is set again
+        answer();
+        CHECK(test.shown("quick") == u"Win+B"); // still waits for the second answer
+        answer();
+        CHECK(test.shown("quick") == u"Win+B");
+        CHECK(test.said("quickReason").isEmpty());
+        test.enter("quick", QKeySequence("Meta+C")); // it is free for another one
     }
     SECTION("taken now")
     {

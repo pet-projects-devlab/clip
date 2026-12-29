@@ -122,6 +122,14 @@ def enter(function, *chord):
     return value(function)
 
 
+def tell_next_login():
+    """The Clip that the session starts by itself speaks Russian too, and tells what it shows."""
+    file = check.HOME / '.config/environment.d/90-clip-live.conf'
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text('LANGUAGE=ru\nQT_LINUX_ACCESSIBILITY_ALWAYS_ON=1\n')
+    subprocess.run(['systemctl', '--user', 'set-environment', *file.read_text().split()])
+
+
 def to_default():
     open_page()
     if says(f'{BACK}стандартные'):
@@ -130,6 +138,7 @@ def to_default():
 
 
 def start_clip():
+    tell_next_login()
     set_layouts()
     layout('us')
     return paste.start_clip()
@@ -281,7 +290,8 @@ def shared():
     open_page()
     time.sleep(1)
     both = 'Other tool' in holders and 'org.clip.Clip' in holders
-    say('the page says it if both have the combination', bool(says('есть и у программы')) == both, f'both {both}; {says("есть и у программы")}')
+    say('both programs have the combination now', both, holders)
+    say('the page says that both have it', bool(says('есть и у программы')), says('есть и у программы'))
     picture('hotkeys-shared')
     quick.plasma('unregister', 'ss', OTHER, 'other')
 
@@ -343,6 +353,7 @@ def after_login():
     say('the page shows it, without a reason', value(SMALL) == CHOSEN_TEXT and not says('не работает'), f'{value(SMALL)} {says("не работает")}')
     close_windows()
     gnome.open_window()
+    say('what the main window says can be read', wait(lambda: says('Приостановить'), 5), shown()[:5])
     if ON_GNOME and gnome_quick.PRESSED.exists() | ('clip-live' in gnome_quick.setting('get', 'org.gnome.settings-daemon.plugins.media-keys', 'custom-keybindings')):
         say('the main window names the one that GNOME has now', bool(says('занято')), says('занято'))
     else:

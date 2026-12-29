@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QLineEdit>
 #include <QPainter>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace clip::app;
@@ -368,6 +369,26 @@ TEST_CASE("Ways to give up entering inside the window")
     test.field->setFocus();
     test.down(Qt::Key_Escape); // now it is the window's again
     CHECK_FALSE(test.window.isVisible());
+}
+
+TEST_CASE("Entering ends by itself")
+{
+    // On X11 the screen cannot be locked while Clip holds the keyboard.
+    PlayedField test;
+    auto* patience = test.field->findChild<QTimer*>();
+    REQUIRE(patience);
+    CHECK(patience->interval() == 30'000);
+    patience->setInterval(400);
+    test.tap(Qt::Key_Space);
+    for (int i = 0; i < 4; ++i) { // each key begins it anew
+        QTest::qWait(200);
+        test.tap(Qt::Key_B);
+    }
+    CHECK(test.field->text() == waiting);
+    test.take();
+    CHECK(eventually([&] { return test.take() == QStringList{"ended"}; }));
+    CHECK(test.field->text() == "Ctrl+Alt+V");
+    CHECK(test.window.isVisible());
 }
 
 TEST_CASE("Window closes while entering")
