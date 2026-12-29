@@ -3,7 +3,7 @@
 #   tools/package.sh <system>[:<release>] ...   these systems, for example: debian leap:16.0; the names are in packaging/systems
 #   tools/package.sh all                        every system that belongs into the folder
 #   tools/package.sh --folder                   put the folder together that is handed over, from what was built from this commit
-#   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt can change?
+#   tools/package.sh --still-fits               does the package of the newest folder still work on the systems whose Qt and GNOME can change?
 #   tools/package.sh --still-fits --played      the same with a package that does not fit Fedora: it must be noticed, so this ends with 1
 #   tools/package.sh --exec <system>[:<release>] <command...>   any command in the bare image, as root and with network
 # Options before that: --as <version>     another version, for tests
@@ -20,6 +20,7 @@
 #   2. tools/package.sh --folder is for a whole release; for one system put the new file into the folder, take out the old one,
 #      and renew SHA256SUMS.
 #   3. Tell the users of that system. If the build fails, it is a fault to repair in a change.
+# When it reports a GNOME that the extension does not name, a new build does not help: gnome/README.md.
 set -uo pipefail
 SCRIPT=tools/package.sh
 . "$(dirname "$0")/laptop.sh" || exit 70
@@ -202,8 +203,8 @@ make_folder() {              # everything that is handed over, from packages of 
   say "$target"; ls -l "$target"
 }
 
-still_fits() {               # the package of the newest folder on the systems whose Qt can change
-  local system release image recipe container part moves words from file work rc bad= entries entry noticed=
+still_fits() {               # the package of the newest folder on the systems whose Qt and GNOME can change
+  local system release image recipe container part moves words from file work rc bad= gnome= entries entry noticed=
   # Only a folder that was put together; one for tests if there is no other.
   from=$(ls "$dist"/clip-*/SHA256SUMS 2>/dev/null | sed 's,/SHA256SUMS$,,' | sort -V)
   from=$(grep -v -- '-test$' <<< "$from" | grep . || cat <<< "$from")
@@ -231,8 +232,15 @@ still_fits() {               # the package of the newest folder on the systems w
       1) echo "${words}: does not fit any more"; bad+=" $system" noticed=1 ;;
       *) return $rc ;;
     esac
+    [ "$action" != played ] || continue
+    check_step fits-gnome "$work/fits"; rc=$?
+    case $rc in 0) ;; 1) gnome+="${gnome:+, }$words" ;; *) return $rc ;; esac
   done
-  [ -n "$bad" ] || return 0
+  if [ -n "$gnome" ]; then
+    echo "On $gnome Clip's extension does not fit the GNOME that is there now. A new build of the package does not help."
+    echo "What to do: gnome/README.md"
+  fi
+  [ -n "$bad" ] || { [ -z "$gnome" ]; return; }
   echo "What to do: build a new package for$bad and tell the users of these systems:"
   echo "  git checkout v${from##*/clip-}; tools/package.sh --refresh --revision <n+1>$bad"
   echo "More in the header of tools/package.sh."

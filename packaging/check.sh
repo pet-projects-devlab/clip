@@ -6,6 +6,7 @@
 #   record    the installed Clip in a headless Plasma session
 #   update    install.sh installs, updates and goes back while Clip runs, on Debian for two users; then the package is removed
 #   gnome     the installed extension beside the GNOME Shell of the system, with an update and a removal while it runs
+#   fits-gnome  does the extension of such a package name the GNOME of the system, and does it record there?
 #   fits      both in short, for a package that was built some time ago. If there is also a folder played/ with a package of
 #             Debian, its programs take the place of the installed ones: they do not fit, and the check has to notice it.
 # Prints "PASS: <scenario>" or "FAIL: <scenario>". Exit codes: 0, 1 a check failed, 70 the system could not be prepared.
@@ -21,6 +22,7 @@ quietly() {                  # what a package manager says matters only when it 
   "$@" > /tmp/said 2>&1 && return
   tail -n 40 /tmp/said; return 1
 }
+same_text() { [ -s "$1" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; }     # Fedora has no cmp here
 until_true() {               # until_true <seconds> <command...>
   local end=$((SECONDS + $1)); shift
   until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.2; done
@@ -132,7 +134,7 @@ has_extension() {
   local version file; version=$(installed_version)
   while read -r file; do [ -s "$file" ] || { echo "missing: $file"; return 1; }; done < <(extension_files)
   grep -qF "\"version-name\": \"$version\"" $extension/metadata.json || { echo "its version is not $version:"; cat $extension/metadata.json; return 1; }
-  cmp $extension/COPYING "$here/../gnome/extension/COPYING" || return
+  same_text $extension/COPYING "$here/../gnome/extension/COPYING" || { echo "COPYING is not the text of the repository"; return 1; }
   [[ " $(licence_name) " == *" GPL-2.0-or-later "* ]] || { echo "the package names only $(licence_name)"; return 1; }
   ! command -v gnome-shell || { echo "GNOME Shell was installed with it"; return 1; }
 }
@@ -151,7 +153,7 @@ step_install() {
   if quietly install_bare "$early"; then
     sed -n 's/^ *SPDX-FileCopyrightText: //p' "$here"/../app/protocols/*.xml > /tmp/copyright
     sed 's/^2019 .*/Somebody else for the check/' /tmp/copyright > /tmp/changed
-    if ! cmp -s /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
+    if ! same_text /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
   else
     fail "Package brings what Clip needs"; return
   fi
@@ -290,6 +292,10 @@ step_gnome() {
   [ "${ID-}" != fedora ] || if notices_newer_gnome; then pass "System has a newer GNOME"; else fail "System has a newer GNOME"; fi
 }
 
+names_gnome() {              # names_gnome <version>: does the installed extension name it? GNOME compares the first number
+  local number=${1%%[!0-9]*} list; list=$(supported_gnome $extension/metadata.json)
+  [[ ", $list," == *", ${number:-none},"* ]] || { echo "GNOME $number is not one that the extension names: $list"; return 1; }
+}
 notices_newer_gnome() {      # a GNOME that the extension does not name is played by taking its number out of the installed list
   local number said; number=$(gnome_version) number=${number%%[!0-9]*}
   quietly install_bare "$new" || return
@@ -310,6 +316,16 @@ step_fits() {
   fi
   missing_libraries || { failed=1; return; }
   in_session; case $? in 0) ;; 70) return 70 ;; *) failed=1 ;; esac
+}
+
+step_fits-gnome() {          # like fits, but beside GNOME: a new build of the package would not help here
+  quietly prepare || return 70
+  quietly install_bare "$new" || { echo "the package cannot be installed, so GNOME was not looked at"; return; }
+  [ -e $extension/metadata.json ] || { echo "this package has no extension, so GNOME was not looked at"; return; }
+  quietly install_gnome || return 70
+  names_gnome "$(gnome_version)" || { fail "System has a newer GNOME"; return; }
+  user_beside_gnome || return
+  if CLIP_SHELL_OFF=1 beside_gnome records; then echo "GNOME $(gnome_version): fits"; else echo "GNOME $(gnome_version): the extension does not work"; failed=1; fi
 }
 
 case ${1-} in
