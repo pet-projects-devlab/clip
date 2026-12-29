@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 
 #include <map>
 
@@ -18,6 +19,9 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void noteComposition(QObject* field, const QEvent& event);
+
+    QPointer<QObject> m_composing; // the field in which an input method composes text now: its keys are left alone
     std::map<quint32, int> m_changed; // the keys that are down, by their places: a release is the same key as its press
 };
 

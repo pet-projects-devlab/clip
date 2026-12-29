@@ -3,7 +3,9 @@
 #include "hotkey_field.hpp"
 #include "latin_keys.hpp"
 
+#include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -78,6 +80,7 @@ public:
     {
         auto* layout = new QVBoxLayout(this);
         layout->addWidget(field);
+        layout->addWidget(text);
         setFocusPolicy(Qt::StrongFocus);
         show();
         REQUIRE(QTest::qWaitForWindowActive(this));
@@ -97,6 +100,7 @@ public:
 
     const Wording wording{Language::Russian};
     HotkeyField* field;
+    QLineEdit* text = new QLineEdit;
     QStringList said;
 
 protected:
@@ -139,6 +143,43 @@ TEST_CASE("Keys that stay as they are")
         stays(held, russianC, placeOfC);
     window.field->setFocus();
     stays(ctrl, russianC, placeOfC);
+}
+
+TEST_CASE("Keys during a composition")
+{
+    PlayedKeys window;
+    const LatinKeys filter;
+    const auto ctrl = Qt::ControlModifier;
+    const QString same = PlayedKeys::named(russianC, placeOfC), changed = PlayedKeys::named(Qt::Key_C, placeOfC);
+    const auto compose = [&](const QString& composed, const QString& done = {}) { // as an input method does it
+        QInputMethodEvent event(composed, {});
+        event.setCommitString(done);
+        QApplication::sendEvent(window.text, &event);
+    };
+    window.text->setFocus();
+    CHECK(window.down(ctrl, russianC, placeOfC) == changed);
+    compose("при");
+    CHECK(window.up(ctrl, russianC, placeOfC) == changed); // pressed before
+    for (int i = 0; i < 2; ++i) {
+        CHECK(window.down(ctrl, russianC, placeOfC) == same);
+        CHECK(window.up(ctrl, russianC, placeOfC) == same);
+        compose("прив");
+    }
+    compose({}, "привет");
+    CHECK(window.text->text() == "привет");
+    CHECK(window.down(ctrl, russianC, placeOfC) == changed);
+    CHECK(window.up(ctrl, russianC, placeOfC) == changed);
+    compose("да");
+    compose({}); // given up
+    CHECK(window.down(ctrl, russianC, placeOfC) == changed);
+    CHECK(window.up(ctrl, russianC, placeOfC) == changed);
+    compose("да");
+    window.setFocus(); // left in the middle
+    CHECK(window.down(ctrl, russianC, placeOfC) == changed);
+    CHECK(window.up(ctrl, russianC, placeOfC) == changed);
+    window.text->setFocus();
+    CHECK(window.down(ctrl, russianC, placeOfC) == changed);
+    CHECK(window.up(ctrl, russianC, placeOfC) == changed);
 }
 
 TEST_CASE("Release belongs to its press")
@@ -184,6 +225,8 @@ TEST_CASE("Window keys with other layouts")
         CHECK(main.gives("ctrl+comma", "settings", "1"));
         if (QByteArray(layouts) != "us") // there Shift gives the comma that one sees on the key beside the right Shift
             CHECK(main.gives("ctrl+shift+slash", "settings", QString::number(main.now("settings").toInt() + 1)));
+        if (QByteArray(layouts).size() == 2 && QByteArray(layouts) != "us") // the letter there is the comma of the English keyboard, with Shift too
+            CHECK(main.gives("ctrl+shift+comma", "settings", QString::number(main.now("settings").toInt() + 1)));
         main.tell("focus list");
         CHECK(main.gives("ctrl+f", "focus", "search"));
         const QString entries = main.now("entries");

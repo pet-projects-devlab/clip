@@ -4,6 +4,7 @@
 #include "hotkey_rules.hpp"
 
 #include <QApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 
 namespace clip::app {
@@ -26,8 +27,17 @@ bool isWithCtrl(const QKeyEvent& key)
 
 LatinKeys::LatinKeys(QObject* parent) : QObject(parent) { qApp->installEventFilter(this); }
 
+void LatinKeys::noteComposition(QObject* field, const QEvent& event)
+{
+    if (event.type() == QEvent::InputMethod)
+        m_composing = static_cast<const QInputMethodEvent&>(event).preeditString().isEmpty() ? nullptr : field;
+    else if (event.type() == QEvent::FocusOut && field == m_composing)
+        m_composing = nullptr;
+}
+
 bool LatinKeys::eventFilter(QObject* watched, QEvent* event)
 {
+    noteComposition(watched, *event);
     // Each key comes to the window first, once, and then to its widgets.
     if ((event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) || !watched->isWindowType())
         return false;
@@ -35,7 +45,7 @@ bool LatinKeys::eventFilter(QObject* watched, QEvent* event)
     const quint32 place = placeOf(key);
     int meant = key.key();
     if (event->type() == QEvent::KeyPress) {
-        if (isWithCtrl(key) && isOtherLetter(key.key()) && !qobject_cast<HotkeyField*>(QApplication::focusWidget()))
+        if (!m_composing && isWithCtrl(key) && isOtherLetter(key.key()) && !qobject_cast<HotkeyField*>(QApplication::focusWidget()))
             meant = meantBy({Qt::NoModifier, key.key(), key.nativeScanCode()})[0].key();
         if (meant != key.key())
             m_changed[place] = meant;
