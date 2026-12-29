@@ -86,13 +86,9 @@ export class Desktop {
 
     stop() {
         try {
-            this._sequence.stop(); // releases its keys as long as there is a keyboard
+            this._sequence.stop(); // releases its keys
         } finally {
-            try {
-                this._channel.stop();
-            } finally {
-                this._shell.dropKeyboard();
-            }
+            this._channel.stop();
         }
     }
 

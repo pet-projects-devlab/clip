@@ -9,7 +9,9 @@
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QThread>
 
 #include <atomic>
@@ -286,6 +288,13 @@ TEST_CASE("Program ends while a picture is saved")
 
 TEST_CASE("Thumbnails leave nothing behind")
 {
+    // Other tests beside this one use the common folder for temporary files.
+    const QTemporaryDir own;
+    const auto restore = qScopeGuard([before = qEnvironmentVariableIsSet("TMPDIR") ? std::optional(qgetenv("TMPDIR")) : std::nullopt] {
+        before ? qputenv("TMPDIR", *before) : qunsetenv("TMPDIR");
+    });
+    qputenv("TMPDIR", own.path().toUtf8());
+    REQUIRE(QDir::tempPath() == own.path());
     WindowTest test;
     prepare(test.file, [](HistoryStore& store) {
         for (int i = 0; i < 4; ++i)
