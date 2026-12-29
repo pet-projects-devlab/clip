@@ -482,6 +482,8 @@ inline constexpr Text pasteFactRefused{u"Вставка в программы: �
                                        u"Pasting into programs: the desktop does not allow it, Clip copies."};
 inline constexpr Text pasteFactExtension{u"Вставка в программы: нужно расширение Clip для GNOME, пока Clip копирует.",
                                          u"Pasting into programs: needs Clip's extension for GNOME, until then Clip copies."};
+inline constexpr Text pasteFactOwnCopy{u"Вставка в программы: мешает отдельная копия расширения Clip, пока Clip копирует.",
+                                       u"Pasting into programs: a separate copy of Clip's extension is in the way, for now Clip copies."};
 inline constexpr Text pasteFactNewLogin{u"Вставка в программы: заработает после следующего входа в систему, пока Clip копирует.",
                                         u"Pasting into programs: will work after the next login, until then Clip copies."};
 inline constexpr Text pasteFactUpdate{u"Вставка в программы: заработает после обновления Clip, пока Clip копирует.",
@@ -493,6 +495,8 @@ inline constexpr Text pasteFactUnsupported{u"Вставка в программ�
 inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
 inline constexpr Text hotkeysFactPending{u"Горячие клавиши: проверяются.", u"Hotkeys: are being checked."};
 inline constexpr Text hotkeysFactExtension{u"Горячие клавиши: нужно расширение Clip для GNOME.", u"Hotkeys: need Clip's extension for GNOME."};
+inline constexpr Text hotkeysFactOwnCopy{u"Горячие клавиши: мешает отдельная копия расширения Clip.",
+                                         u"Hotkeys: a separate copy of Clip's extension is in the way."};
 inline constexpr Text hotkeysFactNewLogin{u"Горячие клавиши: заработают после следующего входа в систему.",
                                           u"Hotkeys: will work after the next login."};
 inline constexpr Text hotkeysFactUpdate{u"Горячие клавиши: заработают после обновления Clip.", u"Hotkeys: will work after an update of Clip."};
