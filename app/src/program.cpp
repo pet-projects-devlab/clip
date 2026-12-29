@@ -387,7 +387,7 @@ void ClipApp::pastePlain()
     if (m_plain)
         m_plain->start();
     else
-        m_refusal.show(m_wording(text::plainOnGnome));
+        m_refusal.show(m_wording(m_settings->general().choosing.isPlain ? text::plainByEnterOnGnome : text::plainOnGnome));
 }
 
 void ClipApp::endPaste() { m_paste->end(); }

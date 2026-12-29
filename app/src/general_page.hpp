@@ -48,6 +48,8 @@ private:
     void openChoices();
     void show(); // the state as it is now
     QString waysWithoutIcon() const;
+    enum class Extension { NotNeeded, Works, Missing, AfterLogin };
+    Extension extension() const; // GNOME's, which holds the hotkeys and pastes; Works: nothing is known against it
     QString recordingFact() const;
     QString hotkeysFact() const;
     QString pasteFact() const;

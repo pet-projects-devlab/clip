@@ -450,6 +450,7 @@ TEST_CASE("General page in both languages and themes")
     test.page->resize(test.page->minimumSize());
     QTest::qWait(100);
     checkLook(test.page.get());
+    test.connectRecorder();
     test.hotkeys.present = Hotkeys::Kind::Gnome;
     test.recording->setDesktopConnected(false);
     REQUIRE(eventually([&] { return test.recording->isExtensionOlder(); }));
