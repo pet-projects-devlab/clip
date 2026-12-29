@@ -279,7 +279,7 @@ test('Process on the other side', async () => {
     const channel = new Channel({
         name: 'org.clip.Recorder', socket: 'extension.sock', who: 'the test', version: '1', log: printerr, retryMs: 50,
         theirs: {path: '/org/clip/Recorder', iface: 'org.clip.Recorder1'},
-        ours: {path: '/org/clip/Extension', xml: '<node><interface name="org.clip.Extension1"/></node>', object: {}},
+        ours: {path: '/org/clip/Extension', info: Gio.DBusInterfaceInfo.new_for_xml('<node><interface name="org.clip.Extension1"/></node>'), object: {}},
         onWelcome: () => {}, onEnd: () => {},
     });
     equal(channel.pid, 0, 'before the connection');
