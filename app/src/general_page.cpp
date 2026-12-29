@@ -233,6 +233,7 @@ GeneralPage::Extension GeneralPage::extension() const
     if (const auto reason = m_sources.recording->extensionTrouble()) {
         switch (reason->trouble) {
         case GnomeExtension::Trouble::Missing:
+        case GnomeExtension::Trouble::OwnCopy:
         case GnomeExtension::Trouble::Off:
         case GnomeExtension::Trouble::AllOff: return Extension::Missing;
         case GnomeExtension::Trouble::New:
