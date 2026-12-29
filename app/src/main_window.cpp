@@ -7,6 +7,7 @@
 #include <QBoxLayout>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -30,10 +31,10 @@ bool openPlasmaHotkeys()
     return QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_keys")});
 }
 
-MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
-      m_look(scheme.isDark(), QApplication::font()),
+      m_look(scheme.look()),
       m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
@@ -74,7 +75,11 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     m_previewDelay.setSingleShot(true);
     m_previewDelay.setInterval(m_timings.previewDelayMs);
     connect(&m_previewDelay, &QTimer::timeout, this, [this] { updatePreview(); });
-    connect(&m_scheme, &SchemeSource::changed, this, &MainWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &MainWindow::updateLook);
+    m_settled.setSingleShot(true);
+    m_settled.setInterval(0);
+    connect(&m_settled, &QTimer::timeout, this, [this] { keepInView(std::exchange(m_leastInView, InView::No)); });
+    connect(m_view->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { keepInView(m_leastInView); }); // it has another height
     m_newsPause.setSingleShot(true);
     m_newsPause.setInterval(250);
     connect(&m_newsPause, &QTimer::timeout, this, &MainWindow::askForNews);
@@ -95,52 +100,69 @@ MainWindow::MainWindow(HistoryService& service, SchemeSource& scheme, const Word
     connect(&m_service, &HistoryService::entriesHidden, this, &MainWindow::entriesHidden);
 
     updateLook();
-    resize(m_look.px(1150), m_look.px(750));
+    m_wording.keep(this, [this] {
+        m_search->setPlaceholderText(m_wording(text::searchHistory));
+        m_search->setAccessibleName(m_wording(text::searchHistory));
+        m_clearSearch->setToolTip(m_wording(text::clearSearch));
+        m_clearSearch->setAccessibleName(m_wording(text::clearSearch));
+        m_menu->setToolTip(m_wording(text::menu));
+        m_menu->setAccessibleName(m_wording(text::menu));
+    });
+    m_wording.onChange(this, [this] { showLanguage(); }); // after everything in the window has changed
+}
+
+void MainWindow::showLanguage()
+{
+    m_leastInView = std::max(m_leastInView, selectedInView());
+    m_settled.start();
+    showCounts();
+    if (m_recording)
+        showRecording();
+    if (m_pages->currentIndex() == 1) // else it is set when that page is shown
+        showPage();
+    showHint();
+    if (isUpToDate()) {
+        m_isPreviewOutdated = true;
+        updatePreview();
+    }
+    fitStatus();
 }
 
 QWidget* MainWindow::buildTop()
 {
     auto* top = new QWidget;
     auto* rows = new QVBoxLayout(top);
-    rows->setContentsMargins(m_look.px(16), m_look.px(14), m_look.px(16), m_look.px(12));
-    rows->setSpacing(m_look.px(12));
+    setMeasures(rows, {16, 14, 16, 12}, 12);
 
     auto* field = new FieldFrame;
-    field->setMinimumHeight(m_look.px(38));
+    setLeastSize(field, 0, 38);
     auto* columns = new QHBoxLayout(field);
-    columns->setContentsMargins(m_look.px(14), 2, m_look.px(6), 2);
-    columns->setSpacing(m_look.px(10));
     m_search = new QLineEdit;
     m_search->setObjectName(QStringLiteral("search"));
     m_search->setFrame(false);
     m_search->setMaxLength(1'000);
-    m_search->setPlaceholderText(m_wording(text::searchHistory));
-    m_search->setAccessibleName(m_wording(text::searchHistory));
     m_search->installEventFilter(this);
     field->setField(m_search);
     m_count = new Label(QStringLiteral("count"), 13, &Colours::mute);
     m_clearSearch = new Button(Button::Kind::IconOnly, QStringLiteral("clearSearch"));
     m_clearSearch->setSymbol(Icon::Close);
-    m_clearSearch->setToolTip(m_wording(text::clearSearch));
-    m_clearSearch->setAccessibleName(m_wording(text::clearSearch));
     m_clearSearch->hide();
     columns->addWidget(new Symbol(Icon::Search, &Colours::ink));
     columns->addWidget(m_search, 1);
     columns->addWidget(m_count);
     columns->addWidget(m_clearSearch);
     // Without the button the count stands at the edge.
-    const auto setCountMargin = [this, columns] {
-        columns->setContentsMargins(m_look.px(14), 2, m_look.px(m_clearSearch->isHidden() ? 14 : 6), 2);
+    const auto setCountMargin = [this, field, columns] {
+        setMeasures(columns, {14, 2, m_clearSearch->isHidden() ? 14.0 : 6.0, 2}, 10);
+        applyLook(field, m_look);
     };
     auto* line = new QHBoxLayout;
-    line->setSpacing(m_look.px(8));
+    setMeasures(line, {}, 8);
     line->addWidget(field, 1);
     m_pause = new Button(Button::Kind::Normal, QStringLiteral("pauseRecording"));
     connect(m_pause, &Button::clicked, this, [this] { m_recording->setPaused(!m_recording->isPaused()); });
     m_menu = new Button(Button::Kind::IconOnly, QStringLiteral("menu"));
     m_menu->setSymbol(Icon::Menu);
-    m_menu->setToolTip(m_wording(text::menu));
-    m_menu->setAccessibleName(m_wording(text::menu));
     connect(m_menu, &Button::clicked, this, &MainWindow::openMenu);
     for (Button* button : {m_pause, m_menu}) {
         button->hide(); // until there is something to record
@@ -176,8 +198,9 @@ QWidget* MainWindow::buildMiddle()
     m_view->setObjectName(QStringLiteral("list"));
     m_view->setModel(m_list);
     m_view->setItemDelegate(m_delegate);
-    m_view->setMinimumWidth(m_look.px(300));
+    setLeastSize(m_view, 300, 0);
     m_view->installEventFilter(this);
+    m_view->viewport()->installEventFilter(this); // for the mouse
     connect(m_view, &EntryView::moreNeeded, this, &MainWindow::loadMore);
     connect(m_view, &EntryView::rested, this, &MainWindow::showRowContents);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
@@ -207,15 +230,15 @@ QWidget* MainWindow::buildMiddle()
         if (m_isListFailed && !m_searchDelay.isActive())
             m_isOutdated = false; // the user goes on with the list that is still there
         m_isPreviewOutdated = true;
+        m_mustFocusFiles = false;
         m_previewDelay.start();
     });
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({m_look.px(540), m_look.px(610)});
 
     auto* messagePage = new QWidget;
     auto* rows = new QVBoxLayout(messagePage);
-    rows->setSpacing(m_look.px(16));
+    setMeasures(rows, {9, 9, 9, 9}, 16);
     m_message = new Label(QStringLiteral("message"), 16, &Colours::ink, QFont::DemiBold);
     m_message->setAlignment(Qt::AlignCenter);
     m_message->setWordWrap(true);
@@ -241,31 +264,31 @@ QWidget* MainWindow::buildMiddle()
 QWidget* MainWindow::buildStatus()
 {
     auto* bar = new Area(&Colours::side);
-    bar->setMinimumHeight(m_look.px(34));
+    setLeastSize(bar, 0, 34);
     auto* columns = new QHBoxLayout(bar);
-    columns->setContentsMargins(m_look.px(16), m_look.px(4), m_look.px(16), m_look.px(4));
-    columns->setSpacing(m_look.px(6));
+    setMeasures(columns, {16, 4, 16, 4}, 6);
     m_recordingState = new Label(QStringLiteral("recordingState"), 13, &Colours::ink);
     m_recordingState->hide();
     columns->addWidget(m_recordingState);
-    columns->addSpacing(m_look.px(10));
+    columns->addWidget(new Gap(4));
     m_status = new Label(QStringLiteral("status"), 13, &Colours::mute);
     columns->addWidget(m_status);
     columns->addStretch();
     m_hints = new QWidget;
     columns->addWidget(m_hints);
     columns = new QHBoxLayout(m_hints);
-    columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(m_look.px(6));
+    setMeasures(columns, {}, 6);
     const auto hint = [&](const QStringList& keys, const Text& meaning) {
         auto* part = new QWidget;
         auto* row = new QHBoxLayout(part);
-        row->setContentsMargins(0, 0, m_look.px(6), 0);
-        row->setSpacing(m_look.px(6));
+        setMeasures(row, {0, 0, 6, 0}, 6);
         for (const QString& key : keys)
             row->addWidget(new KeyCap(key));
         auto* label = new Label({}, 13, &Colours::mute);
-        label->setText(m_wording(meaning));
+        if (&meaning != &text::keyCopy) // that changes, see showHint()
+            m_wording.keep(label, [this, label, &meaning] { label->setText(m_wording(meaning)); });
+        else
+            label->setText(m_wording(meaning));
         row->addWidget(label);
         columns->addWidget(part);
         m_hintParts.prepend(part);
@@ -280,10 +303,70 @@ QWidget* MainWindow::buildStatus()
     return bar;
 }
 
+MainWindow::InView MainWindow::selectedInView() const
+{
+    const QModelIndex current = m_view->currentIndex();
+    const QRect area = current.isValid() ? m_view->visualRect(current) : QRect();
+    const int height = m_view->viewport()->height();
+    if (area.isEmpty() || area.bottom() < 0 || area.top() >= height)
+        return InView::No;
+    return area.top() >= 0 && area.bottom() < height ? InView::Whole : InView::Partly;
+}
+
+void MainWindow::keepInView(InView least)
+{
+    if (selectedInView() < least)
+        m_view->scrollTo(m_view->currentIndex());
+}
+
+// What the user looks at stays: the first row in view, and the selected one if it can be seen.
 void MainWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
-    setMinimumSize(m_look.px(800), m_look.px(500));
+    const Appearance& chosen = m_scheme.chosen();
+    const bool isNewLook = !m_shownAppearance || m_scheme.look() != m_look;
+    if (!isNewLook && chosen.density == m_shownAppearance->density && chosen.hasRowDetails == m_shownAppearance->hasRowDetails
+        && chosen.hasPreview == m_shownAppearance->hasPreview)
+        return; // it concerns another window
+    m_shownAppearance = chosen;
+    const Place before = place();
+    const auto areaOf = [this](int row) { return row < 0 ? QRect() : m_view->visualRect(m_list->index(row)); };
+    const int offset = areaOf(m_list->rowOf(before.id)).top();
+    const InView least = std::max(m_leastInView, selectedInView());
+
+    showLook();
+    if (m_list->rowCount() > 0) {
+        m_view->doItemsLayout();
+        QScrollBar* bar = m_view->verticalScrollBar();
+        if (before.isTop) {
+            bar->setValue(bar->minimum());
+        } else if (const QRect now = areaOf(m_list->rowOf(before.id)); !now.isEmpty()) {
+            bar->setValue(bar->value() + now.top() - std::max(offset, 1 - now.height()));
+        }
+        keepInView(least);
+        m_leastInView = least;
+        m_settled.start();
+    }
+    if (isUpToDate() && (isNewLook || m_isPreviewOutdated)) { // the text of the preview has the colours in it
+        m_isPreviewOutdated = true;
+        updatePreview();
+    }
+    fitStatus();
+}
+
+void MainWindow::setLeastSizes() { setMinimumSize(leastWindowSize(m_look, 800, 500, roomFor(*this))); }
+
+void MainWindow::setStartingSize()
+{
+    resize(leastWindowSize(m_look, 1150, 750, roomFor(*this))); // never larger than the screen
+    m_splitter->setSizes({m_look.px(540), m_look.px(610)});
+}
+
+void MainWindow::showLook()
+{
+    m_look = m_scheme.look();
+    setLeastSizes();
+    if (!m_wasShown)
+        setStartingSize();
     // Not of this window only: menus and dialogs need it too, and below a style sheet nothing is inherited.
     QApplication::setPalette(paletteOf(m_look.colours()));
     setFont(m_look.font(15));
@@ -291,14 +374,13 @@ void MainWindow::updateLook()
     QPalette ofList = QApplication::palette();
     ofList.setColor(QPalette::Base, m_look.colours().win);
     m_view->viewport()->setPalette(ofList);
-    m_delegate->setLook(m_look);
     applyLook(this, m_look);
+    const Appearance& chosen = m_scheme.chosen();
+    m_list->setHasDetails(chosen.hasRowDetails);
+    m_delegate->set(m_look, {.density = chosen.density, .hasDetails = chosen.hasRowDetails});
     m_icons.refresh(); // the theme of the icons may have changed with the colours
-    if (isUpToDate()) { // the text of the preview has the colours in it
-        m_isPreviewOutdated = true;
-        updatePreview();
-    }
-    fitStatus();
+    if (std::exchange(m_isPreviewChosen, chosen.hasPreview) != chosen.hasPreview)
+        setPreviewShown(chosen.hasPreview);
 }
 
 void MainWindow::attach(Recording& recording)
@@ -377,16 +459,19 @@ void MainWindow::showHint()
     const QString hint = choiceWords(m_choosing, into.has_value(), into ? into->name : QString(), m_wording).enter;
     if (hint == m_enter->text())
         return;
-    // The buttons only copy, so they name Enter only while it does the same.
-    const QString enter = QStringLiteral("Enter"), ctrlC = QStringLiteral("Ctrl+C");
-    if (into)
-        m_preview->setKeys(ctrlC, {});
-    else if (m_choosing.isPlain)
-        m_preview->setKeys(ctrlC, enter);
-    else
-        m_preview->setKeys(enter, QStringLiteral("Shift+Enter"));
+    const Keys keys = copyKeys();
+    m_preview->setKeys(keys.whole, keys.plain);
     m_enter->setText(hint);
     fitStatus();
+}
+
+// Buttons and menu only copy, so they name Enter only while it does the same.
+MainWindow::Keys MainWindow::copyKeys() const
+{
+    const QString enter = QStringLiteral("Enter"), ctrlC = QStringLiteral("Ctrl+C");
+    if (m_choosing.pastes && target())
+        return {ctrlC, {}};
+    return m_choosing.isPlain ? Keys{ctrlC, enter} : Keys{enter, QStringLiteral("Shift+Enter")};
 }
 
 void MainWindow::showPasting()
@@ -395,7 +480,7 @@ void MainWindow::showPasting()
         return;
     showHint();
     if (m_desktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalTold, true))
-        m_notices->show(Notices::Kind::PasteRefused, m_wording(text::pasteRefused));
+        m_notices->show(Notices::Kind::PasteRefused, [this] { return m_wording(text::pasteRefused); });
 }
 
 void MainWindow::showHotkeys()
@@ -406,24 +491,28 @@ void MainWindow::showHotkeys()
     };
     if (m_isTurningOn && (isAnswered(Function::Quick) || isAnswered(Function::History))) {
         m_isTurningOn = false;
-        if (const QString ready = readyText(*m_hotkeys, m_wording); !ready.isEmpty())
-            m_notices->show(Notices::Kind::HotkeysReady, ready);
+        if (const QString ready = readyText(*m_hotkeys, m_wording); !ready.isEmpty()) {
+            m_notices->show(Notices::Kind::HotkeysReady, [this, ready] {
+                const QString now = m_hotkeys ? readyText(*m_hotkeys, m_wording) : QString();
+                return now.isEmpty() ? ready : now; // the keys may be gone when the language changes
+            });
+        }
     }
-    const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
-    if (taken.isEmpty()) {
+    const auto taken = [this] { return m_hotkeys && !m_hotkeys->isReportDismissed() ? takenText(*m_hotkeys, m_wording) : QString(); };
+    if (taken().isEmpty()) {
         m_notices->hide(Notices::Kind::HotkeyTaken);
         return;
     }
     Notices::Action action;
     if (m_hotkeys->kind() == Hotkeys::Kind::Plasma)
-        action = {m_wording(text::openSettings), {}, [this] { openHotkeySettings(); }};
-    m_notices->show(Notices::Kind::HotkeyTaken, taken, 0, action);
+        action = {&text::openSettings, {}, [this] { openHotkeySettings(); }};
+    m_notices->show(Notices::Kind::HotkeyTaken, taken, action);
 }
 
 void MainWindow::openHotkeySettings()
 {
     if (!m_openHotkeySettings())
-        m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened), m_timings.failureNoticeMs);
+        m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened));
 }
 
 void MainWindow::attach(Retention& retention)
@@ -444,7 +533,7 @@ void MainWindow::attach(Retention& retention)
 void MainWindow::showUpdate(bool isWaiting)
 {
     if (isWaiting)
-        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+        m_notices->show(Notices::Kind::Updated, [this] { return m_wording(text::newVersionWaits); });
     else
         m_notices->hide(Notices::Kind::Updated);
 }
@@ -456,8 +545,8 @@ void MainWindow::showLargeSize()
         m_notices->hide(Notices::Kind::HistoryLarge);
         return;
     }
-    m_notices->show(Notices::Kind::HistoryLarge, m_wording(text::historyLarge, m_wording.size(*size)), 0,
-                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::History); }});
+    m_notices->show(Notices::Kind::HistoryLarge, [this, size = *size] { return m_wording(text::historyLarge, m_wording.size(size)); },
+                    {&text::setUp, {}, [this] { emit settingsWanted(SettingsPage::History); }});
     if (isVisible() && !isMinimized())
         m_retention->largeSizeSeen();
 }
@@ -469,7 +558,9 @@ void MainWindow::showNameless()
         return;
     const bool isExcluding = m_retention && !m_retention->settings().exclusions().isEmpty();
     if (m_recording->doesNotFitQt() && !m_isQtDismissed)
-        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString()));
+        m_notices->show(Notices::Kind::OtherQt, [this, isExcluding] {
+            return m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString());
+        });
     else
         m_notices->hide(Notices::Kind::OtherQt);
     if (!m_retention)
@@ -478,7 +569,7 @@ void MainWindow::showNameless()
     if (m_recording->areNamesWorking())
         settings.setNamelessTold(false);
     if (isExcluding && !m_recording->doesNotFitQt() && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
-        m_notices->show(Notices::Kind::ProgramsNameless, namelessText(*m_recording, m_wording));
+        m_notices->show(Notices::Kind::ProgramsNameless, [this] { return m_recording ? namelessText(*m_recording, m_wording) : QString(); });
     else
         m_notices->hide(Notices::Kind::ProgramsNameless);
 }
@@ -502,33 +593,33 @@ void MainWindow::showRecording()
     if (m_recording->trouble() == StoreError::Damaged)
         reportDamage();
     if (isGivenUp && state == Recording::State::NotWorking)
-        m_notices->show(Notices::Kind::RecorderGone, m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.', 0,
-                        {m_wording(text::tryAgain), {}, [this] { m_recording->startRecorderAgain(); }});
+        m_notices->show(Notices::Kind::RecorderGone, [this] { return m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.'; },
+                        {&text::tryAgain, {}, [this] { m_recording->startRecorderAgain(); }});
     else
         m_notices->hide(Notices::Kind::RecorderGone);
     if (const auto extension = m_recording->extensionTrouble()) {
         Notices::Action action;
         if (extension->trouble == GnomeExtension::Trouble::Off)
-            action = {m_wording(text::turnOnExtension), {}, [this] {
+            action = {&text::turnOnExtension, {}, [this] {
                 m_isTurningOn = true;
                 m_recording->turnOnExtension();
             }};
-        m_notices->show(Notices::Kind::Extension, extensionText(*extension, m_wording), 0, action);
+        m_notices->show(Notices::Kind::Extension, [this, reason = *extension] { return extensionText(reason, m_wording); }, action);
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
     if (m_recording->isExtensionOlder() && !m_isOlderDismissed)
-        m_notices->show(Notices::Kind::ExtensionOlder, m_wording(text::extensionOlder));
+        m_notices->show(Notices::Kind::ExtensionOlder, [this] { return m_wording(text::extensionOlder); });
     else
         m_notices->hide(Notices::Kind::ExtensionOlder);
     showNameless();
-    const QString report = reportText(m_recording->report(), m_wording);
-    if (report.isEmpty())
+    const Recording::Report report = m_recording->report();
+    if (reportText(report, m_wording).isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
     else
-        m_notices->show(Notices::Kind::Unrecorded, report);
-    if (m_recording->report().loop)
-        m_notices->show(Notices::Kind::CopiedTooOften, m_wording(text::copiedTooOften));
+        m_notices->show(Notices::Kind::Unrecorded, [this, report] { return reportText(report, m_wording); });
+    if (report.loop)
+        m_notices->show(Notices::Kind::CopiedTooOften, [this] { return m_wording(text::copiedTooOften); });
     else
         m_notices->hide(Notices::Kind::CopiedTooOften);
 }
@@ -546,11 +637,15 @@ void MainWindow::openMenu()
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
                     openHotkeySettings();
                 else
-                    m_notices->show(Notices::Kind::HotkeyHelp, helpText(function, m_wording));
+                    m_notices->show(Notices::Kind::HotkeyHelp, [this, function] { return helpText(function, m_wording); });
             });
         }
         menu->addSeparator();
     }
+    QAction* preview = menu->addAction(m_wording(m_isPreviewShown ? text::hidePreview : text::showPreview));
+    preview->setObjectName(QStringLiteral("preview"));
+    preview->setShortcut(Qt::Key_F9); // like the next one
+    connect(preview, &QAction::triggered, this, &MainWindow::turnPreview);
     QAction* settings = menu->addAction(m_wording(text::settingsMore));
     settings->setObjectName(QStringLiteral("settings"));
     settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
@@ -560,6 +655,77 @@ void MainWindow::openMenu()
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
 }
 
+bool MainWindow::takeContextMenu(const QContextMenuEvent& event, const QObject* origin)
+{
+    if (event.reason() == QContextMenuEvent::Keyboard) {
+        if (origin != m_search && origin != m_view)
+            return false;
+        openEntryMenu({});
+        return true;
+    }
+    if (origin != m_view->viewport())
+        return false; // the search field has a menu of its own
+    const QModelIndex index = m_view->indexAt(event.pos());
+    if (index.isValid() && isUpToDate() && !isPastingHere()) {
+        m_view->setCurrentIndex(index);
+        openEntryMenu(event.globalPos());
+    }
+    return true;
+}
+
+void MainWindow::openEntryMenu(const std::optional<QPoint>& place)
+{
+    const EntrySummary* entry = selected();
+    if (!isUpToDate() || !entry || isPastingHere() || (m_entryMenu && m_entryMenu->isVisible()))
+        return;
+    const Keys keys = copyKeys();
+    const bool isRead = m_isPreviewShown && isPreviewUpToDate();
+    m_entryMenu = makeEntryMenu(*entry, {isRead ? m_preview->offersPlain() : seemsFormatted(*entry), m_isPreviewShown, keys.whole, keys.plain},
+                                m_wording, this, [this, id = entry->id](EntryAction action) { actFor(id, action); });
+    if (place) {
+        m_entryMenu->popup(*place);
+        return;
+    }
+    m_view->scrollTo(m_view->currentIndex());
+    m_entryMenu->popup(m_view->viewport()->mapToGlobal(m_view->visualRect(m_view->currentIndex()).bottomLeft()));
+    m_entryMenu->setActiveAction(m_entryMenu->actions().constFirst());
+}
+
+void MainWindow::actFor(qint64 id, EntryAction action)
+{
+    if (action == EntryAction::TurnPreview) {
+        turnPreview();
+        return;
+    }
+    const EntrySummary* entry = selected();
+    if (!isUpToDate() || !entry || entry->id != id)
+        return; // it has left the list while the menu was open
+    const auto file = [&](void (FileActions::*how)(const FileDetails&, FileActions::Callback)) {
+        if (entry->fileCount == 1)
+            actOnOnly(how, id);
+        else if (isPreviewUpToDate())
+            act(how);
+    };
+    switch (action) {
+    case EntryAction::Copy: copy({}); break;
+    case EntryAction::CopyPlain: copy({Form::Plain}); break;
+    case EntryAction::SavePicture: savePicture(); break;
+    case EntryAction::CopyPaths: copyPaths(); break;
+    case EntryAction::Open: file(&FileActions::open); break;
+    case EntryAction::ShowInFolder: file(&FileActions::show); break;
+    case EntryAction::ChooseFile:
+        if (!m_isPreviewShown)
+            turnPreview();
+        m_mustFocusFiles = !isPreviewUpToDate();
+        if (!m_mustFocusFiles)
+            m_preview->focusFiles();
+        break;
+    case EntryAction::Pin: changePin(); break;
+    case EntryAction::Delete: deleteEntry(); break;
+    case EntryAction::TurnPreview: break;
+    }
+}
+
 void MainWindow::openHistory()
 {
     m_service.open(this, {}); // the answer comes by the signal, like that of an opening nobody here has asked for
@@ -567,8 +733,9 @@ void MainWindow::openHistory()
 
 void MainWindow::showSettingsSetAside(const QString& keptFile)
 {
-    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost), 0,
-                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
+    m_notices->show(Notices::Kind::SettingsSetAside,
+                    [this, keptFile] { return m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost); },
+                    {&text::setUp, {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -585,7 +752,7 @@ void MainWindow::opened(const Result<Opening>& opening)
         forgetHistory();
     if (opening.value().damagedFile) {
         forgetHistory();
-        m_notices->show(Notices::Kind::SetAside, m_wording(text::setAside, *opening.value().damagedFile));
+        m_notices->show(Notices::Kind::SetAside, [this, file = *opening.value().damagedFile] { return m_wording(text::setAside, file); });
     }
     startSearch();
 }
@@ -621,8 +788,8 @@ void MainWindow::forgetHistory()
 void MainWindow::reportDamage()
 {
     const bool isCopyWaiting = m_recording && m_recording->trouble() == StoreError::Damaged && m_recording->waitingCopies() > 0;
-    m_notices->show(Notices::Kind::DamageFound, m_wording(isCopyWaiting ? text::damageWhileRecording : text::damageFound), 0,
-                    {m_wording(isCopyWaiting ? text::startNewHistoryNow : text::startNewHistory), {}, [this] { startNewHistory(); }});
+    m_notices->show(Notices::Kind::DamageFound, [this, isCopyWaiting] { return m_wording(isCopyWaiting ? text::damageWhileRecording : text::damageFound); },
+                    {isCopyWaiting ? &text::startNewHistoryNow : &text::startNewHistory, {}, [this] { startNewHistory(); }});
 }
 
 void MainWindow::reportReadFailure(Reading what, StoreError error, const std::function<void()>& again)
@@ -643,8 +810,8 @@ void MainWindow::showReadFailure()
         return;
     }
     const ReadFailure& failure = m_readFailures.begin()->second;
-    m_notices->show(Notices::Kind::ReadFailed, m_wording(text::readFailed, m_wording(reasonOf(failure.error))), 0,
-                    {m_wording(text::tryAgain), {}, failure.again});
+    m_notices->show(Notices::Kind::ReadFailed, [this, error = failure.error] { return m_wording(text::readFailed, m_wording(reasonOf(error))); },
+                    {&text::tryAgain, {}, failure.again});
 }
 
 void MainWindow::readingWorks(Reading what)
@@ -994,6 +1161,30 @@ const EntrySummary* MainWindow::selected() const
     return current.isValid() ? &m_list->at(current.row()) : nullptr;
 }
 
+void MainWindow::setPreviewShown(bool isShown)
+{
+    m_mustFocusFiles = false;
+    if (m_isPreviewShown == isShown)
+        return;
+    m_isPreviewShown = isShown;
+    m_isPreviewOutdated = true;
+    if (!isShown) {
+        if (const QWidget* focus = focusWidget(); focus && m_preview->isAncestorOf(focus))
+            m_search->setFocus();
+        dropPicture();
+        m_shownFiles.reset();
+        m_preview->clear();
+    }
+    m_preview->setVisible(isShown);
+}
+
+void MainWindow::turnPreview()
+{
+    setPreviewShown(!m_isPreviewShown);
+    if (isUpToDate())
+        updatePreview();
+}
+
 void MainWindow::updatePreview(HistoryService::Sender sender)
 {
     m_previewDelay.stop();
@@ -1006,7 +1197,9 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         m_contents.select({}, {});
     if (!entry || entry->type != EntryType::Image)
         dropPicture();
-    if (!entry) {
+    // The files of a hidden preview are read for their state, which the list shows too.
+    if (!entry || (!m_isPreviewShown && entry->type != EntryType::Files)) {
+        dropPicture();
         readingWorks(Reading::Preview); // nothing has to be read
         m_shownFiles.reset();
         m_preview->clear();
@@ -1021,6 +1214,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         const EntrySummary* now = selected();
         if (!isVisible() || !now || now->id != id)
             return; // it was on its way when the window was closed or the selection changed
+        if (!m_isPreviewShown && now->type != EntryType::Files)
+            return;
         if (!read) {
             previewFailed(*now, read.error());
             return;
@@ -1031,6 +1226,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         m_shownFiles = summary.type == EntryType::Files ? std::optional(summary) : std::nullopt;
         m_contents.select(summary, read.value().files); // says at once what is known already
         m_isPreviewOutdated = false;
+        if (std::exchange(m_mustFocusFiles, false) && m_shownFiles)
+            m_preview->focusFiles();
     }, sender);
 }
 
@@ -1111,14 +1308,14 @@ void MainWindow::savePicture()
             const auto finish = [this, name = QFileInfo(path).fileName()](PictureSaver::Result result) {
                 if (result == PictureSaver::Result::Saved) {
                     m_notices->hide(Notices::Kind::ChangeFailed);
-                    m_notices->show(Notices::Kind::Saved, m_wording(text::pictureSaved, name), m_timings.failureNoticeMs);
+                    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::Saved, m_wording(text::pictureSaved, name));
                     return;
                 }
                 const Text& reason = result == PictureSaver::Result::NoAccess ? text::reasonNoFileAccess
                     : result == PictureSaver::Result::DiskFull               ? text::reasonDiskFull
                                                                              : text::reasonWriting;
                 m_notices->hide(Notices::Kind::Saved);
-                m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)), m_timings.failureNoticeMs);
+                m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)));
             };
             if (path.isEmpty()) {
                 finish(PictureSaver::Result::Failed); // a place that is not on this computer
@@ -1148,11 +1345,28 @@ void MainWindow::copyPaths()
 
 void MainWindow::act(void (FileActions::*action)(const FileDetails&, FileActions::Callback))
 {
-    const std::optional<FileDetails> file = m_preview->chosenFile();
-    if (!file || m_actions.isBusy())
+    if (const std::optional<FileDetails> file = m_preview->chosenFile())
+        act(action, *file);
+}
+
+void MainWindow::actOnOnly(void (FileActions::*action)(const FileDetails&, FileActions::Callback), qint64 id)
+{
+    m_service.copySource(id, this, [this, action](const Result<Entry>& read) {
+        if (!isVisible())
+            return; // closed meanwhile
+        if (!read)
+            reportFailure(text::readFailed, read.error());
+        else if (read.value().files.size() == 1)
+            act(action, read.value().files.constFirst());
+    });
+}
+
+void MainWindow::act(void (FileActions::*action)(const FileDetails&, FileActions::Callback), const FileDetails& file)
+{
+    if (m_actions.isBusy())
         return;
     m_preview->setWaiting(true);
-    (m_actions.*action)(*file, [this, file = *file](FileActions::Outcome outcome) {
+    (m_actions.*action)(file, [this, file](FileActions::Outcome outcome) {
         m_preview->setWaiting(false);
         acted(file, outcome);
     });
@@ -1178,7 +1392,7 @@ void MainWindow::acted(const FileDetails& file, FileActions::Outcome outcome)
         m_notices->hide(Notices::Kind::ChangeFailed);
         return;
     }
-    m_notices->show(Notices::Kind::ChangeFailed, m_wording(*reason), m_timings.failureNoticeMs);
+    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(*reason));
     if (outcome == FileActions::Outcome::FileNotFound)
         m_contents.checkAgain(); // the preview shall say so too
 }
@@ -1228,7 +1442,7 @@ void MainWindow::copied(quint64 number, const CopyOutcome& outcome)
         if (outcome.result == CopyOutcome::Result::NotRead)
             reportFailure(text::copyFailed, outcome.error);
         else
-            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
+            m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording));
         return;
     }
     m_notices->hide(Notices::Kind::ChangeFailed);
@@ -1303,7 +1517,7 @@ void MainWindow::closeIfDone()
 
 void MainWindow::showSaid(const QString& words)
 {
-    m_notices->show(Notices::Kind::Copied, words.isEmpty() ? m_wording(text::copied) : words, m_timings.copiedNoticeMs);
+    m_notices->showFor(m_timings.copiedNoticeMs, Notices::Kind::Copied, words.isEmpty() ? m_wording(text::copied) : words);
 }
 
 void MainWindow::selectNear(int row)
@@ -1416,8 +1630,8 @@ void MainWindow::showOffer()
         return;
     }
     m_notices->show(Notices::Kind::UndoOffer,
-                    count == 1 ? m_wording(text::entryDeleted) : m_wording(text::entriesDeleted, m_wording.number(count)), 0,
-                    {m_wording(text::undo), QStringLiteral("Ctrl+Z"), [this] { undo(); }});
+                    [this, count] { return count == 1 ? m_wording(text::entryDeleted) : m_wording(text::entriesDeleted, m_wording.number(count)); },
+                    {&text::undo, QStringLiteral("Ctrl+Z"), [this] { undo(); }});
     if (m_offer.unconfirmed == 0)
         m_undoTime.start();
 }
@@ -1480,7 +1694,7 @@ void MainWindow::endOffer()
 
 void MainWindow::reportFailure(const Text& sentence, StoreError error)
 {
-    m_notices->show(Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))), m_timings.failureNoticeMs);
+    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))));
     if (error == StoreError::NotFound)
         readAgain();
     else if (error == StoreError::Damaged)
@@ -1514,6 +1728,10 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
             if (!event->isAutoRepeat())
                 choose(false);
             return true;
+        case Qt::Key_F9:
+            if (!event->isAutoRepeat())
+                turnPreview();
+            return true;
         case Qt::Key_Delete:
             if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
                 return false; // it edits the text
@@ -1542,6 +1760,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     if (modifiers == Qt::ShiftModifier && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         if (!event->isAutoRepeat())
             choose(true);
+        return true;
+    }
+    // On Linux Qt makes a menu event only of the menu key.
+    if (modifiers == Qt::ShiftModifier && event->key() == Qt::Key_F10 && (isInSearchText || origin == m_view)) {
+        openEntryMenu({});
         return true;
     }
     if (modifiers != Qt::ControlModifier)
@@ -1581,6 +1804,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent*>(event), watched))
         return true;
+    if (event->type() == QEvent::ContextMenu && takeContextMenu(*static_cast<QContextMenuEvent*>(event), watched))
+        return true;
     return QWidget::eventFilter(watched, event);
 }
 
@@ -1613,6 +1838,10 @@ bool MainWindow::event(QEvent* event)
     const bool isHandled = QWidget::event(event);
     if (event->type() == QEvent::DevicePixelRatioChange && m_large.id != 0)
         updatePreview(); // the picture is needed in another size
+    if (event->type() == QEvent::Show || event->type() == QEvent::DevicePixelRatioChange) {
+        m_wasShown = true;
+        setLeastSizes(); // there may be another title bar or another screen
+    }
     return isHandled;
 }
 
@@ -1642,6 +1871,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     m_contents.clear();
     m_previewDelay.stop();
     dropPicture();
+    setPreviewShown(m_isPreviewChosen);
+    if (m_entryMenu)
+        m_entryMenu->close();
     m_isPreviewOutdated = true;
     event->accept();
     emit closed();

@@ -29,6 +29,7 @@ const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
 const QString entriesKey = QStringLiteral("history/maxEntries");
 const QString megabytesKey = QStringLiteral("history/maxMegabytes");
 const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
+const QString appearanceGroup = QStringLiteral("appearance/");
 // Not "general": QSettings keeps that name for keys without a group and would not find them again.
 const QString trayIconKey = QStringLiteral("program/trayIcon");
 const QString choiceKey = QStringLiteral("program/choice");
@@ -129,6 +130,7 @@ void Settings::read()
             if (const auto megabytes = number(file, megabytesKey, mostMegabytes))
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
+            readAppearance(file);
             readGeneral(file);
             readHotkeys(file);
             m_maxCopyBytes = number(file, maxCopyKey, mostCopyMegabytes).value_or(mostCopyMegabytes) * copyMegabyte;
@@ -199,6 +201,39 @@ void Settings::change()
 {
     save();
     emit changed();
+}
+
+void Settings::setAppearance(const Appearance& appearance)
+{
+    if (appearance == m_appearance && !m_isSaveFailing)
+        return;
+    const QMap<QString, QString> before = wordsOf(m_appearance), now = wordsOf(appearance);
+    for (const auto& [key, word] : now.asKeyValueRange()) {
+        if (word != before.value(key))
+            m_knownAppearance << key;
+    }
+    m_appearance = appearance;
+    change();
+}
+
+void Settings::readAppearance(const QSettings& file)
+{
+    QMap<QString, QString> words = wordsOf(Appearance());
+    for (auto&& [key, word] : words.asKeyValueRange())
+        word = file.value(appearanceGroup + key).toString();
+    m_appearance = appearanceOf(words);
+    for (const auto& [key, word] : wordsOf(m_appearance).asKeyValueRange()) {
+        if (words.value(key) == word)
+            m_knownAppearance << key;
+    }
+}
+
+// As with writeGeneral().
+void Settings::writeAppearance(QSettings& file) const
+{
+    const QMap<QString, QString> words = wordsOf(m_appearance);
+    for (const QString& key : m_knownAppearance)
+        file.setValue(appearanceGroup + key, words.value(key));
 }
 
 void Settings::setGeneral(const General& general)
@@ -295,6 +330,7 @@ void Settings::save()
     put(entriesKey, m_rules.entries);
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
+    writeAppearance(file);
     writeGeneral(file);
     for (const Function function : std::as_const(m_changedHotkeys)) {
         if (const QKeySequence keys = hotkey(function); keys == defaultHotkey(function))

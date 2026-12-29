@@ -615,7 +615,7 @@ TEST_CASE("Combination taken on GNOME")
         const auto hotkeys = makeGnomeHotkeys(desktop);
         const HistoryFile file;
         HistoryService service(file.path());
-        SchemeSource scheme;
+        AppearanceSource scheme;
         MainWindow window(service, scheme, Wording(Language::Russian), [] { return QDateTime::currentDateTime(); }, MainWindow::Timings());
         window.attach(*hotkeys);
         window.openHistory();

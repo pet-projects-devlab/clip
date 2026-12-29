@@ -611,7 +611,7 @@ TEST_CASE("Privacy page in both languages and themes")
         REQUIRE(store.add(from(mail, "c")));
     });
     test.openAll();
-    test.page->resize(test.page->minimumSize());
+    test.page->resize(test.scheme.look().px(760), test.scheme.look().px(480)); // on a screen that has room for it
     test.values->exclude({.name = "Notes", .ids = {notes.id}});
     REQUIRE(eventually([&] { return test.button("delete:", notes.id) != nullptr; }));
     test.press("remove:", "enpass");
@@ -688,7 +688,7 @@ TEST_CASE("Privacy page with the keyboard alone")
         return order;
     };
     const QString keepass = "remove:org.keepassxc.keepassxc";
-    CHECK(around() == QStringList{"privacyItem", keepass, "addProgram", "moreLimits", "pause5Minutes", "pause1Hour", "pauseOpen", "generalItem", "historyItem"});
+    CHECK(around() == QStringList{"privacyItem", "appearanceItem", keepass, "addProgram", "moreLimits", "pause5Minutes", "pause1Hour", "pauseOpen", "generalItem", "historyItem"});
 
     goTo("addProgram");
     test.press(Qt::Key_Return);

@@ -195,7 +195,7 @@ TEST_CASE("Damage without a window")
             REQUIRE(store->add(textCopy(QString::number(i).repeated(2'000))));
     }
     clip.create();
-    SchemeSource scheme;
+    AppearanceSource scheme;
     MainWindow window(*clip.service, scheme, Wording(Language::English), [] { return QDateTime::currentDateTime(); }, {});
     window.openHistory();
     REQUIRE(eventually([&] { return clip.isReady; }, 10'000));

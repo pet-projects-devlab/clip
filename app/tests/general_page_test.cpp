@@ -91,7 +91,7 @@ TEST_CASE("General page with the keyboard alone")
     const auto press = [](Qt::Key key) { QTest::keyClick(QApplication::focusWidget(), key); };
     const auto isOn = [&](const char* name) { return QAccessible::queryAccessibleInterface(test.part(name))->state().checked == 1; };
     CHECK(QApplication::focusWidget() == test.part("generalItem"));
-    for (const char* item : {"generalItem", "historyItem", "privacyItem"}) {
+    for (const char* item : {"generalItem", "historyItem", "privacyItem", "appearanceItem"}) {
         CHECK(QApplication::focusWidget() == test.part(item));
         press(Qt::Key_Tab);
     }

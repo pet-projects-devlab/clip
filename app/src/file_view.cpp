@@ -69,11 +69,9 @@ QWidget* withProgram(ProgramSymbol* symbol, QWidget* line)
 {
     auto* both = new QWidget;
     auto* columns = new QHBoxLayout(both);
-    columns->setContentsMargins(0, 0, 0, 0);
-    const Look look(false, QApplication::font());
-    columns->setSpacing(look.px(6));
+    setMeasures(columns, {}, 6);
     auto* first = new QVBoxLayout; // in the middle of the first line
-    first->setContentsMargins(0, look.px(2), 0, 0);
+    setMeasures(first, {0, 2, 0, 0}, 0);
     first->addWidget(symbol, 0, Qt::AlignTop);
     columns->addLayout(first);
     columns->addWidget(line, 1);
@@ -89,18 +87,22 @@ QString capital(QString text)
 
 bool isFound(const QString& text, const QString& words) { return !words.isEmpty() && !matches(text, words).isEmpty(); }
 
+bool isFoundIn(const QModelIndex& file, const QString& words)
+{
+    return isFound(file.data().toString(), words) || isFound(file.data(FileList::FolderRole).toString(), words);
+}
+
 // A coloured ground with round corners.
 class Note : public QWidget, public Themed {
 public:
-    explicit Note(const QString& words) : m_look(false, QApplication::font())
+    explicit Note(const Wording& wording) : m_wording(wording), m_look(false, QApplication::font())
     {
         auto* columns = new QHBoxLayout(this);
-        columns->setContentsMargins(m_look.px(14), m_look.px(12), m_look.px(14), m_look.px(12));
-        columns->setSpacing(m_look.px(14));
+        setMeasures(columns, {14, 12, 14, 12}, 14);
         columns->addWidget(new Symbol(Icon::Link, &Colours::ink), 0, Qt::AlignTop);
         auto* label = new Label(QStringLiteral("fileNote"), 14, &Colours::ink);
         label->setWordWrap(true);
-        label->setText(words);
+        m_wording.keep(this, [this, label] { label->setText(m_wording(text::onlyPathKept)); });
         columns->addWidget(label, 1);
     }
     void setLook(const Look& look) override
@@ -120,6 +122,7 @@ protected:
     }
 
 private:
+    const Wording m_wording;
     Look m_look;
 };
 
@@ -164,13 +167,11 @@ FileHeading::FileHeading(const Wording& wording, ProgramIcons& icons, QWidget* p
       m_program(new ProgramSymbol(QStringLiteral("filesProgramIcon"), icons, 16)), m_second(new Label(QStringLiteral("fileType"), 14, &Colours::mute)),
       m_state(new Label(QStringLiteral("fileState"), 13, &Colours::mute, QFont::DemiBold))
 {
-    const Look look(false, QApplication::font());
     auto* columns = new QHBoxLayout(this);
-    columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(look.px(16));
+    setMeasures(columns, {}, 16);
     columns->addWidget(m_types, 0, Qt::AlignTop);
     auto* rows = new QVBoxLayout;
-    rows->setSpacing(look.px(3));
+    setMeasures(rows, {}, 3);
     rows->addWidget(m_name);
     for (Label* label : {m_second, m_state}) {
         label->setWordWrap(true);
@@ -342,10 +343,10 @@ private:
 };
 
 FileList::FileList(const Wording& wording, QWidget* parent)
-    : QListView(parent), m_model(new Model(wording, this)), m_look(false, QApplication::font())
+    : QListView(parent), m_wording(wording), m_model(new Model(wording, this)), m_look(false, QApplication::font())
 {
     setObjectName(QStringLiteral("fileList"));
-    setAccessibleName(wording(text::kindFiles));
+    m_wording.keep(this, [this] { setAccessibleName(m_wording(text::kindFiles)); });
     setModel(m_model);
     setItemDelegate(new Delegate(*this));
     setFrameShape(NoFrame);
@@ -372,7 +373,13 @@ QSize FileList::sizeHint() const
 
 QSize FileList::minimumSizeHint() const
 {
-    return {1, std::min(m_model->rowCount(), 2) * rowHeight()};
+    return {1, (m_isWhole ? m_model->rowCount() : std::min(m_model->rowCount(), 2)) * rowHeight()};
+}
+
+void FileList::setWhole(bool isWhole)
+{
+    if (std::exchange(m_isWhole, isWhole) != isWhole)
+        updateGeometry();
 }
 
 void FileList::fitHeight()
@@ -399,8 +406,7 @@ void FileList::show(const QList<FileDetails>& files, const QString& words)
     int row = isSame ? before : 0;
     if (!isSame) {
         for (int i = 0; i < files.size(); ++i) {
-            const QModelIndex index = m_model->index(i);
-            if (isFound(index.data().toString(), words) || isFound(index.data(FolderRole).toString(), words)) {
+            if (isFoundIn(m_model->index(i), words)) {
                 row = i;
                 break;
             }
@@ -440,13 +446,12 @@ FileView::FileView(const Wording& wording, ProgramIcons& icons, QWidget* parent)
       m_copied(new Label(QStringLiteral("fileCopied"), 14, &Colours::ink)),
       m_list(new FileList(wording)), m_more(new Label(QStringLiteral("moreFiles"), 13, &Colours::mute))
 {
-    const Look look(false, QApplication::font());
     setObjectName(QStringLiteral("fileView"));
-    setAccessibleName(wording(text::kindFiles));
+    m_wording.keep(this, [this] { setAccessibleName(m_wording(text::kindFiles)); });
     setFrameShape(NoFrame);
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setMinimumHeight(look.px(48));
+    setLeastSize(this, 0, 48);
     setProperty(FocusRing::wanted, true);
     // A stop for the keyboard only while there is something to scroll.
     setFocusPolicy(Qt::NoFocus);
@@ -463,12 +468,11 @@ FileView::FileView(const Wording& wording, ProgramIcons& icons, QWidget* parent)
 
     auto* content = new QWidget;
     auto* rows = new QVBoxLayout(content);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(look.px(12));
+    setMeasures(rows, {}, 12);
     rows->addWidget(m_table);
     rows->addWidget(m_list, 1);
     rows->addWidget(m_more);
-    rows->addWidget(new Note(wording(text::onlyPathKept)));
+    rows->addWidget(new Note(wording));
     rows->addStretch(0);
     setWidget(content);
     for (QWidget* widget : {content, viewport()})
@@ -481,19 +485,34 @@ std::optional<FileDetails> FileView::chosen() const
     return row >= 0 && row < m_files.size() ? std::optional(m_files[row]) : std::nullopt;
 }
 
+std::pair<const QWidget*, QRect> FileView::found() const
+{
+    if (!m_list->isHidden()) {
+        const QModelIndex file = m_list->currentIndex();
+        return isFoundIn(file, m_words) ? std::pair<const QWidget*, QRect>(m_list->viewport(), m_list->visualRect(file)) : std::pair<const QWidget*, QRect>();
+    }
+    if (m_files.isEmpty() || isFound(placeOf(m_files[0].uri).name, m_words) || !isFound(m_folder->text(), m_words))
+        return {};
+    return {m_folder, m_folder->rect()};
+}
+
+void FileView::setWhole(bool isWhole)
+{
+    m_list->setWhole(isWhole);
+    setVerticalScrollBarPolicy(isWhole ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+}
+
 QWidget* FileView::buildRow(const Text& meaning, QWidget* value)
 {
-    const Look look(false, QApplication::font());
     auto* row = new QWidget;
     auto* rows = new QVBoxLayout(row);
     rows->setContentsMargins(0, 0, 0, 0);
     rows->setSpacing(0);
     auto* columns = new QHBoxLayout;
-    columns->setContentsMargins(0, look.px(5), 0, look.px(5));
-    columns->setSpacing(0);
+    setMeasures(columns, {0, 5, 0, 5}, 0);
     auto* label = new Label({}, 14, &Colours::mute);
-    label->setText(m_wording(meaning));
-    label->setMinimumWidth(look.px(120));
+    m_wording.keep(label, [this, label, &meaning] { label->setText(m_wording(meaning)); });
+    setLeastSize(label, 120, 0);
     columns->addWidget(label, 0, Qt::AlignTop);
     columns->addWidget(value, 1);
     rows->addLayout(columns);
@@ -506,6 +525,7 @@ QWidget* FileView::buildRow(const Text& meaning, QWidget* value)
 void FileView::show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words)
 {
     m_files = files;
+    m_words = words;
     const bool isOne = entry.fileCount == 1;
     m_table->setVisible(isOne);
     m_list->setVisible(!isOne);

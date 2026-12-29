@@ -53,7 +53,7 @@ public:
     QString label(const char* name) const { return window->findChild<QLabel*>(QString::fromLatin1(name))->text(); }
 
 private:
-    app::SchemeSource m_scheme;
+    app::AppearanceSource m_scheme;
 
 public:
     std::unique_ptr<app::MainWindow> window;

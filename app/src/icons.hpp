@@ -8,7 +8,7 @@ class QRectF;
 
 namespace clip::app {
 
-enum class Icon { Text, Link, Image, File, Search, Pin, Clock, Copy, Trash, Chevron, Close, Warning, Pause, Resume, Menu, Save, Open, ShowInFolder, App, Database, Shield, Plus, Home, Back, Key };
+enum class Icon { Text, Link, Image, File, Search, Pin, Clock, Copy, Trash, Chevron, Close, Warning, Pause, Resume, Menu, Save, Open, ShowInFolder, App, Database, Shield, Plus, Home, Brush, Back, Key };
 
 // Drawn anew for every size and scale, so it is always sharp.
 QIcon icon(Icon name, const QColor& colour);

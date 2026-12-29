@@ -56,6 +56,9 @@ public:
     const QPixmap* picture(int row) const { return m_contents ? m_contents->picture(at(row).id) : nullptr; }
     const RowFiles* files(int row) const { return m_contents ? m_contents->files(at(row)) : nullptr; }
 
+    // Whether the rows are drawn with their details; else those are in the tool tip.
+    void setHasDetails(bool hasDetails) { m_hasDetails = hasDetails; }
+
     RowDetails details(int row) const
     {
         return m_order == Order::Quick ? quickRowDetails(at(row), m_wording, m_filled, files(row))
@@ -123,6 +126,7 @@ private:
     std::optional<Cursor> m_next;
     qint64 m_newest = -1; // the highest position that has been in this list; everything above it is new
     QString m_words;
+    bool m_hasDetails = true;
     QDate m_today;
     QTimer m_midnight;
 };

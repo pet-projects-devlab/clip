@@ -296,6 +296,7 @@ QDialog* HistoryPage::dialogWith(const char* name, QBoxLayout*& rows, const Text
     auto* dialog = new QDialog(this);
     dialog->setObjectName(QString::fromLatin1(name));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setFont(m_look.font(15));
     dialog->setWindowTitle(m_wording(title));
     dialog->setMinimumWidth(m_look.px(460));
     rows = new QVBoxLayout(dialog);

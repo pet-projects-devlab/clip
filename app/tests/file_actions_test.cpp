@@ -3,10 +3,8 @@
 #include "file_view.hpp"
 #include "helpers.hpp"
 #include "pictures.hpp"
+#include "played_opening.hpp"
 #include "window_fixture.hpp"
-
-#include <QDBusConnection>
-#include <QDBusContext>
 
 #include <filesystem>
 #include <sys/stat.h>
@@ -16,83 +14,6 @@ using namespace clip::app;
 using namespace clip::test;
 
 namespace {
-
-// An `xdg-open` that only notes what it is asked for. Qt looks for it once, so all tests share it.
-class Desktop {
-public:
-    Desktop()
-    {
-        QFile script(folder() + "/xdg-open");
-        if (!script.exists()) {
-            REQUIRE(script.open(QIODevice::WriteOnly));
-            script.write("#!/bin/sh\nprintf '%s %s\\n' \"$#\" \"$1\" >> \"${0%/*}/opened\"\n");
-            script.close();
-            REQUIRE(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
-        }
-        QFile::remove(folder() + "/opened");
-        qputenv("PATH", folder().toUtf8() + ':' + m_path);
-    }
-    ~Desktop() { qputenv("PATH", m_path); }
-
-    // The paths, and nothing but addresses of files, one for every call.
-    QList<QByteArray> opened() const
-    {
-        QFile file(folder() + "/opened");
-        QList<QByteArray> paths;
-        if (!file.open(QIODevice::ReadOnly))
-            return paths;
-        for (const QByteArray& line : file.readAll().split('\n')) {
-            if (line.isEmpty())
-                continue;
-            REQUIRE(line.startsWith("1 file:///"));
-            REQUIRE_FALSE((line.contains('#') || line.contains('?')));
-            paths << QByteArray::fromPercentEncoding(line.sliced(9));
-        }
-        return paths;
-    }
-
-private:
-    static QString folder()
-    {
-        static const QTemporaryDir folder;
-        return folder.path();
-    }
-    const QByteArray m_path = qgetenv("PATH");
-};
-
-// The file manager on the bus of the test.
-class FileManager : public QObject, protected QDBusContext {
-    Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.FileManager1")
-public:
-    enum class Answer { Good, Error, None };
-    explicit FileManager(Answer answer = Answer::Good) : m_answer(answer)
-    {
-        REQUIRE(m_bus.registerObject("/org/freedesktop/FileManager1", this, QDBusConnection::ExportAllSlots));
-        REQUIRE(m_bus.registerService("org.freedesktop.FileManager1"));
-    }
-    ~FileManager() override
-    {
-        m_bus.unregisterService("org.freedesktop.FileManager1");
-        m_bus.unregisterObject("/org/freedesktop/FileManager1");
-    }
-    QStringList shown;
-
-public slots:
-    void ShowItems(const QStringList& addresses, const QString& activation)
-    {
-        CHECK(activation.isEmpty());
-        shown << addresses;
-        if (m_answer == Answer::Error)
-            sendErrorReply(QDBusError::Failed, "no");
-        else if (m_answer == Answer::None)
-            setDelayedReply(true);
-    }
-
-private:
-    const Answer m_answer;
-    QDBusConnection m_bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "file manager"); // of its own, as another program
-};
 
 [[nodiscard]] bool fails(const WindowTest& test, const QString& words)
 {
@@ -118,7 +39,7 @@ void setExecutable(const Files& files, const QString& name)
 
 TEST_CASE("File is opened with its program")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     const QByteArray folder = QFile::encodeName(files.path()) + '/';
     const QByteArray odd = folder + "a \xff\xfe.txt";
@@ -157,7 +78,7 @@ TEST_CASE("File is opened with its program")
 
 TEST_CASE("Programs are not started")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     const QByteArray entry = "[Desktop Entry]\nType=Application\nExec=/bin/true\n";
     struct Case {
@@ -214,7 +135,7 @@ TEST_CASE("Programs are not started")
 
 TEST_CASE("File to open does not answer or is gone")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     const FileDetails gone = files.made("gone.txt"), slow = files.made("slow.txt");
     WindowTest test;
@@ -244,7 +165,7 @@ TEST_CASE("File to open does not answer or is gone")
 
 TEST_CASE("Closed window opens nothing")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     WindowTest test;
     test.outside.examine = [](const QByteArray& path) {
@@ -267,7 +188,7 @@ TEST_CASE("Closed window opens nothing")
 
 TEST_CASE("Answer on its way to a closed window opens nothing")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     std::atomic<bool> isExamined = false;
     WindowTest test;
@@ -291,7 +212,7 @@ TEST_CASE("Answer on its way to a closed window opens nothing")
 
 TEST_CASE("Link changed after the check opens the examined file")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     files.write("good.txt", "text");
     files.write("bad.desktop", "[Desktop Entry]\n");
@@ -313,7 +234,7 @@ TEST_CASE("Link changed after the check opens the examined file")
 
 TEST_CASE("Desktop without xdg-open")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     WindowTest test;
     prepare(test.file, [&](HistoryStore& store) { REQUIRE(store.add(fileCopy({files.made("a.txt")}))); });
@@ -326,7 +247,7 @@ TEST_CASE("Desktop without xdg-open")
 
 TEST_CASE("File is shown in its folder")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     const FileDetails here = files.made("here/a b.txt"), gone = files.made("there/gone.txt"), lost = files.made("lost/x.txt");
     files.remove("there/gone.txt");
@@ -360,7 +281,7 @@ TEST_CASE("File is shown in its folder")
 
 TEST_CASE("File manager that fails or does not answer")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     WindowTest test;
     test.outside.fileManagerMs = 300;
@@ -381,7 +302,7 @@ TEST_CASE("File manager that fails or does not answer")
 
 TEST_CASE("Files that cannot be checked are shown unchecked")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     WindowTest test;
     test.outside.lookUp = [](const QByteArray&) { return FileFacts(); };
     const QByteArray local = "file:///server/a%20b.txt", remote = "smb://server/share/%D0%B0.txt";
@@ -439,7 +360,7 @@ TEST_CASE("Paths are copied as text")
 
 TEST_CASE("Actions by type")
 {
-    const Desktop desktop;
+    const XdgOpen desktop;
     const Files files;
     const QList<FileDetails> three{files.made("a.txt"), files.made("b.txt"), files.made("c.txt")};
     WindowTest test;
@@ -485,5 +406,3 @@ TEST_CASE("Actions by type")
     test.press(Qt::Key_Return);
     CHECK(eventually([&] { return desktop.opened() == QList<QByteArray>{QFile::encodeName(files.path("c.txt"))}; }));
 }
-
-#include "file_actions_test.moc"

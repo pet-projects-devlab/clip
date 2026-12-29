@@ -227,6 +227,10 @@ inline constexpr Text onlyPathKept{u"В истории хранится путь
 inline constexpr Text saveAs{u"Сохранить как…", u"Save as…"};
 inline constexpr Text open{u"Открыть", u"Open"};
 inline constexpr Text showInFolder{u"Показать в папке", u"Show in folder"};
+inline constexpr Text chooseFile{u"Выбрать файл…", u"Choose a file…"};
+inline constexpr Text preview{u"Просмотр", u"Preview"};
+inline constexpr Text showPreview{u"Показать просмотр", u"Show preview"};
+inline constexpr Text hidePreview{u"Скрыть просмотр", u"Hide preview"};
 inline constexpr Text copyPath{u"Копировать путь", u"Copy path"};
 inline constexpr Text copyPaths{u"Копировать пути", u"Copy paths"};
 inline constexpr Text pictureName{u"Картинка %1", u"Picture %1"};
@@ -411,6 +415,26 @@ inline constexpr Text pinnedOnesStay{u"Закреплённые останутс
 inline constexpr Text keep{u"Оставить", u"Keep"};
 inline constexpr Text settingsNotSaved{u"Настройки не удалось сохранить. Они действуют, пока Clip работает.",
                                        u"The settings could not be saved. They hold as long as Clip runs."};
+inline constexpr Text appearancePage{u"Внешний вид", u"Appearance"};
+inline constexpr Text appearancePageHint{u"Изменения видны сразу.", u"Changes are visible at once."};
+inline constexpr Text theme{u"Тема", u"Theme"};
+inline constexpr Text asInSystem{u"Как в системе", u"As in the system"};
+inline constexpr Text themeLight{u"Светлая", u"Light"};
+inline constexpr Text themeDark{u"Тёмная", u"Dark"};
+inline constexpr Text languageSetting{u"Язык", u"Language"};
+inline constexpr Text textSizeSetting{u"Размер текста", u"Text size"};
+inline constexpr Text textSmall{u"Мелкий", u"Small"};
+inline constexpr Text textNormal{u"Обычный", u"Normal"};
+inline constexpr Text textLarge{u"Крупный", u"Large"};
+inline constexpr Text densitySetting{u"Плотность списка", u"Density of the list"};
+inline constexpr Text densitySpacious{u"Просторная", u"Spacious"};
+inline constexpr Text densityCompact{u"Компактная", u"Compact"};
+inline constexpr Text quickEntriesSetting{u"Записей в окне быстрой вставки", u"Entries in the quick paste window"};
+inline constexpr Text showRowDetails{u"Показывать программу и время под записью", u"Show program and time below an entry"};
+inline constexpr Text showPreviewPane{u"Показывать панель просмотра", u"Show the preview"};
+inline constexpr Text settingAndChoice{u"%1: %2", u"%1: %2"}; // read aloud
+inline constexpr Text switchedOn{u"включено", u"on"};
+inline constexpr Text switchedOff{u"выключено", u"off"};
 inline constexpr Text generalPage{u"Общие", u"General"};
 inline constexpr Text generalPageHint{u"Изменения применяются сразу.", u"Changes work at once."};
 inline constexpr Text startGroup{u"Запуск", u"Start"};

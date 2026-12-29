@@ -4,6 +4,7 @@
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
+#include "entry_menu.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
 #include "held_keys.hpp"
@@ -25,6 +26,7 @@
 #include <map>
 #include <set>
 
+class QContextMenuEvent;
 class QLineEdit;
 class QSplitter;
 class QStackedWidget;
@@ -66,13 +68,13 @@ public:
         int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
-    MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+    MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                const Outside& outside = {});
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
     void attach(Retention& retention);
-    SchemeSource& scheme() const { return m_scheme; }
+    AppearanceSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     // Enter pastes from now on, if there is a program to paste into. Both must live longer.
@@ -121,6 +123,13 @@ private:
     QWidget* buildMiddle();
     QWidget* buildStatus();
     void updateLook();
+    void showLanguage(); // in everything that is shown now
+    enum class InView { No, Partly, Whole };
+    InView selectedInView() const;
+    void keepInView(InView least); // the selected row, while the parts around the list get their new heights
+    void showLook(); // everything but the place in the list, which it takes away
+    void setLeastSizes();
+    void setStartingSize();
 
     void inputChanged(int delayMs);
     void clearInput();
@@ -148,6 +157,8 @@ private:
     void showRowContents();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
+    void setPreviewShown(bool isShown);
+    void turnPreview(); // until the window is closed or the setting is changed
     void showPicture(const EntrySummary& entry, HistoryService::Sender sender);
     void dropPicture();
     void showFileStates();
@@ -155,6 +166,8 @@ private:
     void savePicture();
     void copyPaths();
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
+    void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback), const FileDetails& file);
+    void actOnOnly(void (FileActions::*action)(const FileDetails&, FileActions::Callback), qint64 id); // file of this entry
     void acted(const FileDetails& file, FileActions::Outcome outcome);
     struct Choice {
         Form form = Form::Whole;
@@ -193,6 +206,13 @@ private:
     void showRecording();
     void fitStatus(); // hints go when there is no room for them beside the state, that of Enter last
     void openMenu();
+    bool takeContextMenu(const QContextMenuEvent& event, const QObject* origin);
+    void openEntryMenu(const std::optional<QPoint>& place); // of the selected entry; without a place below its row
+    void actFor(qint64 id, EntryAction action); // if it is still the selected one
+    struct Keys { // that copy the selected entry, for the buttons and the menu
+        QString whole, plain;
+    };
+    Keys copyKeys() const;
     void showHotkeys();
     void showPasting();
     void showHint();
@@ -230,7 +250,7 @@ private:
     HeldKeys m_held;
     CopyNotification m_notification;
     bool m_isLastNotTaken = false; // it says that the program has not taken the entry
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
     Look m_look;
@@ -253,6 +273,13 @@ private:
     };
     Large m_large;
     std::optional<EntrySummary> m_shownFiles; // the entry whose files are shown
+    std::optional<Appearance> m_shownAppearance; // none before the first look
+    bool m_isPreviewChosen = true; // in the settings
+    bool m_isPreviewShown = true;
+    bool m_mustFocusFiles = false; // as soon as the preview shows them
+    QPointer<QMenu> m_entryMenu;
+    InView m_leastInView = InView::No;
+    QTimer m_settled; // runs until the parts around the list have their heights
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;
@@ -261,6 +288,7 @@ private:
         std::function<void()> again;
     };
     std::map<Reading, ReadFailure> m_readFailures; // the first one is shown
+    bool m_wasShown = false;   // until then the size follows that of the text
     bool m_isOutdated = true;  // the list belongs to an earlier input
     bool m_isListAsked = false;  // its first page is on its way
     bool m_isListFailed = false; // there is an input, but no result for it

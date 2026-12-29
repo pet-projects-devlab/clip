@@ -37,7 +37,7 @@ public:
     std::unique_ptr<MainWindow> window;
 
 private:
-    SchemeSource m_scheme;
+    AppearanceSource m_scheme;
 };
 
 } // namespace

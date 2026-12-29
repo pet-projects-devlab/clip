@@ -4,7 +4,6 @@
 
 #include <QBoxLayout>
 #include <QCalendarWidget>
-#include <QDialog>
 #include <QMenu>
 #include <QTextCharFormat>
 
@@ -83,7 +82,7 @@ FilterBar::FilterBar(const Wording& wording, ProgramIcons& icons, QWidget* paren
 
     const auto chip = [&](const char* name, const Text& label, std::optional<Icon> symbol, QHBoxLayout* place) {
         auto* button = new Button(Button::Kind::Chip, QString::fromLatin1(name));
-        button->setLabel(m_wording(label));
+        m_wording.keep(button, [this, button, &label] { button->setLabel(m_wording(label)); });
         if (symbol)
             button->setSymbol(*symbol);
         place->addWidget(button);
@@ -117,7 +116,10 @@ FilterBar::FilterBar(const Wording& wording, ProgramIcons& icons, QWidget* paren
     m_program = chip("program", text::program, {}, right);
     m_program->setTrailingSymbol(Icon::Chevron);
     connect(m_program, &Button::clicked, this, &FilterBar::programsWanted);
-    showChoice();
+    m_wording.keep(this, [this] {
+        showChoice();
+        fillDates();
+    });
 }
 
 void FilterBar::setLook(const Look& look)
@@ -126,7 +128,10 @@ void FilterBar::setLook(const Look& look)
     m_layout->setSpacing(look.px(8));
     m_left->layout()->setSpacing(look.px(8));
     m_right->layout()->setSpacing(look.px(8));
+    for (QWidget* group : {m_left, m_right}) // they come after the bar otherwise, and it needs their new width
+        applyLook(group, look);
     arrange();
+    fillDates();
 }
 
 QSize FilterBar::minimumSizeHint() const
@@ -203,21 +208,41 @@ void FilterBar::openTimeMenu()
     openMenu(menu, m_time);
 }
 
-void askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
-                 std::function<void(QDate, QDate)> chosen)
+DatesDialog::DatesDialog(QWidget* parent, QDate today, QDate firstDay, QDate lastDay)
+    : QDialog(parent), m_today(today), m_firstDay(firstDay), m_lastDay(lastDay)
 {
-    auto* dialog = new QDialog(parent);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(wording(text::datesTitle));
-    auto* first = calendar(QStringLiteral("firstDay"), firstDay, today, wording, look);
-    auto* last = calendar(QStringLiteral("lastDay"), lastDay, today, wording, look);
+    setAttribute(Qt::WA_DeleteOnClose);
+}
 
-    auto* rows = new QVBoxLayout(dialog);
-    rows->setContentsMargins(look.px(16), look.px(16), look.px(16), look.px(16));
-    rows->setSpacing(look.px(16));
+QDate DatesDialog::firstDay() const { return m_first ? m_first->selectedDate() : m_firstDay; }
+QDate DatesDialog::lastDay() const { return m_last ? m_last->selectedDate() : m_lastDay; }
+
+void DatesDialog::fill(const Wording& wording, const Look& look)
+{
+    const QDate firstDay = this->firstDay(), lastDay = this->lastDay();
+    QWidget* focused = focusWidget();
+    while (focused && focused->parentWidget() != this) // a calendar has many parts
+        focused = focused->parentWidget();
+    const QString focusedName = focused ? focused->objectName() : QString();
+    const auto page = [](const QCalendarWidget* calendar) { return calendar ? QDate(calendar->yearShown(), calendar->monthShown(), 1) : QDate(); };
+    const QDate firstPage = page(m_first), lastPage = page(m_last);
+    qDeleteAll(findChildren<QWidget*>(Qt::FindDirectChildrenOnly));
+    delete layout();
+
+    setWindowTitle(wording(text::datesTitle));
+    setFont(look.font(15));
+    m_first = calendar(QStringLiteral("firstDay"), firstDay, m_today, wording, look);
+    m_last = calendar(QStringLiteral("lastDay"), lastDay, m_today, wording, look);
+    for (const auto& [shown, day] : {std::pair(m_first, firstPage), std::pair(m_last, lastPage)}) {
+        if (day.isValid())
+            shown->setCurrentPage(day.year(), day.month());
+    }
+
+    auto* rows = new QVBoxLayout(this);
+    setMeasures(rows, {16, 16, 16, 16}, 16);
     auto* calendars = new QHBoxLayout;
-    calendars->setSpacing(look.px(16));
-    for (const auto& [text, widget] : {std::pair(&text::firstDay, first), std::pair(&text::lastDay, last)}) {
+    setMeasures(calendars, {}, 16);
+    for (const auto& [text, widget] : {std::pair(&text::firstDay, m_first), std::pair(&text::lastDay, m_last)}) {
         auto* column = new QVBoxLayout;
         auto* label = new Label({}, 13, &Colours::mute, QFont::DemiBold);
         label->setText(wording(*text));
@@ -236,20 +261,41 @@ void askForDates(QWidget* parent, const Wording& wording, const Look& look, QDat
     buttons->addWidget(choose);
     rows->addLayout(buttons);
 
-    QObject::connect(cancel, &Button::clicked, dialog, &QDialog::reject);
-    QObject::connect(choose, &Button::clicked, dialog, &QDialog::accept);
+    connect(cancel, &Button::clicked, this, &QDialog::reject);
+    connect(choose, &Button::clicked, this, &QDialog::accept);
+    applyLook(this, look);
+    if (isVisible()) {
+        for (QWidget* widget : findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+            widget->show();
+        adjustSize();
+    }
+    if (auto* again = focusedName.isEmpty() ? nullptr : findChild<QWidget*>(focusedName))
+        again->setFocus(); // only now, because hidden widgets do not get it
+}
+
+DatesDialog* askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
+                         std::function<void(QDate, QDate)> chosen)
+{
+    auto* dialog = new DatesDialog(parent, today, firstDay, lastDay);
+    dialog->fill(wording, look);
     QObject::connect(dialog, &QDialog::accepted, dialog, [=] {
-        const QDate one = first->selectedDate(), other = last->selectedDate();
+        const QDate one = dialog->firstDay(), other = dialog->lastDay();
         chosen(std::min(one, other), std::max(one, other));
     });
-    applyLook(dialog, look);
     dialog->open();
+    return dialog;
+}
+
+void FilterBar::fillDates()
+{
+    if (m_dates)
+        m_dates->fill(m_wording, m_look);
 }
 
 void FilterBar::openDates()
 {
     const bool hasDates = m_filters.time == TimeChoice::Dates;
-    askForDates(this, m_wording, m_look, m_today, hasDates ? m_filters.firstDay : m_today, hasDates ? m_filters.lastDay : m_today,
+    m_dates = askForDates(this, m_wording, m_look, m_today, hasDates ? m_filters.firstDay : m_today, hasDates ? m_filters.lastDay : m_today,
                 [this](QDate first, QDate last) {
                     Filters filters = m_filters;
                     filters.time = TimeChoice::Dates;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "appearance.hpp"
 #include "choosing.hpp"
 #include "clip/history_store.hpp"
 #include "excluded_programs.hpp"
@@ -26,7 +27,7 @@ struct General {
 };
 
 // The pages of the settings window.
-enum class SettingsPage { General, History, Privacy };
+enum class SettingsPage { General, History, Privacy, Appearance };
 
 // What the user has set. Only the one running Clip may use it, because a damaged file is renamed. Changes are used and
 // written at once; settings that this version does not know stay in the file.
@@ -39,6 +40,9 @@ public:
     const KeepRules& keepRules() const { return m_rules; }
     void setKeepRules(const KeepRules& rules);
 
+    // How Clip looks. A value in the file that cannot be used counts as the default and stays there until the user changes it.
+    const Appearance& appearance() const { return m_appearance; }
+    void setAppearance(const Appearance& appearance);
     // A value in the file that cannot be used counts as the default and stays there until the user changes it.
     const General& general() const { return m_general; }
     void setGeneral(const General& general);
@@ -78,6 +82,8 @@ signals:
 private:
     void read();
     void save();
+    void readAppearance(const QSettings& file);
+    void writeAppearance(QSettings& file) const;
     void readGeneral(const QSettings& file);
     void writeGeneral(QSettings& file) const;
     void readHotkeys(const QSettings& file);
@@ -86,6 +92,8 @@ private:
     const QString m_path;
     KeepRules m_rules;
     qint64 m_sizeTold = 0;
+    Appearance m_appearance;
+    QSet<QString> m_knownAppearance; // as m_knownGeneral
     General m_general;
     QSet<QString> m_knownGeneral; // its keys that the file had with a known word, or the user has set
     Combinations m_hotkeys;

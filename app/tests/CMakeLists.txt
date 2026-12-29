@@ -4,11 +4,14 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Test)
 include(Catch)
 
 add_executable(clip_app_tests
+    appearance_page_test.cpp
+    appearance_test.cpp
     autostart_test.cpp
     change_test.cpp
     clipboard_test.cpp
     entry_copy_test.cpp
     entry_list_test.cpp
+    entry_menu_test.cpp
     excluded_programs_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp
@@ -32,6 +35,7 @@ add_executable(clip_app_tests
     picture_reader_test.cpp
     picture_view_test.cpp
     played_gnome.hpp
+    played_opening.hpp
     preview_document_test.cpp
     preview_test.cpp
     privacy_page_test.cpp

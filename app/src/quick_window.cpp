@@ -33,9 +33,9 @@ int visibleRows(int screenHeight, int rowHeight, int others)
     return std::clamp(static_cast<int>(std::floor((0.9 * screenHeight - others) / rowHeight)), 1, mostRows);
 }
 
-QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
+QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                          FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings)
-    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.isDark(), QApplication::font()),
+    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.look()),
       m_icons(icons), m_contents(service, pictures, files), m_list(new EntryList(wording, clock, EntryList::Order::Quick, entries, this)),
       m_delegate(new EntryDelegate(m_look, this)), m_place(*this)
 {
@@ -45,7 +45,10 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
     setWindowIcon(programIcon());
     m_list->setContents(m_contents);
     m_delegate->setIcons(m_icons);
-    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true});
+    // The rows are always as high as if they had everything, so that as many of them are in view.
+    const bool hasDetails = scheme.chosen().hasRowDetails;
+    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true, .hasDetails = hasDetails, .isEven = true});
+    m_list->setHasDetails(hasDetails);
     build();
 
     m_searchDelay.setSingleShot(true);
@@ -64,7 +67,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
         m_isSlow = true;
         showNumber();
     });
-    connect(&m_scheme, &SchemeSource::changed, this, &QuickWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &QuickWindow::updateLook);
     connect(&m_service, &HistoryService::opened, this, &QuickWindow::opened);
     connect(&m_service, &HistoryService::entriesHidden, this, &QuickWindow::entriesHidden);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
@@ -179,7 +182,7 @@ QWidget* QuickWindow::buildBottom()
 
 void QuickWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
+    m_look = m_scheme.look();
     const Colours& colours = m_look.colours();
     setFont(m_look.font(15));
     setStyleSheet(QStringLiteral(R"(
@@ -218,7 +221,7 @@ void QuickWindow::layOut()
     }
 
     const int around = 2 * shadow;
-    const int width = std::min(px(580) + around, screen.width());
+    int width = std::min(px(580) + around, screen.width());
     for (QWidget* hint : m_hints) {
         hint->layout()->invalidate(); // else its size from before the last text counts
         hint->updateGeometry();
@@ -230,6 +233,8 @@ void QuickWindow::layOut()
     };
     if (!fits())
         columns->setSpacing(px(6)); // the longest words need it
+    if (const int missing = columns->sizeHint().width() - (width - around - 2); missing > 0 && missing <= px(20))
+        width = std::min(width + missing, screen.width()); // in some sizes letters are a little wider than their share
     for (QWidget* hint : m_hints) {
         if (fits())
             break;

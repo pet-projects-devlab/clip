@@ -7,6 +7,7 @@
 #include "retention.hpp"
 #include "wording.hpp"
 
+#include <QTimer>
 #include <QWidget>
 
 class QScrollArea;
@@ -18,7 +19,7 @@ class SettingsWindow : public QWidget {
     Q_OBJECT
 public:
     // What the sources name must live longer.
-    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, AppearanceSource& scheme, const Wording& wording,
                    const Clock& clock);
 
     void showPage(SettingsPage page);
@@ -36,12 +37,14 @@ protected:
 
 private:
     void updateLook();
+    void buildSoon(); // once, however much changes until then
+    void buildInPlace(); // what the user looks at stays
     void fillPage();
 
     const GeneralPage::Sources m_sources;
     Retention& m_retention;
     ProgramIcons& m_icons;
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Clock m_clock;
     Look m_look;
@@ -50,6 +53,9 @@ private:
     QList<std::pair<Button*, SettingsPage>> m_items; // in the list at the side
     SettingsPage m_shown = SettingsPage::General;
     PrivacyPageState m_privacy;
+    TextSize m_builtFor{};
+    QTimer m_build;
+    int m_scrolled = 0; // when it was started
 };
 
 } // namespace clip::app

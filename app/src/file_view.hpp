@@ -4,6 +4,7 @@
 #include "marked_text.hpp"
 #include "row_contents.hpp"
 
+#include <QLayout>
 #include <QListView>
 #include <QScrollArea>
 
@@ -55,6 +56,7 @@ public:
     void setLook(const Look& look) override;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
+    void setWhole(bool isWhole); // as high as all of its rows
     void keyboardSearch(const QString&) override {}
 
 protected:
@@ -73,9 +75,11 @@ private:
     int rowHeight() const;
     void fitHeight();
 
+    const Wording m_wording;
     Model* m_model;
     Look m_look;
     QString m_words;
+    bool m_isWhole = false;
 };
 
 // What is known of the copied files. In a window too low for it, it scrolls.
@@ -88,12 +92,18 @@ public:
     void setNow(const QList<FileNow>& now) { m_list->setNow(now); }
     // The file that the user has chosen; the only one if there is one.
     std::optional<FileDetails> chosen() const;
+    // Where the words of the search are found, unless the heading above shows them already; null if nowhere.
+    std::pair<const QWidget*, QRect> found() const;
+    // Whether something around it scrolls instead of it. It should be as high then as heightFor() says.
+    void setWhole(bool isWhole);
+    int heightFor(int width) const { return widget()->layout()->minimumHeightForWidth(width); }
 
 private:
     QWidget* buildRow(const Text& meaning, QWidget* value);
 
     const Wording m_wording;
     QList<FileDetails> m_files;
+    QString m_words;
     QWidget* m_table;
     MarkedText* m_folder;
     Label* m_size;

@@ -27,6 +27,8 @@ function(clip_wayland_protocol target file)
 endfunction()
 
 add_library(clip_app STATIC
+    src/appearance.cpp
+    src/appearance_page.cpp
     src/autostart.cpp
     src/choosing.cpp
     src/clipboard.cpp
@@ -34,6 +36,7 @@ add_library(clip_app STATIC
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/entry_menu.cpp
     src/excluded_programs.cpp
     src/history_service.cpp
     src/hotkey_field.cpp

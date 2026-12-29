@@ -23,7 +23,6 @@
 #include <QSessionManager>
 #include <QThread>
 #include <QTimer>
-#include <QTranslator>
 #include <QWindow>
 
 #include <algorithm>
@@ -115,18 +114,17 @@ const std::pair<ClipApp::Show, const char*> showArguments[] = { // the first one
 ClipApp::ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings, const QString& settingsPath,
                  std::optional<int> heldRecorder)
     : m_files(pathsFor(settings), ProgramFiles::Times(), heldRecorder.value_or(-1)), m_areFilesRefused(heldRecorder),
+      m_systemLanguage(language), m_wording(language),
       m_service(std::make_unique<HistoryService>(historyPath)),
-      m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
+      m_window(std::make_unique<MainWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
-      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
-                                            m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
       m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, withFiles(settings, m_files))),
-      m_wording(language), m_settingsPath(settingsPath)
+      m_settingsPath(settingsPath)
 {
+    speak(language);
     m_scheme.followDesktop();
     if (KWindowSystem::isPlatformWayland() && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME")) {
         m_gnome = std::make_unique<GnomeDesktop>();
-        m_quick->bringWith([this] { return bringOnGnome(*m_quick, true); });
         m_window->bringWith([this] { return bringOnGnome(*m_window, false); });
     }
     const auto entries = [this] { return m_window->icons().entries(); };
@@ -166,7 +164,6 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     });
     connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
     m_window->icons().prepare();
-    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);
     if (!m_gnome)
         m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
@@ -180,23 +177,52 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
+    // While the signal is sent the window is still visible.
+    connect(m_window.get(), &MainWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
+    makeQuick();
+}
+
+void ClipApp::windowClosed()
+{
+    if (!isWindowVisible())
+        m_recording->windowClosed();
+    if (m_takeOver)
+        m_takeOver->look();
+}
+
+ClipApp::MadeFor ClipApp::quickSettings() const
+{
+    const Appearance& appearance = m_scheme.chosen();
+    return {m_wording.language(), appearance.quickEntries, appearance.hasRowDetails};
+}
+
+void ClipApp::makeQuick()
+{
+    m_quickMadeFor = quickSettings();
+    m_quick = std::make_unique<QuickWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); }, m_window->pictures(),
+                                            m_window->files(), m_window->icons(), m_quickMadeFor.entries, QuickWindow::Timings());
+    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
+    if (m_gnome)
+        m_quick->bringWith([this] { return bringOnGnome(*m_quick, true); });
+    if (m_settings)
+        m_quick->setChoosing(m_settings->general().choosing);
     connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
     connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), [this](const QString& words) {
         qunsetenv("XDG_ACTIVATION_TOKEN"); // that of the command, which the small window may have left; Clip has the keyboard now
         m_window->showWith(words);
     });
-    const auto closed = [this] {
-        if (!isWindowVisible())
-            m_recording->windowClosed();
-    };
-    // While the signals are sent the windows are still visible.
-    connect(m_window.get(), &MainWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
-    connect(m_quick.get(), &QuickWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+    connect(m_quick.get(), &QuickWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
+}
+
+void ClipApp::renewQuick()
+{
+    if (m_quickMadeFor != quickSettings() && !m_quick->isAtWork())
+        makeQuick();
 }
 
 bool ClipApp::isWindowVisible() const
 {
-    return (m_window->isVisible() && !m_window->isMinimized()) || m_quick->isVisible();
+    return (m_window->isVisible() && !m_window->isMinimized()) || (m_quick && m_quick->isVisible());
 }
 
 bool ClipApp::isInUse() const
@@ -217,13 +243,10 @@ void ClipApp::watchForUpdate()
         endPaste();
         m_recording->handOver(30'000);
     });
-    // While the signals are sent the windows are still visible.
     connect(&m_files, &ProgramFiles::changed, this, [this] {
         if (m_files.isRemoved())
             quit();
     });
-    connect(m_window.get(), &MainWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
-    connect(m_quick.get(), &QuickWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
 }
 
 bool ClipApp::isForNext(Show show)
@@ -279,6 +302,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_pasteDesktop->releaseLeftKeys();
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
+            applyAppearance(); // before anything is shown
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::applyAppearance);
             m_retention = std::make_unique<Retention>(*m_service, m_recording.get(), *m_settings);
             m_window->attach(*m_retention);
             if (m_settings->damagedFile())
@@ -382,8 +407,10 @@ void ClipApp::toggleQuick(const QString& token)
 {
     if (!m_quick->isVisible())
         takeToken(token);
-    if (!isForNext(Show::Quick) && dropFirst() != Show::Quick) // called again before it was there
-        m_quick->toggle();
+    if (isForNext(Show::Quick) || dropFirst() == Show::Quick) // called again before it was there
+        return;
+    renewQuick(); // it may have been at work when the settings were changed
+    m_quick->toggle();
 }
 
 void ClipApp::pastePlain()
@@ -421,6 +448,27 @@ void ClipApp::hotkeyPressed(Function function)
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+void ClipApp::applyAppearance()
+{
+    const Appearance& appearance = m_settings->appearance();
+    const Language language = appearance.language == LanguageChoice::System ? m_systemLanguage
+        : appearance.language == LanguageChoice::Russian                    ? Language::Russian
+                                                                            : Language::English;
+    if (language != m_wording.language())
+        speak(language);
+    m_scheme.choose(appearance);
+    renewQuick();
+}
+
+void ClipApp::speak(Language language)
+{
+    // Qt's own words first, so that they are there when the windows look. Not every system has them.
+    QCoreApplication::removeTranslator(&m_ofQt);
+    if (language == Language::Russian && m_ofQt.load(QStringLiteral("qtbase_ru"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QCoreApplication::installTranslator(&m_ofQt);
+    m_wording.setLanguage(language);
 }
 
 void ClipApp::applyGeneral()
@@ -543,9 +591,6 @@ int runInApplication(const std::function<void(ClipApp&)>& started, std::optional
     QObject::connect(qApp, &QGuiApplication::saveStateRequest, qApp, neverRestart, Qt::DirectConnection);
 
     const Language language = languageFor(QLocale::system().uiLanguages());
-    QTranslator ofQt; // for what Qt itself says, if the system has it
-    if (language == Language::Russian && ofQt.load(QStringLiteral("qtbase_ru"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
-        QCoreApplication::installTranslator(&ofQt);
 
     Recording::Settings settings;
     settings.isSessionStart = show == ClipApp::Show::Nothing && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");

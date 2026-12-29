@@ -38,7 +38,7 @@ public:
     };
 
     // It lists at most so many entries.
-    QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
+    QuickWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                 FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings);
 
     // From now on a choice is pasted into the program that was active when the window opened. Both must live longer.
@@ -120,7 +120,7 @@ private:
     void dropContents();
 
     HistoryService& m_service;
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
     Look m_look;
