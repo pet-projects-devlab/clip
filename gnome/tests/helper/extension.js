@@ -143,16 +143,19 @@ export default class ClipTestHelper extends Extension {
         seat.create_virtual_device = type => {
             const keyboard = create.call(seat, type);
             if (isClips()) {
-                this._keyboards.push(new WeakRef(keyboard));
+                // What is called here must not hold the keyboard: the engine remembers functions that it has called for
+                // some time, and then the keyboard would seem to be needed.
+                const own = new WeakRef(keyboard);
+                this._keyboards.push(own);
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
                     for (let i = 0; i < (this._ahead ?? 0); ++i)
                         this._pointer.notify_relative_motion(time, 0, 0);
-                    const send = () => Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
+                    const send = Clutter.VirtualInputDevice.prototype.notify_key; // or the one of FailNext
                     if (this._delay)
-                        setTimeout(send, this._delay);
+                        setTimeout(each => send.call(each, time, code, state), this._delay, own.deref());
                     else
-                        send();
+                        send.call(own.deref(), time, code, state);
                 };
             }
             return keyboard;

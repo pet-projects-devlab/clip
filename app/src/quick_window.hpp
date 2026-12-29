@@ -78,7 +78,7 @@ protected:
 private:
     // What a key does to the list. While the list is on its way, such keys wait for it.
     struct Action {
-        enum Kind { Up, Down, PageUp, PageDown, ChooseSelected, ChooseByKey } kind;
+        enum Kind { Up, Down, PageUp, PageDown, ChooseSelected, ChooseByKey, CopySelected } kind;
         int key = 0; // the row in view that it stands for
         bool withShift = false;
     };
@@ -94,7 +94,8 @@ private:
     bool handleKey(const QKeyEvent& event);
     static std::optional<Action> actionOf(const QKeyEvent& event);
     void act(const Action& action);
-    void choose(int row, bool withShift);
+    void choose(int row, bool withShift) { choose(row, m_choosing.form(withShift), pastes()); }
+    void choose(int row, Form form, bool isPasted);
     bool pastes() const { return m_choosing.pastes && m_target && m_target->canPaste; }
     void showKeys(); // what they do
     void copied(quint64 choice, const CopyOutcome& outcome);
@@ -161,6 +162,9 @@ private:
     bool m_isLastNotTaken = false; // it says that the program below has not taken the entry
     Label* m_enter;                // what Enter does
     Label* m_shiftEnter;
+    Label* m_tab;
+    QWidget* m_copyHint; // only where Enter pastes
+    QWidget* m_tabHint;
     QList<Action> m_waiting; // keys for the list that is on its way
     QString m_words;         // that the list was asked for with
     std::optional<qint64> m_matches; // if there are more than the list has rows

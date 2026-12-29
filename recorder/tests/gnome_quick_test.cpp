@@ -40,7 +40,7 @@ const QString copiedPressCtrlV = QStringLiteral("Скопировано. Наж�
 const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Down = 108, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -983,7 +983,7 @@ TEST_CASE("Paste on GNOME")
             const auto isPortals = [](const QByteArray& line) { return line.startsWith("pasted application/vnd.portal.filetransfer "); };
             const auto lines = target.lines();
             CHECK(target.count(content) - (content == files ? std::ranges::count_if(lines, isPortals) : 0) == 1);
-            CHECK(user.told().isEmpty());
+            CHECK(user.told() == QStringList());
         }
     }
     {
@@ -991,7 +991,7 @@ TEST_CASE("Paste on GNOME")
         user.choose(manager, {Alt, One});
         CHECK(manager.gets(files));
         QTest::qWait(1'200);
-        CHECK(user.told().isEmpty());
+        CHECK(user.told() == QStringList());
     }
     GnomeTarget old(shell, {"--class", "Example", "--takes", "text"}, GnomeTarget::X11); // of the two names of a text there only one
     for (const char* layout : {"ru", "us"}) {
@@ -1956,6 +1956,44 @@ TEST_CASE("Only copying on GNOME names the keys of the terminal")
     QTest::qWait(300);
     CHECK_FALSE(target.keys().contains("down 118"));
     CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Copy keys held on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    const GnomeClip clip(shell, {"alpha", "beta"}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    for (const auto kind : {GnomeTarget::Wayland, GnomeTarget::X11}) {
+        GnomeTarget target(shell, kind == GnomeTarget::X11 ? QStringList{"--class", "Example"} : QStringList(), kind);
+        for (const char* layout : {"us", "ru"}) {
+            user.setLayout(layout);
+            for (const auto& [first, second] : {std::pair(Ctrl, C), std::pair(C, Ctrl)}) {
+                INFO((kind == GnomeTarget::X11 ? "X11, " : "Wayland, ") << layout << (first == Ctrl ? ", Ctrl" : ", C") << " released first");
+                const auto told = user.told().size();
+                user.quick();
+                REQUIRE(user.sees(russianTitle));
+                REQUIRE(target.becomesActive(false));
+                target.forget();
+                user.type({Down});
+                user.key(Ctrl, true);
+                user.key(C, true);
+                QTest::qWait(2'000);
+                CHECK(user.activeTitle() == russianTitle);
+                user.key(first, false);
+                QTest::qWait(600);
+                CHECK(user.activeTitle() == russianTitle);
+                user.key(second, false);
+                CHECK(target.becomesActive());
+                CHECK(eventually([&] { return user.told().size() == told + 1; }));
+                QTest::qWait(500);
+                CHECK(target.keys().isEmpty());
+                CHECK(target.pasted().isEmpty());
+                CHECK(user.clipboard() == "alpha");
+            }
+        }
+    }
+    CHECK(user.told().contains(copiedPressCtrlV));
 }
 
 TEST_CASE("Without formatting by default on GNOME")
