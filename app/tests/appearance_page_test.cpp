@@ -150,7 +150,7 @@ TEST_CASE("Appearance page with the keyboard alone")
         test.press(Qt::Key_Tab);
     }
     CHECK(order == QStringList{"appearanceItem", "themeSystem", "language", "textSize", "density", "quickEntries", "rowDetails", "showPreview", "generalItem",
-                               "historyItem", "privacyItem"});
+                               "historyItem", "hotkeysItem", "privacyItem"});
 
     goTo("themeSystem");
     CHECK(isNamed("Тема: Как в системе"));
@@ -419,7 +419,7 @@ void checkEverySize(int fontSize)
                         QStringList wrong = cutOff(*area->widget());
                         if (area->widget()->width() > area->viewport()->width())
                             wrong << "the page is wider than its window";
-                        for (const char* item : {"generalItem", "historyItem", "privacyItem", "appearanceItem"}) {
+                        for (const char* item : {"generalItem", "historyItem", "hotkeysItem", "privacyItem", "appearanceItem"}) {
                             if (!test.part<Button>(item)->isWholeLabelShown())
                                 wrong << item;
                         }
