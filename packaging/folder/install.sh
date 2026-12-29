@@ -27,10 +27,37 @@ ask() {                      # ask <text>: 0 for a yes and for --yes, 1 for anyt
   case $answer in да | Да | ДА | д | Д | yes | Yes | YES | y | Y) return 0 ;; *) return 1 ;; esac
 }
 
+# GNOME: which one is here, and does the extension of this package name it?
+supported="@GNOME@"
+has_gnome= gnome=            # gnome: the first number of its version, or nothing if it does not say
+if command -v gnome-shell >/dev/null 2>&1; then
+  has_gnome=1
+  gnome=$(gnome-shell --version 2>/dev/null | sed -n 's/^GNOME Shell \([0-9][0-9]*\).*/\1/p')
+fi
+is_unsupported() { case ", $supported," in *", ${gnome:-none},"*) return 1 ;; esac; [ -n "$gnome" ]; }
 ask_gnome() {
   case ${XDG_CURRENT_DESKTOP-}/${XDG_SESSION_TYPE-} in *GNOME*/wayland) ;; *) return 0 ;; esac
-  say "В GNOME эта версия Clip ещё не записывает скопированное." "This version of Clip does not record on GNOME yet."
-  if [ -n "$russian" ]; then ask "Всё равно установить?"; else ask "Install it all the same?"; fi
+  is_unsupported || return 0
+  if [ -n "$russian" ]; then
+    ask "Эта версия Clip не поддерживает GNOME $gnome, поддерживаются GNOME $supported. Здесь Clip не будет ничего записывать. Установить всё равно?"
+  else
+    ask "This version of Clip does not support GNOME $gnome, only GNOME $supported. Clip will record nothing here. Install all the same?"
+  fi
+}
+extension=${CLIP_EXTENSION:-/usr/share/gnome-shell/extensions/clip@devlab.by}     # the tests name another one
+had_extension=; [ ! -e "$extension" ] || had_extension=1
+what_is_left() {             # after the installation, also from KDE beside GNOME and without a session
+  [ -n "$has_gnome" ] || return 0
+  if is_unsupported; then
+    say "В GNOME $gnome Clip ничего не записывает, пока нет версии Clip с его поддержкой." \
+      "On GNOME $gnome Clip records nothing until there is a version of Clip that supports it."
+  elif [ -n "$had_extension" ]; then
+    say "В GNOME новая версия расширения начнёт работать после следующего входа в систему." \
+      "On GNOME the new version of the extension works from the next login on."
+  else
+    say "В GNOME осталось два шага: выйдите из системы и войдите снова, затем откройте Clip и нажмите «Включить расширение»." \
+      "Two steps are left on GNOME: log out and log in again, then open Clip and press \"Turn on the extension\"."
+  fi
 }
 
 folder=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
@@ -149,3 +176,4 @@ else
   say "Готово: Clip $(short "$version") установлен. Запустите Clip из меню программ или войдите в систему заново." \
     "Done: Clip $(short "$version") is installed. Start Clip from the menu of programs, or log in again."
 fi
+what_is_left

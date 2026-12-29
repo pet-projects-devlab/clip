@@ -169,6 +169,8 @@ fill() {                     # fill <file> <NAME=value...>: the text with every 
   printf '%s\n' "$text"
 }
 
+supported_gnome() { sed -n 's/.*"shell-version": *\[\(.*\)\].*/\1/p' "$1" | tr -d '"'; }     # supported_gnome <metadata.json>: 48, 50, 51
+
 make_folder() {              # everything that is handed over, from packages of this state that have passed their checks
   local target=$dist/$folder system release image recipe container part moves words made file language
   local missing= systems= expected=(README-en.txt README-ru.txt SHA256SUMS install.sh)
@@ -183,11 +185,12 @@ make_folder() {              # everything that is handed over, from packages of 
     fi
   done < <(table)
   [ -z "$missing" ] || { say "no checked package from this state of the project for:$missing"; return 1; }
+  local gnome; gnome=$(supported_gnome "$stage/gnome/extension/metadata.json.in") && [ -n "$gnome" ] || return 70
 
   for language in ru en; do
-    fill "$stage/packaging/folder/README-$language.txt.in" "VERSION=$version" "SYSTEMS=$systems" > "$target/README-$language.txt" || return 70
+    fill "$stage/packaging/folder/README-$language.txt.in" "VERSION=$version" "SYSTEMS=$systems" "GNOME=$gnome" > "$target/README-$language.txt" || return 70
   done
-  fill "$stage/packaging/folder/install.sh" "VERSION=$version" > "$target/install.sh" && chmod 755 "$target/install.sh" || return 70
+  fill "$stage/packaging/folder/install.sh" "VERSION=$version" "GNOME=$gnome" > "$target/install.sh" && chmod 755 "$target/install.sh" || return 70
   (cd "$target" && sha256sum clip* > SHA256SUMS && sha256sum -c --strict --quiet SHA256SUMS) || return 70
   if [ "$(printf '%s\n' "${expected[@]}" | sort)" = "$(ls -A "$target" | sort)" ] &&
     [ "$(wc -l < "$target/SHA256SUMS")" = $((${#expected[@]} - 4)) ] &&
