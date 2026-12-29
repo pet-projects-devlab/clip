@@ -246,11 +246,13 @@ void HelpView::setMargins()
 
 void HelpView::resizeEvent(QResizeEvent* event)
 {
+    const HelpPlace here = place();
     setMargins();
     QTextBrowser::resizeEvent(event);
+    goTo(here); // the lines have got longer or shorter
 }
 
-HelpView::Place HelpView::place() const
+HelpPlace HelpView::place() const
 {
     const int top = verticalScrollBar()->value();
     if (top == 0)
@@ -264,7 +266,7 @@ HelpView::Place HelpView::place() const
     return {};
 }
 
-void HelpView::goTo(const Place& place)
+void HelpView::goTo(const HelpPlace& place)
 {
     int top = 0;
     if (place.block >= 0) {

@@ -168,6 +168,10 @@ HelpWindow::HelpWindow(const HelpFacts& facts, AppearanceSource& scheme, const W
     new FocusRing(this);
 
     updateWords();
+    m_wording.onChange(this, [this] {
+        updateWords();
+        choose();
+    });
     connect(&m_scheme, &AppearanceSource::changed, this, &HelpWindow::updateLook);
     updateLook();
     resize(leastWindowSize(m_look, 1'000, 640, roomFor(*this)));
@@ -214,7 +218,9 @@ QWidget* HelpWindow::buildSide()
     return side;
 }
 
-void HelpWindow::choose(bool isSearchNew)
+void HelpWindow::choose(bool isSearchNew) { chooseAt(m_text->place(), isSearchNew); }
+
+void HelpWindow::chooseAt(const HelpPlace& place, bool isSearchNew)
 {
     const HelpText& help = builtInHelp(m_wording.language());
     const QString words = m_search->text();
@@ -231,7 +237,6 @@ void HelpWindow::choose(bool isSearchNew)
     }
 
     const bool isAnother = (isSearching && isSearchNew) || indexOf(m_parts, m_part) < 0;
-    const HelpView::Place place = m_text->place();
     if (isAnother)
         m_part = m_parts.first().id;
     m_list->choose(m_part);
@@ -259,6 +264,14 @@ void HelpWindow::showPart(const QString& id)
     m_text->goTo({});
 }
 
+void HelpWindow::setFacts(const HelpFacts& facts)
+{
+    if (facts == m_facts)
+        return;
+    m_facts = facts;
+    choose();
+}
+
 void HelpWindow::draw(const HelpPart& part)
 {
     auto document = helpDocument(part, m_look, m_wording);
@@ -280,6 +293,7 @@ void HelpWindow::updateWords()
 
 void HelpWindow::updateLook()
 {
+    const HelpPlace place = m_text->place(); // before the lines get longer or shorter
     m_look = m_scheme.look();
     setMinimumSize(leastWindowSize(m_look, 760, 480, roomFor(*this)));
     setFont(m_look.font(15));
@@ -288,7 +302,8 @@ void HelpWindow::updateLook()
     findChild<QWidget*>(QStringLiteral("side"))->setFixedWidth(m_look.px(290));
     applyLook(this, m_look);
     m_text->setLook(m_look);
-    choose();
+    layout()->activate(); // the text gets its new width now and not after it was scrolled
+    chooseAt(place);
 }
 
 void HelpWindow::showEvent(QShowEvent* event)

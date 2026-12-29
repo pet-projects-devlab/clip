@@ -14,6 +14,7 @@ class QTextDocument;
 namespace clip::app {
 
 class HelpView;
+struct HelpPlace;
 
 // The parts of the help below the names of their groups, which cannot be chosen.
 class HelpList : public QListWidget, public Themed {
@@ -41,6 +42,7 @@ public:
     ~HelpWindow() override;
 
     void showPart(const QString& id); // from its beginning
+    void setFacts(const HelpFacts& facts); // what one reads stays where it is
 
 signals:
     void closed();
@@ -54,6 +56,7 @@ private:
     QWidget* buildSide();
     // What applies and has the words. The part that is shown stays, if it is still there and no other one is wanted.
     void choose(bool isSearchNew = false);
+    void chooseAt(const HelpPlace& place, bool isSearchNew = false); // of the part that is shown
     void draw(const HelpPart& part);
     void updateLook();
     void updateWords();

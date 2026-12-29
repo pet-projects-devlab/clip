@@ -14,6 +14,12 @@ namespace clip::app {
 // not in the file.
 std::unique_ptr<QTextDocument> helpDocument(const HelpPart& part, const Look& look, const Wording& wording);
 
+// What stands at the top: a block by its user state, and how much of it is above, as a part of its height.
+struct HelpPlace {
+    int block = -1;
+    double above = 0;
+};
+
 // Shows it. It loads nothing, and copies only plain text.
 class HelpView : public QTextBrowser {
     Q_OBJECT
@@ -21,13 +27,8 @@ public:
     explicit HelpView(QWidget* parent = nullptr);
     void setLook(const Look& look);
 
-    // What stands at the top: a block by its user state, and how much of it is above, as a part of its height.
-    struct Place {
-        int block = -1;
-        double above = 0;
-    };
-    Place place() const;
-    void goTo(const Place& place); // or to the next block, if that one is not there
+    HelpPlace place() const;
+    void goTo(const HelpPlace& place); // or to the next block, if that one is not there
     // Marks the words of a search.
     void mark(const QString& words);
     void goToFirstMark();

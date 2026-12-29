@@ -424,24 +424,39 @@ TEST_CASE("Look of the help is changed")
 {
     QApplication::setCursorFlashTime(0);
     HelpTest help;
+    help.window->resize(help.window->minimumSize());
     help.search()->setFocus();
     typeInto(help.search(), "clip");
-    help.click("Почему записи нет в истории");
+    help.click("Вставить скопированное раньше");
     QScrollBar* bar = help.text()->verticalScrollBar();
-    bar->setValue(bar->maximum() / 2);
+    // In the middle of a text, not between two.
+    bar->setValue(bar->maximum() / 3);
+    const QTextBlock read = help.text()->cursorForPosition({help.text()->viewport()->width() / 2, 40}).block();
+    const QRectF area = help.text()->document()->documentLayout()->blockBoundingRect(read);
+    bar->setValue(qRound(area.center().y()));
     const int first = help.first();
-    REQUIRE(first > 3);
+    REQUIRE(first == read.userState());
+    REQUIRE(first > 0);
+    const auto isInView = [&] {
+        const auto* document = help.text()->document();
+        QTextBlock block = document->begin();
+        while (block.userState() != first)
+            block = block.next();
+        const double at = document->documentLayout()->blockBoundingRect(block).center().y() - bar->value();
+        UNSCOPED_INFO("at " << at << ", scrolled " << bar->value() << " of " << bar->maximum());
+        return at >= 0 && at < help.text()->viewport()->height();
+    };
     const auto stays = [&](const QString& title) {
         CHECK(help.title() == title);
         CHECK(help.chosen() == title);
         CHECK(help.search()->text() == u"clip");
         CHECK(help.marks().contains("Clip"));
-        CHECK(help.first() == first);
+        CHECK(isInView());
 
         HelpWindow fresh(onPlasma(), help.scheme, help.wording);
         fresh.resize(help.window->size());
         fresh.findChild<QLineEdit*>("helpSearch")->setText("clip");
-        fresh.showPart("not-recorded");
+        fresh.showPart("paste");
         fresh.show();
         REQUIRE(QTest::qWaitForWindowExposed(&fresh));
         const auto* text = fresh.findChild<QTextBrowser*>("text");
@@ -455,23 +470,30 @@ TEST_CASE("Look of the help is changed")
             const auto *one = fresh.findChild<QWidget*>(name), *other = help.child(name);
             CHECK(one->geometry() == other->geometry());
             CHECK(one->accessibleName() == other->accessibleName());
-            CHECK(one->font() == other->font());
         }
+        fresh.findChild<QLineEdit*>("helpSearch")->clearFocus();
+        help.search()->clearFocus();
+        CHECK(fresh.findChild<QWidget*>("side")->grab().toImage() == help.child("side")->grab().toImage());
     };
     help.wording.setLanguage(Language::English);
-    stays("Why something is not in the history");
+    stays("Paste something copied earlier");
+    CHECK(help.first() == first);
     help.scheme.set(Qt::ColorScheme::Dark);
-    stays("Why something is not in the history");
+    stays("Paste something copied earlier");
+    CHECK(help.first() == first);
     help.scheme.choose({.textSize = TextSize::Large});
-    stays("Why something is not in the history");
+    stays("Paste something copied earlier");
+    CHECK(help.first() == first);
+    // The lines get longer and shorter.
+    const QSize least = help.window->minimumSize();
+    help.window->resize(least.width() + 300, least.height());
+    CHECK(help.first() == first);
+    help.window->resize(least);
+    CHECK(help.first() == first);
+    // The part nearly fits into the window, so the text can no longer be at the top.
     help.scheme.choose({.theme = Theme::Light, .textSize = TextSize::Small});
     help.wording.setLanguage(Language::Russian);
-    stays("Почему записи нет в истории");
-    // The lines get longer and shorter.
-    help.window->resize(help.window->minimumSize());
-    CHECK(help.first() == first);
-    help.window->resize(1'300, 700);
-    CHECK(help.first() == first);
+    stays("Вставить скопированное раньше");
 }
 
 TEST_CASE("Combinations change in the open help")

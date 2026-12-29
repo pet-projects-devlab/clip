@@ -1,5 +1,7 @@
 #include "program.hpp"
 #include "gnome_desktop.hpp"
+#include "history_page.hpp"
+#include "hotkey_rules.hpp"
 #include "paste_gnome.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
@@ -8,6 +10,7 @@
 #include "recording_text.hpp"
 
 #include "process.hpp"
+#include "version.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -162,6 +165,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_pasteDesktop.get(), &PasteDesktop::changed, this, [this] {
         if (m_pasteDesktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalNoted, true))
             std::fputs("clip: KWin does not let Clip paste\n", stderr);
+        updateHelp();
     });
     connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
     m_window->icons().prepare();
@@ -269,6 +273,7 @@ void ClipApp::endNow()
 ClipApp::~ClipApp()
 {
     m_takeOver.reset();
+    delete m_helpWindow.data();
     delete m_settingsWindow.data(); // it uses the hotkeys
     m_hotkeys.reset();
     m_retention.reset();
@@ -327,6 +332,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get(), *m_settings);
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
+            connect(m_hotkeys.get(), &Hotkeys::changed, this, &ClipApp::updateHelp);
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::updateHelp); // the language has been changed before
             m_window->openHistory();
             watchForUpdate();
             openFirst(show);
@@ -402,6 +409,44 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
         m_settingsWindow->raise();
         m_settingsWindow->activateWindow();
     }
+}
+
+HelpFacts ClipApp::helpFacts() const
+{
+    const bool isPlasma = qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");
+    const auto keysOf = [this](Function function) { return hotkeyText(m_hotkeys->state(function).works); };
+    const Choosing choosing = m_settings->general().choosing;
+    const PasteDesktop::Access access = m_pasteDesktop->access();
+    return {.desktop = m_gnome               ? HelpDesktop::Gnome
+                : isPlasma                       ? HelpDesktop::Plasma
+                : KWindowSystem::isPlatformX11() ? HelpDesktop::X11
+                                                 : HelpDesktop::Other,
+            .quick = keysOf(Function::Quick), .history = keysOf(Function::History),
+            .plain = m_gnome ? QString() : keysOf(Function::Plain), .pause = keysOf(Function::Pause),
+            .enter = access == PasteDesktop::Access::None || access == PasteDesktop::Access::Refused ? HelpFacts::Enter::CannotPaste
+                : choosing.pastes                                                                    ? HelpFacts::Enter::Pastes
+                                                                                                     : HelpFacts::Enter::OnlyCopies,
+            .hasHotkeys = m_hotkeys->canBeSet(), .leavesFormatting = choosing.isPlain, .maxCopy = megabytes(m_wording, m_settings->maxCopyBytes()),
+            .gnomeVersions = gnomeVersions(m_wording), .version = QString::fromLatin1(handover::version)};
+}
+
+void ClipApp::updateHelp()
+{
+    if (m_helpWindow)
+        m_helpWindow->setFacts(helpFacts());
+}
+
+void ClipApp::openHelp(const QString& part)
+{
+    if (!m_hotkeys)
+        return;
+    if (!m_helpWindow) {
+        m_helpWindow = new HelpWindow(helpFacts(), m_scheme, m_wording);
+        m_helpWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    if (!part.isEmpty())
+        m_helpWindow->showPart(part);
+    m_helpWindow->show();
 }
 
 void ClipApp::toggleQuick(const QString& token)
