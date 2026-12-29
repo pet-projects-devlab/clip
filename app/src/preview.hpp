@@ -7,6 +7,7 @@
 #include "wording.hpp"
 
 #include <QScrollArea>
+#include <QTimer>
 
 #include <optional>
 
@@ -60,6 +61,9 @@ private:
     void setLeastHeights(int text, int files);
     void reveal(const QRect& area); // of m_upper
     void revealFocus();
+    void revealMatch(); // the first one, away from the edges
+    QRect inUpper(const QWidget* widget, const QRect& area) const;
+    void contentsChanged(bool hasWords = false);
     void showHeading(const EntrySummary& entry, const QStringList& details);
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -69,6 +73,7 @@ private:
     std::unique_ptr<QTextDocument> m_document;
     QScrollArea* m_scroll; // everything above the buttons
     QWidget* m_upper; // in it
+    QTimer m_settled; // runs until new contents have their places; the first match is brought into view then
     bool m_isLow = false; // it scrolls as one; nothing in it scrolls by itself then
     std::optional<qint64> m_shownId;
     ProgramSymbol* m_programIcon; // of a text

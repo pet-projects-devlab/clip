@@ -114,6 +114,9 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     rows->addWidget(m_note);
     rows->addStretch(0);
     m_scroll->setWidget(m_upper);
+    m_settled.setSingleShot(true);
+    m_settled.setInterval(0);
+    connect(&m_settled, &QTimer::timeout, this, &PreviewPane::revealMatch);
     for (QWidget* widget : {m_upper, m_scroll->viewport()})
         widget->setAutoFillBackground(false); // both stand on the ground of the pane
     all->addWidget(m_scroll, 1);
@@ -307,6 +310,40 @@ void PreviewPane::fit()
         + 2 * m_frame->layout()->contentsMargins().top();
     setLeastHeights(isText ? std::max(text, leastText) : leastText, isFiles ? std::max(m_files->heightFor(inside), leastFiles) : leastFiles);
     m_upper->resize(inside, rows->minimumHeightForWidth(inside));
+    if (m_settled.isActive())
+        revealMatch();
+}
+
+void PreviewPane::contentsChanged(bool hasWords)
+{
+    if (hasWords)
+        m_settled.start();
+    else
+        m_settled.stop();
+    fit(); // nobody may ask for a layout, if only the text is another one
+}
+
+QRect PreviewPane::inUpper(const QWidget* widget, const QRect& area) const
+{
+    return {widget->mapTo(m_upper, area.topLeft()), area.size()};
+}
+
+void PreviewPane::revealMatch()
+{
+    if (!m_isLow)
+        return; // text and list have done it themselves
+    QRect place;
+    if (const auto marks = m_text->extraSelections(); !m_frame->isHidden() && !marks.isEmpty()) {
+        QTextCursor first = marks.first().cursor;
+        first.setPosition(first.selectionStart());
+        place = inUpper(m_text->viewport(), m_text->cursorRect(first));
+    } else if (const auto [widget, area] = m_files->found(); !m_files->isHidden() && widget) {
+        place = inUpper(widget, area);
+    }
+    QScrollBar* const bar = m_scroll->verticalScrollBar();
+    const int room = m_scroll->viewport()->height();
+    if (!place.isNull() && (place.top() < bar->value() || place.bottom() >= bar->value() + room))
+        bar->setValue(place.center().y() - room / 2);
 }
 
 void PreviewPane::reveal(const QRect& area)
@@ -328,7 +365,7 @@ void PreviewPane::revealFocus()
     const auto* list = qobject_cast<const FileList*>(focused);
     const QWidget* inside = list ? list->viewport() : focused == m_text ? m_text->viewport() : focused;
     const QRect area = list ? list->visualRect(list->currentIndex()) : focused == m_text ? m_text->cursorRect() : focused->rect();
-    reveal(QRect(inside->mapTo(m_upper, area.topLeft()), area.size()));
+    reveal(inUpper(inside, area));
 }
 
 void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
@@ -384,6 +421,7 @@ void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bo
     m_note->setText(notes.join(u'\n'));
     m_note->setVisible(!notes.isEmpty());
     m_copyPlain->setVisible(hasFormattingToLeaveOut(entry));
+    contentsChanged(!words.isEmpty());
 }
 
 void PreviewPane::hideOthers(EntryType type)
@@ -423,6 +461,7 @@ void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
     showProgram(m_programIcon, entry);
     m_note->hide();
     m_copyPlain->hide();
+    contentsChanged();
 }
 
 void PreviewPane::clear()
@@ -434,6 +473,7 @@ void PreviewPane::clear()
     m_details->clear();
     m_note->hide();
     m_copyPlain->hide();
+    contentsChanged();
 }
 
 void PreviewPane::setPinned(bool pinned)

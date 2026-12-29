@@ -92,6 +92,8 @@ public:
     void setNow(const QList<FileNow>& now) { m_list->setNow(now); }
     // The file that the user has chosen; the only one if there is one.
     std::optional<FileDetails> chosen() const;
+    // Where the words of the search are found, unless the heading above shows them already; null if nowhere.
+    std::pair<const QWidget*, QRect> found() const;
     // Whether something around it scrolls instead of it. It should be as high then as heightFor() says.
     void setWhole(bool isWhole);
     int heightFor(int width) const { return widget()->layout()->minimumHeightForWidth(width); }
@@ -101,6 +103,7 @@ private:
 
     const Wording m_wording;
     QList<FileDetails> m_files;
+    QString m_words;
     QWidget* m_table;
     MarkedText* m_folder;
     Label* m_size;

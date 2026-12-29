@@ -121,6 +121,9 @@ private:
     QWidget* buildStatus();
     void updateLook();
     void showLanguage(); // in everything that is shown now
+    enum class InView { No, Partly, Whole };
+    InView selectedInView() const;
+    void keepInView(InView least); // the selected row, while the parts around the list get their new heights
     void showLook(); // everything but the place in the list, which it takes away
     void setLeastSizes();
     void setStartingSize();
@@ -263,10 +266,13 @@ private:
     };
     Large m_large;
     std::optional<EntrySummary> m_shownFiles; // the entry whose files are shown
+    std::optional<Appearance> m_shownAppearance; // none before the first look
     bool m_isPreviewChosen = true; // in the settings
     bool m_isPreviewShown = true;
     bool m_mustFocusFiles = false; // as soon as the preview shows them
     QPointer<QMenu> m_entryMenu;
+    InView m_leastInView = InView::No;
+    QTimer m_settled; // runs until the parts around the list have their heights
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;

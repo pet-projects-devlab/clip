@@ -52,6 +52,7 @@ public:
     bool isDark() const { return m_dark; }
     int px(double size) const { return qRound(size * m_scale); }
     QFont font(double size, QFont::Weight weight = QFont::Normal) const;
+    bool operator==(const Look&) const = default;
 
 private:
     bool m_dark;

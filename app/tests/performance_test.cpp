@@ -10,6 +10,8 @@
 #include <QFile>
 #include <QListWidget>
 #include <QPainter>
+#include <QScopeGuard>
+#include <QScrollArea>
 #include <QScrollBar>
 
 #include <sched.h>
@@ -345,6 +347,50 @@ TEST_CASE("window performance with 100000 entries")
     test.scheme.choose({.textSize = TextSize::Small, .density = Density::Compact, .hasRowDetails = false, .hasPreview = false});
     searchForAll();
     scroll();
+}
+
+// There the largest entries stand at their whole height, so all of their lines are laid out at once.
+TEST_CASE("Low preview performance")
+{
+    Report report("low-preview-performance.txt");
+    limitProcessors(report);
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const Extreme& extreme : extremes())
+            REQUIRE(store.add(extreme.copy));
+        REQUIRE(store.add(textCopy("short")));
+    });
+    test.scheme.choose({.textSize = TextSize::Large});
+    test.open();
+    const auto* bar = test.child<QScrollArea>("previewScroll")->verticalScrollBar();
+    PauseMeter pauses;
+    for (const QSize size : {QSize(1'380, 900), QSize(900, 400)}) {
+        const bool isLow = size.height() == 400;
+        test.window->setMinimumSize(size);
+        test.window->resize(size);
+        REQUIRE(eventually([&] { return test.window->size() == size; }));
+        for (int row = 1; row < test.list().rowCount(); ++row) {
+            QList<double> times;
+            for (int run = 0; run < 5; ++run) {
+                test.view()->setCurrentIndex(test.list().index(0));
+                REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+                QTest::qWait(50);
+                pauses.restart();
+                test.view()->setCurrentIndex(test.list().index(row));
+                REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+                QTest::qWait(50);
+                times << static_cast<double>(pauses.longestMs());
+            }
+            CHECK(isLow == (bar->maximum() > 0));
+            std::ranges::sort(times);
+            check(report, QStringLiteral("%1 window, preview of \"%2\", longest pause").arg(isLow ? "low" : "large", test.list().at(row).title.left(20)), times.last(), 300);
+        }
+    }
 }
 
 TEST_CASE("Small window opens fast")

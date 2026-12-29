@@ -76,6 +76,10 @@ MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const 
     m_previewDelay.setInterval(m_timings.previewDelayMs);
     connect(&m_previewDelay, &QTimer::timeout, this, [this] { updatePreview(); });
     connect(&m_scheme, &AppearanceSource::changed, this, &MainWindow::updateLook);
+    m_settled.setSingleShot(true);
+    m_settled.setInterval(0);
+    connect(&m_settled, &QTimer::timeout, this, [this] { keepInView(std::exchange(m_leastInView, InView::No)); });
+    connect(m_view->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { keepInView(m_leastInView); }); // it has another height
     m_newsPause.setSingleShot(true);
     m_newsPause.setInterval(250);
     connect(&m_newsPause, &QTimer::timeout, this, &MainWindow::askForNews);
@@ -109,6 +113,8 @@ MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const 
 
 void MainWindow::showLanguage()
 {
+    m_leastInView = std::max(m_leastInView, selectedInView());
+    m_settled.start();
     showCounts();
     if (m_recording)
         showRecording();
@@ -297,16 +303,35 @@ QWidget* MainWindow::buildStatus()
     return bar;
 }
 
+MainWindow::InView MainWindow::selectedInView() const
+{
+    const QModelIndex current = m_view->currentIndex();
+    const QRect area = current.isValid() ? m_view->visualRect(current) : QRect();
+    const int height = m_view->viewport()->height();
+    if (area.isEmpty() || area.bottom() < 0 || area.top() >= height)
+        return InView::No;
+    return area.top() >= 0 && area.bottom() < height ? InView::Whole : InView::Partly;
+}
+
+void MainWindow::keepInView(InView least)
+{
+    if (selectedInView() < least)
+        m_view->scrollTo(m_view->currentIndex());
+}
+
 // What the user looks at stays: the first row in view, and the selected one if it can be seen.
 void MainWindow::updateLook()
 {
+    const Appearance& chosen = m_scheme.chosen();
+    const bool isNewLook = !m_shownAppearance || m_scheme.look() != m_look;
+    if (!isNewLook && chosen.density == m_shownAppearance->density && chosen.hasRowDetails == m_shownAppearance->hasRowDetails
+        && chosen.hasPreview == m_shownAppearance->hasPreview)
+        return; // it concerns another window
+    m_shownAppearance = chosen;
     const Place before = place();
     const auto areaOf = [this](int row) { return row < 0 ? QRect() : m_view->visualRect(m_list->index(row)); };
     const int offset = areaOf(m_list->rowOf(before.id)).top();
-    const QRect view = m_view->viewport()->rect(), chosen = areaOf(m_view->currentIndex().row());
-    const auto isSeen = [&](const QRect& area) { return area.bottom() >= 0 && area.top() < m_view->viewport()->height(); };
-    const auto isWhole = [&](const QRect& area) { return area.top() >= 0 && area.bottom() < m_view->viewport()->height(); };
-    const bool wasSeen = !chosen.isEmpty() && isSeen(chosen), wasWhole = wasSeen && isWhole(chosen) && !view.isEmpty();
+    const InView least = std::max(m_leastInView, selectedInView());
 
     showLook();
     if (m_list->rowCount() > 0) {
@@ -317,10 +342,11 @@ void MainWindow::updateLook()
         } else if (const QRect now = areaOf(m_list->rowOf(before.id)); !now.isEmpty()) {
             bar->setValue(bar->value() + now.top() - std::max(offset, 1 - now.height()));
         }
-        if (const QRect now = areaOf(m_view->currentIndex().row()); (wasSeen && !isSeen(now)) || (wasWhole && !isWhole(now)))
-            m_view->scrollTo(m_view->currentIndex());
+        keepInView(least);
+        m_leastInView = least;
+        m_settled.start();
     }
-    if (isUpToDate()) { // the text of the preview has the colours in it
+    if (isUpToDate() && (isNewLook || m_isPreviewOutdated)) { // the text of the preview has the colours in it
         m_isPreviewOutdated = true;
         updatePreview();
     }

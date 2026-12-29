@@ -87,6 +87,11 @@ QString capital(QString text)
 
 bool isFound(const QString& text, const QString& words) { return !words.isEmpty() && !matches(text, words).isEmpty(); }
 
+bool isFoundIn(const QModelIndex& file, const QString& words)
+{
+    return isFound(file.data().toString(), words) || isFound(file.data(FileList::FolderRole).toString(), words);
+}
+
 // A coloured ground with round corners.
 class Note : public QWidget, public Themed {
 public:
@@ -401,8 +406,7 @@ void FileList::show(const QList<FileDetails>& files, const QString& words)
     int row = isSame ? before : 0;
     if (!isSame) {
         for (int i = 0; i < files.size(); ++i) {
-            const QModelIndex index = m_model->index(i);
-            if (isFound(index.data().toString(), words) || isFound(index.data(FolderRole).toString(), words)) {
+            if (isFoundIn(m_model->index(i), words)) {
                 row = i;
                 break;
             }
@@ -481,6 +485,17 @@ std::optional<FileDetails> FileView::chosen() const
     return row >= 0 && row < m_files.size() ? std::optional(m_files[row]) : std::nullopt;
 }
 
+std::pair<const QWidget*, QRect> FileView::found() const
+{
+    if (!m_list->isHidden()) {
+        const QModelIndex file = m_list->currentIndex();
+        return isFoundIn(file, m_words) ? std::pair<const QWidget*, QRect>(m_list->viewport(), m_list->visualRect(file)) : std::pair<const QWidget*, QRect>();
+    }
+    if (m_files.isEmpty() || isFound(placeOf(m_files[0].uri).name, m_words) || !isFound(m_folder->text(), m_words))
+        return {};
+    return {m_folder, m_folder->rect()};
+}
+
 void FileView::setWhole(bool isWhole)
 {
     m_list->setWhole(isWhole);
@@ -510,6 +525,7 @@ QWidget* FileView::buildRow(const Text& meaning, QWidget* value)
 void FileView::show(const EntrySummary& entry, const QList<FileDetails>& files, const QStringList& details, const QString& words)
 {
     m_files = files;
+    m_words = words;
     const bool isOne = entry.fileCount == 1;
     m_table->setVisible(isOne);
     m_list->setVisible(!isOne);

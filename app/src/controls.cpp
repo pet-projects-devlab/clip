@@ -1,5 +1,6 @@
 #include "controls.hpp"
 
+#include <QAbstractScrollArea>
 #include <QApplication>
 #include <QGridLayout>
 #include <QKeyEvent>
@@ -432,10 +433,29 @@ void FocusRing::follow(QWidget* focused)
 
 void FocusRing::place()
 {
-    setVisible(m_focused && m_focused->isVisible());
-    if (!m_focused)
+    const auto inWindow = [this](const QWidget* widget) { return QRect(widget->mapTo(window(), QPoint()), widget->size()); };
+    QRect control, shown; // with the ring
+    if (m_focused && m_focused->isVisible()) {
+        control = inWindow(m_focused);
+        shown = control.adjusted(-3, -3, 3, 3);
+        // Not beside a scroll area out of which the control has been scrolled.
+        for (const QWidget* inner = m_focused->parentWidget(); inner && inner != window(); inner = inner->parentWidget()) {
+            const auto* area = qobject_cast<const QAbstractScrollArea*>(inner->parentWidget());
+            if (!area || area->viewport() != inner)
+                continue;
+            const QRect open = inWindow(inner);
+            shown = open.intersects(control) ? shown & open.adjusted(-3, -3, 3, 3) : QRect();
+        }
+    }
+    setVisible(!shown.isEmpty());
+    if (shown.isEmpty())
         return;
-    setGeometry(QRect(m_focused->mapTo(window(), QPoint()), m_focused->size()).adjusted(-3, -3, 3, 3));
+    const QRect ring = control.adjusted(-3, -3, 3, 3);
+    setGeometry(ring);
+    if (shown == ring)
+        clearMask();
+    else
+        setMask(shown.translated(-ring.topLeft()));
     raise();
 }
 
