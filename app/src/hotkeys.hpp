@@ -68,6 +68,8 @@ public:
     virtual bool canBeSet() const { return kind() != Kind::None; } // now; changed() tells when that changes
     // The user looks at them now: what the desktop has not answered yet is asked for again.
     virtual void askAgain() {}
+    // While the user enters one, on GNOME: there nothing else keeps Clip's own from acting.
+    virtual void rest(bool) {}
 
     // Gives these functions other combinations. A refused one keeps what it has. The answer comes after changed(), at once
     // or later; a further change waits for it.
@@ -119,7 +121,7 @@ QList<HotkeyOwner> ownersInPlasma(const QKeySequence& keys); // up to Plasma 6.3
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording, OwnersOf owners = ownersInPlasma);
 std::unique_ptr<Hotkeys> makeX11Hotkeys(Settings& settings);
-std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, int againMs = 1'000);
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, Settings& settings, int againMs = 1'000);
 
 // What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.
 enum class HotkeyNote { Never, Works, Taken };

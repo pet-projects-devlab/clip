@@ -85,7 +85,7 @@ QKeySequence defaultHotkey(Function function)
 std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome, Settings& settings)
 {
     if (gnome)
-        return makeGnomeHotkeys(*gnome);
+        return makeGnomeHotkeys(*gnome, settings);
     if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
         return makePlasmaHotkeys(wording);
     if (QGuiApplication::platformName() == u"xcb")

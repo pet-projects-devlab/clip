@@ -83,7 +83,12 @@ void HotkeysPage::addRow(Function function)
 {
     const QString id = idOf(function), name = nameOf(function);
     Row row{.whole = new QWidget, .toDefault = new Button(Button::Kind::IconOnly, id + QStringLiteral("ToDefault")),
-            .field = new HotkeyField(id + QStringLiteral("Keys"), m_wording, [this](QWidget* field) { return std::make_unique<ShortcutHold>(field, m_hotkeys.kind()); }),
+            .field = new HotkeyField(id + QStringLiteral("Keys"), m_wording, [hotkeys = QPointer(&m_hotkeys)](QWidget* field) {
+                return std::make_unique<ShortcutHold>(field, hotkeys->kind(), [hotkeys](bool isResting) {
+                    if (hotkeys)
+                        hotkeys->rest(isResting);
+                });
+            }),
             .reason = new Label(id + QStringLiteral("Reason"), 14, &Colours::later)};
     auto* lines = new QVBoxLayout(row.whole);
     lines->setContentsMargins(0, 0, 0, 0);

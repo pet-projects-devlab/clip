@@ -9,6 +9,8 @@
 
 #include <unistd.h>
 
+#include <utility>
+
 namespace clip::app {
 
 class ShortcutHold::Means {
@@ -110,16 +112,28 @@ private:
     zwp_keyboard_shortcuts_inhibitor_v1* m_inhibitor = nullptr;
 };
 
-ShortcutHold::ShortcutHold(QWidget* widget, Hotkeys::Kind kind)
+// GNOME has the same protocol, but asks the user. So only Clip's own hotkeys rest.
+class ShortcutHold::GnomeMeans : public Means {
+public:
+    GnomeMeans(QWindow* window, std::function<void(bool)> rest) : Means(window), m_rest(std::move(rest)) { m_rest(true); }
+    ~GnomeMeans() override { m_rest(false); }
+
+private:
+    const std::function<void(bool)> m_rest;
+};
+
+ShortcutHold::ShortcutHold(QWidget* widget, Hotkeys::Kind kind, std::function<void(bool)> rest)
 {
     QWindow* window = widget->window()->windowHandle();
-    if (!window || kind == Hotkeys::Kind::None || kind == Hotkeys::Kind::Gnome) // GNOME would ask the user
+    if (!window || kind == Hotkeys::Kind::None || (kind == Hotkeys::Kind::Gnome && !rest))
         return;
     static std::weak_ptr<Means> current;
     m_means = current.lock();
     if (m_means && m_means->window == window)
         return;
-    if (QGuiApplication::platformName() == u"xcb")
+    if (kind == Hotkeys::Kind::Gnome)
+        m_means = std::make_shared<GnomeMeans>(window, std::move(rest));
+    else if (QGuiApplication::platformName() == u"xcb")
         m_means = std::make_shared<X11Means>(window);
     else
         m_means = std::make_shared<WaylandMeans>(window);
