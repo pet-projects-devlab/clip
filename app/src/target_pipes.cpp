@@ -35,8 +35,8 @@ std::optional<QList<qint64>> numbersIn(const QByteArray& folder)
 
 } // namespace
 
-TargetPipes::TargetPipes(int delayMs, QByteArray proc)
-    : m_delayMs(delayMs), m_proc(std::move(proc)), m_thread([this](const std::stop_token& stop) { work(stop); })
+TargetPipes::TargetPipes(int delayMs, QByteArray proc, int noteDelayMs)
+    : m_delayMs(delayMs), m_noteDelayMs(noteDelayMs), m_proc(std::move(proc)), m_thread([this](const std::stop_token& stop) { work(stop); })
 {
 }
 
@@ -49,14 +49,15 @@ TargetPipes::~TargetPipes()
 void TargetPipes::prepare(qint64 pid)
 {
     std::unique_lock lock(m_mutex);
-    // One that comes too late would take the pipe of the paste for an old one.
-    m_isPrepared = finish(pid, 100, lock);
+    // One that comes too late would take the pipe of the paste for an old one. On a very busy computer it took up to 208 ms.
+    m_isPrepared = finish(pid, 300, lock);
 }
 
 TargetPipes::Look TargetPipes::look()
 {
     std::unique_lock lock(m_mutex);
-    return m_isPrepared && finish(std::nullopt, 20, lock) ? m_result : Look::Unreadable;
+    // Usually less than 1 ms, on a very busy computer up to 76.
+    return m_isPrepared && finish(std::nullopt, 100, lock) ? m_result : Look::Unreadable;
 }
 
 // Gives the thread a job; false if it has not done it in this time.
@@ -74,8 +75,8 @@ void TargetPipes::work(const std::stop_token& stop)
     std::unique_lock lock(m_mutex);
     while (m_hasWork.wait(lock, stop, [this] { return m_job.has_value(); })) {
         const Job job = *std::exchange(m_job, std::nullopt);
-        if (!job.pid && m_delayMs > 0)
-            m_hasWork.wait_for(lock, stop, std::chrono::milliseconds(m_delayMs), [] { return false; });
+        if (const int delayMs = job.pid ? m_noteDelayMs : m_delayMs; delayMs > 0)
+            m_hasWork.wait_for(lock, stop, std::chrono::milliseconds(delayMs), [] { return false; });
         if (stop.stop_requested())
             return;
         lock.unlock();

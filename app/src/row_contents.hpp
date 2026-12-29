@@ -40,6 +40,8 @@ public:
 
     const QPixmap* picture(qint64 id) const; // null if it is not there, or cannot be shown
     const RowFiles* files(const EntrySummary& entry) const;
+    // Whether every row in view has all of it: its thumbnail in the present size, or its files with their states.
+    bool isComplete() const;
     qsizetype pictureCount() const { return static_cast<qsizetype>(m_thumbnails.size()); }
 
 signals:
