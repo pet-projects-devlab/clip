@@ -45,10 +45,10 @@ TEST_CASE("Sample data stays in its own folder")
     CHECK(everythingIn(temporary.path()).isEmpty());
 
     const QStringList names = QDir(pictures.path()).entryList({"*.png"});
-    CHECK(names.size() == 90);
+    CHECK(names.size() == 106);
     for (const QString& name : names) {
         INFO(name.toStdString());
         const bool isPart = name.startsWith("question-") || name.startsWith("choices-");
-        CHECK(QImage(pictures.path() + '/' + name).width() >= (isPart ? 100 : name.startsWith("settings-") ? 1'000 : 1'150));
+        CHECK(QImage(pictures.path() + '/' + name).width() >= (isPart ? 100 : name.startsWith("help-smallest") ? 700 : name.startsWith("settings-") || name.startsWith("help-") ? 1'000 : 1'150));
     }
 }

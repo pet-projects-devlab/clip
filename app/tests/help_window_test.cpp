@@ -5,9 +5,12 @@
 
 #include <QClipboard>
 #include <QListWidget>
+#include <QAbstractTextDocumentLayout>
 #include <QMimeData>
 #include <QScrollBar>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextLayout>
 #include <QTextTable>
 
 using namespace clip;
@@ -196,6 +199,25 @@ TEST_CASE("Help with the keyboard alone")
     CHECK_FALSE(help.window->isVisible());
 }
 
+TEST_CASE("List of the help at the smallest size")
+{
+    const Language language = GENERATE(Language::Russian, Language::English);
+    HelpTest help(onPlasma(), language);
+    help.window->resize(help.window->minimumSize());
+    REQUIRE(help.list()->verticalScrollBar()->maximum() > 0);
+    for (int row = 0; row < help.list()->count(); ++row) {
+        const QModelIndex index = help.list()->model()->index(row, 0);
+        INFO(index.data().toString().toStdString());
+        CHECK(help.list()->sizeHintForIndex(index).width() <= help.list()->viewport()->width());
+    }
+    // One and a half times as high as the letters, whatever the font thinks.
+    help.click(help.parts()[1]);
+    const QTextBlock paragraph = help.text()->document()->findBlockByNumber(5);
+    const QTextLayout* lines = paragraph.layout();
+    REQUIRE(lines->lineCount() > 1);
+    CHECK(std::abs(lines->lineAt(1).y() - lines->lineAt(0).y() - 1.5 * help.text()->document()->defaultFont().pixelSize()) <= 1);
+}
+
 TEST_CASE("Limits stand in a box of their own")
 {
     HelpTest help;
@@ -206,7 +228,14 @@ TEST_CASE("Limits stand in a box of their own")
             const QTextCursor cursor = help.text()->document()->find(limit);
             REQUIRE(!cursor.isNull());
             REQUIRE(cursor.currentTable());
-            CHECK(cursor.currentTable()->format().background().color() == coloursOf(dark).laterbg);
+            const auto* layout = help.text()->document()->documentLayout();
+            const QRectF limitArea = layout->blockBoundingRect(cursor.block()), title = layout->blockBoundingRect(help.text()->document()->firstBlock());
+            const QImage drawn = help.text()->viewport()->grab().toImage();
+            // The room around the text belongs to the box, and what is outside does not.
+            CHECK(drawn.pixelColor(QPointF(limitArea.left() - 4, limitArea.center().y()).toPoint()).name() == coloursOf(dark).laterbg.name());
+            CHECK(drawn.pixelColor(QPoint(drawn.width() - 4, qRound(title.center().y()))).name() == coloursOf(dark).win.name());
+            const QImage side = help.list()->viewport()->grab().toImage();
+            CHECK(side.pixelColor(side.width() - 2, 2).name() == coloursOf(dark).side.name());
             CHECK(cursor.charFormat().foreground().color() == coloursOf(dark).later);
         }
         help.scheme.set(Qt::ColorScheme::Light);

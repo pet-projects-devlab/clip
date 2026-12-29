@@ -27,7 +27,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const override
     {
         const int text = QFontMetrics(fontOf(index)).horizontalAdvance(index.data().toString());
-        return {text + 2 * m_look.px(12), m_look.px(isPart(index) ? 32 : index.row() == 0 ? 28 : 36)};
+        return {text + m_look.px(12) + m_look.px(4), m_look.px(isPart(index) ? 32 : index.row() == 0 ? 28 : 36)};
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
@@ -36,19 +36,21 @@ public:
         painter->setRenderHint(QPainter::Antialiasing);
         const Colours& colours = m_look.colours();
         const double radius = m_look.px(6);
+        // Beside the list there is room for its scroll bar, so that nothing moves when it comes.
+        const QRect area(option.rect.topLeft(), QSize(std::min(option.rect.width(), m_look.px(268)), option.rect.height()));
         if (option.state.testFlag(QStyle::State_Selected)) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(colours.accbg);
-            painter->drawRoundedRect(option.rect, radius, radius);
+            painter->drawRoundedRect(area, radius, radius);
             if (option.widget && option.widget->hasFocus()) {
                 painter->setPen(QPen(colours.acc, 2));
                 painter->setBrush(Qt::NoBrush);
-                painter->drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), radius, radius);
+                painter->drawRoundedRect(QRectF(area).adjusted(1, 1, -1, -1), radius, radius);
             }
         }
         painter->setPen(isPart(index) ? colours.ink : colours.mute);
         painter->setFont(fontOf(index));
-        QRect line = option.rect.adjusted(m_look.px(12), 0, -m_look.px(4), 0);
+        QRect line = area.adjusted(m_look.px(12), 0, -m_look.px(4), 0);
         if (!isPart(index))
             line.setTop(line.bottom() - m_look.px(26));
         painter->drawText(line, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, index.data().toString());
@@ -113,6 +115,7 @@ void HelpList::setLook(const Look& look)
     QPalette colours = paletteOf(look.colours());
     colours.setColor(QPalette::Base, look.colours().side);
     setPalette(colours);
+    viewport()->setPalette(colours); // under a style sheet it keeps its first one
     scheduleDelayedItemsLayout();
 }
 
@@ -145,7 +148,7 @@ HelpWindow::HelpWindow(const HelpFacts& facts, AppearanceSource& scheme, const W
     auto* side = new Area(&Colours::side);
     side->setObjectName(QStringLiteral("side"));
     auto* rows = new QVBoxLayout(side);
-    setMeasures(rows, {10, 14, 10, 10}, 10);
+    setMeasures(rows, {10, 14, 0, 10}, 10);
     rows->addWidget(m_list, 1);
     columns->addWidget(side);
     auto* line = new Area(&Colours::line);

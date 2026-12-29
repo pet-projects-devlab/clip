@@ -2,6 +2,7 @@
 #include "controls.hpp"
 
 #include <QApplication>
+#include <QFontMetricsF>
 #include <QMimeData>
 #include <QTextBlock>
 #include <QTextList>
@@ -60,6 +61,13 @@ private:
         return result;
     }
 
+    // One and a half times the size of the letters, in percent of what the font has by itself.
+    double lineHeight() const
+    {
+        const QFont font = m_look.font(15);
+        return std::max(100.0, 150 * font.pixelSize() / QFontMetricsF(font).height());
+    }
+
     void begin(const QTextBlockFormat& block, const QTextCharFormat& text)
     {
         if (std::exchange(m_isEmptyBlock, false)) {
@@ -102,8 +110,8 @@ private:
                 paragraph.setTopMargin(block.desktops.isEmpty() ? above : 0);
                 begin(paragraph, format(16, &Colours::ink, QFont::DemiBold));
             } else {
-                paragraph.setLineHeight(150, QTextBlockFormat::ProportionalHeight);
-                begin(paragraph, format(15, &Colours::ink));
+                paragraph.setLineHeight(lineHeight(), QTextBlockFormat::ProportionalHeight);
+                begin(paragraph, format(15, isInList ? &Colours::mute : &Colours::ink)); // a number or dot in front has this one
             }
             if (isInList)
                 putInList(block);
@@ -130,17 +138,21 @@ private:
         box.setBorder(0);
         box.setCellSpacing(0);
         box.setCellPadding(m_look.px(12));
-        box.setBackground(m_look.colours().laterbg);
         box.setWidth(QTextLength(QTextLength::PercentageLength, 100));
         box.setTopMargin(m_look.px(6));
         box.setBottomMargin(m_look.px(12));
         const QTextTable* table = m_cursor.insertTable(1, 1, box);
         m_cursor = table->cellAt(0, 0).firstCursorPosition();
         QTextBlockFormat paragraph;
-        paragraph.setLineHeight(150, QTextBlockFormat::ProportionalHeight);
+        paragraph.setLineHeight(lineHeight(), QTextBlockFormat::ProportionalHeight);
         m_isEmptyBlock = true;
         begin(paragraph, format(15, &Colours::later));
         writeRuns(block, format(15, &Colours::later));
+        // After the text: the cell shares its format with its first line. That of the table would not be drawn without a border.
+        QTextTableCell cell = table->cellAt(0, 0);
+        QTextCharFormat ground = cell.format();
+        ground.setBackground(m_look.colours().laterbg);
+        cell.setFormat(ground);
         m_cursor.setPosition(table->lastPosition() + 1);
         m_isEmptyBlock = true;
     }
@@ -213,9 +225,10 @@ HelpView::HelpView(QWidget* parent) : QTextBrowser(parent), m_look(false, QAppli
 void HelpView::setLook(const Look& look)
 {
     m_look = look;
-    QPalette colours = palette();
+    QPalette colours = paletteOf(look.colours());
     colours.setColor(QPalette::Base, look.colours().win);
     setPalette(colours);
+    viewport()->setPalette(colours); // under a style sheet it keeps its first one
     setMargins();
 }
 
