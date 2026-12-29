@@ -44,6 +44,8 @@ public:
 
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;
+    // The user looks at them now: what the desktop has not answered yet is asked for again.
+    virtual void askAgain() {}
 
     // The user has read that a combination is taken, and is not told again before Clip starts anew.
     void dismissReport() { m_isReportDismissed = true; }
@@ -65,7 +67,7 @@ QString helpText(Function function, const Wording& wording); // how to set one b
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);
 std::unique_ptr<Hotkeys> makeX11Hotkeys();
-std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop);
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, int againMs = 1'000);
 
 // What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.
 enum class HotkeyNote { Never, Works, Taken };

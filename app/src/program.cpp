@@ -434,7 +434,7 @@ void ClipApp::openFirst(Show show)
         if (!isPending())
             wait->start(0);
     });
-    wait->start(3'000);
+    wait->start(handover::timeFor("first-window", 3'000));
 }
 
 // GNOME would only tell that Clip is ready.

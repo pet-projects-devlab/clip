@@ -22,7 +22,7 @@ public:
     using Entries = std::function<const recorder::DesktopEntries*()>;
 
     struct Timings {
-        int startMs = 3'000; // so long after the start the extension is still waited for
+        int startMs = handover::timeFor("first-window", 3'000); // so long after the start the extension is still waited for
         int activeMs = 500;  // until the extension has to tell the active window
     };
 

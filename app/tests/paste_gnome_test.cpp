@@ -1,5 +1,6 @@
 #include "clipboard.hpp"
 #include "helpers.hpp"
+#include "hotkeys.hpp"
 #include "offered_entry.hpp"
 #include "paste.hpp"
 #include "paste_gnome.hpp"
@@ -94,6 +95,16 @@ public:
         leftMs << ms;
         setDelayedReply(true);
         m_call = message();
+    }
+    int grabs = 0, refusedGrabs = 0; // the first ones of them
+    bool isFirstGrabLost = false;
+    Q_SCRIPTABLE QStringList Grab(const QList<clip::app::GnomeDesktop::Combination>&)
+    {
+        if (++grabs == 1 && isFirstGrabLost)
+            setDelayedReply(true); // and none comes
+        else if (grabs <= refusedGrabs)
+            sendErrorReply(QDBusError::Failed, "failed");
+        return {"quick", "history"};
     }
     Q_SCRIPTABLE void Cancel() { asked << "cancel"; }
     Q_SCRIPTABLE clip::app::ShellWindow ActiveWindow()
@@ -767,6 +778,35 @@ TEST_CASE("Connection breaks after the keys")
         if (!isAskedBefore)
             takes();
         CHECK(test.endsAs(isHidden ? Sent::Result::NotSent : Sent::Result::Unsure, 1'500));
+    }
+}
+
+TEST_CASE("Answer about the hotkeys is lost on GNOME")
+{
+    GnomeTest test;
+    QTest::qWait(50); // the signal that it is connected has come, so nothing else asks
+    const auto works = [](const Hotkeys& hotkeys) { return hotkeys.state(Function::Quick).works == defaultHotkey(Function::Quick); };
+    SECTION("it is asked for again")
+    {
+        test.shell->isFirstGrabLost = true;
+        const auto hotkeys = makeGnomeHotkeys(test.gnome, 10);
+        CHECK(eventually([&] { return works(*hotkeys); }, 4'000));
+        CHECK(test.shell->grabs == 2);
+        hotkeys->askAgain(); // the answer is known
+        QTest::qWait(100);
+        CHECK(test.shell->grabs == 2);
+    }
+    SECTION("not for ever, and again when the user looks")
+    {
+        test.shell->refusedGrabs = 6;
+        const auto hotkeys = makeGnomeHotkeys(test.gnome, 10);
+        CHECK(eventually([&] { return test.shell->grabs == 5; }));
+        QTest::qWait(300);
+        CHECK(test.shell->grabs == 5);
+        CHECK_FALSE(works(*hotkeys));
+        hotkeys->askAgain();
+        CHECK(eventually([&] { return works(*hotkeys); }));
+        CHECK(test.shell->grabs == 7);
     }
 }
 

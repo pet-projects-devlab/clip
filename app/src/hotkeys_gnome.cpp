@@ -81,7 +81,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop)
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, [[maybe_unused]] int againMs)
 {
     return std::make_unique<GnomeHotkeys>(desktop);
 }
