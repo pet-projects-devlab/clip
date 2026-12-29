@@ -22,7 +22,7 @@ public:
     struct Sources {
         Settings& settings;
         const Autostart& autostart;
-        const Hotkeys& hotkeys;
+        Hotkeys& hotkeys;
         Recording* recording; // without one, only `clip-sample` does that, it counts as on
         const PasteDesktop& paste;
         bool isGnome;

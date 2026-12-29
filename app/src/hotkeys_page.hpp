@@ -46,6 +46,8 @@ private:
     Label* addLine(const char* name, QColor Colours::* colour);
     void addRow(Function function);
     void addBox();
+    void addKeysInWindow();
+    Label* addKey(const char* name, const QString& key); // what it does, to be said by show()
     void change(const Combinations& wanted);
     void show(); // the state as it is now
     QString reasonFor(Function function, const HotkeyState& state) const;
@@ -63,6 +65,8 @@ private:
     Button* m_allToDefault;
     Label* m_plain;
     QWidget* m_box = nullptr;
+    Label* m_enter;
+    Label* m_shiftEnter;
 };
 
 } // namespace clip::app

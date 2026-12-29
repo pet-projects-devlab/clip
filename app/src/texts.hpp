@@ -77,6 +77,12 @@ inline constexpr Text hotkeysOnGnome{
     u"On GNOME the combinations of Clip can be changed only here. While you enter one, GNOME's own shortcuts go on working, so Clip cannot "
     u"use them. If you set the same combination in GNOME's settings, it stops working in Clip after the next login."};
 inline constexpr Text hotkeyPlainInClip{u"Вставить без оформления можно в окне Clip: %1.", u"You can paste without formatting in Clip's window: %1."};
+inline constexpr Text hotkeysInWindow{u"В окне Clip", u"In Clip's window"};
+inline constexpr Text pasteChosen{u"Вставить выбранную запись", u"Paste the chosen entry"};
+inline constexpr Text copyChosen{u"Скопировать выбранную запись", u"Copy the chosen entry"};
+inline constexpr Text copyPlain{u"Скопировать без оформления", u"Copy without formatting"};
+inline constexpr Text pasteFormatted{u"Вставить с оформлением", u"Paste with formatting"};
+inline constexpr Text copyFormatted{u"Скопировать с оформлением", u"Copy with formatting"};
 inline constexpr Text hotkeysImpossible{u"На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду %1.",
                                         u"Clip cannot set combinations on this desktop. Assign the command %1 in its settings."};
 inline constexpr Text hotkeysNeedExtension{

@@ -81,6 +81,7 @@ void SettingsWindow::build()
     };
     addItem("generalItem", Icon::Home, text::generalPage, SettingsPage::General);
     addItem("historyItem", Icon::Database, text::historyPage, SettingsPage::History);
+    addItem("hotkeysItem", Icon::Key, text::hotkeysPage, SettingsPage::Hotkeys);
     addItem("privacyItem", Icon::Shield, text::privacyPage, SettingsPage::Privacy);
     addItem("appearanceItem", Icon::Brush, text::appearancePage, SettingsPage::Appearance);
     items->addStretch();
@@ -115,6 +116,8 @@ void SettingsWindow::fillPage()
     QWidget* page = nullptr;
     if (m_shown == SettingsPage::General)
         page = new GeneralPage(m_sources, m_wording, m_look);
+    else if (m_shown == SettingsPage::Hotkeys)
+        page = new HotkeysPage(m_hotkeys, m_sources.hotkeys, m_sources.settings, m_wording, m_look);
     else if (m_shown == SettingsPage::Privacy)
         page = new PrivacyPage(m_privacy, m_retention, m_sources.recording, m_icons, m_wording, m_look);
     else if (m_shown == SettingsPage::Appearance)
@@ -170,6 +173,7 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
 {
     m_retention.forgetTroubles();
     m_privacy = {};
+    m_hotkeys = {};
     event->accept();
     emit closed();
 }

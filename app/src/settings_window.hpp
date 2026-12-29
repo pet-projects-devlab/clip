@@ -3,6 +3,7 @@
 #include "controls.hpp"
 #include "entry_list.hpp"
 #include "general_page.hpp"
+#include "hotkeys_page.hpp"
 #include "privacy_page.hpp"
 #include "retention.hpp"
 #include "wording.hpp"
@@ -53,6 +54,7 @@ private:
     QList<std::pair<Button*, SettingsPage>> m_items; // in the list at the side
     SettingsPage m_shown = SettingsPage::General;
     PrivacyPageState m_privacy;
+    HotkeysPageState m_hotkeys;
     TextSize m_builtFor{};
     QTimer m_build;
     int m_scrolled = 0; // when it was started

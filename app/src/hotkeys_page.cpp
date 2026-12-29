@@ -33,6 +33,7 @@ QString idOf(Function function)
 HotkeysPage::HotkeysPage(HotkeysPageState& state, Hotkeys& hotkeys, const Settings& settings, const Wording& wording, const Look& look)
     : m_state(state), m_hotkeys(hotkeys), m_settings(settings), m_wording(wording), m_look(look), m_rows(new QVBoxLayout(this))
 {
+    setObjectName(QStringLiteral("hotkeysPage"));
     m_rows->setContentsMargins(m_look.px(30), m_look.px(26), m_look.px(30), m_look.px(26));
     m_rows->setSpacing(m_look.px(8));
     addHeading(text::hotkeysPage, 22, QFont::DemiBold, &Colours::ink);
@@ -55,6 +56,7 @@ HotkeysPage::HotkeysPage(HotkeysPageState& state, Hotkeys& hotkeys, const Settin
     m_rows->addWidget(m_allToDefault, 0, Qt::AlignLeft);
     m_plain = addLine("plainOnGnome", &Colours::ink);
     addBox();
+    addKeysInWindow();
     m_rows->addStretch();
 
     connect(&m_hotkeys, &Hotkeys::changed, this, &HotkeysPage::show);
@@ -145,6 +147,31 @@ void HotkeysPage::addBox()
     m_rows->addWidget(m_box);
 }
 
+void HotkeysPage::addKeysInWindow()
+{
+    m_rows->addSpacing(m_look.px(16));
+    addHeading(text::hotkeysInWindow, 15, QFont::DemiBold, &Colours::ink);
+    m_enter = addKey("enterDoes", QStringLiteral("Enter"));
+    m_shiftEnter = addKey("shiftEnterDoes", QStringLiteral("Shift+Enter"));
+    addKey("pinDoes", QStringLiteral("Ctrl+P"))->setText(m_wording(text::pin));
+}
+
+Label* HotkeysPage::addKey(const char* name, const QString& key)
+{
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(m_look.px(16));
+    auto* does = new Label(QString::fromLatin1(name), 15, &Colours::ink);
+    does->setWordWrap(true);
+    columns->addWidget(does, 1);
+    columns->addWidget(new KeyCap(key), 0, Qt::AlignVCenter);
+    columns->addStrut(m_look.px(36)); // as high as the rows above
+    m_rows->addLayout(columns);
+    auto* line = new Area(&Colours::line);
+    line->setFixedHeight(1);
+    m_rows->addWidget(line);
+    return does;
+}
+
 void HotkeysPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -196,7 +223,12 @@ void HotkeysPage::show()
     if (!isSomeChanged && m_allToDefault->hasFocus())
         m_functions.begin()->second.field->setFocus();
     m_allToDefault->setVisible(isSomeChanged);
-    const bool isPlain = m_settings.general().choosing.isPlain;
+    const auto [pastes, isPlain] = m_settings.general().choosing;
+    const Text& whole = pastes ? text::pasteChosen : text::copyChosen;
+    const Text& plain = pastes ? text::pastePlain : text::copyPlain;
+    const Text& formatted = pastes ? text::pasteFormatted : text::copyFormatted;
+    say(m_enter, m_wording(isPlain ? plain : whole));
+    say(m_shiftEnter, m_wording(isPlain ? formatted : plain));
     say(m_plain, isGnome && canBeSet ? m_wording(text::hotkeyPlainInClip, isPlain ? QStringLiteral("Enter") : QStringLiteral("Shift+Enter")) : QString());
     if (m_box)
         m_box->setVisible(canBeSet);

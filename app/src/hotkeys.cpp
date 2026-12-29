@@ -1,4 +1,5 @@
 #include "hotkeys.hpp"
+#include "hotkey_rules.hpp"
 
 #include <QGuiApplication>
 
@@ -43,7 +44,7 @@ QString takenText(const Hotkeys& hotkeys, const Wording& wording)
         const HotkeyState state = hotkeys.state(function);
         if (!state.isTaken)
             continue;
-        const QString keys = defaultHotkey(function).toString(QKeySequence::NativeText);
+        const QString keys = hotkeyText(state.wanted);
         sentences << (state.owner.isEmpty()
                           ? wording(text::hotkeyTaken, keys, nameOf(function, wording), commandOf(function))
                           : wording(text::hotkeyTakenBy, keys, nameOf(function, wording), state.owner, commandOf(function)));
@@ -54,12 +55,12 @@ QString takenText(const Hotkeys& hotkeys, const Wording& wording)
 QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording)
 {
     const QKeySequence keys = hotkeys.state(function).works;
-    return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : keys.toString(QKeySequence::NativeText));
+    return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : hotkeyText(keys));
 }
 
 QString readyText(const Hotkeys& hotkeys, const Wording& wording)
 {
-    const auto keysOf = [&](Function function) { return hotkeys.state(function).works.toString(QKeySequence::NativeText); };
+    const auto keysOf = [&](Function function) { return hotkeyText(hotkeys.state(function).works); };
     const QString quick = keysOf(Function::Quick), history = keysOf(Function::History);
     if (quick.isEmpty())
         return history.isEmpty() ? QString() : wording(text::historyReady, history);

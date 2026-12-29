@@ -1,4 +1,5 @@
 #include "general_page.hpp"
+#include "hotkey_rules.hpp"
 #include "recording_text.hpp"
 
 #include <QBoxLayout>
@@ -198,7 +199,7 @@ void GeneralPage::show()
 
 QString GeneralPage::waysWithoutIcon() const
 {
-    const auto keysOf = [this](Function function) { return m_sources.hotkeys.state(function).works.toString(QKeySequence::NativeText); };
+    const auto keysOf = [this](Function function) { return hotkeyText(m_sources.hotkeys.state(function).works); };
     const QString history = keysOf(Function::History), quick = keysOf(Function::Quick);
     QStringList sentences{!history.isEmpty() ? m_wording(text::waysByHotkey, history)
                           : !quick.isEmpty() ? m_wording(text::waysByQuickHotkey, quick)
@@ -248,22 +249,26 @@ QString GeneralPage::hotkeysFact() const
     if (m_sources.hotkeys.kind() == Hotkeys::Kind::None)
         return m_wording(text::hotkeysFactUnsupported);
     QStringList taken;
-    bool isSomeSet = false;
-    for (const Function function : {Function::Quick, Function::History}) {
+    bool isSomeWorking = false, isSomeWanted = false;
+    for (const Function function : m_sources.hotkeys.functions()) {
         const HotkeyState state = m_sources.hotkeys.state(function);
-        isSomeSet = isSomeSet || !state.works.isEmpty();
+        isSomeWorking = isSomeWorking || !state.works.isEmpty();
+        isSomeWanted = isSomeWanted || !state.wanted.isEmpty();
         if (state.isTaken)
-            taken << defaultHotkey(function).toString(QKeySequence::NativeText);
+            taken << hotkeyText(state.wanted);
     }
     if (!taken.isEmpty())
         return m_wording(text::hotkeysFactTaken, taken.join(QStringLiteral(", ")));
-    if (isSomeSet)
+    if (isSomeWorking)
         return m_wording(text::hotkeysFactOn);
     switch (extension()) {
     case Extension::Missing: return m_wording(text::hotkeysFactExtension);
     case Extension::AfterLogin: return m_wording(text::hotkeysFactNewLogin);
     case Extension::AfterUpdate: return m_wording(text::hotkeysFactUpdate);
-    case Extension::Works: return m_wording(text::hotkeysFactPending); // nobody can give them up on GNOME
+    case Extension::Works:
+        if (isSomeWanted)
+            return m_wording(text::hotkeysFactPending);
+        break;
     case Extension::NotNeeded: break;
     }
     return m_wording(text::hotkeysFactNone);

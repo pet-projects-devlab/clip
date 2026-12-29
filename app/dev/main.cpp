@@ -34,11 +34,27 @@ struct Options {
     Appearance appearance = {};
 };
 
-// For the page "Общие": a desktop on which everything works.
+// For the settings: a desktop on which everything works, but Win+E belongs to somebody. None of the real ones is asked for.
 class SampleHotkeys : public Hotkeys {
 public:
     Kind kind() const override { return Kind::Plasma; }
-    HotkeyState state(Function function) const override { return {.works = defaultHotkey(function), .isTaken = false, .owner = {}}; }
+    HotkeyState state(Function function) const override { return {.works = m_has.value(function), .wanted = m_has.value(function)}; }
+
+protected:
+    void apply(const Combinations& whole, Answered answered) override
+    {
+        Refusals refusals;
+        for (const auto& [function, keys] : whole.asKeyValueRange()) {
+            if (keys == QKeySequence(Qt::META | Qt::Key_E))
+                refusals[function] = {.isTaken = true, .owner = QStringLiteral("Dolphin"), .ownerFunction = QStringLiteral("Dolphin")};
+            else
+                m_has[function] = keys;
+        }
+        answered(refusals);
+    }
+
+private:
+    Combinations m_has{{Function::Quick, defaultHotkey(Function::Quick)}, {Function::History, defaultHotkey(Function::History)}};
 };
 
 class SamplePasting : public NoPasteDesktop {
@@ -113,6 +129,17 @@ public:
     HistoryService& service() { return *m_service; }
     Retention& retention() { return *m_retention; }
     SettingsWindow* page() { return m_page.get(); }
+    // Presses keys in a field of the settings.
+    void enter(const char* field, QKeyCombination keys)
+    {
+        auto* widget = m_page->findChild<QPushButton*>(QString::fromLatin1(field));
+        widget->setFocus();
+        widget->click(); // nothing if it waits already
+        for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent event(type, keys.key(), keys.keyboardModifiers());
+            QApplication::sendEvent(widget, &event);
+        }
+    }
     template <class T>
     T* child(const char* name) { return m_window->findChild<T*>(QString::fromLatin1(name)); }
 
@@ -283,6 +310,12 @@ void takePictures(const QString& folder)
             saveWidget(sample.page(), "settings-history");
             emit sample.window().settingsWanted();
             saveWidget(sample.page(), "settings-general");
+            emit sample.window().settingsWanted(SettingsPage::Hotkeys);
+            saveWidget(sample.page(), "settings-hotkeys");
+            sample.enter("quickKeys", Qt::META | Qt::Key_E);
+            saveWidget(sample.page(), "settings-hotkeys-taken");
+            sample.enter("quickKeys", Qt::META | Qt::Key_B);
+            saveWidget(sample.page(), "settings-hotkeys-changed");
             emit sample.window().settingsWanted(SettingsPage::Appearance);
             saveWidget(sample.page(), "settings-appearance");
             emit sample.window().settingsWanted(SettingsPage::General);
