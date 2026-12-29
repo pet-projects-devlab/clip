@@ -109,10 +109,10 @@ private:
     const Kind m_kind;
 };
 
-const char* const takenOnPlasma = "Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято программой «other». Выберите другое в настройках системы или "
-                                  "назначьте сами сочетание для команды clip --quick.";
-const char* const takenOnX11 = "Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято другой программой. Назначьте в настройках системы своё "
-                               "сочетание для команды clip --quick.";
+const char* const takenOnPlasma = "Сочетание Ctrl+Alt+V («Быстрая вставка») занято программой «other».";
+const char* const takenOnX11 = "Сочетание Ctrl+Alt+V («Быстрая вставка») занято другой программой.";
+
+HotkeyState takenBy(const QString& owner, const QKeySequence& wanted) { return {.isTaken = true, .owner = owner, .wanted = wanted}; }
 
 // The part of Clip that talks to the desktop, here in the test, with the main window beside it.
 class WindowWithHotkeys : public RecordingWindow {
@@ -132,21 +132,14 @@ public:
     {
         return eventually([&] { return child("hotkeyTaken")->isVisible() && label("hotkeyTaken") == words; });
     }
-    QStringList menu(int chosen = -1)
+    // The one of the message, which leads to the page of the hotkeys.
+    void checkButton()
     {
-        click("menu");
-        auto* menu = window->findChild<QMenu*>();
-        REQUIRE(menu);
-        QStringList texts;
-        for (const QAction* action : menu->actions()) {
-            if (!action->isSeparator())
-                texts << action->text();
-        }
-        if (chosen >= 0)
-            menu->actions().at(chosen)->trigger();
-        menu->close();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        return texts;
+        CHECK(child<QPushButton>("hotkeyTakenButton")->text() == u"Выбрать другое");
+        const QSignalSpy wanted(window.get(), &MainWindow::settingsWanted);
+        click("hotkeyTakenButton");
+        REQUIRE(wanted.size() == 1);
+        CHECK(wanted.first().first().value<SettingsPage>() == SettingsPage::Hotkeys);
     }
 
     std::unique_ptr<Hotkeys> hotkeys;
@@ -186,7 +179,7 @@ TEST_CASE("Combination taken on Plasma")
     WindowWithHotkeys test(makePlasmaHotkeys(Wording(Language::Russian)));
     qunsetenv("XDG_CONFIG_HOME");
     CHECK(test.tells(takenOnPlasma));
-    CHECK(test.child("hotkeyTakenButton")->isVisible());
+    test.checkButton();
     CHECK(test.hotkeys->state(Function::History).works == defaultHotkey(Function::History));
 }
 
@@ -635,7 +628,7 @@ TEST_CASE("Combination taken on X11")
     Settings settings(file.path());
     WindowWithHotkeys test(makeX11Hotkeys(settings));
     CHECK(test.tells(takenOnX11));
-    CHECK_FALSE(test.child("hotkeyTakenButton")->isVisible());
+    test.checkButton();
     QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
     const Desktop desktop(false);
     desktop.press({"ctrl+alt+v"});
@@ -649,17 +642,20 @@ TEST_CASE("Message about a combination is dismissed")
 {
     auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
     PlayedHotkeys& hotkeys = *played;
-    hotkeys.quick = {{}, true, "other"};
+    hotkeys.quick = takenBy("other", defaultHotkey(Function::Quick));
     WindowWithHotkeys test(std::move(played));
     CHECK(test.tells(takenOnPlasma));
     for (const bool dark : {true, false}) {
         test.scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
         CHECK(test.child("hotkeyTaken")->palette().color(QPalette::WindowText) == coloursOf(dark).later);
     }
-    hotkeys.history = {{}, true, "R&D <b>tools</b>"};
+    hotkeys.history = takenBy("R&D <b>tools</b>", QKeySequence("Meta+B"));
+    hotkeys.plain = takenBy({}, QKeySequence("Meta+Shift+V"));
+    hotkeys.pause = {.isTaken = true, .wanted = QKeySequence("Meta+B"), .holder = Function::History};
     emit hotkeys.changed();
-    CHECK(test.tells(QString(takenOnPlasma) + "\nСочетание Ctrl+Alt+H («Вся история») уже занято программой «R&D <b>tools</b>». Выберите другое в "
-                                              "настройках системы или назначьте сами сочетание для команды clip."));
+    CHECK(test.tells(QString(takenOnPlasma) + "\nСочетание Win+B («Открыть всю историю») занято программой «R&D <b>tools</b>»."
+                                              "\nСочетание Win+Shift+V («Вставить без оформления») занято другой программой."
+                                              "\nСочетание Win+B («Приостановить или возобновить запись») занято: в Clip это «Открыть всю историю»."));
     test.click("hotkeyTakenDismiss");
     CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
     test.window->close();
@@ -669,51 +665,132 @@ TEST_CASE("Message about a combination is dismissed")
     CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
 }
 
-TEST_CASE("Menu names the hotkeys")
+namespace {
+
+// The whole Clip in this process, on X11, with these settings.
+class ClipHere {
+public:
+    explicit ClipHere(const QByteArray& written, const QString& platform = {})
+    {
+        qputenv("XDG_RUNTIME_DIR", m_runtime.path().toUtf8());
+        if (!written.isEmpty())
+            settings.write(written);
+        Recording::Settings recording;
+        recording.recorder = QStringLiteral(CLIP_RECORDER);
+        recording.platform = platform;
+        recording.adoptMs = 0;
+        prepare(m_file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a", 1))); });
+        app = std::make_unique<ClipApp>(m_file.path(), Language::Russian, recording, settings.path());
+        REQUIRE(app->start() == ClipApp::Start::Running);
+        REQUIRE(eventually([&] { return app->window().isUpToDate() && app->window().isActiveWindow(); }, 10'000));
+    }
+    QStringList told() const
+    {
+        QStringList result;
+        for (const PlayedNotifications::Told& one : notifications.told)
+            result << one.title;
+        return result;
+    }
+
+    const Desktop desktop{false};
+    const SettingsFile settings;
+    const PlayedNotifications notifications;
+
+private:
+    const QTemporaryDir m_runtime;
+    const HistoryFile m_file;
+
+public:
+    std::unique_ptr<ClipApp> app;
+};
+
+const char* const pauseSet = "[hotkeys]\npauseKeys=Ctrl+Meta+J\n";
+
+} // namespace
+
+TEST_CASE("Message goes when another one is chosen")
 {
-    SECTION("on Plasma")
+    OtherProgram other(thisProgram(), {"--x11-hotkey"});
+    other.waitForOutput();
+    REQUIRE(other.output() == "has\n");
+    const ClipHere test({});
+    MainWindow& window = test.app->window();
+    const auto* message = window.findChild<QLabel*>("hotkeyTaken");
+    REQUIRE(eventually([&] { return message->isVisible(); }));
+    window.findChild<QPushButton*>("hotkeyTakenButton")->click();
+    REQUIRE(eventually([&] { return test.app->settingsWindow() && test.app->settingsWindow()->isActiveWindow(); }));
+    auto* field = test.app->settingsWindow()->findChild<QPushButton*>("quickKeys");
+    REQUIRE(field);
+    CHECK(field->isVisible());
+    QTest::mouseClick(field, Qt::LeftButton);
+    test.desktop.press({"meta+b"});
+    CHECK(eventually([&] { return field->text() == u"Win+B"; }));
+    CHECK_FALSE(message->isVisible());
+    test.app->settingsWindow()->close();
+    test.desktop.press({"meta+b"});
+    CHECK(eventually([&] { return std::ranges::any_of(QApplication::topLevelWidgets(), [](const QWidget* one) { return one->isVisible() && one->inherits("clip::app::QuickWindow"); }); }));
+}
+
+TEST_CASE("Pause by a hotkey")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland, plasma);
+    const WrittenSettings written("hotkeys/pauseKeys", "Meta+Ctrl+J"); // Plasma does not look there
+    PastingClip test(desktop, {"alpha"}, {}, written.environment());
+    if (isWayland)
+        setInPlasma("pause-recording", QKeySequence("Meta+Ctrl+J"));
+    const Field field(desktop);
+    desktop.press({"meta+ctrl+j"});
+    CHECK(test.tells("Запись приостановлена"));
     {
-        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
-        PlayedHotkeys& hotkeys = *played;
-        WindowWithHotkeys test(std::move(played));
-        hotkeys.quick.works = QKeySequence("Meta+B");
-        emit hotkeys.changed();
-        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Вставить без оформления: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"});
-        // There is no systemsettings here.
-        test.menu(0);
-        CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
-        CHECK(test.label("changeFailed") == u"Не удалось открыть настройки системы.");
+        const Offering offer({"--text", "while paused"});
+        QTest::qWait(1'000);
     }
-    SECTION("on X11")
+    desktop.press({"meta+ctrl+j"});
+    CHECK(eventually([&] { return test.told() == QStringList{"Запись приостановлена", "Запись возобновлена"}; }));
+    CHECK(test.notifications.told.last().replaced == 1);
+    CHECK(test.clip.records("after it"));
+    CHECK(test.clip.has({"after it", "alpha"}));
+}
+
+TEST_CASE("Hotkey ends a pause with an end")
+{
+    const ClipHere test(pauseSet);
+    Recording& recording = test.app->recording();
+    REQUIRE(eventually([&] { return recording.state() == Recording::State::On; }));
+    recording.pauseFor(std::chrono::minutes(5));
+    REQUIRE(recording.pausedUntil());
+    test.desktop.press({"meta+ctrl+j"});
+    CHECK(eventually([&] { return recording.state() == Recording::State::On; }));
+    CHECK_FALSE(recording.pausedUntil());
+    CHECK(eventually([&] { return test.told() == QStringList{"Запись возобновлена"}; }));
+}
+
+TEST_CASE("Pause by a hotkey when nothing can be recorded")
+{
+    SECTION("the desktop is not supported")
     {
-        WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::X11));
-        CHECK(test.menu(2).value(2) == u"Вставить без оформления: не задано");
-        CHECK(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.label("hotkeyHelp")
-              == u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду clip --paste-plain.");
+        const ClipHere test(pauseSet, "offscreen");
+        REQUIRE(eventually([&] { return test.app->recording().state() == Recording::State::Unsupported; }, 10'000));
+        test.desktop.press({"meta+ctrl+j"});
+        CHECK(eventually([&] { return test.told() == QStringList{"Запись на этом рабочем столе не поддерживается"}; }));
+        CHECK_FALSE(test.app->recording().isPaused());
     }
-    SECTION("on GNOME")
+    SECTION("the disk is full")
     {
-        const bool isConnected = GENERATE(true, false); // to the extension
-        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Gnome);
-        if (!isConnected)
-            played->quick = played->history = {};
-        WindowWithHotkeys test(std::move(played));
-        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
-        CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.menu(0) == (isConnected ? QStringList{"Быстрая вставка: Ctrl+Alt+V", "Вся история: Ctrl+Alt+H", "Скрыть просмотр", "Настройки…", "Завершить Clip"}
-                                           : QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"}));
-        CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
-    }
-    SECTION("in another session of Wayland")
-    {
-        WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::None));
-        static_cast<PlayedHotkeys&>(*test.hotkeys).quick = static_cast<PlayedHotkeys&>(*test.hotkeys).history = {};
-        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
-        CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"});
-        CHECK(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
+        const ClipHere test(pauseSet);
+        REQUIRE(eventually([&] { return test.app->recording().state() == Recording::State::On; }));
+        test.app->service().failNext(StoreError::DiskFull, 1'000);
+        const Offering offer({"--text", "x"});
+        REQUIRE(eventually([&] { return test.app->recording().state() == Recording::State::NotWorking; }, 10'000));
+        test.desktop.press({"meta+ctrl+j"});
+        CHECK(eventually([&] { return test.told() == QStringList{"Запись приостановлена"}; }));
+        CHECK(test.app->recording().isPaused());
+        test.desktop.press({"meta+ctrl+j"});
+        CHECK(eventually([&] { return test.told().size() == 2; }));
+        CHECK(test.told().last() == u"Запись не работает: на диске нет места");
+        test.app->service().failNext(StoreError::DiskFull, 0);
     }
 }
 
@@ -721,7 +798,8 @@ TEST_CASE("Longest message about a combination fits into the smallest window")
 {
     for (const Language language : {Language::Russian, Language::English}) {
         auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Plasma);
-        played->quick = played->history = {{}, true, "A program with an unusually long name for its settings"};
+        const QString owner = "A program with an unusually long name for its settings";
+        played->quick = played->history = played->plain = played->pause = takenBy(owner, QKeySequence("Meta+Ctrl+Alt+M"));
         WindowWithHotkeys test(std::move(played), language);
         test.window->resize(test.window->minimumSize());
         QTest::qWait(100);
@@ -920,12 +998,10 @@ TEST_CASE("Hotkey for pasting without formatting")
         WindowWithHotkeys test(makePlasmaHotkeys(Wording(Language::Russian)));
         qunsetenv("XDG_CONFIG_HOME");
         REQUIRE(eventually([&] { return !test.hotkeys->state(Function::History).works.isEmpty(); }));
-        CHECK(test.menu().value(2) == u"Вставить без оформления: не задано");
         CHECK(test.hotkeys->state(Function::Plain) == HotkeyState());
         CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
         setInPlasma("paste-plain", keys);
         CHECK(eventually([&] { return test.hotkeys->state(Function::Plain).works == keys; }));
-        CHECK(test.menu().value(2) == u"Вставить без оформления: Meta+Shift+V");
         CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
     }
     // Plasma keeps it for the real one.

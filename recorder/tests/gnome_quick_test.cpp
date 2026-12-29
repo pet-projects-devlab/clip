@@ -627,8 +627,7 @@ TEST_CASE("Combination taken on GNOME")
         const auto* message = window.findChild<QLabel*>("hotkeyTaken");
         REQUIRE(message);
         CHECK(eventually([&] { return message->isVisible(); }));
-        CHECK(message->text() == u"Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято другой программой. Назначьте в настройках системы своё "
-                                 u"сочетание для команды clip --quick.");
+        CHECK(message->text() == u"Сочетание Ctrl+Alt+V («Быстрая вставка») занято другой программой.");
         CHECK(hotkeys->state(Function::History).works == defaultHotkey(Function::History));
         desktop.stop();
         CHECK(hotkeys->state(Function::History) == HotkeyState{.wanted = defaultHotkey(Function::History)});
@@ -863,6 +862,22 @@ TEST_CASE("Combination entered on GNOME")
         CHECK(opensQuick({Win, Ctrl, V}));
         CHECK_FALSE(opensQuick({Ctrl, Alt, V}));
     }
+}
+
+TEST_CASE("Pause by a hotkey on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + settingsWith("[hotkeys]\npauseKeys=Ctrl+Meta+J"));
+    REQUIRE(user.hasHotkeys());
+    const GnomeWindow program(shell, editor);
+    user.press({Win, Ctrl, J});
+    CHECK(user.isTold({"Запись приостановлена"}));
+    CHECK_FALSE(clip.records("while paused"));
+    user.press({Win, Ctrl, J});
+    CHECK(eventually([&] { return user.told().contains("Запись возобновлена"); }));
+    CHECK(clip.records("after it"));
+    CHECK(clip.has({"after it", "alpha"}));
 }
 
 TEST_CASE("Small window in front on GNOME")
