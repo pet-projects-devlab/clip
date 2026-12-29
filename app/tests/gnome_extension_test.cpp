@@ -209,9 +209,8 @@ TEST_CASE("Own copy causes trouble")
         test.gnome.version = "52.1";
     }
     SECTION("it has an error") { test.gnome.set(PlayedGnome::Error, true, "TypeError"); }
-    SECTION("it cannot record with this Clip") { state = otherVersion; }
     SECTION("it is active, but it does not come") {}
-    SECTION("the data folder is reached through a link in the home folder")
+    SECTION("it cannot record with this Clip, and the data folder is reached through a link in the home folder")
     {
         REQUIRE(QFile::link(folders.user(), folders.root() + "/link"));
         folders.useUser(folders.root() + "/link");

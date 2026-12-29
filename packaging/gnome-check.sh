@@ -70,7 +70,8 @@ updated() {
   [ "$(clip --version | sed 's/.* //')" = "$version" ] || { echo "installed is $(clip --version)"; return 1; }
   says "'version-name': <'0.0.1'>" "'state': <1.0>" || return
   sleep 5
-  copy_and_look "copied after the update" && [ "$(times "copied beside GNOME")" = 1 ]
+  copy_and_look "copied after the update" && [ "$(times "copied beside GNOME")" = 1 ] || return
+  want next && [ -e "$folder/next-loads" ]      # root starts another Shell, which has to load the new extension
 }
 removed() {
   local clip; clip=$(running clip) || return

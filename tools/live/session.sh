@@ -137,10 +137,10 @@ END
     [ -n "$(echo 'pgrep -x gnome-shell' | in_machine)" ] || log_in_again ;;
   packages)
     [ $# = 2 ] || [ $# = 3 ] || usage
+    for name; do [ -f "$name/install.sh" ] || usage; done
     { echo 'rm -rf ~/packages'
       for name in earlier new handed; do
         [ $# -gt 0 ] || break
-        [ -f "$1/install.sh" ] || usage
         echo "mkdir -p ~/packages/$name; base64 -d <<END | tar -x -C ~/packages/$name"; tar -c -C "$1" . | base64; echo END; shift
       done; } | in_machine || exit
     in_machine <<'END'
@@ -148,7 +148,7 @@ if command -v dnf >/dev/null; then
   sudo dnf install -y -q python3-evdev python3-pillow wl-clipboard kate spectacle 2>&1 | tail -n 3
 else
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-evdev python3-pil wl-clipboard \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-evdev python3-pil wl-clipboard python3-gi gir1.2-atspi-2.0 \
     $(pgrep -x gnome-shell >/dev/null || echo kate kde-spectacle) 2>&1 | tail -n 3
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null

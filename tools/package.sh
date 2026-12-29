@@ -204,7 +204,7 @@ make_folder() {              # everything that is handed over, from packages of 
 }
 
 still_fits() {               # the package of the newest folder on the systems whose Qt and GNOME can change
-  local system release image recipe container part moves words from file work rc bad= gnome= entries entry noticed=
+  local system release image recipe container part moves words from file work rc bad= gnome= broken= step entries entry noticed=
   # Only a folder that was put together; one for tests if there is no other.
   from=$(ls "$dist"/clip-*/SHA256SUMS 2>/dev/null | sed 's,/SHA256SUMS$,,' | sort -V)
   from=$(grep -v -- '-test$' <<< "$from" | grep . || cat <<< "$from")
@@ -233,14 +233,17 @@ still_fits() {               # the package of the newest folder on the systems w
       *) return $rc ;;
     esac
     [ "$action" != played ] || continue
-    check_step fits-gnome "$work/fits"; rc=$?
-    case $rc in 0) ;; 1) gnome+="${gnome:+, }$words" ;; *) return $rc ;; esac
+    # Where the package does not fit, it would not record beside GNOME either, for another reason.
+    step=fits-gnome; [ $rc = 0 ] || step=names-gnome
+    check_step $step "$work/fits"; rc=$?
+    case $rc in 0) ;; 1) gnome+="${gnome:+, }$words" ;; 2) broken+="${broken:+, }$words" ;; *) return $rc ;; esac
   done
   if [ -n "$gnome" ]; then
-    echo "On $gnome Clip's extension does not fit the GNOME that is there now. A new build of the package does not help."
+    echo "On $gnome Clip's extension does not name the GNOME that is there now. A new build of the package does not help."
     echo "What to do: gnome/README.md"
   fi
-  [ -n "$bad" ] || { [ -z "$gnome" ]; return; }
+  [ -z "$broken" ] || echo "On $broken the extension names the GNOME that is there, but nothing was recorded beside it: see above. This is a fault to repair."
+  [ -n "$bad" ] || { [ -z "$gnome$broken" ]; return; }
   echo "What to do: build a new package for$bad and tell the users of these systems:"
   echo "  git checkout v${from##*/clip-}; tools/package.sh --refresh --revision <n+1>$bad"
   echo "More in the header of tools/package.sh."

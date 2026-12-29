@@ -6,7 +6,8 @@
 #   record    the installed Clip in a headless Plasma session
 #   update    install.sh installs, updates and goes back while Clip runs, on Debian for two users; then the package is removed
 #   gnome     the installed extension beside the GNOME Shell of the system, with an update and a removal while it runs
-#   fits-gnome  does the extension of such a package name the GNOME of the system, and does it record there?
+#   names-gnome  does the extension of such a package name the GNOME of the system?
+#   fits-gnome   the same, and does it record there? Exit code 2: it names it, but it does not work.
 #   fits      both in short, for a package that was built some time ago. If there is also a folder played/ with a package of
 #             Debian, its programs take the place of the installed ones: they do not fit, and the check has to notice it.
 # Prints "PASS: <scenario>" or "FAIL: <scenario>". Exit codes: 0, 1 a check failed, 70 the system could not be prepared.
@@ -281,14 +282,17 @@ step_gnome() {
 
   asked() { [ -e "$talk/want-$1" ] || ! kill -0 $session 2>/dev/null; }
   until_true 300 asked update && [ -e $talk/want-update ] || { wait $session; failed=1; return; }
-  quietly update_to "$new" || fail "Update beside a running GNOME"
+  quietly update_to "$new"               # whether it worked is seen by the session: other files, another version
   touch $talk/done-update
-  until_true 300 asked remove && [ -e $talk/want-remove ] || { wait $session; failed=1; return; }
+  until_true 300 asked next && [ -e $talk/want-next ] || { wait $session; failed=1; return; }
   # A Shell that starts now has the new extension; the first one still runs.
-  beside_gnome loads "$late" || { echo "the next GNOME Shell does not load the new extension"; fail "Update beside a running GNOME"; }
-  quietly remove_clip || fail "$last"
+  # The session waits with its word about the update until this file says how that went.
+  if beside_gnome loads "$late"; then touch $talk/next-loads; else echo "the next GNOME Shell does not load the new extension"; fi
+  touch $talk/done-next
+  until_true 60 asked remove && [ -e $talk/want-remove ] || { wait $session; failed=1; return; }
+  quietly remove_clip; local removed=$?
   touch $talk/done-remove
-  if wait $session && beside_gnome gone; then pass "$last"; else fail "$last"; fi
+  if wait $session && [ $removed = 0 ] && beside_gnome gone; then pass "$last"; else fail "$last"; fi
   [ "${ID-}" != fedora ] || if notices_newer_gnome; then pass "System has a newer GNOME"; else fail "System has a newer GNOME"; fi
 }
 
@@ -297,11 +301,12 @@ names_gnome() {              # names_gnome <version>: does the installed extensi
   [[ ", $list," == *", ${number:-none},"* ]] || { echo "GNOME $number is not one that the extension names: $list"; return 1; }
 }
 notices_newer_gnome() {      # a GNOME that the extension does not name is played by taking its number out of the installed list
-  local number said; number=$(gnome_version) number=${number%%[!0-9]*}
+  local number said next; number=$(gnome_version) number=${number%%[!0-9]*}
   quietly install_bare "$new" || return
-  names_gnome "$(gnome_version)" && names_gnome 48.beta || { echo "a GNOME that is named was not found"; return 1; }
-  sed -i "s/, \"$number\"//" $extension/metadata.json
-  for number in "$(gnome_version)" 52.beta 52~rc-1 5; do
+  names_gnome "$(gnome_version)" && names_gnome "$number.beta" || { echo "a GNOME that is named was not found"; return 1; }
+  next=$(($(supported_gnome $extension/metadata.json | tr ',' '\n' | sort -n | tail -n 1) + 1))
+  sed -i "s/, \"$number\"//; s/\"$number\", //" $extension/metadata.json
+  for number in "$(gnome_version)" $next.beta $next~rc-1 ${next%?}; do
     said=$(names_gnome "$number") && { echo "GNOME $number is not named, and nothing noticed it"; return 1; }
     [[ $said == *"GNOME ${number%%[!0-9]*} "* ]] || { echo "the version is not in: $said"; return 1; }
   done
@@ -318,14 +323,20 @@ step_fits() {
   in_session; case $? in 0) ;; 70) return 70 ;; *) failed=1 ;; esac
 }
 
-step_fits-gnome() {          # like fits, but beside GNOME: a new build of the package would not help here
+step_names-gnome() {
   quietly prepare || return 70
   quietly install_bare "$new" || { echo "the package cannot be installed, so GNOME was not looked at"; return; }
   [ -e $extension/metadata.json ] || { echo "this package has no extension, so GNOME was not looked at"; return; }
   quietly install_gnome || return 70
   names_gnome "$(gnome_version)" || { fail "System has a newer GNOME"; return; }
+  echo "GNOME $(gnome_version) is named"
+}
+step_fits-gnome() {          # like fits, but beside GNOME
+  step_names-gnome || return
+  [ $failed = 0 ] && command -v gnome-shell >/dev/null || return 0
   user_beside_gnome || return
-  if CLIP_SHELL_OFF=1 beside_gnome records; then echo "GNOME $(gnome_version): fits"; else echo "GNOME $(gnome_version): the extension does not work"; failed=1; fi
+  CLIP_SHELL_OFF=1 beside_gnome records || return 2
+  echo "GNOME $(gnome_version): Clip records there"
 }
 
 case ${1-} in

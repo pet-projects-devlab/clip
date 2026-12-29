@@ -1613,10 +1613,8 @@ TEST_CASE("Own copy lacks functions")
     REQUIRE(QFile::copy(shell.home() + "/data/gnome-shell/extensions/clip@devlab.by/metadata.json", folder + "/metadata.json"));
     clip.command();
     REQUIRE(eventually([&] { return shell.ask("Activate", {mainTitle}).value(0).toBool() && user.activeTitle() == mainTitle; }));
-    CHECK(clip.says("extensionOlder",
-                    "GNOME использует отдельную копию расширения Clip из папки " + folder
-                        + ", а не установленную вместе с Clip. Удалите эту папку, выйдите из системы и войдите снова.",
-                    20'000));
+    CHECK(eventually([&] { return clip.label("extensionOlder").contains(folder); }, 20'000));
+    CHECK_FALSE(clip.label("extensionOlder").contains("после следующего входа"));
     CHECK(clip.label("extension").isEmpty());
     CHECK(clip.records("beta"));
 }

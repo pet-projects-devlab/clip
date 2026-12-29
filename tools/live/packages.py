@@ -221,7 +221,7 @@ def removed():
     after_removal('')
 
 
-def after_removal(name='after the next login: '):
+def after_removal(name='after the next login: ', since='-3min'):
     known = note()
     settings = pathlib.Path.home() / '.config/clip/clip.conf'
     say(f'{name}the settings are unchanged', (settings.read_text() if settings.exists() else None) == known['settings'])
@@ -230,7 +230,7 @@ def after_removal(name='after the next login: '):
     say(f'{name}all {len(known["content"])} entries are there', bool(known['content']))
     say(f'{name}nothing of Clip runs', not pids('clip') and not pids('clip-recorder'))
     if name:
-        lines = [line for line in output('journalctl', '--user', '-b', '-o', 'cat', '--since', '-3min').splitlines() if ('clip.Clip' in line or '/usr/bin/clip' in line)
+        lines = [line for line in output('journalctl', '--user', '-b', '-o', 'cat', '--since', since).splitlines() if ('clip.Clip' in line or '/usr/bin/clip' in line)
                  and ': Consumed ' not in line]  # what the last session has used is no error
         say(f'{name}the desktop reports no error about it', not lines, lines[:3])
 

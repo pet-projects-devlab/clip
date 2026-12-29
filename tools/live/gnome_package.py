@@ -5,6 +5,7 @@
 
 Clip runs here as the package installs it: started by the desktop, with the times of real life and without clip-offer.
 A lost or doubled entry, or a paste in a wrong window, ends the run at once (exit 3)."""
+import os
 import pathlib
 import re
 import shutil
@@ -42,6 +43,10 @@ def now():
     return time.strftime('%Y-%m-%d %H:%M:%S')
 
 
+def shell():
+    return output('pgrep', '-xo', '-u', str(os.getuid()), 'gnome-shell')  # the login screen has one too
+
+
 def note(**values):
     return packages.note(**values)
 
@@ -63,12 +68,12 @@ def shows(words):
 
 def shell_is_quiet(name):
     """The Shell is the one of this login, and has complained about nothing since the step began."""
-    say(f'{name}: the Shell goes on and complains about nothing', output('pgrep', '-xo', 'gnome-shell') == note()['shell'] and not gnome.complaints(note()['since']),
+    say(f'{name}: the Shell goes on and complains about nothing', shell() == note()['shell'] and not gnome.complaints(note()['since']),
         gnome.complaints(note()['since']))
 
 
 def begin():
-    note(since=now(), shell=output('pgrep', '-xo', 'gnome-shell'))
+    note(since=now(), shell=shell())
 
 
 def install(folder, answers=None):
@@ -245,11 +250,13 @@ def version_told():
     say('a script that lacks GNOME 50 asks, and installs nothing after a no', result.returncode != 0 and 'GNOME 50' in said
         and packages.installed() == packages.version_of('new'), said.strip()[-300:])
     file = next((FOLDERS / 'new').glob('clip*'))
-    begun = time.monotonic()
     subprocess.run(['sudo', 'apt-get', '-y', '-qq', 'install', '--reinstall', str(file)], capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    begun = time.monotonic()
     say('the list has GNOME 50 again', '"50"' in gnome.METADATA.read_text())
     gnome.open_window()
-    say('the window asks for a new login', wait(shows(UPDATED), 15), f'{time.monotonic() - begun:.0f} s after the start of the installation')
+    came = wait(shows(UPDATED), 15)
+    took = time.monotonic() - begun
+    say('within 15 seconds after the installation the window asks for a new login', came and took <= 15, f'{took:.0f} s')
     picture('package-version-installed')
     gnome.close_window()
 
@@ -269,18 +276,21 @@ def gone():
     begin()
     say('the new Shell does not know the extension', '{}' in info(), info()[:80])
     say('its name is still among those that are on', gnome.UUID in output('gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'))
-    packages.after_removal()
     since = output('ps', '-o', 'lstart=', '-p', note()['shell'])
     start = time.strftime('%Y-%m-%d %H:%M:%S', time.strptime(since, '%a %b %d %H:%M:%S %Y')) if since else note()['since']
+    packages.after_removal(since=start)
     say('and complains about nothing', not gnome.complaints(start), gnome.complaints(start))
 
 
 def handed():
     """From 0.9.0, which has no extension, as somebody has it who was given it before."""
     begin()
-    install('handed', 'да\n' * 3)
+    install('handed', 'да\n' + 'y\n' * 5)  # the script about GNOME, then apt
     check.start_from_menu()
     say('0.9.0 runs', wait(packages.is_current, 10))
+    gnome.open_window()  # an open window would hold the new version back
+    gnome.close_window()
+    say('its window is closed', quick.shown() == [], quick.shown())
     say('GNOME does not know an extension', '{}' in info())
     process = pids('clip')
     good, said = install('new')
