@@ -180,6 +180,64 @@ TEST_CASE("Locked screen is not trouble")
     CHECK(test.notifications.told.isEmpty());
 }
 
+TEST_CASE("Older extension is noticed only while everything else works")
+{
+    GnomeTest test;
+    test.settings.olderMs = 500;
+    test.start();
+    const auto isTold = [&] { return test.child("extensionOlder")->isVisible(); };
+    QTest::qWait(700);
+    CHECK_FALSE(isTold()); // not on GNOME
+    CHECK_FALSE(test.recording->isExtensionOlder());
+
+    SECTION("the extension connects in time, and later never again")
+    {
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        test.recording->setDesktopConnected(true);
+        QTest::qWait(700);
+        CHECK_FALSE(isTold());
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        CHECK_FALSE(isTold());
+        CHECK(eventually([&] { return isTold(); }, 1'000));
+        CHECK(test.recording->isExtensionOlder());
+        CHECK(test.label("recordingState") == u"Запись включена");
+        test.recording->setPaused(true);
+        CHECK(isTold());
+        test.recording->setDesktopConnected(true); // after the next login, or it only took long
+        CHECK_FALSE(isTold());
+        CHECK_FALSE(test.recording->isExtensionOlder());
+    }
+    SECTION("the screen is locked")
+    {
+        test.recording->setDesktopConnected(false);
+        QTest::qWait(300);
+        test.gnome.set(PlayedGnome::Inactive, true);
+        test.send(waiting);
+        QTest::qWait(1'000);
+        CHECK_FALSE(isTold());
+        test.gnome.set(PlayedGnome::Active, true);
+        test.send(recordingAgain);
+        QTest::qWait(300);
+        CHECK_FALSE(isTold()); // the time begins anew
+        test.recording->setDesktopConnected(true);
+        QTest::qWait(700);
+        CHECK_FALSE(isTold());
+    }
+    SECTION("it is told once")
+    {
+        test.recording->setDesktopConnected(false);
+        REQUIRE(eventually([&] { return isTold(); }, 1'500));
+        QTest::mouseClick(test.child("extensionOlderDismiss"), Qt::LeftButton);
+        CHECK_FALSE(isTold());
+        test.recording->setPaused(true);
+        test.recording->setPaused(false);
+        CHECK_FALSE(isTold());
+        CHECK(test.recording->isExtensionOlder());
+    }
+}
+
 TEST_CASE("No notification when it is not wanted")
 {
     GnomeTest test;
@@ -248,10 +306,147 @@ TEST_CASE("Notification names the reason and opens the window")
     CHECK(test.notifications.told.size() == 1);
 }
 
+TEST_CASE("Recording fails without the icon")
+{
+    PlayedNotifications notifications;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    test.window->close();
+    std::unique_ptr<TroubleNotification> notification;
+    const auto start = [&] {
+        notification.reset();
+        notification = std::make_unique<TroubleNotification>(*test.recording, *test.window, Wording(test.language), QDBusConnection::sessionBus(), 300);
+        notification->setTold(true);
+    };
+    const auto setFull = [&](bool isFull) {
+        test.service->failNext(StoreError::DiskFull, isFull ? 1'000 : 0);
+        if (isFull)
+            test.copy("text " + QString::number(QDateTime::currentMSecsSinceEpoch()));
+        REQUIRE(eventually([&] { return test.recording->trouble().has_value() == isFull; }));
+    };
+    start();
+    setFull(true);
+    REQUIRE(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(notifications.told.first().title == u"Clip не записывает скопированное");
+    CHECK(notifications.told.first().text == u"Запись не работает: на диске нет места");
+    const QSignalSpy opened(notification.get(), &TroubleNotification::openWanted);
+    notifications.choose("token-1");
+    REQUIRE(eventually([&] { return !opened.isEmpty(); }));
+    CHECK(opened.first().value(0).toString() == u"token-1");
+
+    setFull(false);
+    setFull(true);
+    QTest::qWait(700);
+    start(); // a new start in the same login
+    QTest::qWait(700);
+    CHECK(notifications.told.size() == 1);
+}
+
+TEST_CASE("Trouble that is not told")
+{
+    PlayedNotifications notifications;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    TroubleNotification notification(*test.recording, *test.window, Wording(test.language), QDBusConnection::sessionBus(), 400);
+    const auto setFull = [&](bool isFull) {
+        test.service->failNext(StoreError::DiskFull, isFull ? 1'000 : 0);
+        if (isFull)
+            test.copy("text " + QString::number(QDateTime::currentMSecsSinceEpoch()));
+        REQUIRE(eventually([&] { return test.recording->trouble().has_value() == isFull; }));
+    };
+    bool isTold = true; // by the last step, which shows that it would come
+    SECTION("paused, also with a full disk")
+    {
+        test.window->close();
+        notification.setTold(true);
+        test.recording->setPaused(true);
+        QTest::qWait(600);
+        test.recording->setPaused(false);
+        setFull(true);
+        test.recording->setPaused(true);
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        test.recording->setPaused(false);
+    }
+    SECTION("for a shorter time")
+    {
+        test.window->close();
+        notification.setTold(true);
+        for (int round = 0; round < 3; ++round) {
+            setFull(true);
+            QTest::qWait(150);
+            setFull(false);
+        }
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        setFull(true);
+    }
+    SECTION("while the window is visible")
+    {
+        notification.setTold(true);
+        setFull(true);
+        QTest::qWait(600);
+        test.window->close(); // it has shown it
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        isTold = false;
+    }
+    SECTION("shown by the window, and new trouble after it was closed")
+    {
+        notification.setTold(true);
+        setFull(true);
+        setFull(false);
+        test.window->close();
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        setFull(true);
+    }
+    SECTION("with the icon")
+    {
+        test.window->close();
+        setFull(true);
+        QTest::qWait(600);
+        notification.setTold(true);
+        notification.setTold(false); // on again during the wait
+        QTest::qWait(600);
+        CHECK(notifications.told.isEmpty());
+        notification.setTold(true); // switched off during the trouble
+    }
+    if (isTold)
+        CHECK(eventually([&] { return notifications.told.size() == 1; }));
+}
+
+TEST_CASE("Two kinds of trouble in one login")
+{
+    GnomeTest test;
+    test.gnome.set(PlayedGnome::Error, true, "x");
+    test.start();
+    test.window->close();
+    test.notification->setTold(true);
+    test.send(waiting);
+    REQUIRE(eventually([&] { return test.notifications.told.size() == 1; }));
+    QTest::qWait(500); // that of the extension alone is told by one
+    CHECK(test.notifications.told.size() == 1);
+    test.service->failNext(StoreError::DiskFull, 1'000);
+    test.copy("text");
+    REQUIRE(eventually([&] { return test.notifications.told.size() == 2; }));
+    CHECK(test.notifications.told.last().text == u"Запись не работает: на диске нет места");
+    const QSignalSpy opened(test.notification.get(), &TroubleNotification::openWanted);
+    test.notifications.choose("token-2");
+    CHECK(eventually([&] { return opened.size() == 1; }));
+    test.watch();
+    test.notification->setTold(true);
+    QTest::qWait(700);
+    CHECK(test.notifications.told.size() == 2);
+}
+
 TEST_CASE("Notices of the extension fit into the smallest window")
 {
     GnomeTest test;
     test.language = GENERATE(Language::Russian, Language::English);
+    test.settings.olderMs = 100;
     test.gnome.set(PlayedGnome::Error, true, QString(20, u'W') + ' ' + QString(200, u'W'));
     test.start();
     test.window->resize(test.window->minimumSize());
@@ -273,4 +468,10 @@ TEST_CASE("Notices of the extension fit into the smallest window")
     check(waiting);
     test.gnome.areAllOn = false;
     check(waiting);
+    test.recording->setDesktopConnected(false);
+    REQUIRE(eventually([&] { return test.child("extensionOlder")->isVisible(); }));
+    QTest::qWait(50);
+    const auto* older = test.child<Label>("extensionOlder");
+    CHECK(older->height() >= older->heightForWidth(older->width()));
+    CHECK(test.window->size() == test.window->minimumSize());
 }

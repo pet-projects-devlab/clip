@@ -16,6 +16,21 @@ clip_shell_tests(shell_test.js
     "Extension is switched off and on"
     "Desktop answers during slow and large copies"
     "Time for 63 MB")
+clip_shell_tests(desktop_test.js
+    "Class that is only a title"
+    "Clips come and go"
+    "Hotkeys for Clip"
+    "Windows for Clip"
+    "Reports about windows"
+    "Only own windows are brought forward"
+    "Request without a choice is refused"
+    "Extension stops between the keys"
+    "Paste function fails inside the Shell"
+    "Another window takes the keyboard before the last key arrives"
+    "Paste combination is free after every paste"
+    "Window without the shortcuts of the Shell"
+    "Quick paste is switched off and on")
+set_tests_properties("Windows for Clip" PROPERTIES ENVIRONMENT CLIP_SHELL_MONITORS=2)
 
 add_test(NAME "Installed extension" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/installed.sh ${CMAKE_COMMAND} ${CMAKE_BINARY_DIR}/gnome)
 set_tests_properties("Installed extension" PROPERTIES LABELS gnome)
@@ -35,6 +50,8 @@ clip_gjs_tests(watcher_test.js
     "Strange format names"
     "Fault inside the extension"
     "Watcher stops at once")
+clip_gjs_tests(paste_test.js
+    "Sequence of a paste")
 clip_gjs_tests(link_test.js
     "Extension connects and reports"
     "Changes while the recorder does not answer"
@@ -43,4 +60,8 @@ clip_gjs_tests(link_test.js
     "Content that changes around a reading"
     "Method that does not exist"
     "Recorder with another interface"
-    "Recorders come and go")
+    "Recorders come and go"
+    "Process on the other side")
+clip_gjs_tests(process_test.js
+    "Command line of Mono in the extension"
+    "Process in the extension")

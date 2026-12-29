@@ -1,5 +1,6 @@
 #pragma once
 
+#include "choosing.hpp"
 #include "history_service.hpp"
 #include "wording.hpp"
 
@@ -25,10 +26,13 @@ struct Desktop {
     int limitMs = 1'000; // no answer by then counts as refused
 };
 
-// Puts an entry on the clipboard and says, unless the context has gone, whether it is really there. Without formatting
-// only texts and links are copied; it means nothing for the rest.
-void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context, std::function<void(const CopyOutcome&)> callback,
+// Puts an entry on the clipboard and says, unless the context has gone, whether it is really there. The plain form
+// means something only for texts and links; the rest is always copied whole.
+void copyEntry(HistoryService& service, qint64 id, Form form, QObject* context, std::function<void(const CopyOutcome&)> callback,
                const Desktop& desktop = {});
+
+// Whether the entry that Clip has just offered is really on the clipboard. Not told if the context has gone.
+void confirmCopy(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback);
 
 QString copyFailure(const CopyOutcome& outcome, const Wording& wording);
 

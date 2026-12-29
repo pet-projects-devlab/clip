@@ -1,37 +1,17 @@
 #include "hotkey_field.hpp"
+#include "held_keys.hpp"
 
 #include <QApplication>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QRegularExpression>
 
-#include <xcb/xcb.h>
-
 #include <algorithm>
-#include <cstdlib>
 #include <utility>
 
 namespace clip::app {
 
 namespace {
-
-// Because Shift changes the meaning of a key.
-quint32 placeOf(const QKeyEvent& event)
-{
-    return event.nativeScanCode() != 0 ? event.nativeScanCode() : static_cast<quint32>(event.key()) | 0x8000'0000U;
-}
-
-// X11 repeats a held key as pairs of release and press, and a slow program can see the release alone.
-bool isStillDown(quint32 place)
-{
-    const auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
-    if (!x11 || place > 255)
-        return false;
-    xcb_connection_t* connection = x11->connection();
-    const std::unique_ptr<xcb_query_keymap_reply_t, decltype(&std::free)> keys(
-        xcb_query_keymap_reply(connection, xcb_query_keymap(connection), nullptr), &std::free);
-    return keys && (keys->keys[place / 8] >> (place % 8) & 1) != 0;
-}
 
 // The key as the modifier it is, or as it was called. With Shift the keymap calls Alt Meta, and where two modifiers switch the
 // layout, the second one has no name that Qt knows.
@@ -238,7 +218,7 @@ void HotkeyField::keyReleaseEvent(QKeyEvent* event)
 
 void HotkeyField::release(const QKeyEvent& event)
 {
-    if (event.isAutoRepeat() || !m_down.contains(placeOf(event)) || isStillDown(placeOf(event)))
+    if (event.isAutoRepeat() || !m_down.contains(placeOf(event)) || isKeyDownOnX11(placeOf(event)))
         return;
     m_down.erase(placeOf(event));
     refresh();

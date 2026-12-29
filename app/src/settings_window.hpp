@@ -2,6 +2,8 @@
 
 #include "controls.hpp"
 #include "entry_list.hpp"
+#include "general_page.hpp"
+#include "privacy_page.hpp"
 #include "retention.hpp"
 #include "wording.hpp"
 
@@ -15,7 +17,11 @@ namespace clip::app {
 class SettingsWindow : public QWidget {
     Q_OBJECT
 public:
-    SettingsWindow(Retention& retention, SchemeSource& scheme, const Wording& wording, const Clock& clock);
+    // What the sources name must live longer.
+    SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, SchemeSource& scheme, const Wording& wording,
+                   const Clock& clock);
+
+    void showPage(SettingsPage page);
 
     // Everything in the window, once more. Only while no dialog is open.
     void build();
@@ -30,14 +36,20 @@ protected:
 
 private:
     void updateLook();
+    void fillPage();
 
+    const GeneralPage::Sources m_sources;
     Retention& m_retention;
+    ProgramIcons& m_icons;
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Clock m_clock;
     Look m_look;
     QWidget* m_contents = nullptr;
     QScrollArea* m_page = nullptr;
+    QList<std::pair<Button*, SettingsPage>> m_items; // in the list at the side
+    SettingsPage m_shown = SettingsPage::General;
+    PrivacyPageState m_privacy;
 };
 
 } // namespace clip::app

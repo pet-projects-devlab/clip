@@ -1,5 +1,6 @@
 #include "entry_copy.hpp"
 #include "clipboard.hpp"
+#include "offered_entry.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -24,7 +25,9 @@ struct Question {
 };
 constexpr wl_callback_listener questionListener{Question::done};
 
-void confirm(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback)
+} // namespace
+
+void confirmCopy(QObject* context, const Desktop& desktop, const std::function<void(bool)>& callback)
 {
     auto* limit = new QTimer(context);
     limit->setSingleShot(true);
@@ -37,11 +40,9 @@ void confirm(QObject* context, const Desktop& desktop, const std::function<void(
     };
     QObject::connect(limit, &QTimer::timeout, limit, [finish] { finish(false); });
     limit->start(desktop.limitMs);
-    if (!desktop.ask([finish] { finish(QGuiApplication::clipboard()->ownsClipboard()); }))
+    if (!desktop.ask([finish] { finish(OfferedEntry::current() != nullptr); }))
         finish(false);
 }
-
-} // namespace
 
 bool askDesktop(std::function<void()> answered)
 {
@@ -60,7 +61,7 @@ bool askDesktop(std::function<void()> answered)
     return true;
 }
 
-void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context, std::function<void(const CopyOutcome&)> callback,
+void copyEntry(HistoryService& service, qint64 id, Form form, QObject* context, std::function<void(const CopyOutcome&)> callback,
                const Desktop& desktop)
 {
     service.copySource(id, context, [=, callback = std::move(callback)](const Result<Entry>& read) {
@@ -70,13 +71,16 @@ void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context,
         }
         const EntrySummary& entry = read.value().summary;
         const bool isText = entry.type == EntryType::Text || entry.type == EntryType::Link;
-        auto data = plain && isText ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
+        const bool isPlain = isText && form != Form::Whole;
+        auto data = isPlain ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
+        if (!data && form == Form::PlainIfPossible)
+            data = clipboardDataOf(read.value());
         if (!data) {
             callback({CopyOutcome::Result::NoPlainText, {}, entry});
             return;
         }
         QGuiApplication::clipboard()->setMimeData(data.release());
-        confirm(context, desktop, [callback, entry](bool isThere) {
+        confirmCopy(context, desktop, [callback, entry](bool isThere) {
             callback({isThere ? CopyOutcome::Result::Copied : CopyOutcome::Result::Refused, {}, entry});
         });
     });

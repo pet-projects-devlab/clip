@@ -40,7 +40,8 @@ int windowsOf(qint64 pid);
 // with those of tests that run at the same time.
 class RunningClip {
 public:
-    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter.
+    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter,
+    // and tells what its window shows.
     enum Program { Real, Quitting };
 
     explicit RunningClip(Program program = Real, const QStringList& settings = {}, const QString& installedIn = {})
@@ -51,6 +52,9 @@ public:
         const QString recorder = installedIn.isEmpty() ? QStringLiteral(CLIP_RECORDER) : installedIn + "/clip-recorder";
         for (const char* folder : {"bin", "config", "data", "runtime"})
             REQUIRE(QDir(m_folder.path()).mkdir(QString::fromLatin1(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        REQUIRE(QDir(m_folder.path()).mkpath("share/applications"));
+        QFile entry(m_folder.filePath("share/applications/org.clip.Clip.desktop")); // Clip only looks whether it is there
+        REQUIRE(entry.open(QIODevice::WriteOnly));
         REQUIRE(QFile::copy(original, clipProgram()));
         REQUIRE(QFile::copy(recorder, recorderProgram()));
         environment = QProcessEnvironment::systemEnvironment();
@@ -67,24 +71,30 @@ public:
     void end()
     {
         // Both at once, else the one that is left starts the other again.
-        for (int i = 0; i < 20 && !(clips() + recorders()).isEmpty(); ++i) {
-            for (const qint64 pid : clips() + recorders())
+        const auto all = [this] { // also those whose files have been replaced or removed
+            const QString gone = QStringLiteral(" (deleted)");
+            return clips() + recorders() + processesOf(clipProgram() + gone) + processesOf(recorderProgram() + gone);
+        };
+        for (int i = 0; i < 20 && !all().isEmpty(); ++i) {
+            for (const qint64 pid : all())
                 ::kill(static_cast<pid_t>(pid), SIGKILL);
             QTest::qWait(50);
         }
         process.waitForFinished();
     }
 
-    void start()
+    void start(const QStringList& arguments = {"--background"})
     {
         process.setProcessEnvironment(environment);
         process.setChildProcessModifier([] { // as in a system where crash dumps are off, but not for good
             const rlimit cores{0, 1};
             ::setrlimit(RLIMIT_CORE, &cores);
         });
-        process.start(clipProgram(), {"--background"});
+        // A file, because a pipe would end with this process, and with it a clip that the recorder starts and that writes to it.
+        process.setStandardErrorFile(m_folder.filePath("errors"), QIODevice::Append);
+        process.start(clipProgram(), arguments);
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
-        INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << process.readAllStandardError().toStdString());
+        INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << errors().toStdString());
         REQUIRE(isUp);
     }
 
@@ -100,9 +110,12 @@ public:
         // Qt gives the socket its final name only after it is open, and the system lists the first one.
         const QByteArray folder = ' ' + QFile::encodeName(environment.value("XDG_RUNTIME_DIR") + "/clip/");
         for (const QByteArray& line : bytesOf("/proc/net/unix").split('\n'))
-            connections += line.contains(folder) && !line.contains("extension.sock") && line.simplified().split(' ').value(5) == "03";
+            connections += line.contains(folder) && !line.contains("extension.sock") && !line.contains("window.sock") && line.simplified().split(' ').value(5) == "03";
         return connections == 1 && clips().size() == 1 && recorders().size() == 1;
     }
+
+    // What all of them have written to their error output.
+    QByteArray errors() const { return bytesOf(m_folder.filePath("errors")); }
 
     QString history() const { return m_folder.filePath("data/clip/history.db"); }
     // Whether both have ended, and stay so.
@@ -120,6 +133,7 @@ public:
         if (!QFile::exists(history()))
             return {};
         Database db(history(), SQLITE_OPEN_READWRITE);
+        sqlite3_busy_timeout(db.handle(), 5'000); // clip has the file for itself while it writes it anew
         QStringList result;
         Statement rows = db.prepare("SELECT title FROM entry WHERE deletion IS NULL ORDER BY position DESC");
         while (rows.step())

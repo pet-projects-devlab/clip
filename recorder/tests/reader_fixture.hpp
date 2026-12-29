@@ -17,14 +17,16 @@ public:
         limits << deadline.remainingTime();
     }
     void readSoFar(const NewEntry& entry) override { soFar = entry; }
-    void readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
+    void programsKnown(const QStringList& ids) override { programs << ids; }
+    Ended readingEnds(handover::ReadingResult result, const std::optional<NewEntry>& entry, bool isOnlyIfNew) override
     {
         results << result;
         if (!entry)
-            return;
+            return {};
         entries << *entry;
         onlyIfNew << isOnlyIfNew;
         REQUIRE(store->add(*entry));
+        return {static_cast<quint64>(entries.size())};
     }
     void problem(handover::ProblemKind kind) override { problems << kind; }
 
@@ -51,6 +53,7 @@ public:
     QList<NewEntry> entries;
     QList<bool> onlyIfNew;
     QList<handover::ProblemKind> problems;
+    QList<QStringList> programs;
 
 private:
     HistoryFile m_file;
@@ -73,6 +76,17 @@ public:
         content = answers;
         reportChange(change);
     }
+    // As when the program that has copied closes.
+    void empty()
+    {
+        content.clear();
+        reportChange({.emptied = true});
+    }
+    void catchUp() override
+    {
+        if (whileCatchingUp)
+            std::exchange(whileCatchingUp, {})();
+    }
 
     recorder::Offer offer() override
     {
@@ -86,9 +100,11 @@ public:
         requests << name;
         const auto answer = std::ranges::find(content, name, &Answer::name);
         REQUIRE(answer != content.end());
-        const recorder::Content result = answer->data.size() > maxBytes ? recorder::Content{recorder::Outcome::TooLarge, {}} : recorder::Content{answer->outcome, answer->data};
-        if (whileReading)
+        recorder::Content result = answer->data.size() > maxBytes ? recorder::Content{recorder::Outcome::TooLarge, {}} : recorder::Content{answer->outcome, answer->data};
+        if (whileReading) {
             std::exchange(whileReading, {})();
+            result.mayBeNext = mayBeNext;
+        }
         return result;
     }
 
@@ -96,10 +112,31 @@ public:
     recorder::Outcome offerOutcome = recorder::Outcome::Complete;
     QByteArrayList requests;
     std::function<void()> whileReading;
+    bool mayBeNext = false; // what was read when something happened meanwhile
+    std::function<void()> whileCatchingUp;
 };
 
 class MadeReading : public ReadingNotes {
 public:
+    enum Start { Now, Later }; // the reader begins
+
+    explicit MadeReading(Start when = Now)
+    {
+        if (when == Later)
+            return;
+        reader.setRules({.areRefillsRead = true});
+        reader.begin({});
+    }
+    // The number of the copy that is on the clipboard, 0 for none.
+    quint64 present() { return presentCopy().copy; }
+    recorder::PresentCopy presentCopy()
+    {
+        std::optional<recorder::PresentCopy> answer;
+        reader.askCurrent([&](const recorder::PresentCopy& present) { answer = present; });
+        REQUIRE(eventually([&] { return answer.has_value(); }));
+        return *answer;
+    }
+
     MadeClipboard clipboard;
     recorder::Reader reader{clipboard, *this};
 };
@@ -107,6 +144,12 @@ public:
 // The reader on the test display.
 class DisplayReading : public ReadingNotes {
 public:
+    DisplayReading() // what another test has left on the display is not read
+    {
+        reader.setRules({.areRefillsRead = true});
+        reader.begin({.paused = true});
+        reader.setPaused(false);
+    }
     // Waits until what was offered last has been read, whatever came of it.
     void wait(int count)
     {

@@ -69,6 +69,29 @@ export async function ask(bus, name, path, iface, method, args = null, fds = nul
     return values;
 }
 
+export const askShell = (iface, method, args) => ask(Gio.DBus.session, 'org.gnome.Shell', '/org/gnome/Shell', iface, method, args);
+// As GNOME does it for the lock screen.
+export const setExtension = on => askShell('org.gnome.Shell.Extensions', on ? 'EnableExtension' : 'DisableExtension',
+    new GLib.Variant('(s)', ['clip@devlab.by']));
+
+// A program with its input and output; it ends with its input.
+export class Program {
+    constructor(...command) {
+        this.process = Gio.Subprocess.new(command, Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        this.output = new Gio.DataInputStream({base_stream: this.process.get_stdout_pipe()});
+    }
+    async line() {
+        const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
+        return line;
+    }
+    retitle(title) {
+        this.process.get_stdin_pipe().write_all(`${title}\n`, null);
+    }
+    end() {
+        this.process.get_stdin_pipe().close(null);
+    }
+}
+
 function inTime(promise, ms) {
     return new Promise((resolve, reject) => {
         const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {

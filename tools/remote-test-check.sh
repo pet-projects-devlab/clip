@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks how tools/remote-test.sh shares the laptop: who may start beside whom, who waits, who is stopped.
+# Checks how tools/remote-test.sh and tools/package.sh share the laptop by tools/laptop.sh: who may start beside whom, who waits, who is
+# stopped.
 #   tools/remote-test-check.sh ["<check name>" ...]     these checks, or all
 # It runs in a container on the laptop, with stand-ins for podman, virsh and rsync, so that whatever it ends is its own.
 # Exit codes: those of tools/remote-test.sh; 1 a check failed, 64 no such check.
@@ -9,9 +10,9 @@ set -uo pipefail
 shift
 [ -e /run/.containerenv ] || { echo "The checks run only in a container." >&2; exit 64; }
 
-root=$(mktemp -d /tmp/check-XXXXXX) && cp -r tools "$root" && cd "$root" || exit 70
+root=$(mktemp -d /tmp/check-XXXXXX) && cp -r tools packaging CMakeLists.txt "$root" && cd "$root" || exit 70
 # The patience before a waiting run closes the door is minutes in real life.
-sed -i 's/^PATIENCE=[0-9]*/PATIENCE=2/' tools/remote-test.sh
+sed -i 's/^PATIENCE=[0-9]*/PATIENCE=2/' tools/laptop.sh
 mkdir bin
 cat > bin/virsh <<'S'
 #!/usr/bin/env bash
@@ -19,6 +20,7 @@ cat "$HOME/machines" 2>/dev/null
 exit 0
 S
 # "podman run" lasts as many seconds as the last word of its command says; "timing" in it asks for a second container.
+# A half of a full run asks for one too, and ends with the code in the file end-<checkout>-<build>, if there is one.
 cat > bin/podman <<'S'
 #!/usr/bin/env bash
 log() { echo "$*" >> "$HOME/log"; }
@@ -36,13 +38,21 @@ case $1 in
     seconds=${all##* } part=start
     case $all in
       *--alone) part=alone seconds=2 ;;
+      *--build-inside*) part=package seconds=2; mkdir -p "$HOME/clip-test/work/$key/out/new"; echo x > "$HOME/clip-test/work/$key/out/new/clip_new.deb" ;;
+      */packaging/check.sh*) part=check seconds=1 ;;
+      *--half)
+        [[ $all =~ --in-container\ ([a-z]+) ]]; part=${BASH_REMATCH[1]} seconds=2
+        ends=$(cat "$HOME/end-$key-$part" 2>/dev/null)
+        [ "${ends:-0}" -ge 125 ] || { mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/$part"; } ;;
+      *--full) seconds=2 ;;
       *timing*) mkdir -p "$HOME/clip-test/work/$key/build/alone"; echo x > "$HOME/clip-test/work/$key/build/alone/debug" ;;
     esac
-    [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
+    [[ $name =~ ^clip-run-[0-9]+$ ]] && [ ! -e "$HOME/running/$name" ] || exit 125
     echo "$key" > "$HOME/running/$name"
     log "$part $key $cpus"
+    [[ $all =~ --timeout=([0-9]+) ]]; echo "${BASH_REMATCH[1]-none}" >> "$HOME/limits"
     for ((i = 0; i < seconds * 10; i++)); do [ -e "$HOME/running/$name" ] || exit 137; sleep 0.1; done
-    rm "$HOME/running/$name"; log "end $key" ;;
+    rm "$HOME/running/$name"; log "end $key"; exit "${ends:-0}" ;;
 esac
 S
 cat > bin/rsync <<'S'
@@ -68,6 +78,12 @@ run() {                      # run <checkout> <what...>: start it in the backgro
   (bash "$stage/tools/remote-test.sh" --on-laptop "$key" "$stage" debug "$@" > "$HOME/$key.out" 2>&1; echo $? > "$HOME/$key.rc") 2>/dev/null &
   caller_of[$key]=$! started[$key]=$(start_time "$!")
 }
+run_packages() {             # run_packages <checkout> <system:release>: the same for tools/package.sh; its results are called <checkout>-package
+  local key=$1 stage; shift
+  stage=$(mktemp -d "$HOME/clip-test/work/.upload-XXXXXX"); cp -r "$root"/{tools,packaging,CMakeLists.txt} "$stage"
+  (bash "$stage/tools/package.sh" --on-laptop "$key" "$stage" state "" "" 1 "" build "$@" > "$HOME/$key-package.out" 2>&1
+    echo $? > "$HOME/$key-package.rc") 2>/dev/null &
+}
 declare -A caller_of started
 start_time() { [[ ${1-} =~ ^[0-9]+$ ]] && sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
 close_connection() {         # close_connection <checkout>: end the shell that stands for ssh, if it is still the noted one
@@ -91,7 +107,9 @@ order() {                    # order <line> <line> ...: the first time each appe
 
 checks=("three at once" "same checkout" "old script" "beside other projects" "with a Clip machine" "foreign clip container" "pause" "closed connection"
   "image build" "pause in an image build" "signals only its own"
-  "timing alone" "timing gets its turn" "machine starts in between")
+  "timing alone" "timing gets its turn" "machine starts in between"
+  "full run in two halves" "second half waits" "failed and cut halves" "pause in the second half"
+  "Laptop is paused or busy" "packages beside a test run" "time limit")
 check() {
   case $1 in
     "three at once")         # 4 for a lone run, 3 for each of several; the fourth finds no place
@@ -128,7 +146,7 @@ check() {
         { kill -0 "$other" || { echo "  somebody else's process was ended"; return 1; }; } && kill "$other" ;;
     "signals only its own")  # nothing, itself, the first process, no number, a list, and somebody else's process
       local functions other target
-      functions=$(sed -n '/^parent() {/,/^}/p; /^end_own() {/,/^}/p' "$root/tools/remote-test.sh")
+      functions=$(sed -n '/^parent() {/,/^}/p; /^end_own() {/,/^}/p' "$root/tools/laptop.sh")
       sleep 30 & other=$!
       for target in "" 1 self -1 "$other $other" "$other"; do
         bash -c "$functions"'
@@ -150,6 +168,33 @@ check() {
         [ -n "$(sed -n '/^alone a/,$p' "$HOME/log" | grep '^start b')" ] ;;
     "machine starts in between")
       run a "timing 2"; seen "start a 4"; echo clip-kde-fedora > "$HOME/machines"; seen "alone a 3" && code a 0 ;;
+    "Laptop is paused or busy") # as for a test run: no package is built, and there is none in the folder
+      run a "plain 4"; run b "plain 4"; run c "plain 4"; seen "start a [34]" && seen "start b [34]" && seen "start c [34]" || return
+      run_packages d debian:13; code d-package 76 || return
+      touch "$HOME/clip-test/PAUSE"; run_packages e debian:13; code e-package 75 && never "package\|check" &&
+        [ -z "$(find "$HOME/clip-test/dist" -name '*.deb')" ] ;;
+    "packages beside a test run") # of the same checkout, too
+      run a "plain 6"; seen "start a 4" && run_packages a debian:13 && seen "package a-package-debian-13 3" &&
+        seen "check a-package-debian-13 [34]" && code a-package 0 && code a 0 &&
+        [ "$(find "$HOME/clip-test/dist" -name '*.deb' | wc -l)" = 1 ] ;;
+    "full run in two halves") # each with a container and a limit of its own; what runs alone follows once
+      run a --full; code a 0 && order "debug a 4" "release a 4" "alone a 4" && [ "$(grep -c "a 4" "$HOME/log")" = 3 ] &&
+        [ "$(ls "$HOME/clip-test/work/a/build/alone")" = $'debug\nrelease' ] ;;
+    "second half waits")     # two others fill what is left beside a machine; the run must not give up halfway
+      run a --full; seen "debug a 4" && run b "plain 5" && seen "start b 3" && run c "plain 5" && seen "start c 3" || return
+      echo clip-kde-fedora > "$HOME/machines"
+      code a 0 && order "debug a 4" "end [bc]" "release a 3" "alone a 3" ;;
+    "failed and cut halves") # release runs in any case; a cut half has no result, whatever the other says
+      echo 1 > "$HOME/end-a-debug"; echo 255 > "$HOME/end-b-debug"; echo 2 > "$HOME/end-c-debug"; echo 255 > "$HOME/end-c-release"
+      run a --full; run b --full; run c --full
+      code a 1 && code b 70 && code c 70 && seen "release a [34]" && seen "release b [34]" && seen "release c [34]" &&
+        seen "alone a 4" && seen "alone b 4" &&
+        grep -q "debug: 1, release: 0" "$HOME/a.out" && grep -q "debug: 70, release: 0" "$HOME/b.out" && grep -q "debug: 2, release: 70" "$HOME/c.out" ;;
+    "pause in the second half")
+      run a --full; seen "release a 4" && touch "$HOME/clip-test/PAUSE" && code a 75 && seen "stop a" && never "alone" ;;
+    "time limit")            # 45 minutes for every container, of tests and of packages; who is cut is told so
+      echo 255 > "$HOME/end-a-debug"; run a --full; run_packages b debian:13; code a 70 && code b-package 0 &&
+        [ "$(sort -u "$HOME/limits")" = 2700 ] && grep -q "limit of 45 minutes (code 255)" "$HOME/a.out" ;;
     *) echo "No such check: $1" >&2; exit 64 ;;
   esac
 }

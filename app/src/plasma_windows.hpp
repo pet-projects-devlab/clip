@@ -1,34 +1,66 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QObject>
+#include <QSet>
+#include <QString>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 namespace clip::app {
 
-// Brings Clip's own window forward on KDE Wayland when a hotkey has opened it. Plasma gives a hotkey no right to do so
-// in the ordinary way, but lets a program with this interface name the window that shall be active. No other window is
-// ever addressed, and no title is read.
+// What KWin lets Clip know and do on KDE Wayland: which windows there are, which one is active, which modifier keys are
+// down, and pressing keys. Titles are never read.
 class PlasmaWindows : public QObject {
     Q_OBJECT
 public:
-    explicit PlasmaWindows(QByteArray appId = "org.clip.Clip", QObject* parent = nullptr);
+    struct Window {
+        QByteArray id;
+        QString appId; // of a program without a desktop entry its class
+        qint64 pid = 0;
+        bool isActive = false;
+        bool isMinimised = false;
+        bool isSkippedByTaskbar = false;
+    };
+    enum class Modifier { Alt = 3, Ctrl, Shift, Meta, AltGr }; // the numbers of the protocol
+    enum class Access { Pending, Ready, Refused, None };
+
+    explicit PlasmaWindows(QString appId = QStringLiteral("org.clip.Clip"), QObject* parent = nullptr);
     ~PlasmaWindows() override;
 
-    // Asks for the newest window of this program, also if it appears only within the next second. Does nothing where
-    // the desktop does not offer it.
+    // Whether windows, keys and pressing are all there.
+    Access access() const;
+    std::optional<Window> active() const;
+    std::optional<Window> find(const QByteArray& id) const;
+    void activate(const QByteArray& id);
+    // The newest window of this program, also if it appears only within the next second. Plasma gives a hotkey no right
+    // to bring it forward in the ordinary way.
     void activateOwn();
 
-    struct Attempt; // one of them; everything it asks the desktop for ends with it
+    // The answers come after everything that KWin had to say before. They do not come if KWin goes.
+    void askModifiers(std::function<void(const QSet<Modifier>& down)> answer);
+    void setKey(quint32 code, bool isDown); // a number of evdev
+
+signals:
+    void changed();
 
 private:
-    void end();
+    struct Connection; // to one KWin
 
-    const QByteArray m_appId;
-    std::unique_ptr<Attempt> m_attempt;
-    QTimer m_limit;
+    Connection* current() const;
+    void connectAnew();
+    void lookForOwn();
+
+    const QString m_appId;
+    Connection* m_connection = nullptr;
+    QTimer m_ownLimit;
+    QByteArray m_ownAsked; // the window that has been asked to come forward
 };
+
+inline size_t qHash(PlasmaWindows::Modifier key, size_t seed = 0) { return ::qHash(static_cast<int>(key), seed); }
 
 } // namespace clip::app

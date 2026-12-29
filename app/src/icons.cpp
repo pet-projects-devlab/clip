@@ -74,6 +74,9 @@ const char* fileName(Icon name)
     case Icon::ShowInFolder: return "show-in-folder";
     case Icon::App: return "app";
     case Icon::Database: return "database";
+    case Icon::Shield: return "shield";
+    case Icon::Plus: return "plus";
+    case Icon::Home: return "home";
     }
     Q_UNREACHABLE();
 }

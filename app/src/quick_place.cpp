@@ -1,4 +1,5 @@
 #include "quick_place.hpp"
+#include "held_keys.hpp"
 
 #include <KWindowInfo>
 #include <KX11Extras>
@@ -10,11 +11,7 @@
 #include <QWidget>
 #include <QWindow>
 
-#include <xcb/xcb.h>
-
 #include <algorithm>
-#include <cstdlib>
-#include <memory>
 
 namespace clip::app {
 
@@ -43,11 +40,18 @@ qsizetype QuickPlace::screenOf(const QRect& window, const QList<QRect>& screens)
     return found == screens.end() ? -1 : found - screens.begin();
 }
 
+QuickPlace::Kind QuickPlace::kindOfDesktop()
+{
+    if (QGuiApplication::platformName() == u"xcb")
+        return Kind::X11;
+    const QByteArrayList desktops = qgetenv("XDG_CURRENT_DESKTOP").split(':');
+    if (QGuiApplication::platformName() != u"wayland")
+        return Kind::Other;
+    return desktops.contains("KDE") ? Kind::Layer : desktops.contains("GNOME") ? Kind::Gnome : Kind::Other;
+}
+
 QuickPlace::QuickPlace(QWidget& window)
-    : m_window(window), m_kind(QGuiApplication::platformName() == u"xcb" ? Kind::X11
-                                   : QGuiApplication::platformName() == u"wayland" && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE")
-                                   ? Kind::Layer
-                                   : Kind::Other)
+    : m_window(window), m_kind(kindOfDesktop())
 {
     if (m_kind == Kind::X11)
         window.setAttribute(Qt::WA_X11NetWmWindowTypeDialog);
@@ -63,14 +67,18 @@ void QuickPlace::look()
         return;
     }
     m_screen = m_window.screen()->geometry();
-    if (m_kind == Kind::Layer) { // KWin chooses the screen, and says which only afterwards
+    if (m_kind == Kind::Layer || m_kind == Kind::Gnome) { // the desktop chooses the screen, and says which only afterwards
         for (const QScreen* screen : QGuiApplication::screens())
             m_screen.setSize(m_screen.size().boundedTo(screen->size()));
     }
 }
 
-void QuickPlace::show()
+void QuickPlace::show(bool isBrought)
 {
+    if (isBrought) {
+        m_window.show();
+        return;
+    }
     if (m_kind == Kind::Layer) {
         // Closing has destroyed what belongs to the desktop. LayerShellQt 6.3 does not notice, and what is made anew would
         // be an ordinary window with an entry in the taskbar. So it has to begin anew, too.
@@ -101,13 +109,7 @@ void QuickPlace::show()
 
 bool QuickPlace::isStillDown(quint32 scanCode) const
 {
-    const auto* x11 = m_kind == Kind::X11 ? qGuiApp->nativeInterface<QNativeInterface::QX11Application>() : nullptr;
-    if (!x11 || scanCode > 255)
-        return false;
-    xcb_connection_t* connection = x11->connection();
-    const std::unique_ptr<xcb_query_keymap_reply_t, decltype(&std::free)> keys(
-        xcb_query_keymap_reply(connection, xcb_query_keymap(connection), nullptr), &std::free);
-    return keys && (keys->keys[scanCode / 8] >> (scanCode % 8) & 1) != 0;
+    return m_kind == Kind::X11 && isKeyDownOnX11(scanCode);
 }
 
 } // namespace clip::app

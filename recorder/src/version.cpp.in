@@ -1,0 +1,10 @@
+#include "version.hpp"
+
+#include <QtVersion>
+
+namespace clip::handover {
+
+const char* const version = "@PROJECT_VERSION@";
+const char* const builtWithQt = QT_VERSION_STR;
+
+} // namespace clip::handover

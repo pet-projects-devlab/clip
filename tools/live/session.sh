@@ -6,6 +6,8 @@
 #                         Debian does not fit the Qt there
 #   prepare FILE          unpack that build (or the file) into the machine, install what is missing, note the versions; then a new
 #                         login, except on GNOME, where Clip has something to say before it
+#   packages EARLIER NEW  instead of prepare: copy two folders with install.sh into the machine as ~/packages/earlier and new,
+#                         and install the programs that packages.py uses; then "run packages.py STEP..."
 #   recording             everything clip-offer can offer, as a Wayland and as an X11 program
 #   programs [NAME...]    copies in real programs: kate kate-x11 dolphin writer calc firefox keepassxc keepassxc-x11 focus
 #   life [pause]          start at login, crashes, pause, logging out and in; or only the last two
@@ -13,9 +15,10 @@
 #                         back, and is it recorded? OPTIONS for clip-offer, for example: xcb --mark secret
 #   window                light, dark, closing, and a history that is locked, with pictures to look at
 #   trouble               the last of these alone
+#   x11                   Plasma: from the next login on a session on X11, and log in again
 #   login                 log out and in; what follows is a check of its own, such as "run gnome.py login"
 #   monitor               GNOME: from now on note every 10 s the memory of the Shell and how long it takes to answer
-#   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome.py; check.py, previews.py and sources.py lie beside them in the machine
+#   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome_quick.py; the helpers they use lie beside them in the machine
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to
@@ -57,7 +60,7 @@ echo 'case $(hostname) in clip-*) systemd-detect-virt -q --vm && echo "test mach
   { echo "refused: CLIP_SSH does not lead to a virtual machine named clip-*" >&2; exit 1; }
 check() { run "$here/check.py" "$@"; }
 run() {
-  for file in "$here"/{check,previews,sources,quick}.py "$1"; do
+  for file in "$here"/{check,previews,sources,quick,paste,gnome,packages}.py "$1"; do
     { echo "mkdir -p ~/clip-live; cat > ~/clip-live/$(basename "$file") <<'END OF CHECK'"; cat "$file"; echo 'END OF CHECK'; } | in_machine
   done
   { echo "$session"; printf 'set -o pipefail; python3 -u ~/clip-live/%s' "$(basename "$1")"; shift; printf ' %q' "$@"
@@ -95,7 +98,7 @@ case $step in
 set -e
 sudo dnf install -y -q --setopt=install_weak_deps=False gcc-c++ cmake ninja-build pkgconf-pkg-config extra-cmake-modules qt6-qtbase-private-devel \
   'cmake(Qt6Svg)' 'cmake(KF6GuiAddons)' 'cmake(KF6WindowSystem)' 'cmake(KF6GlobalAccel)' 'cmake(LayerShellQt)' 'cmake(PlasmaWaylandProtocols)' \
-  'pkgconfig(sqlite3)' 'pkgconfig(xcb-keysyms)' 'pkgconfig(xcb-xfixes)' 'pkgconfig(xcb-xtest)' 'pkgconfig(wayland-client)' 2>&1 | tail -n 3
+  'pkgconfig(sqlite3)' 'pkgconfig(xcb-keysyms)' 'pkgconfig(xcb-xfixes)' 'pkgconfig(xcb-xtest)' 'pkgconfig(xcb-res)' 'pkgconfig(wayland-client)' 2>&1 | tail -n 3
 cd ~/clip-live/src
 cmake --preset release -B ~/clip-live/build -DCMAKE_INSTALL_PREFIX=/usr -DCLIP_PERFORMANCE_TESTS=OFF -DBUILD_TESTING=OFF -DCLIP_WERROR=OFF >/dev/null
 cmake --build ~/clip-live/build | tail -n 1
@@ -115,13 +118,15 @@ if command -v dnf >/dev/null; then
     wl-clipboard kate dolphin spectacle keepassxc libreoffice-writer libreoffice-calc firefox 2>&1 | tail -n 3
 elif command -v apt-get >/dev/null; then
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 libkf6guiaddons6 libkf6windowsystem6 \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qt6-wayland libqt6svg6 python3-pil libkf6guiaddons6 libkf6windowsystem6 \
     libqt6sql6-sqlite python3-evdev wl-clipboard keepassxc kwrite \
-    libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 fcitx5 2>&1 | tail -n 3
+    libkf6globalaccel6 liblayershellqtinterface6 libxcb-keysyms1 libxcb-xtest0 libxcb-res0 fcitx5 \
+    kate konsole dolphin libreoffice-writer libreoffice-qt6 $(apt-cache madison firefox-esr 2>/dev/null | grep -q . && echo firefox-esr) 2>&1 | tail -n 3 # Ubuntu has none
 fi
 echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
 sudo modprobe uinput; sudo chmod 666 /dev/uinput
 sudo tar -xf /tmp/clip-live.tar -C / --no-same-owner --keep-directory-symlink
+sudo gtk-update-icon-cache -qf /usr/share/icons/hicolor 2>/dev/null || sudo touch /usr/share/icons/hicolor  # as a package does
 missing=$(ldd /usr/bin/clip /usr/bin/clip-recorder /usr/bin/clip-offer | grep "not found")
 [ -z "$missing" ] && echo "ok the build starts here" || { echo "FAILED missing libraries:"; echo "$missing"; }
 . /etc/os-release; echo "system: $PRETTY_NAME"
@@ -129,8 +134,37 @@ if command -v rpm >/dev/null; then rpm -q kwin plasma-workspace kf6-kguiaddons q
 else dpkg-query -W kwin-wayland plasma-workspace libkf6guiaddons6 libqt6gui6 gnome-shell 2>/dev/null; fi
 END
     [ -n "$(echo 'pgrep -x gnome-shell' | in_machine)" ] || log_in_again ;;
+  packages)
+    [ $# = 2 ] && [ -f "$1/install.sh" ] && [ -f "$2/install.sh" ] || usage
+    { echo 'rm -rf ~/packages; mkdir -p ~/packages/earlier ~/packages/new; base64 -d <<END | tar -x -C ~/packages/earlier'
+      tar -c -C "$1" . | base64; printf 'END\nbase64 -d <<END | tar -x -C ~/packages/new\n'; tar -c -C "$2" . | base64; echo END; } | in_machine || exit
+    in_machine <<'END'
+if command -v dnf >/dev/null; then
+  sudo dnf install -y -q python3-evdev python3-pillow wl-clipboard kate spectacle 2>&1 | tail -n 3
+else
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-evdev python3-pil wl-clipboard kate kde-spectacle 2>&1 | tail -n 3
+fi
+echo 'KERNEL=="uinput", MODE="0666"' | sudo tee /etc/udev/rules.d/99-clip-live.rules >/dev/null
+sudo modprobe uinput; sudo chmod 666 /dev/uinput
+. /etc/os-release; echo "system: $PRETTY_NAME"
+ls ~/packages/*/clip* && echo "ok both folders are in the machine"
+END
+    ;;
   recording | programs | window | trouble) check "$step" "$@" ;;
   login) log_in_again ;;
+  x11)
+    in_machine <<'END' || exit
+command -v apt-get >/dev/null && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends kwin-x11 2>&1 | tail -n 3
+session=$(basename "$(ls /usr/share/xsessions/plasma*.desktop 2>/dev/null | head -n 1)" .desktop)
+[ -n "$session" ] || { echo "FAILED there is no X11 session of Plasma"; exit 1; }
+files=$(sudo grep -rls '^Session=' /etc/sddm.conf /etc/sddm.conf.d /etc/plasmalogin.conf /etc/plasmalogin.conf.d)
+[ -n "$files" ] || { echo "FAILED no automatic login was found"; exit 1; }
+sudo sed -i "s/^Session=.*/Session=$session/" $files
+echo "the next login starts $session"
+END
+    log_in_again
+    { echo "$session"; echo '[ "$XDG_SESSION_TYPE" = x11 ] && echo "ok Plasma runs on X11" || { echo "FAILED the session is $XDG_SESSION_TYPE"; exit 1; }'; } | in_machine ;;
   monitor)
     { echo "$session"; echo 'sudo systemd-run -q --collect --unit=clip-live-monitor --uid="$(id -u)" --setenv=HOME="$HOME" \
   --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" --setenv=DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \

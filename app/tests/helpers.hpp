@@ -24,6 +24,8 @@ public:
     void kill() { m_process.kill(), m_process.waitForFinished(); } // as after a crash
     // Waits until it has said something.
     void waitForOutput();
+    qint64 pid() const { return m_process.processId(); }
+    void write(const QByteArray& input) { m_process.write(input); }
 
 private:
     QProcess m_process;

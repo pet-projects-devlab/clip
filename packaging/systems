@@ -1,0 +1,17 @@
+# The systems that Clip has packages for. Columns:
+#   name of the system, for tools/package.sh
+#   release, "-" if the system has none
+#   image; @ is the release
+#   recipe: the folder in packaging/
+#   container: packaging/containers/<name>.Containerfile
+#   part: "folder" if it belongs into the folder that is handed over, "extra" if it is built only when somebody asks for it
+#   Qt: "moves" if an update can bring another Qt, "stays" if not
+#   words for the README; @ is the release
+debian      13    docker.io/library/debian:@                         debian debian folder stays Debian @
+ubuntu      26.04 docker.io/library/ubuntu:@                         debian debian folder stays Ubuntu @
+leap        16.0  registry.opensuse.org/opensuse/leap:@              rpm    suse   folder stays openSUSE Leap @
+leap        16.1  registry.opensuse.org/opensuse/leap:@              rpm    suse   folder stays openSUSE Leap @
+tumbleweed  -     registry.opensuse.org/opensuse/tumbleweed:latest   rpm    suse   folder moves openSUSE Tumbleweed
+fedora      45    registry.fedoraproject.org/fedora:@                rpm    fedora folder moves Fedora @
+manjaro     -     docker.io/manjarolinux/base:latest                 arch   arch   folder moves Manjaro, Arch
+arch        -     docker.io/library/archlinux:latest                 arch   arch   extra  moves Arch

@@ -20,8 +20,9 @@ QIcon trayIcon(TrayLook look);
 class Tray : public QObject {
     Q_OBJECT
 public:
-    Tray(Recording& recording, const Wording& wording, QObject* parent = nullptr);
+    Tray(Recording& recording, const Wording& wording, bool isWanted = true, QObject* parent = nullptr);
 
+    void setWanted(bool isWanted); // by the user
     void hide(); // for good
 
 signals:
@@ -38,9 +39,12 @@ private:
 
     Recording& m_recording;
     const Wording m_wording;
+    bool m_isWanted;
     bool m_isOver = false;
     QMenu m_menu;
     QAction* m_state;
+    QAction* m_open;
+    QAction* m_package; // in the menu when another one is needed
     QAction* m_pause;
     std::optional<TrayLook> m_look;
     std::unique_ptr<QSystemTrayIcon> m_icon; // not before there is a tray: Qt looks for one only once

@@ -678,6 +678,91 @@ TEST_CASE("Copies that arrive after the clearing of their time")
     CHECK(test.recording->report() == Recording::Report());
 }
 
+TEST_CASE("Copies of a program are cleared while they wait")
+{
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const auto copyOf = [](const QString& text, std::optional<Program> program) {
+        NewEntry entry = textCopy(text, QDateTime::currentMSecsSinceEpoch());
+        entry.program = std::move(program);
+        return entry;
+    };
+    const auto note = qEnvironmentVariable("XDG_RUNTIME_DIR") + "/clip/kept-out";
+    HistoryStore::Range range;
+    range.programIds = {"org.example.one"};
+    const Program one{"Org.Example.One", "One"}, two{"org.example.two", "Two"};
+    const bool isLast = GENERATE(true, false); // what is on the clipboard now is of this program
+    {
+        Occupied busy(*test.service);
+        test.copy(copyOf("of another", two));
+        test.copy(copyOf("of nobody", {}));
+        test.copy(copyOf("secret", one));
+        if (!isLast)
+            test.copy(copyOf("of another again", two));
+        REQUIRE(eventually([&] { return test.recording->waitingCopies() == (isLast ? 3 : 4); }));
+        test.recording->forget(range, QDateTime::currentMSecsSinceEpoch() + 1);
+        CHECK(test.recording->waitingCopies() == (isLast ? 2 : 3));
+        CHECK(QFile::exists(note) == isLast);
+        busy.release();
+    }
+    NewEntry late = copyOf("late secret", one);
+    late.copiedAtMs -= 1'000;
+    test.copy(late);
+    test.copy(copyOf("last", {}));
+    CHECK(eventually([&] { return test.titles().value(0) == "last"; }));
+    CHECK_FALSE((test.titles().contains("secret") || test.titles().contains("late secret")));
+    CHECK(test.titles().size() == (isLast ? 3 : 4));
+    CHECK(test.recording->report() == Recording::Report());
+}
+
+TEST_CASE("Note about content that was kept out")
+{
+    using handover::Reading, handover::ReadingDone, handover::ReadingResult, handover::Stage;
+    RecordingWindow test;
+    test.open();
+    test.connectRecorder();
+    const auto note = qEnvironmentVariable("XDG_RUNTIME_DIR") + "/clip/kept-out";
+    const auto isNoted = [&] { return eventually([&] { return QFile::exists(note); }, 1'000); };
+    const auto isGone = [&] { return eventually([&] { return !QFile::exists(note); }, 1'000); };
+    const auto isStillNoted = [&] { QTest::qWait(200); return QFile::exists(note); };
+    test.recorder->send(Reading{"names", Stage::Mark, false});
+    test.recorder->send(ReadingDone{ReadingResult::KeptOut});
+    REQUIRE(isNoted());
+
+    SECTION("until the next content has been read")
+    {
+        test.recorder->send(Reading{"other names", Stage::Mark, false});
+        test.recorder->send(Reading{"other names", Stage::Content, false});
+        CHECK(isStillNoted());
+        test.recorder->send(ReadingDone{GENERATE(ReadingResult::Taken, ReadingResult::Nothing, ReadingResult::Failed, ReadingResult::NotACopy)});
+        CHECK(isGone());
+    }
+    SECTION("the next copy was cleared")
+    {
+        test.recording->forget({}, QDateTime::currentMSecsSinceEpoch() + 60'000);
+        test.recorder->send(Reading{"other names", Stage::Mark, false});
+        test.recorder->send(Reading{"other names", Stage::Content, false});
+        test.copy("cleared");
+        test.recorder->send(ReadingDone{ReadingResult::Taken});
+        CHECK(isStillNoted());
+        CHECK(test.titles().isEmpty());
+        test.recorder->send(Reading{"names", Stage::Mark, false});
+        test.recorder->send(ReadingDone{ReadingResult::Nothing});
+        CHECK(isGone());
+    }
+    SECTION("Clip's own copy is none, and the recorder goes before the program is known")
+    {
+        test.recorder->send(Reading{"own", Stage::Mark, false});
+        test.recorder->send(ReadingDone{ReadingResult::NotACopy});
+        REQUIRE(isGone());
+        test.recorder->send(Reading{"names", Stage::Mark, false});
+        QTest::qWait(100);
+        test.recorder.reset();
+        CHECK(isNoted());
+    }
+}
+
 TEST_CASE("Copy that could not be saved is cleared")
 {
     RecordingWindow test;
@@ -769,7 +854,8 @@ TEST_CASE("Large history is mentioned once")
         CHECK(test.label("historyLarge") == u"История занимает 1 ГБ. Можно ограничить её размер или срок хранения.");
         QSignalSpy wanted(test.window.get(), &MainWindow::settingsWanted);
         test.click("historyLargeButton");
-        CHECK(wanted.size() == 1);
+        REQUIRE(wanted.size() == 1);
+        CHECK(wanted.first().first().value<SettingsPage>() == SettingsPage::History);
         test.click("historyLargeDismiss");
         QTest::qWait(200);
         CHECK_FALSE(test.isTold());

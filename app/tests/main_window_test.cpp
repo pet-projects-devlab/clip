@@ -1,11 +1,54 @@
 #include "file_fixture.hpp"
+#include "helpers.hpp"
+#include "played_gnome.hpp"
+#include "played_paste.hpp"
 #include "recording_window_fixture.hpp"
 
+#include <QClipboard>
 #include <QScrollBar>
 
 using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
+
+namespace {
+
+// The window with some entries and a program that was used before it.
+struct PastingWindow {
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    WindowTest test;
+
+    explicit PastingWindow(Language language = Language::Russian)
+    {
+        prepare(test.file, [](HistoryStore& store) {
+            for (const char* text : {"gamma", "beta", "alpha"})
+                REQUIRE(store.add(textCopy(text)));
+        });
+        test.language = language;
+        played.desktop.before = PlayedPasteDesktop::target();
+        test.open();
+        test.window->attach(played.desktop, played.paste);
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        QApplication::clipboard()->setText("untouched");
+    }
+    QStringList told() const
+    {
+        QStringList result;
+        for (const PlayedNotifications::Told& one : notifications.told)
+            result << one.title;
+        return result;
+    }
+    bool isOpen() const { return test.window->isVisible(); }
+    [[nodiscard]] bool saysCopied()
+    {
+        return eventually([&] { return test.child("copied")->isVisible() && test.label("copied") == u"Скопировано"; });
+    }
+};
+
+const QString pressCtrlV = QStringLiteral("Скопировано. Нажмите Ctrl+V");
+
+} // namespace
 
 TEST_CASE("Search narrows the list")
 {
@@ -278,4 +321,305 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
                 CHECK_FALSE(area.intersects(QRect(other->mapTo(test.window.get(), QPoint()), other->size())));
         }
     }
+}
+
+TEST_CASE("Enter without a target copies")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    SECTION("Enter, and nothing was used before")
+    {
+        one.played.desktop.before.reset();
+        test.press(Qt::Key_Return);
+    }
+    SECTION("Enter, and the program has only a command of its own")
+    {
+        one.played.desktop.before->canPaste = false;
+        test.press(Qt::Key_Return);
+    }
+    SECTION("Ctrl+C") { test.press(Qt::Key_C, Qt::ControlModifier); }
+    SECTION("the button") { test.click("copy"); }
+    CHECK(one.saysCopied());
+    CHECK(QApplication::clipboard()->text() == u"alpha");
+    QTest::qWait(400);
+    CHECK(one.isOpen());
+    CHECK(one.played.desktop.sent.isEmpty());
+    CHECK(one.told().isEmpty());
+}
+
+TEST_CASE("Hint for Enter in the main window")
+{
+    PastingWindow one(GENERATE(Language::Russian, Language::English));
+    WindowTest& test = one.test;
+    const bool isRussian = test.language == Language::Russian;
+    const auto change = [&](const std::optional<Target>& before, PasteDesktop::Access access = PasteDesktop::Access::Ready) {
+        one.played.desktop.before = before;
+        one.played.desktop.where = access;
+        one.played.desktop.tellChange();
+        return test.label("enterHint");
+    };
+    const QString copies = isRussian ? "копировать" : "copy";
+    const auto keysOnButtons = [&] { return QStringList{test.child<Button>("copy")->key(), test.child<Button>("copyPlain")->key()}; };
+    CHECK(keysOnButtons() == QStringList{"Ctrl+C", ""}); // they only copy
+    CHECK(test.label("enterHint") == (isRussian ? u"вставить в «Редактор»" : u"paste into “Редактор”"));
+    test.window->grab().save(isRussian ? "main-hint-ru.png" : "main-hint-en.png");
+    CHECK(change(std::nullopt) == copies);
+    CHECK(keysOnButtons() == QStringList{"Enter", "Shift+Enter"});
+    CHECK(change(PlayedPasteDesktop::target("Почта")) == (isRussian ? u"вставить в «Почта»" : u"paste into “Почта”"));
+    CHECK(change(PlayedPasteDesktop::target("")) == (isRussian ? u"вставить" : u"paste")); // nobody knows its name
+    CHECK(change(PlayedPasteDesktop::target(), PasteDesktop::Access::Refused) == copies);
+    // As long as a name can be, with signs that could mean something.
+    const QString name = "A&B <b>длинное</b> имя програ…";
+    CHECK(change(PlayedPasteDesktop::target(name)) == (isRussian ? "вставить в «" + name + "»" : "paste into “" + name + "”"));
+    CHECK(test.child<QLabel>("enterHint")->textFormat() == Qt::PlainText);
+    // It stays when there is little room, and is not cut off.
+    test.window->resize(test.window->minimumSize());
+    QTest::qWait(100);
+    const auto* hint = test.child<QLabel>("enterHint");
+    CHECK(hint->isVisible());
+    CHECK(hint->width() >= hint->sizeHint().width());
+    CHECK(test.window->rect().contains(QRect(hint->mapTo(test.window.get(), QPoint()), hint->size())));
+    test.window->grab().save(isRussian ? "main-hint-narrow-ru.png" : "main-hint-narrow-en.png");
+    test.window->setChoosing({.isPlain = true}); // the longest words of all
+    QTest::qWait(100);
+    CHECK(hint->text().endsWith(isRussian ? "без оформления" : "without formatting"));
+    CHECK(hint->isVisible());
+    CHECK(hint->width() >= hint->sizeHint().width());
+}
+
+TEST_CASE("Paste from the main window at every step")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    SECTION("nothing asks for the entry, and then something does")
+    {
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return one.told() == QStringList{pressCtrlV}; }));
+        CHECK_FALSE(one.isOpen());
+        CHECK(one.played.desktop.sent == QStringList{"Редактор"});
+        CHECK(pasted().value("text/plain") == "alpha");
+        CHECK(eventually([&] { return one.notifications.withdrawn == QList<uint>{1}; }));
+    }
+    SECTION("the program has gone before the keys")
+    {
+        one.played.desktop.result = Sent::Result::NotSent;
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return one.told() == QStringList{pressCtrlV}; }));
+        CHECK_FALSE(one.isOpen());
+    }
+    SECTION("a key is held too long")
+    {
+        one.played.desktop.areKeysUp = false;
+        test.press(Qt::Key_Return);
+        CHECK(eventually([&] { return one.told() == QStringList{pressCtrlV}; }));
+        CHECK_FALSE(one.isOpen());
+        CHECK(one.played.desktop.sent.isEmpty());
+    }
+    SECTION("the release of a key never comes")
+    {
+        QTest::keyPress(test.window->windowHandle(), Qt::Key_Return);
+        CHECK(eventually([&] { return one.played.desktop.sent.isEmpty() && one.told() == QStringList{pressCtrlV}; }, 6000));
+        CHECK_FALSE(one.isOpen());
+    }
+    SECTION("a key repeats until it is released")
+    {
+        QTest::keyPress(test.window->windowHandle(), Qt::Key_Return);
+        for (int i = 0; i < 9; ++i) {
+            QTest::qWait(500);
+            QKeyEvent repeated(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r", true);
+            QApplication::sendEvent(test.window->windowHandle(), &repeated);
+        }
+        CHECK(one.isOpen());
+        QTest::keyRelease(test.window->windowHandle(), Qt::Key_Return);
+        CHECK(eventually([&] { return !one.isOpen(); }));
+    }
+    SECTION("keys until the window closes")
+    {
+        Occupied store(*test.service);
+        test.press(Qt::Key_Return);
+        test.press(Qt::Key_Delete);
+        test.press(Qt::Key_Down);
+        CHECK(test.selected() == u"alpha");
+        CHECK(test.titles().size() == 3);
+        store.release();
+        CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+        CHECK(QApplication::clipboard()->text() == u"alpha");
+    }
+    SECTION("the user closes the window")
+    {
+        Occupied store(*test.service);
+        test.press(Qt::Key_Return);
+        test.window->close();
+        store.release();
+        QTest::qWait(500);
+        CHECK(one.played.desktop.sent.isEmpty());
+    }
+    SECTION("before the result of a search")
+    {
+        Occupied store(*test.service);
+        test.type("beta");
+        test.press(Qt::Key_Return);
+        store.release();
+        CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+        CHECK(QApplication::clipboard()->text() == u"beta");
+        CHECK_FALSE(one.isOpen());
+    }
+    // Afterwards everything works again.
+    one.played.desktop.areKeysUp = true;
+    one.played.desktop.result = Sent::Result::Done;
+    one.played.desktop.sent.clear();
+    test.window->showFresh();
+    REQUIRE(QTest::qWaitForWindowActive(test.window.get()));
+    REQUIRE(test.settled());
+    test.press(Qt::Key_Return, Qt::ShiftModifier);
+    CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    CHECK_FALSE(one.isOpen());
+}
+
+TEST_CASE("Another window during the choice in the main window")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    QWidget other;
+    const auto takeKeyboard = [&] {
+        other.show();
+        other.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&other));
+    };
+    QString expected = "alpha";
+    SECTION("while the entry is read")
+    {
+        Occupied store(*test.service);
+        test.press(Qt::Key_Return);
+        takeKeyboard();
+        store.release();
+        CHECK(one.saysCopied());
+    }
+    SECTION("while a key is held")
+    {
+        one.played.desktop.areKeysUp = false;
+        test.press(Qt::Key_Return);
+        REQUIRE(eventually([&] { return QApplication::clipboard()->text() == u"alpha"; }));
+        takeKeyboard();
+        CHECK(one.saysCopied());
+        one.played.desktop.areKeysUp = true;
+    }
+    SECTION("while the list is on its way")
+    {
+        expected = "beta";
+        Occupied store(*test.service);
+        test.type("beta");
+        test.press(Qt::Key_Return);
+        takeKeyboard();
+        store.release();
+        CHECK(one.saysCopied());
+    }
+    QTest::qWait(500);
+    CHECK(QApplication::clipboard()->text() == expected);
+    CHECK(one.isOpen());
+    CHECK(other.isActiveWindow());
+    CHECK(one.played.desktop.sent.isEmpty());
+    CHECK(one.played.desktop.activated == 0);
+    CHECK(one.told().isEmpty());
+}
+
+TEST_CASE("Entry that cannot be copied keeps the window open")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    std::atomic<bool> gone = false;
+    const qint64 id = test.list().at(0).id;
+    test.service->occupy([&](HistoryStore* store) { gone = store->remove({id}).ok(); });
+    REQUIRE(eventually([&] { return gone.load(); }));
+    test.press(Qt::Key_Return);
+    CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
+    CHECK(test.label("changeFailed") == u"Не удалось скопировать: записи больше нет");
+    QTest::qWait(500);
+    CHECK(one.isOpen());
+    CHECK(QApplication::clipboard()->text() == u"untouched");
+    CHECK(one.played.desktop.sent.isEmpty());
+    CHECK(one.told().isEmpty());
+}
+
+TEST_CASE("Pasting makes a deletion final")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    test.press(Qt::Key_Delete);
+    REQUIRE(eventually([&] { return test.child("undoOffer")->isVisible(); }));
+    REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && test.selected() == u"beta"; }));
+    test.press(Qt::Key_Return);
+    REQUIRE(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    CHECK_FALSE(one.isOpen());
+    CHECK(eventually([&] { return !test.file.allBytes().contains("alpha"); }));
+    test.window->showFresh();
+    REQUIRE(test.settled());
+    CHECK_FALSE(test.child("undoOffer")->isVisible());
+    CHECK(test.titles() == QStringList{"beta", "gamma"});
+}
+
+TEST_CASE("Paste of the main window is taken over")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    one.played.desktop.areKeysUp = false;
+    test.press(Qt::Key_Return);
+    REQUIRE(eventually([&] { return QApplication::clipboard()->text() == u"alpha"; }));
+    one.played.paste.takeOver(); // by the function for pasting without formatting
+    CHECK(one.saysCopied());
+    CHECK(one.isOpen());
+    one.played.desktop.areKeysUp = true;
+    test.press(Qt::Key_Down); // the window takes keys as before
+    CHECK(eventually([&] { return test.selected() == u"beta"; }));
+    test.press(Qt::Key_Return);
+    CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    CHECK(QApplication::clipboard()->text() == u"beta");
+    CHECK_FALSE(one.isOpen());
+}
+
+TEST_CASE("Choice keeps what it was made with")
+{
+    PastingWindow one;
+    WindowTest& test = one.test;
+    const auto addFormatted = [&](const char* text) {
+        std::atomic<bool> isAdded = false;
+        test.service->occupy([&](HistoryStore* store) {
+            isAdded = store->add(formattedCopy(QString::fromLatin1(text), "<b>" + QByteArray(text) + "</b>", 5'000'000'000'000)).ok();
+        });
+        REQUIRE(eventually([&] { return isAdded.load(); }));
+    };
+    addFormatted("delta");
+    test.searchFor("delta");
+    test.window->setChoosing({.pastes = true, .isPlain = true});
+    bool isPlain = true;
+    SECTION("changed while the entry is read")
+    {
+        Occupied store(*test.service);
+        test.press(Qt::Key_Return);
+        test.window->setChoosing({.pastes = false, .isPlain = false});
+        store.release();
+    }
+    SECTION("changed while the list is on its way")
+    {
+        Occupied store(*test.service);
+        test.search()->clear();
+        test.type("delt");
+        test.press(Qt::Key_Return);
+        test.window->setChoosing({.pastes = false, .isPlain = false});
+        store.release();
+    }
+    SECTION("the other way round")
+    {
+        Occupied store(*test.service);
+        test.search()->clear();
+        test.type("delt");
+        test.press(Qt::Key_Return, Qt::ShiftModifier);
+        test.window->setChoosing({.pastes = false, .isPlain = true});
+        store.release();
+        isPlain = false;
+    }
+    CHECK(eventually([&] { return one.played.desktop.sent.size() == 1; }));
+    const auto found = pasted();
+    CHECK(found.value("text/plain") == "delta");
+    CHECK(found.contains("text/html") == !isPlain);
 }

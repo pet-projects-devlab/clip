@@ -1,12 +1,7 @@
 #include "file_fixture.hpp"
-#include "history_page.hpp"
-#include "recording_window_fixture.hpp"
-#include "settings_window.hpp"
+#include "settings_fixture.hpp"
 
-#include <QDialog>
 #include <QLayout>
-#include <QMenu>
-#include <QRegularExpression>
 #include <QScrollArea>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -18,98 +13,6 @@ using namespace clip::test;
 namespace {
 
 constexpr qint64 minute = 60'000, hour = 60 * minute, day = 24 * hour;
-
-// The settings beside the main window, on a real history.
-class SettingsTest : public RecordingWindow {
-public:
-    SettingsTest()
-    {
-        beforeOpening = [this, before = beforeOpening](HistoryService& service) {
-            before(service);
-            values = std::make_unique<Settings>(settingsPath());
-            retention = std::make_unique<Retention>(service, recording.get(), *values, times);
-            window->attach(*retention);
-        };
-    }
-    ~SettingsTest()
-    {
-        page.reset();
-        retention.reset();
-    }
-    QString settingsPath() const { return m_folder.path() + "/clip.conf"; }
-    void openSettings()
-    {
-        page = std::make_unique<SettingsWindow>(*retention, scheme, Wording(language), clock);
-        page->show();
-        REQUIRE(QTest::qWaitForWindowActive(page.get()));
-        REQUIRE(eventually([&] { return retention->overview() || retention->trouble(); }));
-    }
-    template <class T = QWidget>
-    T* part(const char* name) const
-    {
-        T* found = page->findChild<T*>(QString::fromLatin1(name));
-        if (!found)
-            FAIL("no part " << name);
-        return found;
-    }
-    QString said(const char* name) const
-    {
-        const auto* label = part<QLabel>(name);
-        return label->isVisible() ? label->text() : QString();
-    }
-    // The open question, and what it says as soon as it knows.
-    QDialog* dialog() const { return qobject_cast<QDialog*>(QApplication::activeModalWidget()); }
-    QString question()
-    {
-        REQUIRE(eventually([&] { return dialog() && !dialog()->findChild<QLabel*>("question")->text().isEmpty(); }));
-        return dialog()->findChild<QLabel*>("question")->text();
-    }
-    void answer(const char* button)
-    {
-        REQUIRE(dialog());
-        const QPointer<QDialog> open = dialog();
-        open->findChild<QPushButton*>(QString::fromLatin1(button))->click();
-        REQUIRE(eventually([&] { return !open; }));
-    }
-    void choose(const char* button, const QString& value)
-    {
-        part<QPushButton>(button)->click();
-        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-        REQUIRE(menu);
-        QStringList all;
-        for (QAction* action : menu->actions()) {
-            all << action->text();
-            if (action->text() != value)
-                continue;
-            action->trigger();
-            menu->close();
-            return;
-        }
-        menu->close();
-        FAIL("no choice " << value.toStdString() << " in " << all.join(", ").toStdString());
-    }
-    QStringList stored()
-    {
-        QStringList result;
-        std::binary_semaphore done(0);
-        service->occupy([&](HistoryStore* store) {
-            for (const EntrySummary& entry : listed(*store))
-                result << (entry.imageSize ? QString("picture %1").arg(entry.imageSize->width()) : entry.title);
-            done.release();
-        });
-        done.acquire();
-        result.sort();
-        return result;
-    }
-
-    Retention::Times times;
-    std::unique_ptr<Settings> values;
-    std::unique_ptr<Retention> retention;
-    std::unique_ptr<SettingsWindow> page;
-
-private:
-    QTemporaryDir m_folder;
-};
 
 const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
@@ -530,6 +433,7 @@ TEST_CASE("Settings with the keyboard alone")
     test.openSettings();
     REQUIRE(eventually([&] { return test.part("deleteAll")->isEnabled(); }));
     // Everything once around, in the order seen.
+    test.part("generalItem")->setFocus();
     QStringList order;
     int lastTop = -1;
     for (int i = 0; i < 20; ++i) {
@@ -541,7 +445,7 @@ TEST_CASE("Settings with the keyboard alone")
         INFO(focused->objectName().toStdString());
         CHECK_FALSE((focused->accessibleName().isEmpty() && qobject_cast<QPushButton*>(focused)->text().isEmpty()));
         const int top = focused->mapTo(test.page.get(), QPoint()).y();
-        if (order.size() > 2)
+        if (order.size() > 4)
             CHECK(top > lastTop);
         lastTop = top;
         const auto* ring = test.page->findChild<FocusRing*>();
@@ -549,7 +453,7 @@ TEST_CASE("Settings with the keyboard alone")
         CHECK(ring->geometry().contains(QRect(focused->mapTo(test.page.get(), QPoint()), focused->size())));
         test.press(Qt::Key_Tab);
     }
-    CHECK(order == QStringList{"historyItem", "keepEntries", "keepPictures", "maxEntries", "maxSize", "clearPart", "deleteAll"});
+    CHECK(order == QStringList{"generalItem", "historyItem", "privacyItem", "keepEntries", "keepPictures", "maxEntries", "maxSize", "maxCopy", "clearPart", "deleteAll"});
 
     const auto goTo = [&](const char* name) {
         for (int i = 0; i < 20 && QApplication::focusWidget()->objectName() != QLatin1StringView(name); ++i)
@@ -615,30 +519,7 @@ TEST_CASE("Settings in both languages and themes")
     REQUIRE(eventually([&] { return !test.said("clearingFailed").isEmpty(); }));
     QTest::qWait(100);
 
-    const auto check = [=](QWidget* window) {
-        for (QWidget* widget : window->findChildren<QWidget*>()) {
-            const auto* label = qobject_cast<QLabel*>(widget);
-            const auto* button = qobject_cast<Button*>(widget);
-            if (!widget->isVisible() || (!label && !button))
-                continue;
-            INFO(widget->objectName().toStdString() << " " << (label ? label->text() : button->text()).toStdString());
-            if (label && label->wordWrap()) {
-                CHECK(label->height() >= label->heightForWidth(label->width()));
-                for (const QString& word : label->text().split(QRegularExpression("[ /]"))) // a path breaks behind a slash
-                    CHECK(label->fontMetrics().horizontalAdvance(word) <= label->width());
-            } else {
-                CHECK(widget->width() >= widget->sizeHint().width());
-                CHECK(widget->height() >= widget->sizeHint().height());
-            }
-            if (button)
-                CHECK(button->isWholeLabelShown());
-            const QWidget* parent = widget->parentWidget();
-            const QRect place = widget->geometry();
-            CAPTURE(textSize, place.x(), place.y(), place.width(), place.height(), parent->width(), parent->height(), window->width(), window->height());
-            CHECK(parent->rect().contains(place));
-        }
-    };
-    check(test.page.get());
+    checkLook(test.page.get());
     const auto* page = test.page->findChild<QScrollArea*>("page");
     CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
     const QColor back = page->viewport()->grab().toImage().pixelColor(5, 5);
@@ -649,7 +530,7 @@ TEST_CASE("Settings in both languages and themes")
         // It grows with the sentence, and the display answers later.
         CHECK(eventually([&] { return test.dialog()->height() >= test.dialog()->layout()->totalHeightForWidth(test.dialog()->width()); }));
         QTest::qWait(50);
-        check(test.dialog());
+        checkLook(test.dialog());
         test.answer("cancel");
     }
 }

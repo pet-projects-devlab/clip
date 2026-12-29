@@ -1,12 +1,16 @@
 #pragma once
 
+#include "choosing.hpp"
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
+#include "held_keys.hpp"
 #include "hotkeys.hpp"
 #include "notices.hpp"
+#include "notification.hpp"
+#include "paste.hpp"
 #include "picture_saver.hpp"
 #include "preview.hpp"
 #include "program_icons.hpp"
@@ -26,6 +30,8 @@ class QSplitter;
 class QStackedWidget;
 
 namespace clip::app {
+
+struct CopyOutcome;
 
 bool openPlasmaHotkeys();
 
@@ -57,6 +63,7 @@ public:
         int copiedNoticeMs = 2'000;
         int failureNoticeMs = 10'000;
         int undoMs = 10'000;
+        int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
     MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
@@ -68,10 +75,15 @@ public:
     SchemeSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
+    // Enter pastes from now on, if there is a program to paste into. Both must live longer.
+    void attach(PasteDesktop& desktop, Paste& paste);
+    void setChoosing(const Choosing& choosing); // else a choice is pasted with its formatting
     void openHistory();
     void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
+    // Is called whenever it is to come to the front, and tells whether somebody else does it.
+    void bringWith(std::function<bool()> bring) { m_bring = std::move(bring); }
     // The same, but in any case with this search and without filters.
     void showWith(const QString& words);
     // Whether the list shows the result for the search and the filters as they are now.
@@ -79,6 +91,10 @@ public:
     // Whether the preview shows the selected entry.
     bool isPreviewUpToDate() const { return isUpToDate() && !m_isPreviewOutdated; }
     const RowContents& contents() const { return m_contents; }
+    // Open, if perhaps minimised, or an entry is being copied: also after the window has closed.
+    bool isAtWork() const { return isVisible() || m_copying > 0; }
+    // Whether to say that a new version waits for the window to be closed.
+    void showUpdate(bool isWaiting);
 
     // What the small window uses too.
     ProgramIcons& icons() { return m_icons; }
@@ -88,7 +104,7 @@ public:
 signals:
     void closed();
     void quitWanted();
-    void settingsWanted();
+    void settingsWanted(clip::app::SettingsPage page = SettingsPage::General);
 
 protected:
     bool event(QEvent* event) override;
@@ -114,6 +130,7 @@ private:
     void copySaved();
     void entriesHidden(); // by a limit or a clearing
     void showLargeSize();
+    void showNameless();
     void askForNews();
     void takeNews(const News& news);
     void copiedAgain(const QList<EntrySummary>& entries); // a deleted one among them needs no undoing any more
@@ -139,8 +156,20 @@ private:
     void copyPaths();
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
     void acted(const FileDetails& file, FileActions::Outcome outcome);
+    struct Choice {
+        Form form = Form::Whole;
+        bool pastes = false; // if there is a target
+    };
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
-    void copy(bool plain);
+    void copy(const Choice& choice);
+    void choose(bool withShift) { copy({m_choosing.form(withShift), m_choosing.pastes}); }
+    void copied(quint64 number, const CopyOutcome& outcome);
+    std::optional<Target> target() const; // of Enter
+    bool isPastingHere() const { return m_pasting == Pasting::Choosing || m_pasting == Pasting::Ending; }
+    void closeForPaste();
+    void pasteFinished(Outcome outcome);
+    void dropPaste(); // the entry is only copied, and the window stays
+    void closeIfDone();
     void changePin();
     void deleteEntry();
     void deletionDone(const Result<qint64>& deletion, const EntrySummary& entry, quint64 offer);
@@ -162,9 +191,11 @@ private:
     void refreshCounts(HistoryService::Sender sender = HistoryService::Sender::User);
     void showCounts();
     void showRecording();
-    void fitStatus(); // the hints go when there is no room for them beside the state
+    void fitStatus(); // hints go when there is no room for them beside the state, that of Enter last
     void openMenu();
     void showHotkeys();
+    void showPasting();
+    void showHint();
     void openHotkeySettings();
     void showPage();
     void select(int row);
@@ -175,6 +206,30 @@ private:
     QPointer<Recording> m_recording;
     QPointer<Retention> m_retention;
     QPointer<Hotkeys> m_hotkeys;
+    std::function<bool()> m_bring;
+    PasteDesktop* m_desktop = nullptr;
+    Paste* m_paste = nullptr;
+    Choosing m_choosing;
+    bool m_isTurningOn = false; // the extension, until its first answer about the hotkeys
+    bool m_isOlderDismissed = false;
+    bool m_isRefusalTold = false;
+    bool m_isQtDismissed = false; // until the next start
+    enum class Pasting {
+        No,
+        Choosing, // the window is open, and nothing else can be done in it
+        Ending,   // the same, but the keys are not sent any more: it closes when the entry is copied and no key is held
+        Sent      // the window has closed
+    };
+    Pasting m_pasting = Pasting::No;
+    quint64 m_pasteRun = 0; // its number in Paste
+    quint64 m_choice = 0;   // the number of the last one
+    int m_copying = 0;      // entries asked for and not on the clipboard yet
+    bool m_isCopied = false; // the entry that is being pasted
+    QString m_closingWords;
+    QTimer m_keySilence; // while Ending
+    HeldKeys m_held;
+    CopyNotification m_notification;
+    bool m_isLastNotTaken = false; // it says that the program has not taken the entry
     SchemeSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
@@ -224,7 +279,7 @@ private:
     std::optional<Counts> m_counts;
     bool m_isPreviewOutdated = true;
     QTimer m_previewDelay;
-    std::optional<bool> m_waitingCopy; // whether plain
+    std::optional<Choice> m_waitingCopy;
 
     // Deletions that can be undone together.
     struct Offer {
@@ -261,6 +316,8 @@ private:
     Label* m_recordingState;
     Label* m_status;
     QWidget* m_hints;
+    QList<QWidget*> m_hintParts; // the first one goes first
+    Label* m_enter;              // what Enter does
     Notices* m_notices;
 };
 

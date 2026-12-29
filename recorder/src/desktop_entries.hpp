@@ -16,6 +16,7 @@ struct DesktopEntry {
     QString name;
     QString icon;
     QString windowClass;
+    QStringList categories;
     bool isHidden = false; // from menus
 };
 

@@ -117,6 +117,8 @@ public:
     void restore(const QList<qint64>& deletions, QObject* context, Callback<int> callback);
     void erase(const QList<qint64>& deletions, QObject* context, Callback<void> callback);
     void programs(QObject* context, Callback<QList<Program>> callback);
+    // For numbers that are shown beside something else; like a recorded copy it does not put off a rewrite for long.
+    void programCounts(QObject* context, Callback<QList<HistoryStore::ProgramCount>> callback);
 
     // How many entries would go, for the question before.
     void outdated(const KeepRules& rules, qint64 nowMs, QObject* context, Callback<qint64> callback);

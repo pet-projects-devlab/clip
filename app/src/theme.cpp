@@ -42,6 +42,8 @@ std::span<const ColourPair> colourPairs()
         {"ring on accbg", &C::acc, &C::accbg, true},
         {"ring on field", &C::acc, &C::field, true},
         {"ring on laterbg", &C::acc, &C::laterbg, true},
+        {"knob on acc", &C::win, &C::acc, true},
+        {"knob on mute", &C::win, &C::mute, true},
     };
     return pairs;
 }

@@ -113,7 +113,7 @@ private:
 ShortcutHold::ShortcutHold(QWidget* widget, Hotkeys::Kind kind)
 {
     QWindow* window = widget->window()->windowHandle();
-    if (!window || kind == Hotkeys::Kind::None)
+    if (!window || kind == Hotkeys::Kind::None || kind == Hotkeys::Kind::Gnome) // GNOME would ask the user
         return;
     static std::weak_ptr<Means> current;
     m_means = current.lock();
