@@ -126,7 +126,8 @@ private:
             part.grabbed = code;
             if (isTaken)
                 release(part); // of all four, not only of those that somebody else has
-            const HotkeyState state{isTaken ? QKeySequence() : defaultHotkey(part.function), isTaken, {}};
+            const QKeySequence keys = defaultHotkey(part.function);
+            const HotkeyState state{.works = isTaken ? QKeySequence() : keys, .isTaken = isTaken, .wanted = keys};
             isChanged = isChanged || state != part.state;
             part.state = state;
         }

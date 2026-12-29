@@ -409,6 +409,8 @@ void ClipApp::hotkeyPressed(Function function)
         pastePlain();
         return;
     }
+    if (function == Function::Pause)
+        return;
     if (isForNext(Show::Window))
         return;
     dropFirst();

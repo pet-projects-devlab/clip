@@ -59,6 +59,7 @@ inline constexpr Text openSettings{u"Открыть настройки", u"Open 
 inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
 inline constexpr Text pastePlain{u"Вставить без оформления", u"Paste without formatting"};
+inline constexpr Text pauseOrResume{u"Приостановить или возобновить запись", u"Pause or resume recording"};
 inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
 inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};

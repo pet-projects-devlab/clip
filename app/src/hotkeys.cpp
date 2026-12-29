@@ -18,6 +18,7 @@ QString nameOf(Function function, const Wording& wording)
     case Function::Quick: return wording(text::quickPaste);
     case Function::History: return wording(text::wholeHistory);
     case Function::Plain: return wording(text::pastePlain);
+    case Function::Pause: return wording(text::pauseOrResume);
     }
     return {};
 }
@@ -28,6 +29,7 @@ QString commandOf(Function function)
     case Function::Quick: return QStringLiteral("clip --quick");
     case Function::History: return QStringLiteral("clip");
     case Function::Plain: return QStringLiteral("clip --paste-plain");
+    case Function::Pause: break;
     }
     return {};
 }
@@ -71,9 +73,13 @@ QString helpText(Function function, const Wording& wording)
 
 QKeySequence defaultHotkey(Function function)
 {
-    if (function == Function::Plain)
-        return {};
-    return QKeySequence(Qt::CTRL | Qt::ALT | (function == Function::Quick ? Qt::Key_V : Qt::Key_H));
+    switch (function) {
+    case Function::Quick: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V);
+    case Function::History: return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H);
+    case Function::Plain:
+    case Function::Pause: break;
+    }
+    return {};
 }
 
 std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome)
@@ -85,6 +91,82 @@ std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDeskto
     if (QGuiApplication::platformName() == u"xcb")
         return makeX11Hotkeys();
     return std::make_unique<NoHotkeys>();
+}
+
+void Hotkeys::apply(const Combinations& whole, Answered answered)
+{
+    Refusals refused;
+    for (const auto& [function, keys] : whole.asKeyValueRange())
+        refused[function] = {};
+    answered(refused);
+}
+
+void Hotkeys::change(const Combinations& wanted, Answered answered)
+{
+    m_changes.enqueue({.wanted = wanted, .answered = std::move(answered)});
+    if (!m_isChanging)
+        beginNextChange();
+}
+
+void Hotkeys::beginNextChange()
+{
+    m_isChanging = !m_changes.isEmpty();
+    if (!m_isChanging)
+        return;
+    Change& change = m_changes.head();
+    for (const Function function : functions())
+        change.before[function] = state(function).wanted;
+    change.wanted.removeIf([&](Combinations::iterator one) { return !change.before.contains(one.key()); });
+    tryChange();
+}
+
+void Hotkeys::tryChange()
+{
+    Change& change = m_changes.head();
+    const auto isOpen = [&](Function function) { return change.wanted.contains(function) && !change.refused.contains(function); };
+    Combinations next = change.before;
+    for (const auto& [function, keys] : change.wanted.asKeyValueRange()) {
+        if (isOpen(function))
+            next[function] = keys;
+    }
+    // Two functions never get the same: the one that is not changed keeps it, else the first one. Who goes back to what it had
+    // can take it from another change.
+    const auto holderOf = [&](Function function) -> std::optional<Function> {
+        for (const auto& [other, keys] : next.asKeyValueRange()) {
+            if (other != function && !keys.isEmpty() && keys == next.value(function) && (!isOpen(other) || other < function))
+                return other;
+        }
+        return std::nullopt;
+    };
+    for (bool isSettled = false; !isSettled;) {
+        isSettled = true;
+        for (const Function function : change.wanted.keys()) {
+            const auto holder = isOpen(function) ? holderOf(function) : std::nullopt;
+            if (!holder)
+                continue;
+            change.refused[function] = {.isTaken = true, .holder = holder};
+            next[function] = change.before.value(function);
+            isSettled = false;
+        }
+    }
+    apply(next, [this](const Refusals& refusals) {
+        Change& change = m_changes.head();
+        bool isDone = true;
+        for (const auto& [function, refused] : refusals.asKeyValueRange()) {
+            if (!change.wanted.contains(function) || change.refused.contains(function))
+                continue; // has not been changed; what has become of it is in its state
+            change.refused[function] = refused;
+            isDone = false;
+        }
+        if (!isDone) {
+            tryChange();
+            return;
+        }
+        const Change done = m_changes.dequeue();
+        emit changed();
+        done.answered(done.refused);
+        beginNextChange();
+    });
 }
 
 bool mayAskForHotkey(HotkeyNote note, bool hasOtherOwner)

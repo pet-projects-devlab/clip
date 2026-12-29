@@ -409,10 +409,11 @@ TEST_CASE("Combination that two programs have")
     isShared = true;
     QSignalSpy changed(test.hotkeys.get(), &Hotkeys::changed);
     test.hotkeys->askAgain(); // the page opens
+    CHECK(eventually([&] { return changed.size() == 1; }, 1'000)); // Plasma is asked without waiting for it
     CHECK(test.state(Function::Quick) == HotkeyState{.works = chosen, .owner = "Other", .wanted = chosen, .ownerFunction = "Other action"});
-    CHECK(changed.size() == 1);
     CHECK(takenText(*test.hotkeys, Wording(Language::Russian)).isEmpty());
     test.hotkeys->askAgain();
+    QTest::qWait(300);
     CHECK(changed.size() == 1);
 }
 

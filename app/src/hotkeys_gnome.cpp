@@ -47,6 +47,7 @@ public:
         switch (function) {
         case Function::Quick: return m_quick;
         case Function::History: return m_history;
+        case Function::Pause: break;
         case Function::Plain: break; // GNOME lets no program without a window set the clipboard
         }
         return {};
@@ -89,7 +90,8 @@ private:
             that->m_isUnanswered = false;
             const auto stateOf = [&](const Part& part) {
                 const bool isGranted = granted->contains(part.word);
-                return HotkeyState{isGranted ? defaultHotkey(part.function) : QKeySequence(), !isGranted, {}};
+                const QKeySequence keys = defaultHotkey(part.function);
+                return HotkeyState{.works = isGranted ? keys : QKeySequence(), .isTaken = !isGranted, .wanted = keys};
             };
             that->set(stateOf(parts[0]), stateOf(parts[1]));
         });
