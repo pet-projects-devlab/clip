@@ -10,6 +10,8 @@
 #include <QDBusConnectionInterface>
 #include <QMenu>
 
+#include <csignal>
+
 using namespace clip;
 using namespace clip::app;
 using namespace clip::test;
@@ -92,13 +94,14 @@ public:
         case Function::Quick: return quick;
         case Function::History: return history;
         case Function::Plain: return plain;
+        case Function::Pause: return pause;
         }
         return {};
     }
 
     HotkeyState quick{defaultHotkey(Function::Quick), false, {}};
     HotkeyState history{defaultHotkey(Function::History), false, {}};
-    HotkeyState plain;
+    HotkeyState plain, pause;
 
 private:
     const Kind m_kind;
@@ -183,6 +186,294 @@ TEST_CASE("Combination taken on Plasma")
     CHECK(test.tells(takenOnPlasma));
     CHECK(test.child("hotkeyTakenButton")->isVisible());
     CHECK(test.hotkeys->state(Function::History).works == defaultHotkey(Function::History));
+}
+
+namespace {
+
+// A desktop that gives combinations or not, as the test says.
+class PlayedDesktop : public Hotkeys {
+public:
+    PlayedDesktop(const QKeySequence& quick, const QKeySequence& history) : has{{Function::Quick, quick}, {Function::History, history}} {}
+    Kind kind() const override { return Kind::X11; }
+    HotkeyState state(Function function) const override
+    {
+        const QKeySequence keys = has.value(function);
+        const bool isTaken = refused.value(function).isTaken;
+        return {.works = isTaken ? QKeySequence() : keys, .isTaken = isTaken, .owner = refused.value(function).owner, .wanted = keys};
+    }
+    Refusals changeTo(const Combinations& wanted)
+    {
+        std::optional<Refusals> result;
+        change(wanted, [&](const Refusals& refusals) { result = refusals; });
+        REQUIRE(result);
+        return *result;
+    }
+
+    Combinations has;
+    Refusals refused;                 // now
+    QMap<QKeySequence, Refused> denied; // what is not given, and why
+    int applied = 0;
+    std::optional<std::function<void()>> late; // set: the answers wait for the test
+
+protected:
+    void apply(const Combinations& whole, std::function<void(const Refusals&)> answered) override
+    {
+        ++applied;
+        has = whole;
+        refused.clear();
+        for (const auto& [function, keys] : whole.asKeyValueRange()) {
+            if (denied.contains(keys))
+                refused[function] = denied[keys];
+        }
+        if (late)
+            late = [answered, refusals = refused] { answered(refusals); };
+        else
+            answered(refused);
+    }
+};
+
+const Combinations defaults{{Function::Quick, defaultHotkey(Function::Quick)}, {Function::History, defaultHotkey(Function::History)},
+                            {Function::Plain, {}}, {Function::Pause, {}}};
+const Refused ofOther{.isTaken = true, .owner = "other", .ownerFunction = "Other action"};
+Refused ofClip(Function function) { return {.isTaken = true, .holder = function}; }
+
+// The part of Clip that talks to Plasma.
+class PlasmaTest {
+public:
+    explicit PlasmaTest(const OwnersOf& owners = ownersInPlasma)
+    {
+        qputenv("XDG_CONFIG_HOME", m_config.path().toUtf8());
+        hotkeys = makePlasmaHotkeys(Wording(Language::Russian), owners);
+        qunsetenv("XDG_CONFIG_HOME");
+        REQUIRE(eventually([&] { return state(Function::History).works == defaultHotkey(Function::History); }));
+    }
+    HotkeyState state(Function function) const { return hotkeys->state(function); }
+    Refusals changeTo(const Combinations& wanted, int ms = 3'000)
+    {
+        std::optional<Refusals> result;
+        hotkeys->change(wanted, [&](const Refusals& refusals) { result = refusals; });
+        REQUIRE(eventually([&] { return result.has_value(); }, ms));
+        return *result;
+    }
+
+private:
+    QTemporaryDir m_config;
+
+public:
+    Desktop desktop{true, plasma};
+    std::unique_ptr<Hotkeys> hotkeys;
+};
+
+} // namespace
+
+TEST_CASE("Both places show the same")
+{
+    PlasmaTest test;
+    QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
+    const auto acts = [&](const QString& keys) {
+        pressed.clear();
+        test.desktop.press({keys});
+        return eventually([&] { return pressed.size() == 1; }, 1'000);
+    };
+    const QKeySequence first("Meta+B"), second("Ctrl+Shift+B"); // the page would refuse the second one
+    CHECK(test.changeTo({{Function::Quick, first}}).isEmpty());
+    CHECK(ownersOf(first) == QStringList{"org.clip.Clip"});
+    CHECK(ownersOf(defaultHotkey(Function::Quick)).isEmpty());
+    CHECK(test.state(Function::Quick) == HotkeyState{.works = first, .wanted = first});
+    CHECK(acts("meta+b"));
+    CHECK_FALSE(acts("ctrl+alt+v"));
+
+    QSignalSpy changed(test.hotkeys.get(), &Hotkeys::changed);
+    setInPlasma("quick-paste", second);
+    CHECK(eventually([&] { return test.state(Function::Quick) == HotkeyState{.works = second, .wanted = second}; }, 1'000));
+    CHECK(changed.size() == 1);
+    CHECK(acts("ctrl+shift+b"));
+    CHECK_FALSE(acts("meta+b"));
+    setInPlasma("quick-paste", {});
+    CHECK(eventually([&] { return test.state(Function::Quick) == HotkeyState(); }, 1'000));
+
+    // The new functions are in Plasma's settings too, and an empty combination counts as the user's wish after a restart.
+    CHECK(test.changeTo({{Function::Pause, first}, {Function::History, {}}}).isEmpty());
+    CHECK(acts("meta+b"));
+    CHECK(pressed.first().first().value<Function>() == Function::Pause);
+    CHECK(test.state(Function::History) == HotkeyState());
+    setInPlasma("pause-recording", second);
+    CHECK(eventually([&] { return test.state(Function::Pause).works == second; }, 1'000));
+}
+
+TEST_CASE("Defaults for all functions")
+{
+    const QKeySequence quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History), pause("Meta+P");
+    SECTION("of a played desktop")
+    {
+        PlayedDesktop hotkeys(history, quick);
+        hotkeys.has[Function::Pause] = pause;
+        CHECK(hotkeys.changeTo(defaults).isEmpty());
+        CHECK(hotkeys.has == defaults);
+        CHECK(hotkeys.applied == 1);
+    }
+    SECTION("on Plasma")
+    {
+        PlasmaTest test;
+        CHECK(test.changeTo({{Function::Quick, history}, {Function::History, quick}, {Function::Pause, pause}}).isEmpty());
+        CHECK(test.state(Function::Quick).works == history);
+        CHECK(test.state(Function::History).works == quick);
+        CHECK(test.changeTo(defaults).isEmpty());
+        for (const auto& [function, keys] : defaults.asKeyValueRange())
+            CHECK(test.state(function) == HotkeyState{.works = keys, .wanted = keys});
+        CHECK(ownersOf(pause).isEmpty());
+        CHECK(ownersOf(quick) == QStringList{"org.clip.Clip"});
+    }
+}
+
+TEST_CASE("Default is taken meanwhile")
+{
+    const QKeySequence quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History), other("Meta+B");
+    const Refusals expected{{Function::Quick, ofOther}, {Function::History, ofClip(Function::Quick)}};
+    SECTION("of a played desktop")
+    {
+        PlayedDesktop hotkeys(history, other);
+        hotkeys.denied = {{quick, ofOther}};
+        CHECK(hotkeys.changeTo(defaults) == expected);
+        CHECK(hotkeys.has.value(Function::Quick) == history);
+        CHECK(hotkeys.has.value(Function::History) == other);
+        CHECK(hotkeys.refused.isEmpty());
+    }
+    SECTION("on Plasma")
+    {
+        PlasmaTest test;
+        REQUIRE(test.changeTo({{Function::Quick, history}, {Function::History, other}}).isEmpty());
+        OtherProgram program(thisProgram(), {"--plasma-hotkey", "other", "Ctrl+Alt+V"});
+        program.waitForOutput();
+        REQUIRE(program.output() == "has Ctrl+Alt+V\n");
+        CHECK(test.changeTo(defaults) == expected);
+        CHECK(test.state(Function::Quick) == HotkeyState{.works = history, .wanted = history});
+        CHECK(test.state(Function::History) == HotkeyState{.works = other, .wanted = other});
+        CHECK(ownersOf(quick) == QStringList{"other"});
+    }
+}
+
+TEST_CASE("New combination cannot be set")
+{
+    const QKeySequence quick = defaultHotkey(Function::Quick), wanted("Meta+B");
+    SECTION("not given by a played desktop")
+    {
+        PlayedDesktop hotkeys(quick, defaultHotkey(Function::History));
+        hotkeys.denied = {{wanted, Refused()}};
+        CHECK(hotkeys.changeTo({{Function::Quick, wanted}}) == Refusals{{Function::Quick, Refused()}});
+        CHECK(hotkeys.state(Function::Quick).works == quick);
+    }
+    SECTION("Plasma does not answer")
+    {
+        PlasmaTest test;
+        const auto kwin = static_cast<pid_t>(QDBusConnection::sessionBus().interface()->servicePid("org.kde.kglobalaccel").value());
+        REQUIRE(kwin > 1);
+        REQUIRE(::kill(kwin, SIGSTOP) == 0);
+        const Refusals refusals = test.changeTo({{Function::Quick, wanted}}, 5'000);
+        ::kill(kwin, SIGCONT);
+        CHECK(refusals == Refusals{{Function::Quick, Refused()}});
+        CHECK(test.state(Function::Quick).works == quick);
+        QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
+        test.desktop.press({"ctrl+alt+v"});
+        CHECK(eventually([&] { return pressed.size() == 1; }));
+        CHECK(test.changeTo({{Function::Quick, wanted}}).isEmpty());
+    }
+}
+
+TEST_CASE("Taken combination is named")
+{
+    PlasmaTest test;
+    OtherProgram program(thisProgram(), {"--plasma-hotkey", "other", "Meta+B"});
+    program.waitForOutput();
+    const QKeySequence taken("Meta+B"), quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History);
+    CHECK(test.changeTo({{Function::Quick, taken}}) == Refusals{{Function::Quick, ofOther}});
+    CHECK(ownersOf(taken) == QStringList{"other"});
+    CHECK(test.changeTo({{Function::Quick, history}}) == Refusals{{Function::Quick, ofClip(Function::History)}});
+    CHECK(test.state(Function::Quick) == HotkeyState{.works = quick, .wanted = quick});
+    CHECK(test.state(Function::History) == HotkeyState{.works = history, .wanted = history});
+}
+
+TEST_CASE("Combination that two programs have")
+{
+    // Plasma 6.3 gives a combination only once, 6.8 to several.
+    const QKeySequence chosen("Meta+B");
+    bool isShared = false;
+    PlasmaTest test([&](const QKeySequence& keys) {
+        QList<HotkeyOwner> owners = ownersInPlasma(keys);
+        if (isShared && keys == chosen)
+            owners << HotkeyOwner{"other", "Other", "Other action"};
+        return owners;
+    });
+    REQUIRE(test.changeTo({{Function::Quick, chosen}}).isEmpty());
+    CHECK(test.state(Function::Quick) == HotkeyState{.works = chosen, .wanted = chosen});
+    isShared = true;
+    QSignalSpy changed(test.hotkeys.get(), &Hotkeys::changed);
+    test.hotkeys->askAgain(); // the page opens
+    CHECK(test.state(Function::Quick) == HotkeyState{.works = chosen, .owner = "Other", .wanted = chosen, .ownerFunction = "Other action"});
+    CHECK(changed.size() == 1);
+    CHECK(takenText(*test.hotkeys, Wording(Language::Russian)).isEmpty());
+    test.hotkeys->askAgain();
+    CHECK(changed.size() == 1);
+}
+
+TEST_CASE("Orders in which combinations are refused")
+{
+    const QKeySequence a("Meta+A"), b("Meta+B"), c("Meta+C"), d("Meta+D");
+    using enum Function;
+    struct Row {
+        const char* what;
+        Combinations wanted;
+        QMap<QKeySequence, Refused> denied;
+        Refusals refused;
+        Combinations result;
+    };
+    // Quick has A and History has B at the beginning.
+    for (const Row& row : {
+             Row{"exchange", {{Quick, b}, {History, a}}, {}, {}, {{Quick, b}, {History, a}}},
+             Row{"exchange, the first fails", {{Quick, b}, {History, a}}, {{b, Refused()}}, {{Quick, Refused()}, {History, ofClip(Quick)}}, {{Quick, a}, {History, b}}},
+             Row{"the second of a chain fails", {{Quick, b}, {History, c}}, {{c, ofOther}}, {{Quick, ofClip(History)}, {History, ofOther}}, {{Quick, a}, {History, b}}},
+             Row{"the end of a longer chain fails", {{Quick, b}, {History, c}, {Pause, a}}, {{c, ofOther}},
+                 {{Quick, ofClip(History)}, {History, ofOther}, {Pause, ofClip(Quick)}}, {{Quick, a}, {History, b}, {Pause, {}}}},
+             Row{"both the same", {{Quick, c}, {History, c}}, {}, {{History, ofClip(Quick)}}, {{Quick, c}, {History, b}}},
+             Row{"both the same, and taken", {{Quick, c}, {History, c}}, {{c, ofOther}}, {{Quick, ofOther}, {History, ofClip(Quick)}}, {{Quick, a}, {History, b}}},
+             Row{"only one of two", {{Quick, c}, {History, d}}, {{d, ofOther}}, {{History, ofOther}}, {{Quick, c}, {History, b}}},
+             Row{"two without any", {{Quick, {}}, {History, {}}}, {}, {}, {{Quick, {}}, {History, {}}}},
+         }) {
+        INFO(row.what);
+        PlayedDesktop hotkeys(a, b);
+        hotkeys.denied = row.denied;
+        CHECK(hotkeys.changeTo(row.wanted) == row.refused);
+        for (const auto& [function, keys] : row.result.asKeyValueRange())
+            CHECK(hotkeys.has.value(function) == keys);
+    }
+
+    // One that is taken since the start does not stand in the way of another function.
+    PlayedDesktop hotkeys(a, b);
+    hotkeys.denied = {{a, ofOther}};
+    hotkeys.refused = {{Quick, ofOther}};
+    CHECK(hotkeys.changeTo({{History, c}}).isEmpty());
+    CHECK(hotkeys.state(Quick).isTaken);
+    CHECK(hotkeys.changeTo({{Quick, a}}) == Refusals{{Quick, ofOther}});
+}
+
+TEST_CASE("Second change waits for the first")
+{
+    PlayedDesktop hotkeys(defaultHotkey(Function::Quick), defaultHotkey(Function::History));
+    hotkeys.late = [] {};
+    QStringList said;
+    const QKeySequence first("Meta+A"), second("Meta+B");
+    hotkeys.change({{Function::Quick, first}}, [&](const Refusals&) {
+        said << "first";
+        hotkeys.change({{Function::Quick, {}}}, [&](const Refusals&) { said << "third"; });
+    });
+    hotkeys.change({{Function::Quick, second}}, [&](const Refusals&) { said << "second"; });
+    for (int expected = 1; expected <= 3; ++expected) {
+        CHECK(hotkeys.applied == expected);
+        CHECK(said.size() == expected - 1);
+        std::exchange(*hotkeys.late, {})();
+    }
+    CHECK(said == QStringList{"first", "second", "third"});
+    CHECK(hotkeys.has.value(Function::Quick).isEmpty());
 }
 
 TEST_CASE("Taken combination becomes free")
