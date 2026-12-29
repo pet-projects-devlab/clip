@@ -1587,3 +1587,67 @@ TEST_CASE("Words in all four cases")
     test.show();
     CHECK(test.said("quickEnter") == cases[3].enter);
 }
+
+TEST_CASE("Small window keeps its rows")
+{
+    std::optional<QSize> size;
+    std::optional<int> height;
+    for (const Appearance& appearance : {Appearance(), Appearance{.density = Density::Compact}, Appearance{.hasRowDetails = false},
+                                         Appearance{.density = Density::Compact, .hasRowDetails = false}}) {
+        INFO("compact " << (appearance.density == Density::Compact) << ", details " << appearance.hasRowDetails);
+        QuickTest test;
+        prepare(test.file, [](HistoryStore& store) {
+            for (int i = 0; i < 20; ++i) {
+                const QByteArray number = QByteArray::number(i);
+                const NewEntry copies[] = {textCopy("text " + number), pictureCopy(pngOf({100 + i, 20}), {100 + i, 20}),
+                                           fileCopy({{"file:///nowhere/file" + number, false, 10, 1}}), textCopy("https://example.com/" + number)};
+                REQUIRE(store.add(copies[i % 4]));
+            }
+        });
+        test.scheme.choose(appearance);
+        test.begin();
+        test.show();
+        CHECK(test.quick->size() == size.value_or(test.quick->size()));
+        size = test.quick->size();
+        const QList<int> rows = test.rows()->rowsInView();
+        CHECK(rows.size() == 12);
+        CHECK(keysDrawn(test) == 10);
+        for (const int row : rows) {
+            const QRect area = test.rows()->visualRect(test.listed().index(row));
+            CHECK(area.height() == height.value_or(area.height()));
+            height = area.height();
+            CHECK(area.bottom() <= test.rows()->viewport()->height());
+        }
+        // What the row does not show is in the tool tip.
+        CHECK(test.listed().index(0).data(Qt::ToolTipRole).toString().isEmpty() == appearance.hasRowDetails);
+        CHECK(static_cast<const EntryDelegate*>(test.rows()->itemDelegate())->rowHeight() == *height);
+    }
+}
+
+TEST_CASE("Small window in every text size")
+{
+    const TextSize size = GENERATE(TextSize::Small, TextSize::Normal, TextSize::Large);
+    const Language language = GENERATE(Language::Russian, Language::English);
+    INFO("size " << static_cast<int>(size) << (language == Language::Russian ? ", Russian" : ", English"));
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 40); });
+    test.language = language;
+    test.scheme.choose({.textSize = size});
+    test.build();
+    test.quick->setScreenSize({1'280, 800});
+    test.window->openHistory();
+    for (const bool isPlain : {false, true}) {
+        test.quick->setChoosing({.pastes = false, .isPlain = isPlain}); // the longest words
+        test.show();
+        const int height = test.rows()->visualRect(test.listed().index(0)).height();
+        CHECK(test.rows()->viewport()->height() % height == 0); // only whole rows
+        CHECK(test.rows()->rowsInView().size() >= 8);
+        CHECK(test.quick->height() <= 720);
+        for (const char* name : {"quickEnter", "quickShiftEnter"}) {
+            const auto* label = test.part<QLabel>(name);
+            CHECK(label->isVisible());
+            CHECK(label->width() >= label->sizeHint().width());
+        }
+        test.quick->close();
+    }
+}

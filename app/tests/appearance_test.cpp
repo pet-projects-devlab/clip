@@ -6,13 +6,16 @@
 #include "pictures.hpp"
 #include "printing.hpp"
 #include "program.hpp"
+#include "played_gnome.hpp"
 #include "program_icons.hpp"
+#include "quick_window.hpp"
 #include "recording_window_fixture.hpp"
 #include "theme.hpp"
 #include "window_fixture.hpp"
 
 #include <QBoxLayout>
 #include <QCalendarWidget>
+#include <QClipboard>
 #include <QDialog>
 #include <QMenu>
 #include <QScopeGuard>
@@ -789,4 +792,183 @@ TEST_CASE("Language is changed while Clip runs")
         const QString cancel = QCoreApplication::translate("QPlatformTheme", "Cancel");
         CHECK((language == Language::Russian || cancel == u"Cancel"));
     }
+}
+
+namespace {
+
+// Clip as after its start, on a history and a settings file of the test.
+class RunningClip {
+public:
+    explicit RunningClip(const std::function<void(HistoryStore&)>& fill)
+    {
+        prepare(m_history, fill);
+        begin();
+    }
+    void begin(ClipApp::Show show = ClipApp::Show::Window)
+    {
+        app.reset(); // the one before gives back the name on the bus
+        Recording::Settings recording;
+        recording.recorder = "/nonexistent";
+        app = std::make_unique<ClipApp>(m_history.path(), Language::Russian, recording, m_folder.filePath("clip.conf"));
+        REQUIRE(app->start(show) == ClipApp::Start::Running);
+        REQUIRE(eventually([&] { return app->window().isUpToDate(); }));
+    }
+    template <class Change>
+    void change(Change change)
+    {
+        Settings& settings = app->retention().settings();
+        Appearance appearance = settings.appearance();
+        change(appearance);
+        settings.setAppearance(appearance);
+    }
+    QuickWindow* quick() const
+    {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* window = qobject_cast<QuickWindow*>(widget))
+                return window;
+        }
+        FAIL("no small window");
+        return nullptr;
+    }
+    QuickWindow* openQuick()
+    {
+        app->toggleQuick();
+        REQUIRE(eventually([&] { return quick()->isVisible() && quick()->isUpToDate(); }));
+        REQUIRE(QTest::qWaitForWindowActive(quick()));
+        return quick();
+    }
+
+    std::unique_ptr<ClipApp> app;
+
+private:
+    HistoryFile m_history;
+    QTemporaryDir m_folder;
+};
+
+const EntryView* rowsOf(const QuickWindow* window) { return window->findChild<EntryView*>("quickList"); }
+const EntryList& listOf(const QuickWindow* window) { return *static_cast<const EntryList*>(rowsOf(window)->model()); }
+
+} // namespace
+
+TEST_CASE("Small window with 12 and 100 entries")
+{
+    RunningClip clip([](HistoryStore& store) {
+        for (int i = 1; i <= 120; ++i) {
+            const qint64 id = valueOf(store.add(textCopy(QString("text %1").arg(i))));
+            if (i % 6 == 0)
+                REQUIRE(store.setPinned(id, true));
+        }
+    });
+    for (const auto& [number, words] : {std::pair(12, "12 записей"), std::pair(100, "100 записей"), std::pair(32, "32 записи")}) {
+        clip.change([number](Appearance& appearance) { appearance.quickEntries = number; });
+        QuickWindow* window = clip.openQuick();
+        const EntryList& list = listOf(window);
+        CHECK(list.rowCount() == number);
+        for (int row = 0; row < 5; ++row)
+            CHECK_FALSE(list.at(row).pinned);
+        CHECK(list.at(5).pinned);
+        CHECK(eventually([&] { return window->findChild<QLabel*>("quickCount")->text() == QString::fromUtf8(words); }));
+        CHECK(rowsOf(window)->rowsInView().size() == 12);
+        const QString tenth = list.at(9).title;
+        QTest::keyClick(window->findChild<QLineEdit*>("quickSearch"), Qt::Key_0, Qt::AltModifier);
+        CHECK(eventually([&] { return QApplication::clipboard()->text() == tenth; }));
+        REQUIRE(eventually([&] { return !clip.quick()->isAtWork(); }));
+    }
+}
+
+TEST_CASE("Setting changed during a choice")
+{
+    PlayedNotifications notifications;
+    RunningClip clip([](HistoryStore& store) {
+        for (const char* text : {"third", "second", "first"})
+            REQUIRE(store.add(textCopy(text)));
+    });
+    const auto toEnglish = [](Appearance& appearance) { appearance.language = LanguageChoice::English; };
+    clip.app->window().close();
+    const QPointer<QuickWindow> window = clip.openQuick();
+    auto* search = window->findChild<QLineEdit*>("quickSearch");
+    Occupied store(clip.app->service());
+    QTest::keyClick(search, Qt::Key_Return);
+    SECTION("while the window waits for the entry")
+    {
+        QTest::qWait(1'500);
+        clip.change(toEnglish);
+        QTest::qWait(1'500);
+        REQUIRE(window);
+        store.release();
+        CHECK(eventually([&] { return !notifications.told.isEmpty(); }));
+        CHECK(notifications.told.size() == 1);
+    }
+    SECTION("after the window has closed")
+    {
+        window->close();
+        clip.change(toEnglish);
+        clip.change([](Appearance& appearance) { appearance.quickEntries = 12; });
+        QTest::qWait(100);
+        REQUIRE(window); // the copy still needs it
+        store.release();
+    }
+    CHECK(eventually([] { return QApplication::clipboard()->text() == u"first"; }));
+    REQUIRE(eventually([&] { return !window || !window->isAtWork(); }));
+    const QuickWindow* next = clip.openQuick();
+    CHECK_FALSE(window); // it has been made anew
+    CHECK(inWrongLanguage(saidIn(*next), Language::English) == QStringList());
+    CHECK(next->findChild<QLineEdit*>("quickSearch")->hasFocus());
+}
+
+namespace {
+
+// How the main window looks each time it appears or is drawn.
+class Appearing : public QObject {
+public:
+    Appearing() { qApp->installEventFilter(this); }
+    ~Appearing() override { qApp->removeEventFilter(this); }
+    QStringList seen; // each only once
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Show || event->type() == QEvent::Paint) {
+            if (const auto* window = qobject_cast<const MainWindow*>(watched)) {
+                const auto* search = window->findChild<QLineEdit*>("search");
+                const QString now = QStringList{QApplication::palette().color(QPalette::Window).name(), search->placeholderText(),
+                                                QString::number(search->font().pixelSize()), QString::number(window->width())}.join(u' ');
+                if (!seen.contains(now))
+                    seen << now;
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Appearance survives a restart")
+{
+    RunningClip clip([](HistoryStore& store) {
+        for (int i = 1; i <= 40; ++i)
+            REQUIRE(store.add(textCopy(QString("text %1").arg(i))));
+    });
+    const Appearance wanted{.theme = Theme::Dark, .language = LanguageChoice::English, .textSize = TextSize::Large, .density = Density::Compact,
+                            .quickEntries = 12, .hasRowDetails = false, .hasPreview = false};
+    clip.change([&](Appearance& appearance) { appearance = wanted; });
+    clip.app->window().close();
+    Appearing appearing;
+    clip.begin();
+    QTest::qWait(200);
+    const MainWindow& window = clip.app->window();
+    const Look look(true, QApplication::font(), TextSize::Large);
+    CHECK(clip.app->retention().settings().appearance() == wanted);
+    REQUIRE(appearing.seen.size() == 1);
+    CHECK(appearing.seen.first() == QStringList{look.colours().win.name(), Wording(Language::English)(text::searchHistory), QString::number(look.font(15).pixelSize()),
+                                                QString::number(window.width())}.join(u' '));
+    CHECK(inWrongLanguage(saidIn(window), Language::English) == QStringList());
+    CHECK_FALSE(window.findChild<PreviewPane*>()->isVisible());
+    EntryDelegate expected(look);
+    expected.setStyle({.density = Density::Compact, .hasDetails = false});
+    CHECK(static_cast<const EntryDelegate*>(window.findChild<EntryView*>("list")->itemDelegate())->rowHeight() == expected.rowHeight());
+    const QuickWindow* quick = clip.openQuick();
+    CHECK(listOf(quick).rowCount() == 12);
+    CHECK(inWrongLanguage(saidIn(*quick), Language::English) == QStringList());
+    CHECK(quick->findChild<QLineEdit*>("quickSearch")->font().pixelSize() == look.font(15).pixelSize());
 }
