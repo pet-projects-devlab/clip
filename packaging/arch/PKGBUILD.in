@@ -5,7 +5,7 @@ pkgver=@VERSION@
 pkgrel=@REVISION@
 pkgdesc='Clipboard history for KDE and GNOME'
 arch=(x86_64)
-license=('@LICENCE@' 'LGPL-2.1-or-later')
+license=('@LICENCE@' 'LGPL-2.1-or-later' 'GPL-2.0-or-later')
 # Kept by hand, because no tool finds them. No versions: they would hold back updates of the whole system.
 depends=(gcc-libs glibc hicolor-icon-theme kglobalaccel kguiaddons kwindowsystem layer-shell-qt libxcb qt6-base qt6-svg
          sqlite wayland xcb-util-keysyms)
@@ -23,8 +23,7 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_BUILD_TYPE=None \
         -DBUILD_TESTING=ON \
-        -DCLIP_CORE_TESTS_ONLY=ON \
-        -DCLIP_GNOME_EXTENSION=OFF
+        -DCLIP_CORE_TESTS_ONLY=ON
     cmake --build build
 }
 

@@ -7,7 +7,7 @@ Name:           clip
 Version:        @VERSION@
 Release:        @REVISION@%{?dist}
 Summary:        Clipboard history for KDE and GNOME
-License:        @LICENCE@ AND LGPL-2.1-or-later
+License:        @LICENCE@ AND LGPL-2.1-or-later AND GPL-2.0-or-later
 Packager:       @MAINTAINER@
 Source0:        clip-%{version}.tar.gz
 
@@ -58,8 +58,7 @@ cmake -S . -B build -G Ninja \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_BUILD_TYPE=None \
     -DBUILD_TESTING=ON \
-    -DCLIP_CORE_TESTS_ONLY=ON \
-    -DCLIP_GNOME_EXTENSION=OFF
+    -DCLIP_CORE_TESTS_ONLY=ON
 cmake --build build
 
 %install
@@ -76,6 +75,10 @@ ctest --test-dir build -L core --no-tests=error --output-on-failure
 %{_datadir}/applications/org.clip.Clip.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.clip.Clip.svg
 %{_sysconfdir}/xdg/autostart/org.clip.Clip.desktop
+# These folders are GNOME Shell's, which may not be there.
+%dir %{_datadir}/gnome-shell
+%dir %{_datadir}/gnome-shell/extensions
+%{_datadir}/gnome-shell/extensions/clip@devlab.by
 
 %changelog
 * @DATE@ @MAINTAINER@ - @VERSION@-@REVISION@
