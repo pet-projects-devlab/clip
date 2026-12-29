@@ -255,8 +255,15 @@ GeneralPage::Extension GeneralPage::extension() const
     if (m_sources.hotkeys.kind() != Hotkeys::Kind::Gnome || !m_sources.recording)
         return Extension::NotNeeded;
     if (const auto reason = m_sources.recording->extensionTrouble()) {
-        const bool isForLogin = reason->trouble == GnomeExtension::Trouble::New || reason->trouble == GnomeExtension::Trouble::Updated;
-        return isForLogin ? Extension::AfterLogin : Extension::Missing;
+        switch (reason->trouble) {
+        case GnomeExtension::Trouble::Missing:
+        case GnomeExtension::Trouble::Off:
+        case GnomeExtension::Trouble::AllOff: return Extension::Missing;
+        case GnomeExtension::Trouble::New:
+        case GnomeExtension::Trouble::Updated:
+        case GnomeExtension::Trouble::Error: return Extension::AfterLogin;
+        case GnomeExtension::Trouble::Version: return Extension::AfterUpdate;
+        }
     }
     return m_sources.recording->isExtensionOlder() ? Extension::AfterLogin : Extension::Works;
 }
@@ -265,11 +272,6 @@ QString GeneralPage::hotkeysFact() const
 {
     if (m_sources.hotkeys.kind() == Hotkeys::Kind::None)
         return m_wording(text::hotkeysFactUnsupported);
-    const Extension its = extension();
-    if (its == Extension::Missing)
-        return m_wording(text::hotkeysFactExtension);
-    if (its == Extension::AfterLogin)
-        return m_wording(text::hotkeysFactNewLogin);
     QStringList taken;
     bool isSomeSet = false;
     for (const Function function : {Function::Quick, Function::History}) {
@@ -282,7 +284,14 @@ QString GeneralPage::hotkeysFact() const
         return m_wording(text::hotkeysFactTaken, taken.join(QStringLiteral(", ")));
     if (isSomeSet)
         return m_wording(text::hotkeysFactOn);
-    return m_wording(its == Extension::Works ? text::hotkeysFactPending : text::hotkeysFactNone); // nobody can give them up on GNOME
+    switch (extension()) {
+    case Extension::Missing: return m_wording(text::hotkeysFactExtension);
+    case Extension::AfterLogin: return m_wording(text::hotkeysFactNewLogin);
+    case Extension::AfterUpdate: return m_wording(text::hotkeysFactUpdate);
+    case Extension::Works: return m_wording(text::hotkeysFactPending); // nobody can give them up on GNOME
+    case Extension::NotNeeded: break;
+    }
+    return m_wording(text::hotkeysFactNone);
 }
 
 QString GeneralPage::pasteFact() const
@@ -292,6 +301,7 @@ QString GeneralPage::pasteFact() const
         switch (extension()) {
         case Extension::Missing: return m_wording(text::pasteFactExtension);
         case Extension::AfterLogin: return m_wording(text::pasteFactNewLogin);
+        case Extension::AfterUpdate: return m_wording(text::pasteFactUpdate);
         case Extension::Works: return m_wording(text::pasteFactPending);
         case Extension::NotNeeded: break;
         }

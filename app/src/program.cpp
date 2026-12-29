@@ -368,8 +368,10 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
         m_settingsWindow->showPage(*page);
     m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
     m_settingsWindow->show();
-    m_settingsWindow->raise();
-    m_settingsWindow->activateWindow();
+    if (!bringOnGnome(*m_settingsWindow, false)) {
+        m_settingsWindow->raise();
+        m_settingsWindow->activateWindow();
+    }
 }
 
 void ClipApp::toggleQuick(const QString& token)

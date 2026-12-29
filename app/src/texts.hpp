@@ -414,6 +414,8 @@ inline constexpr Text pasteFactExtension{u"Вставка в программы:
                                          u"Pasting into programs: needs Clip's extension for GNOME, until then Clip copies."};
 inline constexpr Text pasteFactNewLogin{u"Вставка в программы: заработает после следующего входа в систему, пока Clip копирует.",
                                         u"Pasting into programs: will work after the next login, until then Clip copies."};
+inline constexpr Text pasteFactUpdate{u"Вставка в программы: заработает после обновления Clip, пока Clip копирует.",
+                                      u"Pasting into programs: will work after an update of Clip, until then Clip copies."};
 inline constexpr Text pasteFactPackage{u"Вставка в программы: нужен новый пакет Clip, пока Clip копирует.",
                                        u"Pasting into programs: needs a new package of Clip, until then Clip copies."};
 inline constexpr Text pasteFactUnsupported{u"Вставка в программы: на этом рабочем столе недоступна, Clip копирует.",
@@ -423,6 +425,7 @@ inline constexpr Text hotkeysFactPending{u"Горячие клавиши: про
 inline constexpr Text hotkeysFactExtension{u"Горячие клавиши: нужно расширение Clip для GNOME.", u"Hotkeys: need Clip's extension for GNOME."};
 inline constexpr Text hotkeysFactNewLogin{u"Горячие клавиши: заработают после следующего входа в систему.",
                                           u"Hotkeys: will work after the next login."};
+inline constexpr Text hotkeysFactUpdate{u"Горячие клавиши: заработают после обновления Clip.", u"Hotkeys: will work after an update of Clip."};
 inline constexpr Text hotkeysFactNone{u"Горячие клавиши: не заданы.", u"Hotkeys: none is set."};
 inline constexpr Text hotkeysFactTaken{u"Горячие клавиши: занято %1.", u"Hotkeys: %1 is taken."};
 inline constexpr Text hotkeysFactUnsupported{u"Горячие клавиши: на этом рабочем столе недоступны.", u"Hotkeys: not available on this desktop."};
