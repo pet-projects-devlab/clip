@@ -23,13 +23,15 @@ public:
         Unreadable // its files cannot be looked at, it has ended, or that took too long
     };
 
-    // `delayMs`: so much longer every look takes, and `proc` instead of the real folder, for the tests.
-    explicit TargetPipes(int delayMs = handover::timeFor("target-pipes", 0), QByteArray proc = "/proc");
+    // For the tests: `delayMs`, so much longer every look takes, `proc` instead of the real folder, and `noteDelayMs`, so much
+    // longer the preparation takes.
+    explicit TargetPipes(int delayMs = handover::timeFor("target-pipes", 0), QByteArray proc = "/proc",
+                         int noteDelayMs = handover::timeFor("target-pipes-before", 0));
     ~TargetPipes();
 
-    // Before the keys: notes the process, those below it and their pipes. Takes some ms, at most 100.
+    // Before the keys: notes the process, those below it and their pipes. Takes some ms, at most 300.
     void prepare(qint64 pid);
-    // While a request is being answered, because the pipe is there only until the data has gone. Takes at most 20 ms.
+    // While a request is being answered, because the pipe is there only until the data has gone. Takes at most 100 ms.
     Look look();
 
 private:
@@ -54,7 +56,7 @@ private:
     bool finish(std::optional<qint64> pid, int limitMs, std::unique_lock<std::mutex>& lock);
     void work(const std::stop_token& stop);
 
-    const int m_delayMs;
+    const int m_delayMs, m_noteDelayMs;
     const QByteArray m_proc;
 
     std::mutex m_mutex; // for all that follows

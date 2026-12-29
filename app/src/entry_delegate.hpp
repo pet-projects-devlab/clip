@@ -68,6 +68,9 @@ public:
 
     void keyboardSearch(const QString&) override {} // typing letters here must not jump about
 
+    // Whether rested() is still to come.
+    bool isRestAwaited() const { return m_rest.isActive(); }
+
 signals:
     void moreNeeded(); // fewer than 50 loaded rows are left below
     void rested();     // not scrolled for a moment, and the rows in view may be others than before

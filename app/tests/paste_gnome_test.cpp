@@ -275,6 +275,26 @@ QByteArray windowOf(const std::optional<Target>& found) { return found ? found->
 
 } // namespace
 
+TEST_CASE("Slow look before the keys counts among the three seconds")
+{
+    qputenv("CLIP_TEST_TIMES", "target-pipes-before=200");
+    GnomeTest test;
+    qunsetenv("CLIP_TEST_TIMES");
+    GnomeTest::offer(1);
+    SECTION("there is time left")
+    {
+        test.send();
+        REQUIRE(test.isAsked({"paste 7 ctrl-v"}));
+        CHECK(test.shell->leftMs.first() <= 2'800);
+    }
+    SECTION("the time is over")
+    {
+        test.send(150);
+        CHECK(test.endsAs(Sent::Result::NotSent));
+        CHECK(test.shell->asked.isEmpty());
+    }
+}
+
 TEST_CASE("Windows that the extension reports")
 {
     GnomeTest test;

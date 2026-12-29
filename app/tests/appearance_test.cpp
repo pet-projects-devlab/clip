@@ -675,7 +675,9 @@ QList<Shown> scenesOf(const Files& files, const Appearance& wanted, bool isChang
         test.window->resize(1'250, 900);
         test.window->findChild<QSplitter*>()->setSizes({600, 650});
         REQUIRE(eventually([&] { return test.window->isPreviewUpToDate() && test.window->contents().pictureCount() == 1; }));
-        QTest::qWait(150); // thumbnails in their new size
+        QTest::qWait(150);
+        // Thumbnails in their new size, and what has become of the files.
+        REQUIRE(eventually([&] { return !test.view()->isRestAwaited() && test.window->contents().isComplete(); }));
         const QWidget* shown = what ? what() : test.window.get();
         result << Shown{scene, const_cast<QWidget*>(shown)->grab().toImage(), wordsIn(*shown)};
     };

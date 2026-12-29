@@ -182,6 +182,15 @@ struct Desktop {
         return isWayland ? QStringList{"QT_QPA_PLATFORM=wayland", "XDG_CURRENT_DESKTOP=KDE", "CLIP_TEST_TIMES=login=1"}
                          : QStringList{"QT_QPA_PLATFORM=xcb", "XDG_CURRENT_DESKTOP="};
     }
+    // Keeps the thread that does KWin's work busy for so long, as a hanging driver does. The threads beside it go on.
+    void hang(int ms)
+    {
+        Told told;
+        const QByteArray script = "callDBus('org.clip.Told', '/told', 'org.clip.Told', 'tell', 'hangs');"
+                                  "const end = Date.now() + " + QByteArray::number(ms) + "; while (Date.now() < end) {}";
+        kwin->begin(script, QStringLiteral("hang-%1").arg(++scripts));
+        REQUIRE(eventually([&] { return told.words.has_value(); }));
+    }
     QList<Seen> windowsOf(qint64 pid)
     {
         if (!isWayland)

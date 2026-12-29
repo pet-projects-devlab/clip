@@ -43,7 +43,7 @@ public:
     bool hasLeftTarget() const override;
     void programsKnown() override;
 
-    // While a request for the entry on the clipboard is being answered: who has asked. Takes at most 20 ms.
+    // While a request for the entry on the clipboard is being answered: who has asked. Takes at most 100 ms.
     ReaderIs reader();
     // Whether a request whose program cannot be found out comes from the target, both by monotonicNow().
     bool isProvedByTime(qint64 askedAt, qint64 pressedAt) const;
