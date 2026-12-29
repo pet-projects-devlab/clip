@@ -56,12 +56,15 @@ inline constexpr Text hotkeyOfProgram{u"%1 уже занято: %2, «%3».", u"
 inline constexpr Text hotkeyOfOther{u"%1 уже занято другой программой или системой.", u"%1 is taken by another program or the system."};
 inline constexpr Text hotkeyOfClip{u"%1 уже занято: в Clip это «%2».", u"%1 is taken: in Clip it is “%2”."};
 inline constexpr Text hotkeyFailed{u"Задать %1 не удалось. Осталось прежнее сочетание.", u"%1 could not be set. The combination of before stays."};
+inline constexpr Text hotkeyNotRemoved{u"Убрать сочетание не удалось. Осталось прежнее.", u"The combination could not be removed. It stays as it was."};
 inline constexpr Text hotkeyTakenNow{u"%1 сейчас не работает: занято другой программой.", u"%1 does not work now: another program has it."};
 inline constexpr Text hotkeyTakenNowBy{u"%1 сейчас не работает: занято программой «%2».", u"%1 does not work now: “%2” has it."};
 inline constexpr Text hotkeyShared{u"%1 есть и у программы «%2». Сработает только одно из двух.", u"“%2” has %1 too. Only one of the two will act."};
 inline constexpr Text hotkeyToDefault{u"Вернуть %1", u"Back to %1"};
 inline constexpr Text hotkeyToNone{u"Вернуть «не задано»", u"Back to “not set”"};
 inline constexpr Text hotkeysToDefault{u"Вернуть стандартные сочетания", u"Back to the default combinations"};
+inline constexpr Text hotkeysPlasmaSilent{u"Plasma пока не отвечает. Сочетания появятся здесь, как только она ответит.",
+                                          u"Plasma does not answer yet. The combinations will be here as soon as it does."};
 inline constexpr Text hotkeysOnPlasma{u"Эти же сочетания есть в параметрах системы. Изменить их можно и там, и здесь.",
                                       u"The same combinations are in the system settings. You can change them there and here."};
 inline constexpr Text hotkeysOnGnome{

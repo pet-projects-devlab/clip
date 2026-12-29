@@ -4,6 +4,8 @@
 #include "hotkey_rules.hpp"
 #include "shortcut_hold.hpp"
 
+#include <QTimer>
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -66,6 +68,7 @@ private:
     bool m_isListening = false;       // from the beginning until all keys are up again
     std::map<quint32, int> m_down;    // the keys seen going down since then, by their places
     std::unique_ptr<ShortcutHold> m_hold;
+    QTimer m_patience{this}; // no locker of an X11 screen gets the keyboard meanwhile
     Look m_look;
 };
 

@@ -106,10 +106,11 @@ void Hotkeys::tryChange()
 {
     Change& change = m_changes.head();
     const auto isOpen = [&](Function function) { return change.wanted.contains(function) && !change.refused.contains(function); };
-    Combinations next = change.before;
-    for (const auto& [function, keys] : change.wanted.asKeyValueRange()) {
-        if (isOpen(function))
-            next[function] = keys;
+    Combinations next;
+    for (const Function function : change.before.keys()) {
+        if (!change.wanted.contains(function))
+            change.before[function] = state(function).wanted; // the user may have changed it elsewhere since
+        next[function] = isOpen(function) ? change.wanted.value(function) : change.before.value(function);
     }
     // Two functions never get the same: the one that is not changed keeps it, else the first one. Who goes back to what it had
     // can take it from another change.

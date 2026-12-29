@@ -114,7 +114,7 @@ void HotkeysPage::addRow(Function function)
     columns->addWidget(row.toDefault, 0, Qt::AlignVCenter);
     row.field->setPurpose(name);
     connect(row.field, &HotkeyField::refused, this, [this, function](Refusal refusal, const QString& keys) {
-        m_state.failed[function] = {keys, refusal};
+        m_state.failed[function] = {keys, refusal, m_hotkeys.state(function).wanted};
         show();
     });
     connect(row.field, &HotkeyField::chosen, this, [this, function](const QKeySequence& keys) { change({{function, keys}}); });
@@ -180,28 +180,50 @@ void HotkeysPage::showEvent(QShowEvent* event)
 
 void HotkeysPage::change(const Combinations& wanted)
 {
+    QMap<Function, int> attempts;
+    for (const Function function : wanted.keys())
+        attempts[function] = ++m_functions.at(function).attempts;
     // The page may be gone when the answer comes, and with it what it would be written into.
-    m_hotkeys.change(wanted, [page = QPointer(this), wanted](const Refusals& refusals) {
+    m_hotkeys.change(wanted, [page = QPointer(this), wanted, attempts](const Refusals& refusals) {
         if (!page)
             return;
         for (const auto& [function, keys] : wanted.asKeyValueRange()) {
             if (refusals.contains(function))
-                page->m_state.failed[function] = {hotkeyText(keys), refusals[function]};
+                page->m_state.failed[function] = {hotkeyText(keys), refusals[function], page->m_hotkeys.state(function).wanted};
             else
                 page->m_state.failed.remove(function);
         }
         page->show();
-        for (const auto& [function, keys] : wanted.asKeyValueRange())
-            page->m_functions.at(function).field->answer(!refusals.contains(function));
+        for (const auto& [function, attempt] : attempts.asKeyValueRange()) {
+            const Row& row = page->m_functions.at(function);
+            if (attempt == row.attempts) // else the field waits for the answer to a later one
+                row.field->answer(!refusals.contains(function));
+        }
+    });
+}
+
+// Whose function has got another combination since, or that failed because of another function that has given it up.
+void HotkeysPage::forgetOldAttempts()
+{
+    m_state.failed.removeIf([this](QMap<Function, HotkeysPageState::Attempt>::iterator one) {
+        const auto* refused = std::get_if<Refused>(&one->reason);
+        return m_hotkeys.state(one.key()).wanted != one->present
+            || (refused && refused->holder && hotkeyText(m_hotkeys.state(*refused->holder).wanted) != one->keys);
     });
 }
 
 void HotkeysPage::show()
 {
+    forgetOldAttempts();
     const bool canBeSet = m_hotkeys.canBeSet();
     say(m_notSaved, m_settings.isSaveFailing() ? m_wording(text::settingsNotSaved) : QString());
     const bool isGnome = m_hotkeys.kind() == Hotkeys::Kind::Gnome;
-    say(m_impossible, canBeSet ? QString() : m_wording(isGnome ? text::hotkeysNeedExtension : text::hotkeysImpossible, QStringLiteral("clip --quick")));
+    if (canBeSet)
+        say(m_impossible, {});
+    else if (m_hotkeys.kind() == Hotkeys::Kind::Plasma)
+        say(m_impossible, m_wording(text::hotkeysPlasmaSilent));
+    else
+        say(m_impossible, m_wording(isGnome ? text::hotkeysNeedExtension : text::hotkeysImpossible, QStringLiteral("clip --quick")));
     bool isSomeChanged = false;
     for (const auto& [function, row] : m_functions) {
         const HotkeyState state = m_hotkeys.state(function);
@@ -242,7 +264,7 @@ QString HotkeysPage::reasonFor(Function function, const HotkeyState& state) cons
             return refusalText(*refusal, attempt->keys, m_wording);
         const Refused& refused = std::get<Refused>(attempt->reason);
         if (!refused.isTaken)
-            return m_wording(text::hotkeyFailed, attempt->keys);
+            return attempt->keys.isEmpty() ? m_wording(text::hotkeyNotRemoved) : m_wording(text::hotkeyFailed, attempt->keys);
         if (refused.holder)
             return m_wording(text::hotkeyOfClip, attempt->keys, nameOf(*refused.holder, m_wording));
         return refused.owner.isEmpty() ? m_wording(text::hotkeyOfOther, attempt->keys)

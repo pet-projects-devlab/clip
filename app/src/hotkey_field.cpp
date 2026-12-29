@@ -70,6 +70,12 @@ HotkeyField::HotkeyField(const QString& name, const Wording& wording, Hold hold,
     setProperty(FocusRing::wanted, true);
     setAutoDefault(false); // else Enter in a dialog would click it from anywhere
     connect(this, &QPushButton::clicked, this, &HotkeyField::begin);
+    m_patience.setSingleShot(true);
+    m_patience.setInterval(30'000);
+    connect(&m_patience, &QTimer::timeout, this, [this] {
+        end();
+        forgetKeys();
+    });
     refresh();
 }
 
@@ -100,6 +106,7 @@ void HotkeyField::begin()
         return;
     setFocus(Qt::OtherFocusReason);
     m_state = State::Entering;
+    m_patience.start();
     if (!std::exchange(m_isListening, true))
         qApp->installEventFilter(this);
     if (!m_hold && m_makeHold)
@@ -124,6 +131,7 @@ void HotkeyField::end()
     if (m_state == State::Idle)
         return;
     m_state = State::Idle;
+    m_patience.stop();
     setAccessibleDescription({});
     refresh();
     letGoIfDone();
@@ -197,6 +205,7 @@ void HotkeyField::keyPressEvent(QKeyEvent* event)
     if (m_isListening)
         m_down[placeOf(*event)] = modifierKey(*event);
     if (m_state != State::Idle) {
+        m_patience.start();
         enter(*event);
         event->accept();
         return;

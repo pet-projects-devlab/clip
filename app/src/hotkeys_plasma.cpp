@@ -58,6 +58,7 @@ public:
 
     Kind kind() const override { return Kind::Plasma; }
     HotkeyState state(Function function) const override { return m_parts[static_cast<std::size_t>(function)].state; }
+    bool canBeSet() const override { return m_isRegistered; }
 
     // Another program may have got one of them since, and Plasma does not tell.
     void askAgain() override
@@ -80,23 +81,23 @@ public:
 protected:
     void apply(const Combinations& whole, Answered answered) override
     {
-        const auto differs = [this, whole](const Part& part) { return part.state.isTaken || part.state.works != whole.value(part.function); };
-        if (std::ranges::none_of(m_parts, differs)) {
+        QList<Part*> parts; // looked for now: what the user changes in Plasma's settings before the answer is not touched
+        for (Part& part : m_parts) {
+            if (part.state.isTaken || part.state.works != whole.value(part.function))
+                parts << &part;
+        }
+        if (parts.isEmpty()) {
             answered({});
             return;
         }
-        ifAnswering([this, whole, differs, answered = std::move(answered)](bool isAnswering) {
-            Refusals refused;
-            QList<Part*> parts;
-            for (Part& part : m_parts) {
-                if (!differs(part))
-                    continue;
-                parts << &part;
-                if (!isAnswering || !m_isRegistered)
-                    refused[part.function] = {};
+        ifAnswering([this, whole, parts, answered = std::move(answered)](bool isAnswering) {
+            if (isAnswering && m_isRegistered) {
+                answered(give(parts, whole));
+                return;
             }
-            if (refused.isEmpty())
-                refused = give(parts, whole);
+            Refusals refused;
+            for (const Part* part : parts)
+                refused[part->function] = {};
             answered(refused);
         });
     }
@@ -147,34 +148,54 @@ private:
         return {.works = keys, .owner = other.name, .wanted = keys, .ownerFunction = other.function};
     }
 
-    // Two functions can exchange theirs, so first all of them give up what they have.
-    Refusals give(const QList<Part*>& parts, const Combinations& whole)
+    // All of them or, if one that is to be changed is taken, none.
+    Refusals give(QList<Part*> parts, const Combinations& whole)
     {
+        Refusals refused;
+        bool isChangeRefused = false;
+        // Asked first, because Plasma 6.8 gives a combination to several programs, and what works has to stay until the new one is free.
+        parts.removeIf([&](Part* part) {
+            const QKeySequence keys = whole.value(part->function);
+            const auto other = keys.isEmpty() ? std::nullopt : otherOwner(keys);
+            if (!other)
+                return false;
+            refused[part->function] = {.isTaken = true, .owner = other->name, .ownerFunction = other->function};
+            if (part->state.isTaken && part->state.wanted == keys) // as before, perhaps by somebody else
+                part->state = {.isTaken = true, .owner = other->name, .wanted = keys, .ownerFunction = other->function};
+            else
+                isChangeRefused = true;
+            return true;
+        });
+        if (isChangeRefused)
+            return refused;
+
         KGlobalAccel* plasma = KGlobalAccel::self();
+        const auto set = [&](Part* part, const QKeySequence& keys) {
+            plasma->setShortcut(&part->action, keys.isEmpty() ? QList<QKeySequence>() : QList{keys}, KGlobalAccel::NoAutoloading);
+            return keys.isEmpty() || plasma->shortcut(&part->action).value(0) == keys;
+        };
         m_isGiving = true; // what KGlobalAccel tells now is not from the user
+        // Two functions can exchange theirs, so first all of them give up what they have.
         for (Part* part : parts) {
             if (!part->state.works.isEmpty())
-                plasma->setShortcut(&part->action, {}, KGlobalAccel::NoAutoloading);
+                set(part, {});
         }
-        Refusals refused;
+        QList<Part*> failed;
         for (Part* part : parts) {
             const QKeySequence keys = whole.value(part->function);
-            // Asked first, because Plasma 6.8 gives a combination to several programs.
-            if (const auto other = keys.isEmpty() ? std::nullopt : otherOwner(keys)) {
-                refused[part->function] = {.isTaken = true, .owner = other->name, .ownerFunction = other->function};
-                part->state = {.isTaken = true, .owner = other->name, .wanted = keys, .ownerFunction = other->function};
-                note(*part, HotkeyNote::Taken);
-                continue;
-            }
-            if (!keys.isEmpty())
-                plasma->setShortcut(&part->action, {keys}, KGlobalAccel::NoAutoloading);
-            if (!keys.isEmpty() && plasma->shortcut(&part->action).value(0) != keys) {
-                refused[part->function] = {};
-                part->state = {.wanted = keys};
+            if (!set(part, keys)) {
+                failed << part;
                 continue;
             }
             part->state = {.works = keys, .wanted = keys};
             note(*part, HotkeyNote::Works); // also without one: the user wants none
+        }
+        for (Part* part : failed) {
+            refused[part->function] = {};
+            const QKeySequence before = part->state.works;
+            const bool isGone = std::ranges::any_of(m_parts, [&](const Part& one) { return &one != part && one.state.works == before; });
+            if (!before.isEmpty() && (isGone || !set(part, before)))
+                part->state.works = {}; // the next change brings it back
         }
         m_isGiving = false;
         return refused;

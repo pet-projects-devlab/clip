@@ -19,6 +19,7 @@ struct HotkeysPageState {
     struct Attempt {
         QString keys; // as hotkeyText() writes them
         std::variant<Refusal, Refused> reason;
+        QKeySequence present; // what the function had then
     };
     QMap<Function, Attempt> failed; // the last one of a function, until it is tried again
 };
@@ -40,6 +41,7 @@ private:
         Button* toDefault;
         HotkeyField* field;
         Label* reason;
+        int attempts = 0;
     };
 
     void addHeading(const Text& words, double size, QFont::Weight weight, QColor Colours::* colour);
@@ -50,6 +52,7 @@ private:
     Label* addKey(const char* name, const QString& key); // what it does, to be said by show()
     void change(const Combinations& wanted);
     void show(); // the state as it is now
+    void forgetOldAttempts();
     QString reasonFor(Function function, const HotkeyState& state) const;
 
     HotkeysPageState& m_state;
