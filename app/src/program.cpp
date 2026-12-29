@@ -405,7 +405,8 @@ void ClipApp::hotkeyPressed(Function function)
         m_plasmaWindows.activateOwn();
 }
 
-// On GNOME only the extension knows the program below and can give a window the keyboard, and it comes a moment later.
+// On GNOME only the extension knows the program below and can give a window the keyboard, and it comes a moment later. So
+// does the list of the installed programs.
 void ClipApp::openFirst(Show show)
 {
     const auto open = [this, show] {
@@ -418,7 +419,8 @@ void ClipApp::openFirst(Show show)
         else if (show == Show::Settings)
             openSettings();
     };
-    if (!m_gnome || m_gnome->isConnected() || show == Show::Nothing) {
+    const auto isPending = [this] { return m_pasteDesktop->access() == PasteDesktop::Access::Pending; };
+    if (!m_gnome || !isPending() || show == Show::Nothing) {
         open();
         return;
     }
@@ -428,7 +430,10 @@ void ClipApp::openFirst(Show show)
         wait->deleteLater();
         open();
     });
-    connect(m_gnome.get(), &GnomeDesktop::connected, wait, [wait] { wait->start(0); });
+    connect(m_pasteDesktop.get(), &PasteDesktop::changed, wait, [wait, isPending] {
+        if (!isPending())
+            wait->start(0);
+    });
     wait->start(3'000);
 }
 
