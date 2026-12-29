@@ -16,19 +16,25 @@ class Notices : public QWidget {
 public:
     enum class Kind {
         SetAside, SettingsSetAside, HistoryLarge, DamageFound, RecorderGone, Extension, ExtensionOlder, ProgramsNameless, OtherQt, Updated, HotkeysReady,
-        HotkeyTaken, PasteRefused, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved, HotkeyHelp
+        HotkeyTaken, PasteRefused, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved
     };
 
+    // Asked again after a change of the language.
+    using Words = std::function<QString()>;
+
     struct Action {
-        QString label;
+        const Text* label = nullptr;
         QString key;
         std::function<void()> run;
     };
 
     explicit Notices(const Wording& wording, QWidget* parent = nullptr);
 
-    // Replaces the one of the same kind. It stays until it is hidden or dismissed, or for the given time.
-    void show(Kind kind, const QString& message, int ms = 0, const Action& action = {});
+    // Replaces the one of the same kind. It stays until it is hidden or dismissed.
+    void show(Kind kind, const Words& message) { show(kind, message, Action()); }
+    void show(Kind kind, const Words& message, const Action& action);
+    // The same, but it goes by itself.
+    void showFor(int ms, Kind kind, const QString& message);
     void hide(Kind kind);
     bool isShown(Kind kind) const;
 
@@ -44,8 +50,11 @@ private:
         Label* message = nullptr;
         Button* button = nullptr;
         QTimer* timer = nullptr;
+        Words words; // none if it goes by itself
+        const Text* label = nullptr;
         std::function<void()> run;
     };
+    void showWords(const Row& row);
     void add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed);
 
     const Wording m_wording;

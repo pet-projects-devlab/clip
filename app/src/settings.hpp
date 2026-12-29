@@ -1,20 +1,33 @@
 #pragma once
 
+#include "appearance.hpp"
+#include "choosing.hpp"
 #include "clip/history_store.hpp"
 #include "excluded_programs.hpp"
+#include "hotkeys.hpp"
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <optional>
+
+class QSettings;
 
 namespace clip::app {
 
 // `clip/clip.conf` in the user's configuration folder.
 QString defaultSettingsPath();
 
+// The page "Общие".
+struct General {
+    bool hasTray = true;
+    Choosing choosing = {};
+    bool operator==(const General&) const = default;
+};
+
 // The pages of the settings window.
-enum class SettingsPage { History, Privacy };
+enum class SettingsPage { General, History, Hotkeys, Privacy, Appearance };
 
 // What the user has set. Only the one running Clip may use it, because a damaged file is renamed. Changes are used and
 // written at once; settings that this version does not know stay in the file.
@@ -26,6 +39,18 @@ public:
     // No limits unless the user has set them. A value in the file that cannot be used means no limit too.
     const KeepRules& keepRules() const { return m_rules; }
     void setKeepRules(const KeepRules& rules);
+
+    // How Clip looks. A value in the file that cannot be used counts as the default and stays there until the user changes it.
+    const Appearance& appearance() const { return m_appearance; }
+    void setAppearance(const Appearance& appearance);
+    // A value in the file that cannot be used counts as the default and stays there until the user changes it.
+    const General& general() const { return m_general; }
+    void setGeneral(const General& general);
+
+    // The combinations in sessions of X11 without Plasma and on GNOME, the same for both. What the file has but cannot be read
+    // or does not suit counts as the default, and stays there until the user changes it.
+    QKeySequence hotkey(Function function) const { return m_hotkeys.value(function, defaultHotkey(function)); }
+    void setHotkeys(const Combinations& combinations);
 
     // The programs from which nothing is recorded: the known password managers but those the user has removed, then the
     // user's own.
@@ -57,11 +82,22 @@ signals:
 private:
     void read();
     void save();
+    void readAppearance(const QSettings& file);
+    void writeAppearance(QSettings& file) const;
+    void readGeneral(const QSettings& file);
+    void writeGeneral(QSettings& file) const;
+    void readHotkeys(const QSettings& file);
     void change(); // saves and tells
 
     const QString m_path;
     KeepRules m_rules;
     qint64 m_sizeTold = 0;
+    Appearance m_appearance;
+    QSet<QString> m_knownAppearance; // as m_knownGeneral
+    General m_general;
+    QSet<QString> m_knownGeneral; // its keys that the file had with a known word, or the user has set
+    Combinations m_hotkeys;
+    QSet<Function> m_changedHotkeys; // by the user, since the start
     QStringList m_removedManagers; // their keys, also those of a later version
     QList<Exclusion> m_programs;   // the user's own
     qint64 m_maxCopyBytes = 0;     // read() sets it

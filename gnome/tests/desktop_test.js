@@ -199,6 +199,13 @@ test('Hotkeys for Clip', () => withClip([EDITOR], async (clip, editor) => {
     await pressed('history', 4);
     await helper('GiveBack');
 
+    // The user can choose others, with a sign and with an F key.
+    equal(await grab(clip, ['sign', '<Super><Control>bracketleft'], ['f', '<Super><Shift>F9']), ['sign', 'f'], 'granted with a sign and an F key');
+    await press(125, CTRL, 26);
+    await pressed('sign', 5);
+    await press(125, 42, 67);
+    await pressed('f', 6);
+
     // No pairs give all back.
     equal(await grab(clip), [], 'granted without pairs');
     for (const [, accelerator] of [QUICK, HISTORY])
@@ -211,23 +218,23 @@ test('Hotkeys for Clip', () => withClip([EDITOR], async (clip, editor) => {
         await sleep(300);
         await press(CTRL, ALT, V);
         await press(CTRL, ALT, H);
-        await quiet(4, `with the ${name}`);
+        await quiet(6, `with the ${name}`);
         await scene(end);
         await sleep(300);
     }
     await until(async () => await active() === EDITOR, 'the program has the keyboard again');
     await press(CTRL, ALT, V);
-    await pressed('quick', 5);
+    await pressed('quick', 7);
 
     // One press, not ten, reaches a `clip` that does not answer.
     clip.holdsBack = true;
     for (let i = 0; i < 10; ++i)
         await press(CTRL, ALT, V);
-    await quiet(6, 'while nobody answers');
+    await quiet(8, 'while nobody answers');
     clip.answer();
     await sleep(100);
     await press(CTRL, ALT, V);
-    await pressed('quick', 7);
+    await pressed('quick', 9);
 
     await clip.stop();
     await until(() => take(QUICK[1]), 'another extension gets the combination of a Clip that has gone', 1000);

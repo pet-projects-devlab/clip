@@ -5,6 +5,8 @@
 #include "target_output.hpp"
 
 #include <QDir>
+#include <QSettings>
+#include <QTemporaryDir>
 
 #include <cstdio>
 
@@ -41,9 +43,9 @@ private:
 // The real Clip and recorder in Russian, and what they tell the user.
 class PastingClip {
 public:
-    // `times` as in CLIP_TEST_TIMES.
-    PastingClip(Desktop& desktop, const QStringList& texts, const QString& times = {})
-        : m_desktop(desktop), clip(desktop, texts, {"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1,log=1" + (times.isEmpty() ? QString() : "," + times)})
+    // `times` as in CLIP_TEST_TIMES, `more` as in QuickClip.
+    PastingClip(Desktop& desktop, const QStringList& texts, const QString& times = {}, const QStringList& more = {})
+        : m_desktop(desktop), clip(desktop, texts, QStringList{"LANG=ru_RU.UTF-8", "CLIP_TEST_TIMES=login=1,log=1" + (times.isEmpty() ? QString() : "," + times)} + more)
     {
     }
     ~PastingClip() { std::fprintf(stderr, "%s", errors().constData()); } // shown when the test fails
@@ -73,6 +75,26 @@ private:
 public:
     PlayedNotifications notifications;
     QuickClip clip;
+};
+
+// A folder for XDG_CONFIG_HOME with these settings.
+class WrittenSettings {
+public:
+    WrittenSettings(const QString& key, const QString& value)
+    {
+        QSettings(path(), QSettings::IniFormat).setValue(key, value);
+    }
+    QByteArray bytes() const
+    {
+        QFile file(path());
+        REQUIRE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    }
+    QStringList environment() const { return {"XDG_CONFIG_HOME=" + m_folder.path()}; }
+
+private:
+    QString path() const { return m_folder.filePath("clip/clip.conf"); }
+    QTemporaryDir m_folder;
 };
 
 } // namespace clip::test

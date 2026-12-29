@@ -854,7 +854,8 @@ TEST_CASE("Large history is mentioned once")
         CHECK(test.label("historyLarge") == u"История занимает 1 ГБ. Можно ограничить её размер или срок хранения.");
         QSignalSpy wanted(test.window.get(), &MainWindow::settingsWanted);
         test.click("historyLargeButton");
-        CHECK(wanted.size() == 1);
+        REQUIRE(wanted.size() == 1);
+        CHECK(wanted.first().first().value<SettingsPage>() == SettingsPage::History);
         test.click("historyLargeDismiss");
         QTest::qWait(200);
         CHECK_FALSE(test.isTold());

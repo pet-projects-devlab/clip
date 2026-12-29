@@ -1,7 +1,10 @@
 #include "controls.hpp"
 
+#include <QAbstractScrollArea>
 #include <QApplication>
+#include <QGridLayout>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QPainter>
 
 namespace clip::app {
@@ -14,16 +17,67 @@ const Look& startingLook()
     return look;
 }
 
+constexpr char measures[] = "clipMeasures", leastSize[] = "clipLeastSize"; // properties, as in the mockups
+
+void measure(QLayout* layout, const Look& look)
+{
+    const QVariant kept = layout->property(measures);
+    if (!kept.isValid())
+        return;
+    const QVariantList values = kept.toList(); // left, top, right, bottom, spacing, vertical spacing
+    const auto px = [&](int number) { return look.px(values[number].toDouble()); };
+    layout->setContentsMargins(px(0), px(1), px(2), px(3));
+    layout->setSpacing(px(4));
+    if (auto* grid = qobject_cast<QGridLayout*>(layout); grid && values[5].toDouble() >= 0)
+        grid->setVerticalSpacing(px(5));
+}
+
+void measure(QWidget* widget, const Look& look)
+{
+    const QVariant kept = widget->property(leastSize);
+    if (!kept.isValid())
+        return;
+    const QSizeF size = kept.toSizeF();
+    if (size.width() > 0)
+        widget->setMinimumWidth(look.px(size.width()));
+    if (size.height() > 0)
+        widget->setMinimumHeight(look.px(size.height()));
+}
+
 } // namespace
+
+void setMeasures(QLayout* layout, QMarginsF margins, double spacing, double verticalSpacing)
+{
+    layout->setProperty(measures, QVariantList{margins.left(), margins.top(), margins.right(), margins.bottom(), spacing, verticalSpacing});
+    measure(layout, startingLook());
+}
+
+void setLeastSize(QWidget* widget, double width, double height)
+{
+    widget->setProperty(leastSize, QSizeF(width, height));
+    measure(widget, startingLook());
+}
 
 void applyLook(QWidget* root, const Look& look)
 {
-    if (auto* themed = dynamic_cast<Themed*>(root))
-        themed->setLook(look);
-    for (QWidget* widget : root->findChildren<QWidget*>()) {
-        if (auto* themed = dynamic_cast<Themed*>(widget))
+    for (QLayout* layout : root->findChildren<QLayout*>())
+        measure(layout, look);
+    // A widget may make those in it anew.
+    QList<QPointer<QWidget>> widgets{root};
+    for (QWidget* widget : root->findChildren<QWidget*>())
+        widgets << widget;
+    for (const QPointer<QWidget>& widget : widgets) {
+        if (!widget)
+            continue;
+        measure(widget, look);
+        if (auto* themed = dynamic_cast<Themed*>(widget.data()))
             themed->setLook(look);
     }
+}
+
+Gap::Gap(double width, QWidget* parent) : QWidget(parent), m_width(width)
+{
+    setLook(startingLook());
 }
 
 Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(parent), m_kind(kind), m_look(startingLook())
@@ -33,6 +87,8 @@ Button::Button(Kind kind, const QString& name, QWidget* parent) : QPushButton(pa
     setFocusPolicy(Qt::TabFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setAttribute(Qt::WA_Hover);
+    if (kind == Kind::Chip) // its label becomes bold, which needs more room
+        connect(this, &QPushButton::toggled, this, &Button::updateGeometry);
 }
 
 void Button::setKey(const QString& key)
@@ -191,6 +247,35 @@ void Button::mousePressEvent(QMouseEvent* event)
         QPushButton::mousePressEvent(event);
 }
 
+Switch::Switch(const QString& name, QWidget* parent) : QCheckBox(parent), m_look(startingLook())
+{
+    setObjectName(name);
+    setFocusPolicy(Qt::TabFocus); // as the buttons
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setProperty(FocusRing::wanted, true);
+}
+
+void Switch::setLook(const Look& look)
+{
+    m_look = look;
+    updateGeometry();
+    update();
+}
+
+void Switch::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    if (!isEnabled())
+        painter.setOpacity(0.5);
+    painter.setBrush(isChecked() ? m_look.colours().acc : m_look.colours().mute);
+    painter.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
+    const int edge = m_look.px(3), knob = height() - 2 * edge;
+    painter.setBrush(m_look.colours().win);
+    painter.drawEllipse(isChecked() ? width() - edge - knob : edge, edge, knob, knob);
+}
+
 KeyCap::KeyCap(const QString& key, QWidget* parent) : QWidget(parent), m_key(key), m_look(startingLook())
 {
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -317,6 +402,23 @@ void Area::paintEvent(QPaintEvent*)
     QPainter(this).fillRect(rect(), m_shown);
 }
 
+Panel::Panel(const Look& look, QWidget* parent) : QWidget(parent), m_look(look) {}
+
+void Panel::setLook(const Look& look)
+{
+    m_look = look;
+    update();
+}
+
+void Panel::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(m_look.colours().accbg);
+    painter.drawRoundedRect(rect(), m_look.px(8), m_look.px(8));
+}
+
 FocusRing::FocusRing(QWidget* window) : QWidget(window), m_look(startingLook())
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -348,10 +450,29 @@ void FocusRing::follow(QWidget* focused)
 
 void FocusRing::place()
 {
-    setVisible(m_focused && m_focused->isVisible());
-    if (!m_focused)
+    const auto inWindow = [this](const QWidget* widget) { return QRect(widget->mapTo(window(), QPoint()), widget->size()); };
+    QRect control, shown; // with the ring
+    if (m_focused && m_focused->isVisible()) {
+        control = inWindow(m_focused);
+        shown = control.adjusted(-3, -3, 3, 3);
+        // Not beside a scroll area out of which the control has been scrolled.
+        for (const QWidget* inner = m_focused->parentWidget(); inner && inner != window(); inner = inner->parentWidget()) {
+            const auto* area = qobject_cast<const QAbstractScrollArea*>(inner->parentWidget());
+            if (!area || area->viewport() != inner)
+                continue;
+            const QRect open = inWindow(inner);
+            shown = open.intersects(control) ? shown & open.adjusted(-3, -3, 3, 3) : QRect();
+        }
+    }
+    setVisible(!shown.isEmpty());
+    if (shown.isEmpty())
         return;
-    setGeometry(QRect(m_focused->mapTo(window(), QPoint()), m_focused->size()).adjusted(-3, -3, 3, 3));
+    const QRect ring = control.adjusted(-3, -3, 3, 3);
+    setGeometry(ring);
+    if (shown == ring)
+        clearMask();
+    else
+        setMask(shown.translated(-ring.topLeft()));
     raise();
 }
 
@@ -377,10 +498,10 @@ void FocusRing::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(m_look.colours().acc, 2));
-    // Round where the button is round.
+    // Round where the control is round.
     const auto* button = qobject_cast<Button*>(m_focused.data());
-    const bool isChip = button && button->isRound();
-    const double radius = isChip ? height() / 2.0 - 1 : m_look.px(8) + 2;
+    const bool isRound = (button && button->isRound()) || qobject_cast<Switch*>(m_focused.data());
+    const double radius = isRound ? height() / 2.0 - 1 : m_look.px(8) + 2;
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius, radius);
 }
 
@@ -396,6 +517,8 @@ void FieldFrame::setField(QWidget* field)
 void FieldFrame::setLook(const Look& look)
 {
     m_look = look;
+    if (auto* line = qobject_cast<QLineEdit*>(m_field)) // that of the window does not reach it
+        line->setFont(look.font(15));
     update();
 }
 

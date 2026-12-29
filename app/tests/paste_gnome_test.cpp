@@ -5,6 +5,8 @@
 #include "paste.hpp"
 #include "paste_gnome.hpp"
 #include "printing.hpp"
+#include "settings.hpp"
+#include "settings_file.hpp"
 #include "service_fixture.hpp"
 
 #include <QDBusConnectionInterface>
@@ -784,12 +786,14 @@ TEST_CASE("Connection breaks after the keys")
 TEST_CASE("Answer about the hotkeys is lost on GNOME")
 {
     GnomeTest test;
+    const SettingsFile file;
+    Settings settings(file.path());
     QTest::qWait(50); // the signal that it is connected has come, so nothing else asks
     const auto works = [](const Hotkeys& hotkeys) { return hotkeys.state(Function::Quick).works == defaultHotkey(Function::Quick); };
     SECTION("it is asked for again")
     {
         test.shell->isFirstGrabLost = true;
-        const auto hotkeys = makeGnomeHotkeys(test.gnome, 10);
+        const auto hotkeys = makeGnomeHotkeys(test.gnome, settings, 10);
         CHECK(eventually([&] { return works(*hotkeys); }, 4'000));
         CHECK(test.shell->grabs == 2);
         hotkeys->askAgain(); // the answer is known
@@ -799,7 +803,7 @@ TEST_CASE("Answer about the hotkeys is lost on GNOME")
     SECTION("not for ever, and again when the user looks")
     {
         test.shell->refusedGrabs = 6;
-        const auto hotkeys = makeGnomeHotkeys(test.gnome, 10);
+        const auto hotkeys = makeGnomeHotkeys(test.gnome, settings, 10);
         CHECK(eventually([&] { return test.shell->grabs == 5; }));
         QTest::qWait(300);
         CHECK(test.shell->grabs == 5);

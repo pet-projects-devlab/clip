@@ -6,7 +6,9 @@ namespace {
 
 using Trouble = GnomeExtension::Trouble;
 
-QString troubleText(const Recording& recording, const Wording& wording)
+} // namespace
+
+QString recordingTrouble(const Recording& recording, const Wording& wording)
 {
     if (recording.isRecorderGivenUp())
         return wording(text::reasonRecorder);
@@ -26,8 +28,6 @@ QString troubleText(const Recording& recording, const Wording& wording)
     return wording(text::reasonExtensionError);
 }
 
-} // namespace
-
 QString namelessText(const Recording& recording, const Wording& wording)
 {
     if (recording.doesNotFitQt())
@@ -44,7 +44,7 @@ QString recordingText(const Recording& recording, const Wording& wording)
             return wording(text::recordingPausedUntil, wording.time(*end));
         return wording(text::recordingPaused);
     case Recording::State::NotWorking:
-        return wording(text::recordingFails, troubleText(recording, wording));
+        return wording(text::recordingFails, recordingTrouble(recording, wording));
     case Recording::State::Starting: return wording(text::recordingStarts);
     case Recording::State::Unsupported: break;
     }

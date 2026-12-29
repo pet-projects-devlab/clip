@@ -28,25 +28,65 @@ inline constexpr Text quickReady{u"Готово: %1 — быстрая вста�
 inline constexpr Text historyReady{u"Готово: %1 — вся история", u"Ready: %1 is the whole history"};
 inline constexpr Text plainOnGnome{u"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Shift+Enter.",
                                    u"GNOME does not allow pasting without formatting by one key. Open Clip and press Shift+Enter."};
+inline constexpr Text plainByEnterOnGnome{u"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Enter.",
+                                          u"GNOME does not allow pasting without formatting by one key. Open Clip and press Enter."};
 inline constexpr Text extensionOlder{
     u"Clip обновлён. Горячие клавиши и вставка заработают после следующего входа в систему. Запись продолжается.",
     u"Clip was updated. Hotkeys and pasting will work after the next login. Recording goes on."};
-inline constexpr Text hotkeyTakenBy{
-    u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
-    u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
-inline constexpr Text hotkeyTaken{
-    u"Сочетание %1 («%2») уже занято другой программой. Назначьте в настройках системы своё сочетание для команды %3.",
-    u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
-inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
-                                   u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
-inline constexpr Text plainByHand{u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду %1.",
-                                  u"You can paste without formatting by a key of your own: add the command %1 in the keyboard settings."};
-inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
-inline constexpr Text notSet{u"не задано", u"not set"};
-inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
-inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
+inline constexpr Text hotkeyTaken{u"Сочетание %1 («%2») занято другой программой.", u"%1 (“%2”) is taken by another program."};
+inline constexpr Text hotkeyTakenBy{u"Сочетание %1 («%2») занято программой «%3».", u"%1 (“%2”) is taken by “%3”."};
+inline constexpr Text hotkeyTakenByClip{u"Сочетание %1 («%2») занято: в Clip это «%3».", u"%1 (“%2”) is taken: in Clip it is “%3”."};
+inline constexpr Text chooseAnother{u"Выбрать другое", u"Choose another"};
+inline constexpr Text hotkeyNotSet{u"Не задано", u"Not set"};
+inline constexpr Text hotkeyPress{u"Нажмите сочетание…", u"Press the keys…"};
+inline constexpr Text hotkeyNeedsModifier{u"Добавьте Win или Ctrl+Alt: без них клавиша нужна программам.",
+                                          u"Add Win or Ctrl+Alt: programs need the key without them."};
+inline constexpr Text hotkeyUsedByPrograms{u"%1 используют сами программы. Добавьте Win.", u"Programs use %1 themselves. Add Win."};
+inline constexpr Text hotkeySwitchesLayout{u"Сочетание с %1 может переключить раскладку. Выберите другое.",
+                                           u"A combination with %1 can switch the keyboard layout. Choose another one."};
+inline constexpr Text hotkeyOpensConsole{u"%1 открывает текстовую консоль. Выберите другое.", u"%1 opens a text console. Choose another one."};
+inline constexpr Text hotkeyWrongKey{u"Подойдёт буква, цифра, знак или F1–F12.", u"A letter, a digit, a sign or F1 to F12 will do."};
+inline constexpr Text hotkeyShiftNeedsLetter{u"С Win+Shift подойдёт буква или F1–F12.", u"With Win+Shift a letter or F1 to F12 will do."};
+inline constexpr Text hotkeysPage{u"Горячие клавиши", u"Hotkeys"};
+inline constexpr Text hotkeysPageHint{u"Эти сочетания работают в любой программе.", u"These combinations work in every program."};
+inline constexpr Text hotkeysGroup{u"Во всех программах", u"In every program"};
+inline constexpr Text quickPasteHint{u"Небольшое окно с последними записями", u"A small window with the latest entries"};
+inline constexpr Text openWholeHistory{u"Открыть всю историю", u"Open the whole history"};
+inline constexpr Text hotkeyOfProgram{u"%1 уже занято: %2, «%3».", u"%1 is taken: %2, “%3”."};
+inline constexpr Text hotkeyOfOther{u"%1 уже занято другой программой или системой.", u"%1 is taken by another program or the system."};
+inline constexpr Text hotkeyOfClip{u"%1 уже занято: в Clip это «%2».", u"%1 is taken: in Clip it is “%2”."};
+inline constexpr Text hotkeyFailed{u"Задать %1 не удалось. Осталось прежнее сочетание.", u"%1 could not be set. The combination of before stays."};
+inline constexpr Text hotkeyNotRemoved{u"Убрать сочетание не удалось. Осталось прежнее.", u"The combination could not be removed. It stays as it was."};
+inline constexpr Text hotkeyTakenNow{u"%1 сейчас не работает: занято другой программой.", u"%1 does not work now: another program has it."};
+inline constexpr Text hotkeyTakenNowBy{u"%1 сейчас не работает: занято программой «%2».", u"%1 does not work now: “%2” has it."};
+inline constexpr Text hotkeyShared{u"%1 есть и у программы «%2». Сработает только одно из двух.", u"“%2” has %1 too. Only one of the two will act."};
+inline constexpr Text hotkeyToDefault{u"Вернуть %1", u"Back to %1"};
+inline constexpr Text hotkeyToNone{u"Вернуть «не задано»", u"Back to “not set”"};
+inline constexpr Text hotkeysToDefault{u"Вернуть стандартные сочетания", u"Back to the default combinations"};
+inline constexpr Text hotkeysPlasmaSilent{u"Plasma пока не отвечает. Сочетания появятся здесь, как только она ответит.",
+                                          u"Plasma does not answer yet. The combinations will be here as soon as it does."};
+inline constexpr Text hotkeysOnPlasma{u"Эти же сочетания есть в параметрах системы. Изменить их можно и там, и здесь.",
+                                      u"The same combinations are in the system settings. You can change them there and here."};
+inline constexpr Text hotkeysOnGnome{
+    u"В GNOME сочетания Clip меняются только здесь. Пока вы вводите новое, сочетания самой GNOME продолжают работать, поэтому взять их для "
+    u"Clip нельзя. Если задать такое же сочетание в настройках GNOME, после следующего входа в систему оно перестанет работать в Clip.",
+    u"On GNOME the combinations of Clip can be changed only here. While you enter one, GNOME's own shortcuts go on working, so Clip cannot "
+    u"use them. If you set the same combination in GNOME's settings, it stops working in Clip after the next login."};
+inline constexpr Text hotkeyPlainInClip{u"Вставить без оформления можно в окне Clip: %1.", u"You can paste without formatting in Clip's window: %1."};
+inline constexpr Text hotkeysInWindow{u"В окне Clip", u"In Clip's window"};
+inline constexpr Text pasteChosen{u"Вставить выбранную запись", u"Paste the chosen entry"};
+inline constexpr Text copyChosen{u"Скопировать выбранную запись", u"Copy the chosen entry"};
+inline constexpr Text copyPlain{u"Скопировать без оформления", u"Copy without formatting"};
+inline constexpr Text pasteFormatted{u"Вставить с оформлением", u"Paste with formatting"};
+inline constexpr Text copyFormatted{u"Скопировать с оформлением", u"Copy with formatting"};
+inline constexpr Text hotkeysImpossible{u"На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду %1.",
+                                        u"Clip cannot set combinations on this desktop. Assign the command %1 in its settings."};
+inline constexpr Text hotkeysNeedExtension{
+    u"Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду %1.",
+    u"Hotkeys need Clip's extension for GNOME. Without it, assign the command %1 in GNOME's settings."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
 inline constexpr Text pastePlain{u"Вставить без оформления", u"Paste without formatting"};
+inline constexpr Text pauseOrResume{u"Приостановить или возобновить запись", u"Pause or resume recording"};
 inline constexpr Text wholeHistory{u"Вся история", u"Whole history"};
 inline constexpr Text typeToSearch{u"Начните печатать для поиска", u"Type to search"};
 inline constexpr Text someOf{u"%1 из %2", u"%1 of %2"};
@@ -186,6 +226,10 @@ inline constexpr Text onlyPathKept{u"В истории хранится путь
 inline constexpr Text saveAs{u"Сохранить как…", u"Save as…"};
 inline constexpr Text open{u"Открыть", u"Open"};
 inline constexpr Text showInFolder{u"Показать в папке", u"Show in folder"};
+inline constexpr Text chooseFile{u"Выбрать файл…", u"Choose a file…"};
+inline constexpr Text preview{u"Просмотр", u"Preview"};
+inline constexpr Text showPreview{u"Показать просмотр", u"Show preview"};
+inline constexpr Text hidePreview{u"Скрыть просмотр", u"Hide preview"};
 inline constexpr Text copyPath{u"Копировать путь", u"Copy path"};
 inline constexpr Text copyPaths{u"Копировать пути", u"Copy paths"};
 inline constexpr Text pictureName{u"Картинка %1", u"Picture %1"};
@@ -259,6 +303,7 @@ inline constexpr Text recordingPaused{u"Запись приостановлен�
 inline constexpr Text recordingPausedUntil{u"Запись приостановлена до %1", u"Recording is paused until %1"};
 inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
 inline constexpr Text recordingStarts{u"Запись запускается", u"Recording is starting"};
+inline constexpr Text recordingResumed{u"Запись возобновлена", u"Recording goes on"};
 inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
 inline constexpr Text reasonRecorder{u"программа записи не запускается", u"the recording program does not start"};
 inline constexpr Text reasonNoExtension{u"нет расширения", u"the extension is missing"};
@@ -377,6 +422,83 @@ inline constexpr Text pinnedOnesStay{u"Закреплённые останутс
 inline constexpr Text keep{u"Оставить", u"Keep"};
 inline constexpr Text settingsNotSaved{u"Настройки не удалось сохранить. Они действуют, пока Clip работает.",
                                        u"The settings could not be saved. They hold as long as Clip runs."};
+inline constexpr Text appearancePage{u"Внешний вид", u"Appearance"};
+inline constexpr Text appearancePageHint{u"Изменения видны сразу.", u"Changes are visible at once."};
+inline constexpr Text theme{u"Тема", u"Theme"};
+inline constexpr Text asInSystem{u"Как в системе", u"As in the system"};
+inline constexpr Text themeLight{u"Светлая", u"Light"};
+inline constexpr Text themeDark{u"Тёмная", u"Dark"};
+inline constexpr Text languageSetting{u"Язык", u"Language"};
+inline constexpr Text textSizeSetting{u"Размер текста", u"Text size"};
+inline constexpr Text textSmall{u"Мелкий", u"Small"};
+inline constexpr Text textNormal{u"Обычный", u"Normal"};
+inline constexpr Text textLarge{u"Крупный", u"Large"};
+inline constexpr Text densitySetting{u"Плотность списка", u"Density of the list"};
+inline constexpr Text densitySpacious{u"Просторная", u"Spacious"};
+inline constexpr Text densityCompact{u"Компактная", u"Compact"};
+inline constexpr Text quickEntriesSetting{u"Записей в окне быстрой вставки", u"Entries in the quick paste window"};
+inline constexpr Text showRowDetails{u"Показывать программу и время под записью", u"Show program and time below an entry"};
+inline constexpr Text showPreviewPane{u"Показывать панель просмотра", u"Show the preview"};
+inline constexpr Text settingAndChoice{u"%1: %2", u"%1: %2"}; // read aloud
+inline constexpr Text switchedOn{u"включено", u"on"};
+inline constexpr Text switchedOff{u"выключено", u"off"};
+inline constexpr Text generalPage{u"Общие", u"General"};
+inline constexpr Text generalPageHint{u"Изменения применяются сразу.", u"Changes work at once."};
+inline constexpr Text startGroup{u"Запуск", u"Start"};
+inline constexpr Text startAtLogin{u"Запускать при входе в систему", u"Start when you log in"};
+inline constexpr Text noAutostartEntry{u"Clip установлен без записи для автозапуска.", u"Clip was installed without an autostart entry."};
+inline constexpr Text autostartFailed{u"Не удалось изменить автозапуск: %1", u"Autostart could not be changed: %1"};
+inline constexpr Text showTrayIcon{u"Показывать значок в области уведомлений", u"Show the icon in the system tray"};
+inline constexpr Text waysByHotkey{u"Без значка Clip открывается сочетанием %1 и из меню приложений.",
+                                   u"Without the icon Clip opens with %1 and from the application menu."};
+inline constexpr Text waysByQuickHotkey{u"Без значка сочетание %1 открывает быструю вставку, а меню приложений — окно Clip.",
+                                        u"Without the icon %1 opens quick paste, and the application menu Clip's window."};
+inline constexpr Text waysByMenu{u"Без значка Clip открывается из меню приложений.", u"Without the icon Clip opens from the application menu."};
+inline constexpr Text waysInWindow{u"Приостановить запись и завершить Clip можно в его окне.",
+                                   u"You can pause recording and quit Clip in its window."};
+inline constexpr Text iconOnGnome{u"В GNOME для значка нужно расширение AppIndicator. В Ubuntu оно уже есть.",
+                                  u"On GNOME the icon needs the extension AppIndicator. Ubuntu has it already."};
+inline constexpr Text pasteGroup{u"Вставка", u"Pasting"};
+inline constexpr Text afterChoosing{u"После выбора записи", u"After choosing an entry"};
+inline constexpr Text pasteAtOnce{u"Сразу вставлять", u"Paste at once"};
+inline constexpr Text pasteAtOnceHint{u"Если вставить не получится, Clip скопирует запись и назовёт клавиши для вставки.",
+                                      u"If pasting does not work, Clip copies the entry and names the keys to press."};
+inline constexpr Text onlyCopy{u"Только копировать", u"Only copy"};
+inline constexpr Text onlyCopyHint{u"Clip скопирует запись. Быстрая вставка назовёт и клавиши для вставки.",
+                                   u"Clip copies the entry. Quick paste also names the keys to press."};
+inline constexpr Text plainByDefault{u"Вставлять без оформления по умолчанию", u"Paste without formatting by default"};
+inline constexpr Text plainByDefaultHint{u"С Shift — наоборот.", u"With Shift it is the other way round."};
+inline constexpr Text factsGroup{u"Возможности на этом компьютере", u"What works on this computer"};
+inline constexpr Text recordingFactOn{u"Запись истории: работает.", u"Recording: works."};
+inline constexpr Text recordingFactPaused{u"Запись истории: приостановлена.", u"Recording: is paused."};
+inline constexpr Text recordingFactPausedUntil{u"Запись истории: приостановлена до %1.", u"Recording: is paused until %1."};
+inline constexpr Text recordingFactStarts{u"Запись истории: запускается.", u"Recording: is starting."};
+inline constexpr Text recordingFactFails{u"Запись истории: не работает: %1.", u"Recording: does not work: %1."};
+inline constexpr Text recordingFactUnsupported{u"Запись истории: на этом рабочем столе не поддерживается.",
+                                               u"Recording: is not supported on this desktop."};
+inline constexpr Text pasteFactOn{u"Вставка в программы: работает.", u"Pasting into programs: works."};
+inline constexpr Text pasteFactPending{u"Вставка в программы: проверяется.", u"Pasting into programs: is being checked."};
+inline constexpr Text pasteFactRefused{u"Вставка в программы: рабочий стол её не разрешает, Clip копирует.",
+                                       u"Pasting into programs: the desktop does not allow it, Clip copies."};
+inline constexpr Text pasteFactExtension{u"Вставка в программы: нужно расширение Clip для GNOME, пока Clip копирует.",
+                                         u"Pasting into programs: needs Clip's extension for GNOME, until then Clip copies."};
+inline constexpr Text pasteFactNewLogin{u"Вставка в программы: заработает после следующего входа в систему, пока Clip копирует.",
+                                        u"Pasting into programs: will work after the next login, until then Clip copies."};
+inline constexpr Text pasteFactUpdate{u"Вставка в программы: заработает после обновления Clip, пока Clip копирует.",
+                                      u"Pasting into programs: will work after an update of Clip, until then Clip copies."};
+inline constexpr Text pasteFactPackage{u"Вставка в программы: нужен новый пакет Clip, пока Clip копирует.",
+                                       u"Pasting into programs: needs a new package of Clip, until then Clip copies."};
+inline constexpr Text pasteFactUnsupported{u"Вставка в программы: на этом рабочем столе недоступна, Clip копирует.",
+                                           u"Pasting into programs: not available on this desktop, Clip copies."};
+inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
+inline constexpr Text hotkeysFactPending{u"Горячие клавиши: проверяются.", u"Hotkeys: are being checked."};
+inline constexpr Text hotkeysFactExtension{u"Горячие клавиши: нужно расширение Clip для GNOME.", u"Hotkeys: need Clip's extension for GNOME."};
+inline constexpr Text hotkeysFactNewLogin{u"Горячие клавиши: заработают после следующего входа в систему.",
+                                          u"Hotkeys: will work after the next login."};
+inline constexpr Text hotkeysFactUpdate{u"Горячие клавиши: заработают после обновления Clip.", u"Hotkeys: will work after an update of Clip."};
+inline constexpr Text hotkeysFactNone{u"Горячие клавиши: не заданы.", u"Hotkeys: none is set."};
+inline constexpr Text hotkeysFactTaken{u"Горячие клавиши: занято %1.", u"Hotkeys: %1 is taken."};
+inline constexpr Text hotkeysFactUnsupported{u"Горячие клавиши: на этом рабочем столе недоступны.", u"Hotkeys: not available on this desktop."};
 inline constexpr Text ageAndSize{u"Срок и объём", u"Age and size"};
 inline constexpr Text keepEntries{u"Хранить записи", u"Keep entries"};
 inline constexpr Text keepEntriesHint{u"Закреплённые записи не удаляются никогда.", u"Pinned entries are never deleted."};
@@ -447,6 +569,10 @@ inline constexpr Text keyPaste{u"вставить", u"paste"};
 inline constexpr Text keyPasteInto{u"вставить в «%1»", u"paste into “%1”"};
 inline constexpr Text keyCopy{u"копировать", u"copy"};
 inline constexpr Text keyPlain{u"без оформления", u"without formatting"};
+inline constexpr Text keyFormatted{u"с оформлением", u"with formatting"};
+inline constexpr Text keyPastePlain{u"вставить без оформления", u"paste without formatting"};
+inline constexpr Text keyPasteIntoPlain{u"вставить в «%1» без оформления", u"paste into “%1” without formatting"};
+inline constexpr Text keyCopyPlain{u"копировать без оформления", u"copy without formatting"};
 inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};
 inline constexpr Text keyClear{u"очистить поиск", u"clear search"};
 inline constexpr Text keyDelete{u"удалить", u"delete"};

@@ -5,11 +5,13 @@
 #include "wording.hpp"
 
 #include <QDate>
+#include <QDialog>
 
 #include <functional>
 #include <optional>
 
 class QBoxLayout;
+class QCalendarWidget;
 class QMenu;
 
 namespace clip::app {
@@ -30,9 +32,25 @@ struct Filters {
 // Days are the user's local days, also those of 23 or 25 hours.
 Query queryFor(const QString& words, const Filters& filters, QDate today);
 
+class DatesDialog : public QDialog {
+    Q_OBJECT
+public:
+    DatesDialog(QWidget* parent, QDate today, QDate firstDay, QDate lastDay);
+    // Makes the contents, also anew: the days chosen in it and the focus stay.
+    void fill(const Wording& wording, const Look& look);
+    QDate firstDay() const;
+    QDate lastDay() const;
+
+private:
+    const QDate m_today;
+    QDate m_firstDay, m_lastDay; // to begin with
+    QCalendarWidget* m_first = nullptr;
+    QCalendarWidget* m_last = nullptr;
+};
+
 // Lets the user choose the first and the last day; the callback gets them in their order.
-void askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
-                 std::function<void(QDate, QDate)> chosen);
+DatesDialog* askForDates(QWidget* parent, const Wording& wording, const Look& look, QDate today, QDate firstDay, QDate lastDay,
+                         std::function<void(QDate, QDate)> chosen);
 
 class FilterBar : public QWidget, public Themed {
     Q_OBJECT
@@ -59,6 +77,7 @@ private:
     void showChoice();
     void openTimeMenu();
     void openDates();
+    void fillDates();
     void arrange();
     void openMenu(QMenu* menu, Button* under);
 
@@ -74,6 +93,7 @@ private:
     QWidget* m_left;
     QWidget* m_right;
     QBoxLayout* m_layout;
+    QPointer<DatesDialog> m_dates; // while it is open
 };
 
 } // namespace clip::app

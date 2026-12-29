@@ -142,7 +142,8 @@ void HistoryStore::Private::rebuildIndex()
 void HistoryStore::Private::refillIndex(Database& db)
 {
     // An empty index, as FTS5 itself writes it; without a readable one it would refuse to rebuild.
-    db.exec("DELETE FROM entry_search_data; DELETE FROM entry_search_idx;"
+    // "WHERE true" makes SQLite go row by row: without it all goes in one step, which takes long and cannot be stopped.
+    db.exec("DELETE FROM entry_search_data WHERE true; DELETE FROM entry_search_idx WHERE true;"
             " INSERT INTO entry_search_data(id, block) VALUES (1, x''), (10, zeroblob(7))");
     db.exec("INSERT INTO entry_search(entry_search) VALUES ('rebuild')");
 }

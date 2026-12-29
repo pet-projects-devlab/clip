@@ -4,20 +4,24 @@
 #include "main_window.hpp"
 #include "recording_fixture.hpp"
 #include "running_clip.hpp"
+#include "settings.hpp"
 #include "target_output.hpp"
 
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QBuffer>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QDBusConnectionInterface>
 #include <QImage>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLocalSocket>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 using namespace clip;
 using namespace clip::app;
@@ -36,7 +40,7 @@ const QString copiedPressCtrlV = QStringLiteral("Скопировано. Наж�
 const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -120,6 +124,17 @@ private:
 
     const GnomeShell& m_shell;
 };
+
+// For a Clip that finds this line among its settings.
+QStringList settingsWith(const QByteArray& line)
+{
+    static const QTemporaryDir folder;
+    REQUIRE(QDir(folder.path()).mkpath("clip"));
+    QFile file(folder.filePath("clip/clip.conf"));
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    REQUIRE(file.write("[program]\n" + line + "\n") > 0);
+    return {"XDG_CONFIG_HOME=" + folder.path()};
+}
 
 // The real Clip in the session of this Shell, with some entries.
 struct GnomeClip : RunningClip {
@@ -599,10 +614,12 @@ TEST_CASE("Combination taken on GNOME")
     {
         GnomeDesktop desktop(shell.bus());
         REQUIRE(desktop.listen());
-        const auto hotkeys = makeGnomeHotkeys(desktop);
+        const QTemporaryDir folder;
+        Settings settings(folder.filePath("clip.conf"));
+        const auto hotkeys = makeGnomeHotkeys(desktop, settings);
         const HistoryFile file;
         HistoryService service(file.path());
-        SchemeSource scheme;
+        AppearanceSource scheme;
         MainWindow window(service, scheme, Wording(Language::Russian), [] { return QDateTime::currentDateTime(); }, MainWindow::Timings());
         window.attach(*hotkeys);
         window.openHistory();
@@ -610,14 +627,256 @@ TEST_CASE("Combination taken on GNOME")
         const auto* message = window.findChild<QLabel*>("hotkeyTaken");
         REQUIRE(message);
         CHECK(eventually([&] { return message->isVisible(); }));
-        CHECK(message->text() == u"Сочетание Ctrl+Alt+V («Быстрая вставка») уже занято другой программой. Назначьте в настройках системы своё "
-                                 u"сочетание для команды clip --quick.");
+        CHECK(message->text() == u"Сочетание Ctrl+Alt+V («Быстрая вставка») занято другой программой.");
         CHECK(hotkeys->state(Function::History).works == defaultHotkey(Function::History));
         desktop.stop();
-        CHECK(hotkeys->state(Function::History) == HotkeyState());
+        CHECK(hotkeys->state(Function::History) == HotkeyState{.wanted = defaultHotkey(Function::History)});
         CHECK_FALSE(message->isVisible());
     }
     names->unregisterService(clipName);
+}
+
+namespace {
+
+// Clip's part that holds the hotkeys, in this process, with settings in a file.
+class ChangedInShell {
+public:
+    explicit ChangedInShell(const GnomeShell& shell, const QByteArray& written = {}) : user(shell), desktop(shell.bus()), m_names(shell.bus().interface())
+    {
+        if (!written.isEmpty()) {
+            QFile file(path());
+            REQUIRE(file.open(QIODevice::WriteOnly));
+            REQUIRE(file.write(written) == written.size());
+        }
+        settings.emplace(path());
+        REQUIRE(eventually([&] { return m_names->registerService(clipName).value() == QDBusConnectionInterface::ServiceRegistered; }));
+        REQUIRE(desktop.listen());
+        hotkeys = makeGnomeHotkeys(desktop, *settings);
+        QObject::connect(hotkeys.get(), &Hotkeys::pressed, hotkeys.get(), [this](Function function) { m_pressed << function; });
+        REQUIRE(eventually([&] { return hotkeys->canBeSet(); }, 10'000));
+    }
+    ~ChangedInShell()
+    {
+        hotkeys.reset();
+        desktop.stop();
+        m_names->unregisterService(clipName);
+    }
+    QString path() const { return m_folder.filePath("clip.conf"); }
+    Refusals changeTo(const Combinations& wanted)
+    {
+        std::optional<Refusals> result;
+        hotkeys->change(wanted, [&](const Refusals& refusals) { result = refusals; });
+        REQUIRE(eventually([&] { return result.has_value(); }, 10'000));
+        return *result;
+    }
+    QList<Function> presses(const QList<Code>& codes)
+    {
+        m_pressed.clear();
+        user.press(codes);
+        QTest::qWait(300);
+        return std::exchange(m_pressed, {});
+    }
+
+    const User user;
+    GnomeDesktop desktop;
+    std::optional<Settings> settings;
+    std::unique_ptr<Hotkeys> hotkeys;
+
+private:
+    QDBusConnectionInterface* const m_names;
+    const QTemporaryDir m_folder;
+    QList<Function> m_pressed;
+};
+
+const QKeySequence winB("Meta+B");
+
+} // namespace
+
+TEST_CASE("Combination changed on GNOME")
+{
+    const GnomeShell shell;
+    const GnomeWindow program(shell, editor);
+    ChangedInShell clip(shell);
+    CHECK(clip.hotkeys->functions() == QList{Function::Quick, Function::History, Function::Pause});
+    CHECK(clip.changeTo({{Function::Quick, winB}, {Function::Pause, QKeySequence("Meta+Ctrl+J")}}).isEmpty());
+    const auto works = [&] {
+        CHECK(clip.presses({Win, B}) == QList{Function::Quick});
+        CHECK(clip.presses({Ctrl, Alt, V}).isEmpty());
+        CHECK(clip.presses({Ctrl, Alt, H}) == QList{Function::History});
+        CHECK(clip.presses({Win, Ctrl, J}) == QList{Function::Pause});
+        CHECK(clip.hotkeys->state(Function::Quick) == HotkeyState{.works = winB, .wanted = winB});
+    };
+    works();
+    // One of GNOME itself, and one of Clip.
+    CHECK(clip.changeTo({{Function::Quick, QKeySequence("Meta+V")}}) == Refusals{{Function::Quick, {.isTaken = true}}});
+    CHECK(clip.changeTo({{Function::Quick, defaultHotkey(Function::History)}}) == Refusals{{Function::Quick, {.isTaken = true, .holder = Function::History}}});
+    works();
+    const auto restart = [&] { // of the extension
+        shell.switchExtension(false);
+        REQUIRE(eventually([&] { return !clip.hotkeys->canBeSet(); }));
+        CHECK(clip.hotkeys->state(Function::Quick) == HotkeyState{.wanted = winB});
+        CHECK(clip.changeTo({{Function::Quick, QKeySequence("Meta+Ctrl+B")}}) == Refusals{{Function::Quick, Refused()}});
+        shell.switchExtension(true);
+    };
+    restart();
+    REQUIRE(eventually([&] { return clip.hotkeys->canBeSet(); }));
+    works();
+
+    // While one is entered they rest, also those that have just been chosen, and also for an extension that comes back.
+    clip.hotkeys->rest(true);
+    const auto rests = [&] {
+        QTest::qWait(300);
+        CHECK(clip.presses({Win, B}).isEmpty());
+        CHECK_FALSE(shell.ask("HasAction", {uint{H}}).value(0).toBool());
+    };
+    rests();
+    CHECK(clip.changeTo({{Function::Quick, QKeySequence("Meta+Ctrl+B")}}).isEmpty());
+    CHECK(clip.presses({Win, Ctrl, B}).isEmpty());
+    CHECK(clip.changeTo({{Function::Quick, winB}}).isEmpty());
+    rests();
+    restart();
+    rests();
+    clip.hotkeys->rest(false);
+    REQUIRE(eventually([&] { return clip.hotkeys->canBeSet(); }));
+    works();
+    // It ends before the desktop has answered.
+    clip.hotkeys->rest(true);
+    std::optional<Refusals> result;
+    clip.hotkeys->change({{Function::Quick, QKeySequence("Meta+Ctrl+B")}}, [&](const Refusals& refusals) { result = refusals; });
+    clip.hotkeys->rest(false);
+    REQUIRE(eventually([&] { return result.has_value(); }));
+    CHECK(result->isEmpty());
+    CHECK(clip.presses({Win, Ctrl, B}) == QList{Function::Quick});
+}
+
+TEST_CASE("Default is taken on GNOME")
+{
+    const GnomeShell shell;
+    const GnomeWindow program(shell, editor);
+    ChangedInShell clip(shell);
+    REQUIRE(clip.changeTo({{Function::Quick, winB}}).isEmpty());
+    REQUIRE(clip.user.takes("<Control><Alt>v"));
+    CHECK(clip.changeTo({{Function::Quick, defaultHotkey(Function::Quick)}}) == Refusals{{Function::Quick, {.isTaken = true}}});
+    CHECK(clip.hotkeys->state(Function::Quick) == HotkeyState{.works = winB, .wanted = winB});
+    CHECK(clip.presses({Win, B}) == QList{Function::Quick});
+    CHECK(clip.presses({Ctrl, Alt, V}).isEmpty());
+    CHECK(shell.ask("TakenPresses").value(0).toInt() == 1);
+}
+
+TEST_CASE("One choice for GNOME and X11")
+{
+    const GnomeShell shell;
+    {
+        const GnomeWindow program(shell, editor);
+        ChangedInShell clip(shell);
+        CHECK(clip.changeTo({{Function::Quick, winB}, {Function::History, {}}}).isEmpty());
+        CHECK(bytesOf(clip.path()) == "[hotkeys]\nhistoryKeys=\nquickKeys=Meta+B\n");
+        // Then in a session of X11 with the same file; here it is the display that the Shell has for programs of X11.
+        Settings settings(clip.path());
+        const auto onX11 = makeX11Hotkeys(settings);
+        CHECK(eventually([&] { return onX11->state(Function::Quick) == HotkeyState{.works = winB, .wanted = winB}; }));
+        CHECK(onX11->state(Function::History) == HotkeyState());
+    }
+    // The same combination twice in it: only the first one of the page has it.
+    const GnomeWindow program(shell, editor);
+    ChangedInShell clip(shell, "[hotkeys]\nquickKeys=Meta+B\npauseKeys=Meta+B\nplainKeys=Meta+B\n");
+    CHECK(clip.hotkeys->state(Function::Pause) == HotkeyState{.isTaken = true, .wanted = winB, .holder = Function::Quick});
+    CHECK(clip.presses({Win, B}) == QList{Function::Quick});
+}
+
+TEST_CASE("Combination entered on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    const auto openPage = [&] {
+        clip.command({"--settings"});
+        REQUIRE(user.sees("Clip — настройки — Clip"));
+        clip.click("hotkeysItem");
+        REQUIRE(clip.says("historyKeys", "Ctrl+Alt+H"));
+    };
+    const auto opensQuick = [&](const QList<Code>& codes) {
+        user.press(codes);
+        const bool isOpen = user.sees(russianTitle, 1'000);
+        if (isOpen)
+            user.press({Esc});
+        CHECK(user.isGone(russianTitle));
+        return isOpen;
+    };
+    openPage();
+    CHECK(clip.label("quickKeys") == u"Ctrl+Alt+V");
+    CHECK(clip.label("pauseKeys") == u"Не задано");
+    CHECK(clip.label("plainKeys").isEmpty());
+    CHECK(clip.label("plainOnGnome") == u"Вставить без оформления можно в окне Clip: Shift+Enter.");
+
+    clip.click("quickKeys");
+    user.key(Win, true); // GNOME does not tell of it before another key goes down
+    user.key(B, true);
+    CHECK(clip.says("quickKeys", "Win+B"));
+    QTest::qWait(1'000); // both are still held
+    CHECK_FALSE(user.isThere(russianTitle));
+    user.key(B, false);
+    user.key(Win, false);
+    REQUIRE_FALSE(user.hasHotkeys(500)); // Ctrl+Alt+V is nobody's now
+    CHECK(opensQuick({Win, B}));
+    // One of GNOME, here the list of its messages, never reaches the field.
+    clip.click("quickKeys");
+    user.press({Win, V});
+    CHECK(clip.says("quickKeys", "Win+B"));
+    CHECK(clip.label("quickReason").isEmpty());
+    user.press({Win, V});
+    REQUIRE(user.sees("Clip — настройки — Clip"));
+    CHECK(opensQuick({Win, B}));
+    // One of Clip itself is named, and does not act.
+    clip.click("quickKeys");
+    user.history();
+    CHECK(clip.says("quickReason", "Ctrl+Alt+H уже занято: в Clip это «Открыть всю историю»."));
+    CHECK_FALSE(user.isThere(mainTitle));
+    user.press({Esc});
+
+    // With the Russian layout. GNOME itself has some of them without Ctrl.
+    user.setLayout("ru");
+    for (const auto& [code, sign] : {std::pair(Comma, ","), {Grave, "`"}, {Slash, "/"}, {V, "V"}}) {
+        INFO(sign);
+        clip.click("quickKeys");
+        user.press({Win, Ctrl, code});
+        CHECK(clip.says("quickKeys", QString("Win+Ctrl+") + sign));
+        QTest::qWait(300);
+        CHECK(opensQuick({Win, Ctrl, code}));
+    }
+    user.setLayout("us");
+    CHECK(opensQuick({Win, Ctrl, V}));
+
+    for (const bool isEntering : {false, true}) { // when it is killed
+        INFO(isEntering);
+        if (isEntering) {
+            openPage();
+            clip.click("quickKeys");
+            CHECK(clip.says("quickKeys", "Нажмите сочетание…"));
+        }
+        clip.end();
+        clip.start();
+        REQUIRE(eventually([&] { return shell.ask("HasAction", {uint{H}}).value(0).toBool(); }));
+        CHECK(opensQuick({Win, Ctrl, V}));
+        CHECK_FALSE(opensQuick({Ctrl, Alt, V}));
+    }
+}
+
+TEST_CASE("Pause by a hotkey on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + settingsWith("[hotkeys]\npauseKeys=Meta+Ctrl+J"));
+    REQUIRE(user.hasHotkeys());
+    const GnomeWindow program(shell, editor);
+    user.press({Win, Ctrl, J});
+    CHECK(user.isTold({"Запись приостановлена"}));
+    CHECK_FALSE(clip.records("while paused"));
+    user.press({Win, Ctrl, J});
+    CHECK(eventually([&] { return user.told().contains("Запись возобновлена"); }));
+    CHECK(clip.records("after it"));
+    CHECK(clip.has({"after it", "alpha"}));
 }
 
 TEST_CASE("Small window in front on GNOME")
@@ -1668,4 +1927,68 @@ TEST_CASE("Plain paste command on GNOME")
     CHECK(offer.offers() == 1);
     user.press({Ctrl, V});
     CHECK(target.gets("<b>bold words</b>")); // the clipboard is as it was
+}
+
+TEST_CASE("Plain paste command names the right key")
+{
+    const bool isPlain = GENERATE(false, true);
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian + settingsWith(isPlain ? "formatting=leave" : "formatting=keep"));
+    clip.command({"--paste-plain"});
+    CHECK(user.isTold({QString("GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите %1.").arg(isPlain ? "Enter" : "Shift+Enter")}));
+}
+
+TEST_CASE("Only copying on GNOME names the keys of the terminal")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian + settingsWith("choice=copy"));
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--desktop-file", "org.gnome.Ptyxis", "--insert"});
+    target.forget();
+    user.press({Ctrl, Alt, V});
+    REQUIRE(user.sees(russianTitle));
+    CHECK(clip.says("quickEnter", copyHint));
+    user.press({Enter});
+    CHECK(user.isTold({"Скопировано. Нажмите Ctrl+Shift+Insert"}));
+    CHECK(eventually([&] { return user.clipboard() == "alpha"; }));
+    QTest::qWait(300);
+    CHECK_FALSE(target.keys().contains("down 118"));
+    CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Without formatting by default on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian + settingsWith("formatting=leave"));
+    {
+        const Offering offer({"--text", "bold words", "--html", "<b>bold words</b>"});
+        REQUIRE(eventually([&] { return clip.titles().size() == 1; }));
+    }
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    user.choose(target);
+    CHECK(target.gets("bold words"));
+    CHECK(target.becomesActive());
+    QTest::qWait(1'200); // longer than the wait for the proof
+    user.choose(target, {Shift, Enter});
+    CHECK(target.gets("<b>bold words</b>"));
+    CHECK(user.told().isEmpty());
+}
+
+TEST_CASE("Settings come forward on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    for (int round = 0; round < 2; ++round) { // opened, then behind the other window
+        INFO(round);
+        clip.command({"--settings"});
+        CHECK(user.sees("Clip — настройки — Clip"));
+        target.activate();
+    }
 }

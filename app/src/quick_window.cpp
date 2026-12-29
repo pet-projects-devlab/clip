@@ -33,9 +33,9 @@ int visibleRows(int screenHeight, int rowHeight, int others)
     return std::clamp(static_cast<int>(std::floor((0.9 * screenHeight - others) / rowHeight)), 1, mostRows);
 }
 
-QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
+QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, PictureReader& pictures,
                          FileChecker& files, ProgramIcons& icons, int entries, const Timings& timings)
-    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.isDark(), QApplication::font()),
+    : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings), m_look(scheme.look()),
       m_icons(icons), m_contents(service, pictures, files), m_list(new EntryList(wording, clock, EntryList::Order::Quick, entries, this)),
       m_delegate(new EntryDelegate(m_look, this)), m_place(*this)
 {
@@ -45,7 +45,10 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
     setWindowIcon(programIcon());
     m_list->setContents(m_contents);
     m_delegate->setIcons(m_icons);
-    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true});
+    // The rows are always as high as if they had everything, so that as many of them are in view.
+    const bool hasDetails = scheme.chosen().hasRowDetails;
+    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true, .hasDetails = hasDetails, .isEven = true});
+    m_list->setHasDetails(hasDetails);
     build();
 
     m_searchDelay.setSingleShot(true);
@@ -64,7 +67,7 @@ QuickWindow::QuickWindow(HistoryService& service, SchemeSource& scheme, const Wo
         m_isSlow = true;
         showNumber();
     });
-    connect(&m_scheme, &SchemeSource::changed, this, &QuickWindow::updateLook);
+    connect(&m_scheme, &AppearanceSource::changed, this, &QuickWindow::updateLook);
     connect(&m_service, &HistoryService::opened, this, &QuickWindow::opened);
     connect(&m_service, &HistoryService::entriesHidden, this, &QuickWindow::entriesHidden);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
@@ -168,16 +171,18 @@ QWidget* QuickWindow::buildBottom()
     const auto [copy, enter] = hint(QStringLiteral("Enter"), text::keyCopy);
     m_enter = enter;
     m_enter->setObjectName(QStringLiteral("quickEnter"));
-    QWidget* plain = hint(QStringLiteral("Shift+Enter"), text::keyPlain).first;
+    const auto [other, shiftEnter] = hint(QStringLiteral("Shift+Enter"), text::keyPlain);
+    m_shiftEnter = shiftEnter;
+    m_shiftEnter->setObjectName(QStringLiteral("quickShiftEnter"));
     columns->addStretch();
     hint(QStringLiteral("Tab"), text::keyWholeHistory);
-    m_hints = {plain, copy};
+    m_hints = {other, copy};
     return bottom;
 }
 
 void QuickWindow::updateLook()
 {
-    m_look = Look(m_scheme.isDark(), QApplication::font());
+    m_look = m_scheme.look();
     const Colours& colours = m_look.colours();
     setFont(m_look.font(15));
     setStyleSheet(QStringLiteral(R"(
@@ -216,12 +221,22 @@ void QuickWindow::layOut()
     }
 
     const int around = 2 * shadow;
-    const int width = std::min(px(580) + around, screen.width());
-    for (QWidget* hint : m_hints)
-        hint->show();
+    int width = std::min(px(580) + around, screen.width());
     for (QWidget* hint : m_hints) {
+        hint->layout()->invalidate(); // else its size from before the last text counts
+        hint->updateGeometry();
+        hint->show();
+    }
+    const auto fits = [&] {
         columns->invalidate();
-        if (columns->sizeHint().width() <= width - around - 2)
+        return columns->sizeHint().width() <= width - around - 2;
+    };
+    if (!fits())
+        columns->setSpacing(px(6)); // the longest words need it
+    if (const int missing = columns->sizeHint().width() - (width - around - 2); missing > 0 && missing <= px(20))
+        width = std::min(width + missing, screen.width()); // in some sizes letters are a little wider than their share
+    for (QWidget* hint : m_hints) {
+        if (fits())
             break;
         hint->hide();
     }
@@ -280,6 +295,20 @@ void QuickWindow::pasteWith(PasteDesktop& desktop, Paste& paste)
     });
 }
 
+void QuickWindow::setChoosing(const Choosing& choosing)
+{
+    m_choosing = choosing;
+    showKeys();
+    layOut();
+}
+
+void QuickWindow::showKeys()
+{
+    const ChoiceWords words = choiceWords(m_choosing, pastes(), {}, m_wording);
+    m_enter->setText(words.enter);
+    m_shiftEnter->setText(words.shiftEnter);
+}
+
 void QuickWindow::open()
 {
     if (isVisible() || m_isOpening)
@@ -300,7 +329,7 @@ void QuickWindow::openOver(const std::optional<Target>& target)
 {
     ++m_opening;
     m_target = target;
-    m_enter->setText(m_wording(m_target && m_target->canPaste ? text::keyPaste : text::keyCopy));
+    showKeys();
     m_icons.refresh();
     m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
     m_waiting.clear();
@@ -612,7 +641,7 @@ void QuickWindow::showRowContents()
 std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
 {
     const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
-    const bool plain = modifiers.testFlag(Qt::ShiftModifier);
+    const bool withShift = modifiers.testFlag(Qt::ShiftModifier);
     if ((modifiers & ~Qt::ShiftModifier) == Qt::AltModifier) {
         // With Shift the key has another sign, so its place on the keyboard counts too.
         int digit = -1;
@@ -621,7 +650,7 @@ std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
         else if (const quint32 code = event.nativeScanCode(); code >= 10 && code <= 19)
             digit = static_cast<int>(code - 9) % 10;
         if (digit >= 0)
-            return Action{Action::ChooseByKey, (digit + 9) % 10, plain};
+            return Action{Action::ChooseByKey, (digit + 9) % 10, withShift};
     }
     if ((modifiers & ~Qt::ShiftModifier) != Qt::NoModifier)
         return std::nullopt;
@@ -631,7 +660,7 @@ std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
     case Qt::Key_PageUp: return Action{Action::PageUp};
     case Qt::Key_PageDown: return Action{Action::PageDown};
     case Qt::Key_Return:
-    case Qt::Key_Enter: return Action{Action::ChooseSelected, 0, plain};
+    case Qt::Key_Enter: return Action{Action::ChooseSelected, 0, withShift};
     default: return std::nullopt;
     }
 }
@@ -775,15 +804,15 @@ void QuickWindow::act(const Action& action)
     case Action::Down: move(1); break;
     case Action::PageUp: move(-page); break;
     case Action::PageDown: move(page); break;
-    case Action::ChooseSelected: choose(current, action.plain); break;
+    case Action::ChooseSelected: choose(current, action.withShift); break;
     case Action::ChooseByKey:
         if (action.key < m_view->rowsInView().size())
-            choose(firstInView() + action.key, action.plain);
+            choose(firstInView() + action.key, action.withShift);
         break;
     }
 }
 
-void QuickWindow::choose(int row, bool plain)
+void QuickWindow::choose(int row, bool withShift)
 {
     if (m_isBusy || row < 0 || row >= m_list->rowCount())
         return;
@@ -801,13 +830,14 @@ void QuickWindow::choose(int row, bool plain)
     m_isPasteCopied = false;
     if (m_paste)
         m_paste->takeOver(); // the one before must not paste this entry
-    if (m_paste && m_target && m_target->canPaste) {
+    if (m_paste && pastes()) {
         m_pasting = m_choice;
         m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
     }
-    emit chosen(id, plain);
+    const Form form = m_choosing.form(withShift);
+    emit chosen(id, form != Form::Whole);
     ++m_copying;
-    copyEntry(m_service, id, plain, this, [this, choice = m_choice](const CopyOutcome& outcome) {
+    copyEntry(m_service, id, form, this, [this, choice = m_choice](const CopyOutcome& outcome) {
         --m_copying;
         copied(choice, outcome);
     });

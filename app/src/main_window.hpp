@@ -1,8 +1,10 @@
 #pragma once
 
+#include "choosing.hpp"
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
+#include "entry_menu.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
 #include "held_keys.hpp"
@@ -24,6 +26,7 @@
 #include <map>
 #include <set>
 
+class QContextMenuEvent;
 class QLineEdit;
 class QSplitter;
 class QStackedWidget;
@@ -31,8 +34,6 @@ class QStackedWidget;
 namespace clip::app {
 
 struct CopyOutcome;
-
-bool openPlasmaHotkeys();
 
 // What the window needs from outside. Tests and `clip-sample` replace parts of it.
 struct Outside {
@@ -48,7 +49,6 @@ struct Outside {
     WriteSome write = writeSome;
     Examine examine = examineFile;
     int fileManagerMs = 10'000;
-    std::function<bool()> openHotkeySettings = openPlasmaHotkeys; // whether it could be started
     ProgramIcons::Read readPrograms = [] { return recorder::DesktopEntries::read(); };
 };
 
@@ -65,17 +65,18 @@ public:
         int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
-    MainWindow(HistoryService& service, SchemeSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
+    MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                const Outside& outside = {});
 
     // Without it the window shows nothing of recording. Call it before the history is opened.
     void attach(Recording& recording);
     void attach(Retention& retention);
-    SchemeSource& scheme() const { return m_scheme; }
+    AppearanceSource& scheme() const { return m_scheme; }
     // Names the key combinations in the menu, and says which are taken.
     void attach(Hotkeys& hotkeys);
     // Enter pastes from now on, if there is a program to paste into. Both must live longer.
     void attach(PasteDesktop& desktop, Paste& paste);
+    void setChoosing(const Choosing& choosing); // else a choice is pasted with its formatting
     void openHistory();
     void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
@@ -102,7 +103,7 @@ public:
 signals:
     void closed();
     void quitWanted();
-    void settingsWanted(clip::app::SettingsPage page = SettingsPage::History);
+    void settingsWanted(clip::app::SettingsPage page = SettingsPage::General);
 
 protected:
     bool event(QEvent* event) override;
@@ -119,6 +120,13 @@ private:
     QWidget* buildMiddle();
     QWidget* buildStatus();
     void updateLook();
+    void showLanguage(); // in everything that is shown now
+    enum class InView { No, Partly, Whole };
+    InView selectedInView() const;
+    void keepInView(InView least); // the selected row, while the parts around the list get their new heights
+    void showLook(); // everything but the place in the list, which it takes away
+    void setLeastSizes();
+    void setStartingSize();
 
     void inputChanged(int delayMs);
     void clearInput();
@@ -146,6 +154,8 @@ private:
     void showRowContents();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
+    void setPreviewShown(bool isShown);
+    void turnPreview(); // until the window is closed or the setting is changed
     void showPicture(const EntrySummary& entry, HistoryService::Sender sender);
     void dropPicture();
     void showFileStates();
@@ -153,13 +163,16 @@ private:
     void savePicture();
     void copyPaths();
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
+    void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback), const FileDetails& file);
+    void actOnOnly(void (FileActions::*action)(const FileDetails&, FileActions::Callback), qint64 id); // file of this entry
     void acted(const FileDetails& file, FileActions::Outcome outcome);
     struct Choice {
-        bool plain = false;
+        Form form = Form::Whole;
         bool pastes = false; // if there is a target
     };
     // Copies the selected entry. If the list is outdated, waits for the new one and takes the entry selected there.
     void copy(const Choice& choice);
+    void choose(bool withShift) { copy({m_choosing.form(withShift), m_choosing.pastes}); }
     void copied(quint64 number, const CopyOutcome& outcome);
     std::optional<Target> target() const; // of Enter
     bool isPastingHere() const { return m_pasting == Pasting::Choosing || m_pasting == Pasting::Ending; }
@@ -190,10 +203,16 @@ private:
     void showRecording();
     void fitStatus(); // hints go when there is no room for them beside the state, that of Enter last
     void openMenu();
+    bool takeContextMenu(const QContextMenuEvent& event, const QObject* origin);
+    void openEntryMenu(const std::optional<QPoint>& place); // of the selected entry; without a place below its row
+    void actFor(qint64 id, EntryAction action); // if it is still the selected one
+    struct Keys { // that copy the selected entry, for the buttons and the menu
+        QString whole, plain;
+    };
+    Keys copyKeys() const;
     void showHotkeys();
     void showPasting();
     void showHint();
-    void openHotkeySettings();
     void showPage();
     void select(int row);
     bool m_isPassingKey = false; // to the list, which hands it back if it has no use for it
@@ -206,6 +225,7 @@ private:
     std::function<bool()> m_bring;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
+    Choosing m_choosing;
     bool m_isTurningOn = false; // the extension, until its first answer about the hotkeys
     bool m_isOlderDismissed = false;
     bool m_isRefusalTold = false;
@@ -226,7 +246,7 @@ private:
     HeldKeys m_held;
     CopyNotification m_notification;
     bool m_isLastNotTaken = false; // it says that the program has not taken the entry
-    SchemeSource& m_scheme;
+    AppearanceSource& m_scheme;
     const Wording m_wording;
     const Timings m_timings;
     Look m_look;
@@ -237,7 +257,6 @@ private:
     RowContents m_contents;
     FileActions m_actions;
     const ChooseFile m_chooseFile;
-    const std::function<bool()> m_openHotkeySettings;
     PictureSaver m_saver;
     QString m_saveFolder; // the last one the user chose
 
@@ -249,6 +268,13 @@ private:
     };
     Large m_large;
     std::optional<EntrySummary> m_shownFiles; // the entry whose files are shown
+    std::optional<Appearance> m_shownAppearance; // none before the first look
+    bool m_isPreviewChosen = true; // in the settings
+    bool m_isPreviewShown = true;
+    bool m_mustFocusFiles = false; // as soon as the preview shows them
+    QPointer<QMenu> m_entryMenu;
+    InView m_leastInView = InView::No;
+    QTimer m_settled; // runs until the parts around the list have their heights
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;
@@ -257,6 +283,7 @@ private:
         std::function<void()> again;
     };
     std::map<Reading, ReadFailure> m_readFailures; // the first one is shown
+    bool m_wasShown = false;   // until then the size follows that of the text
     bool m_isOutdated = true;  // the list belongs to an earlier input
     bool m_isListAsked = false;  // its first page is on its way
     bool m_isListFailed = false; // there is an input, but no result for it

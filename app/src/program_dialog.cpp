@@ -79,6 +79,7 @@ ProgramDialog::ProgramDialog(ProgramIcons& icons, HistoryService& service, const
 {
     setObjectName(QStringLiteral("programDialog"));
     setAttribute(Qt::WA_DeleteOnClose);
+    setFont(m_look.font(15));
     setWindowTitle(m_wording(text::addProgram));
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(m_look.px(20), m_look.px(20), m_look.px(20), m_look.px(20));

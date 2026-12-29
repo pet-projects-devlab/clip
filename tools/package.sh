@@ -269,7 +269,7 @@ build_inside() {             # build_inside <recipe> <version> <revision> <syste
 }
 
 build_one() {
-  local top=/build/packages/$kind source licence licence_text parts file values now
+  local top=/build/packages/$kind source licence licence_text parts wayland file values now
   source=$top/clip-$version
   mkdir -p "$top" /out/$kind && cp -r /src "$source" && cd "$top" || return
   chmod -R u+w "$source"
@@ -284,13 +284,19 @@ build_one() {
   # KDE's descriptions of interfaces, from which a part of the programs is generated: the copyright lines as in the files.
   grep -L 'SPDX-License-Identifier: LGPL-2.1-or-later$' "$source"/app/protocols/*.xml | grep . && return 1
   parts=$(sed -n 's/^ *SPDX-FileCopyrightText: //p' "$source"/app/protocols/*.xml) && [ -n "$parts" ] || return
+  # Those of wayland-protocols: copyright and licence stand in each file.
+  wayland=$(sed -n '/<copyright>/,/<\/copyright>/{/copyright>/d; s/^    //; p}' "$source"/app/protocols/wayland/*.xml) && grep -q '^Copyright' <<< "$wayland" || return
   { echo "Clip's programs contain code generated from descriptions of Wayland interfaces of KDE."
     echo "These are under the GNU Lesser General Public License, version 2.1 or later (SPDX:"
     echo "LGPL-2.1-or-later), the text of which is in LGPL-2.1-or-later.txt beside this file. Copyright:"
-    sed 's/^/  /' <<< "$parts"; } > "$source/packaging/NOTICE"
+    sed 's/^/  /' <<< "$parts"
+    printf '\nThey also contain code generated from descriptions of wayland-protocols, under this licence:\n\n%s\n' "$wayland"
+  } > "$source/packaging/NOTICE"
   values=("VERSION=$version" "REVISION=$revision" "LICENCE=$licence" "MAINTAINER=$MAINTAINER"
     "COPYRIGHT=$(sed -n 's/^Copyright (c) //p' <<< "$licence_text")"
     "PARTS_COPYRIGHT=$(sed '2,$s/^/           /' <<< "$parts")"
+    "WAYLAND_COPYRIGHT=$(sed -n 's/^Copyright © //p' <<< "$wayland" | sed '2,$s/^/           /')"
+    "WAYLAND_PARAGRAPH=$(sed 's/^$/./; s/^/ /' <<< "$wayland")"
     "LICENCE_PARAGRAPH=$(sed 's/^$/./; s/^/ /' <<< "$licence_text")")
   case $recipe in
     debian)

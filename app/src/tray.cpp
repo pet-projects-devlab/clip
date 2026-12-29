@@ -46,30 +46,37 @@ QIcon trayIcon(TrayLook look)
     return icon;
 }
 
-Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObject(parent), m_recording(recording), m_wording(wording)
+Tray::Tray(Recording& recording, const Wording& wording, bool isWanted, QObject* parent)
+    : QObject(parent), m_recording(recording), m_wording(wording), m_isWanted(isWanted)
 {
     m_state = m_menu.addAction(QString());
     m_state->setObjectName(QStringLiteral("state"));
     m_state->setEnabled(false);
-    m_package = new QAction(m_wording(text::newPackageNeeded), &m_menu);
+    m_package = new QAction(&m_menu);
     m_package->setObjectName(QStringLiteral("package"));
     m_package->setEnabled(false);
-    m_open = m_menu.addAction(m_wording(text::openClip));
+    m_open = m_menu.addAction(QString());
     m_open->setObjectName(QStringLiteral("open"));
     connect(m_open, &QAction::triggered, this, &Tray::openWanted);
     m_pause = m_menu.addAction(QString());
     m_pause->setObjectName(QStringLiteral("pause"));
     connect(m_pause, &QAction::triggered, this, [this] { m_recording.setPaused(!m_recording.isPaused()); });
     m_menu.addSeparator();
-    QAction* settings = m_menu.addAction(m_wording(text::settingsMore));
+    QAction* settings = m_menu.addAction(QString());
     settings->setObjectName(QStringLiteral("settings"));
     connect(settings, &QAction::triggered, this, &Tray::settingsWanted);
-    QAction* quit = m_menu.addAction(m_wording(text::quit));
+    QAction* quit = m_menu.addAction(QString());
     quit->setObjectName(QStringLiteral("quit"));
     // Later, because it takes away the icon whose message is being handled.
     connect(quit, &QAction::triggered, this, &Tray::quitWanted, Qt::QueuedConnection);
     connect(&m_recording, &Recording::changed, this, &Tray::showState);
-    showState();
+    m_wording.keep(this, [=, this] {
+        m_package->setText(m_wording(text::newPackageNeeded));
+        m_open->setText(m_wording(text::openClip));
+        settings->setText(m_wording(text::settingsMore));
+        quit->setText(m_wording(text::quit));
+        showState();
+    });
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     auto* service = new QDBusServiceWatcher(watcherName, bus, QDBusServiceWatcher::WatchForRegistration, this);
@@ -80,7 +87,7 @@ Tray::Tray(Recording& recording, const Wording& wording, QObject* parent) : QObj
 
 void Tray::lookForHost()
 {
-    if (m_icon || m_isOver)
+    if (m_icon || m_isOver || !m_isWanted)
         return;
     QDBusMessage question = QDBusMessage::createMethodCall(watcherName, watcherPath, QStringLiteral("org.freedesktop.DBus.Properties"),
                                                            QStringLiteral("Get"));
@@ -90,7 +97,7 @@ void Tray::lookForHost()
     connect(answer, &QDBusPendingCallWatcher::finished, this, [this, answer] {
         const QDBusPendingReply<QVariant> reply = *answer;
         answer->deleteLater();
-        if (!m_icon && !m_isOver && !reply.isError() && reply.value().toBool())
+        if (!m_icon && !m_isOver && m_isWanted && !reply.isError() && reply.value().toBool())
             create();
     });
 }
@@ -105,6 +112,16 @@ void Tray::create()
     });
     showState();
     m_icon->show();
+}
+
+void Tray::setWanted(bool isWanted)
+{
+    if (m_isWanted == isWanted)
+        return;
+    m_isWanted = isWanted;
+    m_icon.reset();
+    m_look.reset(); // the next one has no picture yet
+    lookForHost();
 }
 
 void Tray::hide()

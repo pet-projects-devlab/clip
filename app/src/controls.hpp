@@ -3,12 +3,16 @@
 #include "icons.hpp"
 #include "theme.hpp"
 
+#include <QCheckBox>
 #include <QFrame>
 #include <QLabel>
+#include <QMarginsF>
 #include <QPointer>
 #include <QPushButton>
 
 #include <optional>
+
+class QLayout;
 
 namespace clip::app {
 
@@ -19,8 +23,25 @@ public:
     virtual void setLook(const Look& look) = 0;
 };
 
-// Gives a widget and everything in it a look.
+// Gives a widget and everything in it a look, and works out its measures again.
 void applyLook(QWidget* root, const Look& look);
+
+// Margins and spacing as in the mockups; they follow every look that `applyLook` gives. The vertical spacing is for grids,
+// if it is another one.
+void setMeasures(QLayout* layout, QMarginsF margins, double spacing, double verticalSpacing = -1);
+// The least size in the same way; 0: none.
+void setLeastSize(QWidget* widget, double width, double height);
+
+// Room in a row, beside the spacing of its layout on both sides.
+class Gap : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit Gap(double width, QWidget* parent = nullptr);
+    void setLook(const Look& look) override { setFixedWidth(look.px(m_width)); }
+
+private:
+    const double m_width;
+};
 
 // All buttons of the window: the main one, ordinary ones, filter chips and those with only an icon.
 class Button : public QPushButton, public Themed {
@@ -66,6 +87,23 @@ private:
     QString m_key;
     double m_width = 0;
     bool m_isWaiting = false;
+};
+
+// On or off, at once. A check box, so that it is read aloud as one; the name has to be set.
+class Switch : public QCheckBox, public Themed {
+    Q_OBJECT
+public:
+    explicit Switch(const QString& name, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+    QSize sizeHint() const override { return {m_look.px(42), m_look.px(24)}; }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    bool hitButton(const QPoint& position) const override { return rect().contains(position); }
+
+private:
+    Look m_look;
 };
 
 // The picture of a key, for hints.
@@ -139,6 +177,20 @@ protected:
 private:
     QColor Colours::* const m_colour;
     QColor m_shown;
+};
+
+// The rounded area behind facts and explanations.
+class Panel : public QWidget, public Themed {
+    Q_OBJECT
+public:
+    explicit Panel(const Look& look, QWidget* parent = nullptr);
+    void setLook(const Look& look) override;
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+
+private:
+    Look m_look;
 };
 
 // Surrounds the button that has the keyboard focus, or another widget with the property `wanted`. The other controls

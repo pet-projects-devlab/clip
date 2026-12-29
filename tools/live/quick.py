@@ -519,16 +519,16 @@ def taken():
     time.sleep(0.7)
     picture('hotkey-taken')
     texts = [text for window in of_clip() for text in shown_texts(window)]
-    say('the window says who has it', any('Other tool' in text and 'clip --quick' in text for text in texts),
-        next((text for text in texts if 'clip --quick' in text), ''))
+    say('the window says who has it', any('Other tool' in text and 'занято' in text for text in texts),
+        next((text for text in texts if 'занято' in text), ''))
     button = next((item for window in of_clip() for item in previews.parts(window)
-                   if previews.name_of(item) in ('Открыть настройки', 'Open settings')), None)
+                   if previews.name_of(item) in ('Выбрать другое', 'Choose another')), None)
     if button:
         previews.atspi.Action.do_action(button, 0)
-    say('the button opens the settings', bool(button) and wait(lambda: 'systemsettings' in active_window()[0], 8), active_window())
+    say('the button opens the page of the hotkeys', bool(button) and wait(lambda: 'настройки' in active_window()[1], 8), active_window())
     time.sleep(1)
     picture('hotkey-taken-settings')
-    subprocess.run(['pkill', '-x', 'systemsettings'])
+    keys().press('leftalt', 'f4')
     plasma('unregister', 'ss', name, '_launch')
     entry.unlink()
     start_clip()

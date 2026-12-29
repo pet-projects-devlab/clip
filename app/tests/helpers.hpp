@@ -21,6 +21,7 @@ public:
     int wait(int ms = 10'000);
     QByteArray output() { return m_process.readAllStandardOutput(); }
     QByteArray errors() { return m_process.readAllStandardError(); }
+    void kill() { m_process.kill(), m_process.waitForFinished(); } // as after a crash
     // Waits until it has said something.
     void waitForOutput();
     qint64 pid() const { return m_process.processId(); }

@@ -48,13 +48,14 @@ private:
 class WindowTest {
 public:
     HistoryFile file;
-    app::SchemeSource scheme;
+    app::AppearanceSource scheme;
     app::MainWindow::Timings timings;
     app::Outside outside;
     app::Language language = app::Language::Russian;
     app::Clock clock = [] { return QDateTime::currentDateTime(); };
     std::function<void(app::HistoryService&)> beforeOpening;
     std::unique_ptr<app::HistoryService> service;
+    std::unique_ptr<app::Wording> wording; // that of the window, to change its language
     std::unique_ptr<app::MainWindow> window;
 
     // Opens the window and waits until its first list is there.
@@ -66,7 +67,8 @@ public:
     void create()
     {
         service = std::make_unique<app::HistoryService>(file.path());
-        window = std::make_unique<app::MainWindow>(*service, scheme, app::Wording(language), clock, timings, outside);
+        wording = std::make_unique<app::Wording>(language);
+        window = std::make_unique<app::MainWindow>(*service, scheme, *wording, clock, timings, outside);
         if (beforeOpening)
             beforeOpening(*service);
         window->openHistory();

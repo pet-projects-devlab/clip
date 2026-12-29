@@ -1,11 +1,16 @@
 #pragma once
 
+#include "appearance.hpp"
+
 #include <QColor>
 #include <QFont>
 #include <QObject>
 #include <QPalette>
+#include <QSize>
 
 #include <span>
+
+class QWidget;
 
 namespace clip::app {
 
@@ -32,7 +37,7 @@ struct ColourPair {
     const char* name;
     QColor Colours::* front;
     QColor Colours::* back;
-    bool isRing; // the focus ring needs less contrast than text
+    bool isRing; // the focus ring, as the knob of a switch, needs less contrast than text
 };
 std::span<const ColourPair> colourPairs();
 
@@ -41,12 +46,13 @@ QPalette paletteOf(const Colours& colours);
 // Colours and measures of the window. The mockups have a text size of 15 pixels; everything grows with the font.
 class Look {
 public:
-    Look(bool dark, const QFont& desktopFont);
+    Look(bool dark, const QFont& desktopFont, TextSize size = TextSize::Normal);
 
     const Colours& colours() const { return *m_colours; }
     bool isDark() const { return m_dark; }
     int px(double size) const { return qRound(size * m_scale); }
     QFont font(double size, QFont::Weight weight = QFont::Normal) const;
+    bool operator==(const Look&) const = default;
 
 private:
     bool m_dark;
@@ -58,20 +64,31 @@ private:
 // For the parts that Qt draws: scroll bars, menus, tool tips and the border between list and preview.
 QString styleSheetOf(const Look& look);
 
-// The colour scheme that the desktop asks for.
-class SchemeSource : public QObject {
+// The smallest size of a window that wants this one in the mockups, if there is so much room on the screen.
+QSize leastWindowSize(const Look& look, double width, double height, QSize room);
+// For what is in the window: without its title bar and the panels of the desktop.
+QSize roomFor(const QWidget& window);
+
+// How the windows look: what the user has chosen, else what the desktop asks for.
+class AppearanceSource : public QObject {
     Q_OBJECT
 public:
-    // Only dark if dark is asked for.
-    bool isDark() const { return m_scheme == Qt::ColorScheme::Dark; }
+    // Unless a theme is chosen, only dark if the desktop asks for dark.
+    bool isDark() const;
+    // The desktop's wish; noted also while a theme is chosen.
     void set(Qt::ColorScheme scheme);
     void followDesktop();
 
+    void choose(const Appearance& appearance);
+    const Appearance& chosen() const { return m_chosen; }
+    Look look() const;
+
 signals:
-    void changed();
+    void changed(); // isDark() or chosen() is another one
 
 private:
     Qt::ColorScheme m_scheme = Qt::ColorScheme::Unknown;
+    Appearance m_chosen;
 };
 
 } // namespace clip::app

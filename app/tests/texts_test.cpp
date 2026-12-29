@@ -97,3 +97,24 @@ TEST_CASE("Days in words")
     CHECK(russian.moment(QDateTime(QDate(2026, 12, 12), QTime(10, 5)), today) == u"12 декабря, 10:05");
     CHECK(english.moment(QDateTime(QDate(2025, 5, 5), QTime(23, 59)), today) == u"5 May 2025, 23:59");
 }
+
+TEST_CASE("Texts follow the language")
+{
+    Wording wording(Language::Russian);
+    const Wording earlier = wording, other(Language::Russian);
+    QStringList shown;
+    {
+        QObject context;
+        earlier.keep(&context, [&] { shown << earlier(text::copy); });
+        CHECK(shown.size() == 1);
+        wording.setLanguage(Language::Russian);
+        CHECK(shown.size() == 1);
+        wording.setLanguage(Language::English);
+        REQUIRE(shown.size() == 2);
+        CHECK(shown[0] == other(text::copy));
+        CHECK(shown[1] == Wording(Language::English)(text::copy));
+        CHECK(earlier.number(1'000) == Wording(Language::English).number(1'000));
+    }
+    wording.setLanguage(Language::Russian);
+    CHECK(shown.size() == 2); // it ends with its context
+}

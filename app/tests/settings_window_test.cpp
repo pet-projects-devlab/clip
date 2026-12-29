@@ -433,6 +433,7 @@ TEST_CASE("Settings with the keyboard alone")
     test.openSettings();
     REQUIRE(eventually([&] { return test.part("deleteAll")->isEnabled(); }));
     // Everything once around, in the order seen.
+    test.part("generalItem")->setFocus();
     QStringList order;
     int lastTop = -1;
     for (int i = 0; i < 20; ++i) {
@@ -444,7 +445,7 @@ TEST_CASE("Settings with the keyboard alone")
         INFO(focused->objectName().toStdString());
         CHECK_FALSE((focused->accessibleName().isEmpty() && qobject_cast<QPushButton*>(focused)->text().isEmpty()));
         const int top = focused->mapTo(test.page.get(), QPoint()).y();
-        if (order.size() > 3)
+        if (order.size() > 6)
             CHECK(top > lastTop);
         lastTop = top;
         const auto* ring = test.page->findChild<FocusRing*>();
@@ -452,7 +453,7 @@ TEST_CASE("Settings with the keyboard alone")
         CHECK(ring->geometry().contains(QRect(focused->mapTo(test.page.get(), QPoint()), focused->size())));
         test.press(Qt::Key_Tab);
     }
-    CHECK(order == QStringList{"historyItem", "privacyItem", "keepEntries", "keepPictures", "maxEntries", "maxSize", "maxCopy", "clearPart", "deleteAll"});
+    CHECK(order == QStringList{"generalItem", "historyItem", "hotkeysItem", "privacyItem", "appearanceItem", "keepEntries", "keepPictures", "maxEntries", "maxSize", "maxCopy", "clearPart", "deleteAll"});
 
     const auto goTo = [&](const char* name) {
         for (int i = 0; i < 20 && QApplication::focusWidget()->objectName() != QLatin1StringView(name); ++i)
@@ -508,7 +509,7 @@ TEST_CASE("Settings in both languages and themes")
     test.service->failErasing(StoreError::DiskFull);
     test.service->setErasePace(20, 60'000, 60'000);
     test.openSettings();
-    test.page->resize(test.page->minimumSize());
+    test.page->resize(test.scheme.look().px(760), test.scheme.look().px(480)); // on a screen that has room for it
     // With all lines that can appear.
     test.retention->setKeepRules({.bytes = 1'000'000});
     test.retention->clear({});

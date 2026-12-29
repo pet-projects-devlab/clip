@@ -6,6 +6,11 @@
 #include "program_icons.hpp"
 #include "wording.hpp"
 
+#include <QScrollArea>
+#include <QTimer>
+
+#include <optional>
+
 namespace clip::app {
 
 // Shows one entry: what it is, where it came from and what is in it.
@@ -21,6 +26,8 @@ public:
     // What is known now of the files that are shown.
     void setFilesNow(const QList<FileNow>& now);
     std::optional<FileDetails> chosenFile() const;
+    void focusFiles(); // the list of several files
+    bool offersPlain() const; // whether the text can be copied without formatting
     void setWaiting(bool waiting); // for the file that is to be opened or shown
     void clear();
     // Only what the list knows about it, because the rest could not be read.
@@ -28,9 +35,12 @@ public:
     void setPinned(bool pinned);
     // Copies the text that is marked in the preview. False if there is none.
     bool copySelection();
-    void setEnterCopies(bool copies); // else Enter pastes, and the buttons, which only copy, do not name it
+    void setKeys(const QString& copy, const QString& copyPlain); // that do now what the buttons do; empty: none
 
     void setLook(const Look& look) override;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 signals:
     void copyWanted(bool plain);
@@ -46,6 +56,14 @@ private:
     void showProgram(ProgramSymbol* symbol, const EntrySummary& entry);
     void showPictureDetails(const EntrySummary& entry);
     void hideOthers(EntryType type); // what belongs to other kinds of entries
+    void startAtTop(std::optional<qint64> id); // unless this entry is shown already
+    void fit();
+    void setLeastHeights(int text, int files);
+    void reveal(const QRect& area); // of m_upper
+    void revealFocus();
+    void revealMatch(); // the first one, away from the edges
+    QRect inUpper(const QWidget* widget, const QRect& area) const;
+    void contentsChanged(bool hasWords = false);
     void showHeading(const EntrySummary& entry, const QStringList& details);
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -53,6 +71,14 @@ private:
     const Wording m_wording;
     Look m_look;
     std::unique_ptr<QTextDocument> m_document;
+    QScrollArea* m_scroll; // everything above the buttons
+    QWidget* m_upper; // in it
+    // The first match stays in view until the user moves something, because the heights above it can still change:
+    // the state of a file, for example, is known only after a while.
+    bool m_followsMatch = false;
+    QTimer m_settled; // runs until the places inside follow the last change of heights
+    bool m_isLow = false; // it scrolls as one; nothing in it scrolls by itself then
+    std::optional<qint64> m_shownId;
     ProgramSymbol* m_programIcon; // of a text
     ProgramSymbol* m_pictureProgramIcon;
     QWidget* m_heading;

@@ -4,10 +4,14 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Test)
 include(Catch)
 
 add_executable(clip_app_tests
+    appearance_page_test.cpp
+    appearance_test.cpp
+    autostart_test.cpp
     change_test.cpp
     clipboard_test.cpp
     entry_copy_test.cpp
     entry_list_test.cpp
+    entry_menu_test.cpp
     excluded_programs_test.cpp
     file_actions_test.cpp
     file_checker_test.cpp
@@ -15,9 +19,11 @@ add_executable(clip_app_tests
     file_view_test.cpp
     file_watch.cpp
     filter_test.cpp
+    general_page_test.cpp
     gnome_extension_test.cpp
     helpers.cpp
     history_service_test.cpp
+    hotkey_rules_test.cpp
     keyboard_test.cpp
     late_readers_test.cpp
     live_list_test.cpp
@@ -29,6 +35,7 @@ add_executable(clip_app_tests
     picture_reader_test.cpp
     picture_view_test.cpp
     played_gnome.hpp
+    played_opening.hpp
     preview_document_test.cpp
     preview_test.cpp
     privacy_page_test.cpp
@@ -57,7 +64,7 @@ set_target_properties(clip_app_tests PROPERTIES ENABLE_EXPORTS ON)
 target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>")
 add_dependencies(clip_app_tests clip clip-recorder)
 if(CLIP_DEVELOPER_PROGRAMS)
-    target_sources(clip_app_tests PRIVATE desktop_fixture.hpp hotkeys_test.cpp paste_desktop_test.cpp plain_paste_test.cpp quick_desktop_test.cpp sample_test.cpp)
+    target_sources(clip_app_tests PRIVATE desktop_fixture.hpp hotkey_field_test.cpp hotkeys_page_test.cpp hotkeys_test.cpp paste_desktop_test.cpp plain_paste_test.cpp quick_desktop_test.cpp sample_test.cpp)
     target_include_directories(clip_app_tests PRIVATE ../../recorder/tests)
     target_compile_definitions(clip_app_tests PRIVATE CLIP_SAMPLE="$<TARGET_FILE:clip-sample>" CLIP_KEYS="$<TARGET_FILE:clip-keys>"
         CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_TARGET="$<TARGET_FILE:clip-target>")

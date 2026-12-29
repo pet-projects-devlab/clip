@@ -152,7 +152,8 @@ no_upper_limit() {
 step_install() {
   quietly prepare || return 70
   if quietly install_bare "$early"; then
-    sed -n 's/^ *SPDX-FileCopyrightText: //p' "$here"/../app/protocols/*.xml > /tmp/copyright
+    { sed -n 's/^ *SPDX-FileCopyrightText: //p' "$here"/../app/protocols/*.xml
+      sed -n 's/^ *\(Copyright © \)/\1/p' "$here"/../app/protocols/wayland/*.xml; } > /tmp/copyright
     sed 's/^2019 .*/Somebody else for the check/' /tmp/copyright > /tmp/changed
     if ! same_text /tmp/copyright /tmp/changed && licence_is ISC "Licence that was changed for the check" && parts_are_named /tmp/changed; then pass "Licence from one place"; else fail "Licence from one place"; fi
   else

@@ -1,9 +1,11 @@
 #include "settings.hpp"
+#include "hotkey_rules.hpp"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMap>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -27,6 +29,11 @@ const QString pictureDaysKey = QStringLiteral("history/keepPicturesDays");
 const QString entriesKey = QStringLiteral("history/maxEntries");
 const QString megabytesKey = QStringLiteral("history/maxMegabytes");
 const QString sizeToldKey = QStringLiteral("history/sizeToldMegabytes");
+const QString appearanceGroup = QStringLiteral("appearance/");
+// Not "general": QSettings keeps that name for keys without a group and would not find them again.
+const QString trayIconKey = QStringLiteral("program/trayIcon");
+const QString choiceKey = QStringLiteral("program/choice");
+const QString formattingKey = QStringLiteral("program/formatting");
 const QString maxCopyKey = QStringLiteral("history/maxCopyMegabytes");
 const QString removedManagersKey = QStringLiteral("privacy/removedManagers");
 const QString programsKey = QStringLiteral("privacy/programs");
@@ -34,11 +41,31 @@ const QString namelessToldKey = QStringLiteral("privacy/namelessTold");
 const QString nameKey = QStringLiteral("name");
 const QString idsKey = QStringLiteral("ids");
 
+// Beside them are the notes of the hotkeys on Plasma, which keeps the combinations itself.
+QString hotkeyKey(Function function)
+{
+    switch (function) {
+    case Function::Quick: return QStringLiteral("hotkeys/quickKeys");
+    case Function::History: return QStringLiteral("hotkeys/historyKeys");
+    case Function::Plain: return QStringLiteral("hotkeys/plainKeys");
+    case Function::Pause: return QStringLiteral("hotkeys/pauseKeys");
+    }
+    Q_UNREACHABLE_RETURN({});
+}
+
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {
     bool isNumber = false;
     const qint64 value = file.value(key).toString().toLongLong(&isNumber);
     return isNumber && value >= 1 && value <= most ? std::optional(value) : std::nullopt;
+}
+
+// The words in the file.
+QMap<QString, QString> wordsOf(const General& general)
+{
+    return {{trayIconKey, general.hasTray ? QStringLiteral("true") : QStringLiteral("false")},
+            {choiceKey, general.choosing.pastes ? QStringLiteral("paste") : QStringLiteral("copy")},
+            {formattingKey, general.choosing.isPlain ? QStringLiteral("leave") : QStringLiteral("keep")}};
 }
 
 // The user's own ones. An item that cannot be used is left out, and the others stay.
@@ -103,6 +130,9 @@ void Settings::read()
             if (const auto megabytes = number(file, megabytesKey, mostMegabytes))
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
+            readAppearance(file);
+            readGeneral(file);
+            readHotkeys(file);
             m_maxCopyBytes = number(file, maxCopyKey, mostCopyMegabytes).value_or(mostCopyMegabytes) * copyMegabyte;
             m_removedManagers = file.value(removedManagersKey).toStringList();
             m_programs = programsIn(file);
@@ -173,6 +203,92 @@ void Settings::change()
     emit changed();
 }
 
+void Settings::setAppearance(const Appearance& appearance)
+{
+    if (appearance == m_appearance && !m_isSaveFailing)
+        return;
+    const QMap<QString, QString> before = wordsOf(m_appearance), now = wordsOf(appearance);
+    for (const auto& [key, word] : now.asKeyValueRange()) {
+        if (word != before.value(key))
+            m_knownAppearance << key;
+    }
+    m_appearance = appearance;
+    change();
+}
+
+void Settings::readAppearance(const QSettings& file)
+{
+    QMap<QString, QString> words = wordsOf(Appearance());
+    for (auto&& [key, word] : words.asKeyValueRange())
+        word = file.value(appearanceGroup + key).toString();
+    m_appearance = appearanceOf(words);
+    for (const auto& [key, word] : wordsOf(m_appearance).asKeyValueRange()) {
+        if (words.value(key) == word)
+            m_knownAppearance << key;
+    }
+}
+
+// As with writeGeneral().
+void Settings::writeAppearance(QSettings& file) const
+{
+    const QMap<QString, QString> words = wordsOf(m_appearance);
+    for (const QString& key : m_knownAppearance)
+        file.setValue(appearanceGroup + key, words.value(key));
+}
+
+void Settings::setGeneral(const General& general)
+{
+    if (general == m_general && !m_isSaveFailing)
+        return;
+    const QMap<QString, QString> before = wordsOf(m_general), now = wordsOf(general);
+    for (const auto& [key, word] : now.asKeyValueRange()) {
+        if (word != before.value(key))
+            m_knownGeneral << key;
+    }
+    m_general = general;
+    change();
+}
+
+void Settings::readGeneral(const QSettings& file)
+{
+    m_general.hasTray = file.value(trayIconKey).toString() != u"false";
+    m_general.choosing = {.pastes = file.value(choiceKey).toString() != u"copy", .isPlain = file.value(formattingKey).toString() == u"leave"};
+    for (const auto& [key, word] : wordsOf(m_general).asKeyValueRange()) {
+        if (file.value(key).toString() == word)
+            m_knownGeneral << key;
+    }
+}
+
+// Leaves out words that this version does not know, or they would be lost, and what nobody has ever set.
+void Settings::writeGeneral(QSettings& file) const
+{
+    const QMap<QString, QString> words = wordsOf(m_general);
+    for (const QString& key : m_knownGeneral)
+        file.setValue(key, words.value(key));
+}
+
+void Settings::readHotkeys(const QSettings& file)
+{
+    for (const Function function : {Function::Quick, Function::History, Function::Plain, Function::Pause}) {
+        const QVariant value = file.value(hotkeyKey(function)); // a comma without quotes makes it a list
+        if (value.typeId() != QMetaType::QString)
+            continue;
+        const QString words = value.toString();
+        const QKeySequence keys = QKeySequence::fromString(words, QKeySequence::PortableText);
+        if (words.isEmpty() || (keys.toString(QKeySequence::PortableText) == words && !refusalOf(keys)))
+            m_hotkeys[function] = keys;
+    }
+}
+
+void Settings::setHotkeys(const Combinations& combinations)
+{
+    for (const auto& [function, keys] : combinations.asKeyValueRange()) {
+        m_hotkeys[function] = keys;
+        m_changedHotkeys << function;
+    }
+    save();
+}
+
 void Settings::setNamelessTold(bool on)
 {
     if (on == m_isNamelessTold)
@@ -214,6 +330,14 @@ void Settings::save()
     put(entriesKey, m_rules.entries);
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
+    writeAppearance(file);
+    writeGeneral(file);
+    for (const Function function : std::as_const(m_changedHotkeys)) {
+        if (const QKeySequence keys = hotkey(function); keys == defaultHotkey(function))
+            file.remove(hotkeyKey(function));
+        else
+            file.setValue(hotkeyKey(function), keys.toString(QKeySequence::PortableText));
+    }
     put(maxCopyKey, m_maxCopyBytes < mostCopyMegabytes * copyMegabyte ? std::optional(m_maxCopyBytes / copyMegabyte) : std::nullopt);
     if (m_removedManagers.isEmpty())
         file.remove(removedManagersKey);

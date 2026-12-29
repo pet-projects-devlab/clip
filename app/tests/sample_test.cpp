@@ -45,7 +45,7 @@ TEST_CASE("Sample data stays in its own folder")
     CHECK(everythingIn(temporary.path()).isEmpty());
 
     const QStringList names = QDir(pictures.path()).entryList({"*.png"});
-    CHECK(names.size() == 62);
+    CHECK(names.size() == 90);
     for (const QString& name : names) {
         INFO(name.toStdString());
         const bool isPart = name.startsWith("question-") || name.startsWith("choices-");

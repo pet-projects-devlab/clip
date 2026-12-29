@@ -441,6 +441,7 @@ void PrivacyPage::askAboutEntries(const Exclusion& exclusion)
 void PrivacyPage::openQuestion(const Exclusion& exclusion, const QStringList& ids, qint64 entries, qint64 pinned)
 {
     auto* dialog = new QDialog(this);
+    dialog->setFont(m_look.font(15));
     dialog->setObjectName(QStringLiteral("entriesQuestion"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(m_wording(text::remove));

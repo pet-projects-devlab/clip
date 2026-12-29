@@ -21,11 +21,9 @@ PictureView::PictureView(const Wording& wording, QWidget* parent)
       m_symbol(new Symbol(Icon::Image, &Colours::mute, 36)), m_note(new Label(QStringLiteral("pictureNote"), 14, &Colours::mute))
 {
     setObjectName(QStringLiteral("picture"));
-    setAccessibleName(m_wording(text::kindPicture));
-    setMinimumHeight(m_look.px(110));
+    setLeastSize(this, 0, 40);
     auto* rows = new QVBoxLayout(this);
-    rows->setContentsMargins(m_look.px(16), m_look.px(12), m_look.px(16), m_look.px(12));
-    rows->setSpacing(m_look.px(10));
+    setMeasures(rows, {16, 12, 16, 12}, 10);
     m_note->setAlignment(Qt::AlignCenter);
     m_note->setWordWrap(true);
     m_symbol->setObjectName(QStringLiteral("pictureSymbol"));
@@ -35,11 +33,19 @@ PictureView::PictureView(const Wording& wording, QWidget* parent)
     rows->addStretch();
     m_patience.setSingleShot(true);
     m_patience.setInterval(300);
-    connect(&m_patience, &QTimer::timeout, this, [this] {
-        m_note->setText(m_wording(text::loading));
-        m_note->show();
+    connect(&m_patience, &QTimer::timeout, this, [this] { say(&text::loading); });
+    m_wording.keep(this, [this] {
+        setAccessibleName(m_wording(text::kindPicture));
+        say(m_sentence);
     });
     clear();
+}
+
+void PictureView::say(const Text* sentence)
+{
+    m_sentence = sentence;
+    m_note->setText(sentence ? m_wording(*sentence) : QString());
+    m_note->setVisible(sentence);
 }
 
 void PictureView::clear()
@@ -48,7 +54,7 @@ void PictureView::clear()
     m_picture = {};
     m_reduced = {};
     m_symbol->hide();
-    m_note->hide();
+    say(nullptr);
     update();
 }
 
@@ -64,8 +70,7 @@ void PictureView::setPicture(const QImage& picture)
     m_picture = picture;
     if (!picture.isNull())
         return;
-    m_note->setText(m_wording(text::cannotShowPicture));
-    m_note->show();
+    say(&text::cannotShowPicture);
     m_symbol->show();
 }
 

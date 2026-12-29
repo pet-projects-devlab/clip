@@ -61,7 +61,7 @@ bool askDesktop(std::function<void()> answered)
     return true;
 }
 
-void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context, std::function<void(const CopyOutcome&)> callback,
+void copyEntry(HistoryService& service, qint64 id, Form form, QObject* context, std::function<void(const CopyOutcome&)> callback,
                const Desktop& desktop)
 {
     service.copySource(id, context, [=, callback = std::move(callback)](const Result<Entry>& read) {
@@ -71,7 +71,10 @@ void copyEntry(HistoryService& service, qint64 id, bool plain, QObject* context,
         }
         const EntrySummary& entry = read.value().summary;
         const bool isText = entry.type == EntryType::Text || entry.type == EntryType::Link;
-        auto data = plain && isText ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
+        const bool isPlain = isText && form != Form::Whole;
+        auto data = isPlain ? plainClipboardDataOf(read.value()) : clipboardDataOf(read.value());
+        if (!data && form == Form::PlainIfPossible)
+            data = clipboardDataOf(read.value());
         if (!data) {
             callback({CopyOutcome::Result::NoPlainText, {}, entry});
             return;

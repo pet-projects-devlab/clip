@@ -1,7 +1,10 @@
 #include "helpers.hpp"
+#include "hotkey_field.hpp"
+#include "hotkeys_page.hpp"
 #include "picture_reader.hpp"
 #include "pictures.hpp"
 #include "service_fixture.hpp"
+#include "settings.hpp"
 
 #include <KGlobalAccel>
 #include <KSystemClipboard>
@@ -11,14 +14,21 @@
 #include <QClipboard>
 #include <QDataStream>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPointer>
+#include <QShortcut>
 #include <QSocketNotifier>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QVBoxLayout>
 
 #include <xcb/xcb_keysyms.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace clip::test {
 
@@ -117,16 +127,128 @@ int plasmaHotkey(const QString& name, const QString& keys)
     return untilInputEnds();
 }
 
-// The same on X11, only for Ctrl+Alt+V, by the place of the key. Says "has" or "taken".
-int x11Hotkey()
+// A window with the field for a combination and one for text, beside the real hotkeys of Clip. Every combination is taken, only
+// not this one. Without a combination (Backspace) the field goes, as when its page is built anew.
+int hotkeyField(const QString& free)
 {
+    QGuiApplication::setDesktopFileName("org.example.hotkey");
+    const auto say = [](const QString& line) {
+        std::printf("%s\n", qUtf8Printable(line));
+        std::fflush(stdout);
+    };
+    const app::Wording wording(app::Language::Russian);
+    const QTemporaryDir folder;
+    app::Settings settings(folder.filePath("clip.conf"));
+    const auto hotkeys = app::Hotkeys::forDesktop(wording, nullptr, settings);
+    QObject::connect(hotkeys.get(), &app::Hotkeys::pressed, qApp, [&](app::Function function) {
+        say(function == app::Function::History ? "pressed history" : "pressed quick");
+    });
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QPointer<app::HotkeyField> field = new app::HotkeyField("hotkey", wording, [&](QWidget* widget) {
+        return std::make_unique<app::ShortcutHold>(widget, hotkeys->kind());
+    });
+    field->setKeys(QKeySequence("Ctrl+Alt+V"));
+    QLineEdit text;
+    QObject::connect(new QShortcut(QKeySequence(Qt::Key_Escape), &window), &QShortcut::activated, qApp, [&] { say("the window has Esc"); });
+    layout.addWidget(field);
+    layout.addWidget(&text);
+    QObject::connect(&text, &QLineEdit::textChanged, qApp, [&](const QString& now) { say("text " + now); });
+    QObject::connect(field, &app::HotkeyField::ended, qApp, [&] { say("ended " + field->text()); });
+    QObject::connect(field, &app::HotkeyField::refused, qApp, [&](app::Refusal, const QString& keys) { say("refused " + keys); });
+    QObject::connect(field, &app::HotkeyField::chosen, qApp, [&](const QKeySequence& keys) {
+        say("chosen " + app::hotkeyText(keys));
+        if (keys.isEmpty()) {
+            field->deleteLater();
+            return;
+        }
+        const bool isFree = keys == QKeySequence(free);
+        if (isFree)
+            field->setKeys(keys);
+        field->answer(isFree);
+    });
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, qApp, [&, before = QString()]() mutable {
+        const QString now = field ? field->text() : QStringLiteral("nothing");
+        if (now != before)
+            say("shows " + now);
+        before = now;
+    });
+    look.start(10);
+    QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp,
+                     [&](Qt::ApplicationState state) { say(state == Qt::ApplicationActive ? "active" : "inactive"); });
+    window.resize(400, 200);
+    window.show();
+    field->setFocus();
+    return untilInputEnds();
+}
+
+// The page of the hotkeys beside the real ones of Clip, with the settings of XDG_CONFIG_HOME. Says what each row shows, and what is pressed.
+int hotkeysPage()
+{
+    QGuiApplication::setDesktopFileName("org.example.hotkey");
+    const auto say = [](const QString& line) {
+        std::printf("%s\n", qUtf8Printable(line));
+        std::fflush(stdout);
+    };
+    const app::Wording wording(app::Language::Russian);
+    app::Settings settings(qEnvironmentVariable("XDG_CONFIG_HOME") + "/clip/clip.conf");
+    const auto hotkeys = app::Hotkeys::forDesktop(wording, nullptr, settings);
+    QObject::connect(hotkeys.get(), &app::Hotkeys::pressed, qApp, [&](app::Function function) {
+        say("pressed " + QStringList{"quick", "history", "plain", "pause"}.at(static_cast<int>(function)));
+    });
+    app::HotkeysPageState state;
+    app::HotkeysPage page(state, *hotkeys, settings, wording, app::Look(false, QApplication::font()));
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, qApp, [&, before = QMap<QString, QString>()]() mutable {
+        for (const auto* field : page.findChildren<app::HotkeyField*>()) {
+            const QString row = field->objectName().chopped(4);
+            const auto* reason = page.findChild<QLabel*>(row + "Reason");
+            const QString now = field->text() + (reason->isVisible() ? " | " + reason->text() : QString());
+            if (now != std::exchange(before[row], now))
+                say(row + ": " + now);
+        }
+    });
+    look.start(10);
+    page.resize(700, 700);
+    page.QWidget::show();
+    const auto focus = [field = page.findChild<app::HotkeyField*>("quickKeys")] { field->setFocus(); };
+    if (hotkeys->canBeSet())
+        focus();
+    else // the fields come with the answer of Plasma
+        QObject::connect(hotkeys.get(), &app::Hotkeys::changed, &page, focus, Qt::SingleShotConnection);
+    QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp, [&](Qt::ApplicationState now) {
+        if (now == Qt::ApplicationActive)
+            say("active");
+    });
+    return untilInputEnds();
+}
+
+// A program with a hotkey on X11, by the place that the key has on the English keyboard. Says "has" or "taken", and "pressed".
+int x11Hotkey(const QKeySequence& keys)
+{
+    quint16 held = 0;
+    for (const auto& [modifier, mask] : {std::pair(Qt::ControlModifier, XCB_MOD_MASK_CONTROL), {Qt::AltModifier, XCB_MOD_MASK_1},
+                                         {Qt::MetaModifier, XCB_MOD_MASK_4}, {Qt::ShiftModifier, XCB_MOD_MASK_SHIFT}}) {
+        if (keys[0].keyboardModifiers() & modifier)
+            held |= static_cast<quint16>(mask);
+    }
     xcb_connection_t* connection = xcb_connect(nullptr, nullptr);
     const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
-    const auto request = xcb_grab_key_checked(connection, 0, root, XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_1, 55, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+    const auto request = xcb_grab_key_checked(connection, 0, root, held, static_cast<xcb_keycode_t>(app::usualPlaceOf(keys[0].key())), XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
     xcb_generic_error_t* error = xcb_request_check(connection, request);
     std::puts(error ? "taken" : "has");
     std::fflush(stdout);
     std::free(error);
+    QSocketNotifier events(xcb_get_file_descriptor(connection), QSocketNotifier::Read);
+    QObject::connect(&events, &QSocketNotifier::activated, qApp, [connection] {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection)) {
+            if ((event->response_type & 0x7f) == XCB_KEY_PRESS)
+                std::puts("pressed");
+            std::free(event);
+        }
+        std::fflush(stdout);
+    });
     const int code = untilInputEnds();
     xcb_disconnect(connection);
     return code;
@@ -137,7 +259,8 @@ int x11Hotkey()
 std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
-    if (mode != "--paste" && mode != "--copy" && mode != "--decode" && mode != "--field" && mode != "--plasma-hotkey" && mode != "--x11-hotkey")
+    if (mode != "--paste" && mode != "--copy" && mode != "--decode" && mode != "--field" && mode != "--plasma-hotkey" && mode != "--x11-hotkey"
+        && mode != "--hotkey-field" && mode != "--hotkeys-page")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
@@ -146,8 +269,12 @@ std::optional<int> runAsHelper(int& argc, char** argv)
         return field(QString::fromUtf8(argv[2]));
     if (mode == "--plasma-hotkey")
         return plasmaHotkey(QString::fromUtf8(argv[2]), QString::fromUtf8(argv[3]));
+    if (mode == "--hotkey-field")
+        return hotkeyField(QString::fromUtf8(argv[2]));
+    if (mode == "--hotkeys-page")
+        return hotkeysPage();
     if (mode == "--x11-hotkey")
-        return x11Hotkey();
+        return x11Hotkey(QKeySequence(argc > 2 ? QString::fromUtf8(argv[2]) : QStringLiteral("Ctrl+Alt+V")));
     if (mode == "--decode")
         return decode(QString::fromUtf8(argv[2]), QCoreApplication::arguments().sliced(3));
     return copy(QString::fromUtf8(argv[2]));

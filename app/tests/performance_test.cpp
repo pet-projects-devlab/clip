@@ -10,6 +10,8 @@
 #include <QFile>
 #include <QListWidget>
 #include <QPainter>
+#include <QScopeGuard>
+#include <QScrollArea>
 #include <QScrollBar>
 
 #include <sched.h>
@@ -123,7 +125,7 @@ public:
     {
         service = std::make_unique<HistoryService>(file.path());
         window = std::make_unique<MainWindow>(*service, scheme, Wording(language), clock, timings, outside);
-        quick = std::make_unique<QuickWindow>(*service, scheme, Wording(language), clock, window->pictures(), window->files(), window->icons(), 32,
+        quick = std::make_unique<QuickWindow>(*service, scheme, Wording(language), clock, window->pictures(), window->files(), window->icons(), 100,
                                               QuickWindow::Timings());
         window->openHistory();
         REQUIRE(eventually([&] { return service->lastOpening().has_value(); }, 20'000));
@@ -230,41 +232,47 @@ TEST_CASE("window performance with 100000 entries")
 
     PauseMeter pauses;
     const QString frequent = copies.words().constFirst();
-    for (const QString& words : {frequent.left(3), frequent, frequent + ' ' + copies.words().at(1), QString("zqxwvj"), QString("щщщщ"),
-                                 QString("ра"), QString("а"), QString("щщ")}) {
-        QList<double> times;
-        qint64 longest = 0;
-        for (int run = 0; run < 6; ++run) {
-            test.search()->clear();
-            shown();
-            quiet();
-            pauses.restart();
-            clock.start();
-            test.search()->insert(words);
-            shown();
-            if (run > 0) // the first one only warms up
-                times << static_cast<double>(clock.nsecsElapsed()) / 1e6;
-            longest = std::max(longest, pauses.longestMs());
+    const auto searchForAll = [&] {
+        for (const QString& words : {frequent.left(3), frequent, frequent + ' ' + copies.words().at(1), QString("zqxwvj"), QString("щщщщ"),
+                                     QString("ра"), QString("а"), QString("щщ")}) {
+            QList<double> times;
+            qint64 longest = 0;
+            for (int run = 0; run < 6; ++run) {
+                test.search()->clear();
+                shown();
+                quiet();
+                pauses.restart();
+                clock.start();
+                test.search()->insert(words);
+                shown();
+                if (run > 0) // the first one only warms up
+                    times << static_cast<double>(clock.nsecsElapsed()) / 1e6;
+                longest = std::max(longest, pauses.longestMs());
+            }
+            std::ranges::sort(times);
+            check(QStringLiteral("search \"%1\"").arg(words), times[2], words.size() >= 3 ? 700 : 2'500);
+            check(QStringLiteral("  longest pause"), static_cast<double>(longest), 100);
         }
-        std::ranges::sort(times);
-        check(QStringLiteral("search \"%1\"").arg(words), times[2], words.size() >= 3 ? 700 : 2'500);
-        check(QStringLiteral("  longest pause"), static_cast<double>(longest), 100);
-    }
-    test.search()->clear();
-    shown();
-    quiet();
+        test.search()->clear();
+        shown();
+        quiet();
+    };
 
-    // Scrolling through 10,000 entries: page by page, then by dragging the bar to the end again and again.
-    pauses.restart();
-    clock.start();
-    while (test.list().rowCount() < 10'000) {
-        REQUIRE(clock.elapsed() < 120'000);
-        QScrollBar* bar = test.view()->verticalScrollBar();
-        bar->setValue(bar->value() + (test.list().rowCount() < 1'000 ? bar->pageStep() : bar->maximum()));
-        QTest::qWait(5);
-    }
-    check("scrolling, longest pause", static_cast<double>(pauses.longestMs()), 100);
-    report.line(QStringLiteral("for information, 10000 entries in %1 ms").arg(clock.elapsed()));
+    const auto scroll = [&] {
+        // Scrolling through 10,000 entries: page by page, then by dragging the bar to the end again and again.
+        pauses.restart();
+        clock.start();
+        while (test.list().rowCount() < 10'000) {
+            REQUIRE(clock.elapsed() < 120'000);
+            QScrollBar* bar = test.view()->verticalScrollBar();
+            bar->setValue(bar->value() + (test.list().rowCount() < 1'000 ? bar->pageStep() : bar->maximum()));
+            QTest::qWait(5);
+        }
+        check("scrolling, longest pause", static_cast<double>(pauses.longestMs()), 100);
+        report.line(QStringLiteral("for information, 10000 entries in %1 ms").arg(clock.elapsed()));
+    };
+    searchForAll();
+    scroll();
 
     test.view()->setCurrentIndex(test.list().index(0));
     quiet();
@@ -307,6 +315,82 @@ TEST_CASE("window performance with 100000 entries")
         std::ranges::sort(times);
         check(QStringLiteral("preview of %1, longest pause").arg(extreme.name), times.last(), 300);
     }
+
+    // Change with many entries loaded
+    test.search()->clear();
+    shown();
+    quiet();
+    scroll();
+    Appearance now;
+    const auto change = [&](const QString& what, const std::function<void()>& how) {
+        how();
+        clock.start();
+        test.scheme.choose(now);
+        shown();
+        test.window->repaint();
+        check(QStringLiteral("change of %1 with %2 entries loaded").arg(what).arg(test.list().rowCount()), static_cast<double>(clock.nsecsElapsed()) / 1e6, 500);
+        quiet();
+    };
+    for (const TextSize size : {TextSize::Large, TextSize::Small, TextSize::Normal})
+        change("the text size", [&] { now.textSize = size; });
+    for (const Density density : {Density::Compact, Density::Spacious})
+        change("the density", [&] { now.density = density; });
+    for (const bool hasDetails : {false, true})
+        change("the details", [&] { now.hasRowDetails = hasDetails; });
+    for (const Theme theme : {Theme::Dark, Theme::System})
+        change("the theme", [&] { now.theme = theme; });
+    for (const bool hasPreview : {false, true})
+        change("the preview", [&] { now.hasPreview = hasPreview; });
+
+    // Window stays fast in the densest list
+    report.line("small text, compact rows without details, no preview");
+    test.scheme.choose({.textSize = TextSize::Small, .density = Density::Compact, .hasRowDetails = false, .hasPreview = false});
+    searchForAll();
+    scroll();
+}
+
+// There the largest entries stand at their whole height, so all of their lines are laid out at once.
+TEST_CASE("Low preview performance")
+{
+    Report report("low-preview-performance.txt");
+    limitProcessors(report);
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    WindowTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        for (const Extreme& extreme : extremes())
+            REQUIRE(store.add(extreme.copy));
+        REQUIRE(store.add(textCopy("short")));
+    });
+    test.scheme.choose({.textSize = TextSize::Large});
+    test.open();
+    const auto* bar = test.child<QScrollArea>("previewScroll")->verticalScrollBar();
+    PauseMeter pauses;
+    for (const QSize size : {QSize(1'380, 900), QSize(900, 400)}) {
+        const bool isLow = size.height() == 400;
+        test.window->setMinimumSize(size);
+        test.window->resize(size);
+        REQUIRE(eventually([&] { return test.window->size() == size; }));
+        for (int row = 1; row < test.list().rowCount(); ++row) {
+            QList<double> times;
+            for (int run = 0; run < 5; ++run) {
+                test.view()->setCurrentIndex(test.list().index(0));
+                REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+                QTest::qWait(50);
+                pauses.restart();
+                test.view()->setCurrentIndex(test.list().index(row));
+                REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+                QTest::qWait(50);
+                times << static_cast<double>(pauses.longestMs());
+            }
+            CHECK(isLow == (bar->maximum() > 0));
+            std::ranges::sort(times);
+            check(report, QStringLiteral("%1 window, preview of \"%2\", longest pause").arg(isLow ? "low" : "large", test.list().at(row).title.left(20)), times.last(), 300);
+        }
+    }
 }
 
 TEST_CASE("Small window opens fast")
@@ -347,7 +431,7 @@ TEST_CASE("Small window full of pictures")
     Report report("quick-performance-pictures.txt");
     limitProcessors(report);
     QuickMeasurement test(report);
-    fill(test.file, 0, 32);
+    fill(test.file, 0, 100);
     test.begin();
     QList<double> openings, thumbnails;
     PauseMeter pauses;

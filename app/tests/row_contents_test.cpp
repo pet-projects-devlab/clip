@@ -164,6 +164,25 @@ TEST_CASE("Measures of spacious and compact rows")
     CHECK(delegate.sizeHint({}, list.index(0)).height() == delegate.sizeHint({}, list.index(1)).height());
     if (look.px(15) == 15)
         CHECK(delegate.sizeHint({}, list.index(0)).height() == 44);
+    // Without details lower, unless every row is to be as high as one of a picture.
+    for (const Density density : {Density::Spacious, Density::Compact}) {
+        delegate.setStyle({.density = density});
+        const int picture = delegate.sizeHint({}, list.index(0)).height(), text = delegate.rowHeight();
+        delegate.setStyle({.density = density, .hasDetails = false});
+        CHECK(delegate.sizeHint({}, list.index(0)).height() == picture);
+        CHECK(delegate.rowHeight() < text);
+        for (const bool hasDetails : {true, false}) {
+            delegate.setStyle({.density = density, .hasDetails = hasDetails, .isEven = true});
+            CHECK(delegate.rowHeight() == picture);
+            CHECK(delegate.sizeHint({}, list.index(1)).height() == picture);
+        }
+    }
+    if (look.px(15) == 15) {
+        delegate.setStyle({.hasDetails = false});
+        CHECK(delegate.rowHeight() == 40);
+        delegate.setStyle({.density = Density::Compact, .hasDetails = false});
+        CHECK(delegate.rowHeight() == 30);
+    }
 }
 
 TEST_CASE("Several files in one row")
@@ -440,4 +459,221 @@ TEST_CASE("Interrupted check of a row is made again")
     QTest::qWait(200);
     bar->setValue(0);
     CHECK(eventually([&] { return state(test, 1) == u"Файл не найден"; }, 1'000));
+}
+
+namespace {
+
+// The rows of a history, drawn without a window.
+class DrawnRows {
+public:
+    explicit DrawnRows(const HistoryFile& file) : m_service(file.path()), m_reader(m_marks.path()), m_contents(m_service, m_reader, m_checker)
+    {
+        openService(m_service);
+        list.setContents(m_contents);
+        bool isThere = false;
+        m_service.list({}, {}, &list, [&](const Result<ListPage>& page) { list.reset(valueOf(page)); isThere = true; });
+        REQUIRE(eventually([&] { return isThere; }));
+        for (int row = 0; row < list.rowCount(); ++row)
+            m_entries << list.at(row);
+    }
+    // Waits for the thumbnails and the files.
+    void read(const EntryDelegate& delegate, double scale)
+    {
+        const QSize box = (delegate.pictureSize() * scale).toSize();
+        m_contents.show(m_entries, box);
+        REQUIRE(eventually([&] {
+            return std::ranges::all_of(m_entries, [&](const EntrySummary& entry) {
+                if (entry.type == EntryType::Image) {
+                    const QPixmap* picture = m_contents.picture(entry.id);
+                    return picture && picture->size() == expected(*entry.imageSize, box);
+                }
+                const RowFiles* files = m_contents.files(entry);
+                return entry.type != EntryType::Files || (files && files->count(FileState::Unknown) == 0);
+            });
+        }));
+    }
+    static QSize expected(QSize picture, QSize box)
+    {
+        return picture.width() <= box.width() && picture.height() <= box.height() ? picture : picture.toSizeF().scaled(box, Qt::KeepAspectRatio).toSize();
+    }
+    int height(const EntryDelegate& delegate, int row) const { return delegate.sizeHint({}, list.index(row)).height(); }
+    bool hasHeading(int row) const { return !list.index(row).data(EntryList::HeadingRole).toString().isEmpty(); }
+    QImage draw(const EntryDelegate& delegate, int row, double scale) const
+    {
+        QStyleOptionViewItem option;
+        option.rect = QRect(0, 0, width, height(delegate, row));
+        QImage image((QSizeF(option.rect.size()) * scale).toSize(), QImage::Format_RGB32);
+        image.setDevicePixelRatio(scale);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        delegate.paint(&painter, option, list.index(row));
+        return image;
+    }
+
+    static constexpr int width = 500;
+    EntryList list{Wording(Language::Russian), [] { return QDateTime::currentDateTime(); }};
+
+private:
+    const QTemporaryDir m_marks;
+    HistoryService m_service;
+    PictureReader m_reader;
+    FileChecker m_checker;
+    RowContents m_contents;
+    QList<EntrySummary> m_entries;
+};
+
+// What is drawn on white.
+QRect drawnIn(const QImage& image, const QRect& within)
+{
+    QRect found;
+    for (int y = within.top(); y <= within.bottom(); ++y) {
+        for (int x = within.left(); x <= within.right(); ++x) {
+            if (image.valid(x, y) && image.pixel(x, y) != qRgb(255, 255, 255))
+                found |= QRect(x, y, 1, 1);
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("Rows in both densities")
+{
+    const Files files;
+    const HistoryFile file;
+    prepare(file, [&](HistoryStore& store) {
+        const FileDetails here = files.made("here.txt"), gone = files.made("gone.txt");
+        REQUIRE(store.add(fileCopy({here, gone, files.made("more.txt")})));
+        REQUIRE(store.add(fileCopy({gone})));
+        REQUIRE(store.add(fileCopy({here})));
+        files.remove("gone.txt");
+        for (const auto& [size, colour] : shapes)
+            REQUIRE(store.add(pictureCopy(pngOf(size, colour), size)));
+        REQUIRE(store.add(textCopy("https://example.com/page")));
+        REQUIRE(store.add(textCopy("Просто текст")));
+        REQUIRE(store.add(textCopy("Самый новый"))); // below the heading
+        for (const char* pinned : {"Щётка", "Ещё одна"})
+            REQUIRE(store.setPinned(valueOf(store.add(textCopy(pinned))), true));
+    });
+    DrawnRows rows(file);
+    const Look look(false, QApplication::font());
+    const Colours& colours = look.colours();
+    REQUIRE(rows.list.rowCount() == 12);
+    for (const bool hasDetails : {true, false}) {
+        rows.list.setHasDetails(hasDetails);
+        EntryDelegate spacious(look), compact(look);
+        spacious.setStyle({.density = Density::Spacious, .hasDetails = hasDetails});
+        compact.setStyle({.density = Density::Compact, .hasDetails = hasDetails});
+        for (int row = 0; row < rows.list.rowCount(); ++row) {
+            CAPTURE(hasDetails, row);
+            CHECK(rows.height(compact, row) < rows.height(spacious, row));
+        }
+        for (const EntryDelegate* delegate : {&spacious, &compact}) {
+            const bool isCompact = delegate == &compact;
+            for (const double scale : {1.0, 2.0}) {
+                rows.read(*delegate, scale);
+                const QSize box = (delegate->pictureSize() * scale).toSize();
+                const double symbolLeft = (look.px(6) + look.px(14)) * scale, symbolRight = symbolLeft + look.px(isCompact ? 56 : 76) * scale,
+                             textLeft = symbolRight + look.px(12) * scale;
+                int drawn = 0;
+                for (int row = 0; row < rows.list.rowCount(); ++row) {
+                    if (rows.hasHeading(row))
+                        continue;
+                    ++drawn;
+                    const QImage image = rows.draw(*delegate, row, scale);
+                    const EntrySummary& entry = rows.list.at(row);
+                    INFO((isCompact ? "compact" : "spacious") << ", details " << hasDetails << ", scale " << scale << ": "
+                                                              << rows.list.index(row).data().toString().toStdString());
+                    // The symbol stays in its place, and every title begins at the same one.
+                    const QRect symbol = drawnIn(image, QRect(0, 0, qRound(textLeft - scale), image.height()));
+                    REQUIRE_FALSE(symbol.isEmpty());
+                    CHECK(symbol.left() >= symbolLeft);
+                    CHECK(symbol.right() < symbolRight);
+                    const QRect texts = drawnIn(image, QRect(qRound(textLeft - scale), 0, qRound((DrawnRows::width - 60) * scale - textLeft), image.height()));
+                    CHECK(texts.left() >= textLeft - scale);
+                    CHECK(texts.left() <= textLeft + 3 * scale);
+                    CHECK(texts.top() > 0);
+                    CHECK(texts.bottom() < image.height() - 1);
+                    // Two lines, one below the other, or a title in the middle.
+                    const QRect title = areaOf(image, colours.ink, texts), below = areaOf(image, colours.mute, texts);
+                    const bool isGone = !rows.list.index(row).data(EntryList::StateRole).toString().isEmpty();
+                    if (!isGone) {
+                        CHECK_FALSE(title.isEmpty());
+                        CHECK(below.isEmpty() == !hasDetails);
+                        if (hasDetails)
+                            CHECK(title.bottom() < below.top());
+                        else
+                            CHECK(std::abs(texts.center().y() - image.height() / 2.0) <= 4 * scale);
+                    }
+                    if (entry.type != EntryType::Image)
+                        continue;
+                    // Whole, in its proportions, and one of its pixels for one of the screen.
+                    const auto shape = std::ranges::find(shapes, *entry.imageSize, &std::pair<QSize, QColor>::first);
+                    REQUIRE(shape != shapes.end());
+                    const QRect picture = areaOf(image, shape->second, image.rect());
+                    const QSize expected = DrawnRows::expected(shape->first, box);
+                    CHECK(std::abs(picture.width() - expected.width()) <= 1);
+                    CHECK(std::abs(picture.height() - expected.height()) <= 1);
+                }
+                CHECK(drawn == 10);
+            }
+        }
+    }
+}
+
+TEST_CASE("Rows without program and time")
+{
+    const Files files;
+    const HistoryFile file;
+    const Program program{"mail", "Mail <b>&\tnews"};
+    prepare(file, [&](HistoryStore& store) {
+        const auto add = [&](NewEntry copy) {
+            copy.program = program;
+            return valueOf(store.add(copy));
+        };
+        const FileDetails here = files.made("here.txt"), one = files.made("one.txt");
+        const QList<FileDetails> three{files.made("a.txt"), files.made("b.txt"), files.made("c.txt")};
+        for (const char* name : {"a.txt", "c.txt"})
+            files.remove(name);
+        add(fileCopy(three));
+        add(fileCopy({one}));
+        add(fileCopy({here}));
+        add(textCopy("Просто текст"));
+        REQUIRE(store.setPinned(add(textCopy("Закреплён")), true));
+    });
+    DrawnRows rows(file);
+    const Look look(false, QApplication::font());
+    const Colours& colours = look.colours();
+    EntryDelegate delegate(look);
+    CHECK(rows.list.index(1).data(Qt::ToolTipRole).toString().isEmpty()); // everything can be seen
+    rows.list.setHasDetails(false);
+    delegate.setStyle({.hasDetails = false});
+    const auto heights = [&] {
+        QList<int> all;
+        for (int row = 0; row < rows.list.rowCount(); ++row)
+            all << rows.height(delegate, row);
+        return all;
+    };
+    const QList<int> before = heights();
+    files.remove("one.txt");
+    rows.read(delegate, 1);
+    CHECK(heights() == before); // whatever becomes known of the files
+    REQUIRE(rows.list.rowCount() == 5);
+    const QString states[] = {{}, {}, {}, "Файл не найден", "Не найдено: 2 из 3"};
+    for (int row = 0; row < 5; ++row) {
+        CAPTURE(row);
+        const QImage image = rows.draw(delegate, row, 1);
+        const QRect below(100, rows.hasHeading(row) ? image.height() - delegate.rowHeight() : 0, 300, image.height());
+        CHECK(rows.list.index(row).data(EntryList::StateRole).toString() == states[row]);
+        CHECK(areaOf(image, colours.later, below).isEmpty() == states[row].isEmpty());
+        if (row < 3)
+            CHECK(areaOf(image, colours.mute, below).isEmpty());
+        const QString toolTip = rows.list.index(row).data(Qt::ToolTipRole).toString();
+        const QString time = rows.list.details(row).time;
+        CHECK_FALSE(time.isEmpty());
+        CHECK(toolTip.contains(time));
+        CHECK(toolTip.contains(u"Mail &lt;b&gt;&amp;"));
+        CHECK_FALSE(toolTip.contains(u"<b>"));
+        CHECK(rows.list.index(row).data(Qt::AccessibleTextRole).toString().contains(time));
+    }
 }

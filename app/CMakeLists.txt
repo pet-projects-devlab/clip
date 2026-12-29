@@ -27,13 +27,21 @@ function(clip_wayland_protocol target file)
 endfunction()
 
 add_library(clip_app STATIC
+    src/appearance.cpp
+    src/appearance_page.cpp
+    src/autostart.cpp
+    src/choosing.cpp
     src/clipboard.cpp
     src/controls.cpp
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/entry_menu.cpp
     src/excluded_programs.cpp
     src/history_service.cpp
+    src/hotkey_field.cpp
+    src/hotkeys_page.cpp
+    src/hotkey_rules.cpp
     src/late_readers.cpp
     src/hotkeys.cpp
     src/hotkeys_gnome.cpp
@@ -45,6 +53,7 @@ add_library(clip_app STATIC
     src/file_view.cpp
     src/filter_bar.cpp
     src/flow_layout.cpp
+    src/general_page.cpp
     src/gnome_desktop.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
@@ -86,6 +95,7 @@ add_library(clip_app STATIC
     src/take_over.cpp
     src/target_pipes.cpp
     src/theme.cpp
+    src/shortcut_hold.cpp
     src/tray.cpp
     src/wording.cpp
 )
@@ -93,7 +103,7 @@ target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
     PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB_KEYS
     PkgConfig::XCB_PASTE clip_warnings)
-foreach(protocol plasma-window-management fake-input keystate)
+foreach(protocol plasma-window-management fake-input keystate wayland/keyboard-shortcuts-inhibit-unstable-v1)
     clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/${protocol}.xml)
 endforeach()
 
