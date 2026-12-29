@@ -2,6 +2,7 @@
 #include "hotkeys.hpp"
 
 #include <QPointer>
+#include <QTimer>
 
 #include <array>
 
@@ -12,11 +13,16 @@ namespace {
 // The extension holds them, and only as long as it is connected.
 class GnomeHotkeys : public Hotkeys {
 public:
-    explicit GnomeHotkeys(GnomeDesktop& desktop) : m_desktop(desktop)
+    GnomeHotkeys(GnomeDesktop& desktop, int againMs) : m_desktop(desktop)
     {
-        connect(&desktop, &GnomeDesktop::connected, this, [this] { grab(); });
+        m_again.setSingleShot(true);
+        m_again.setInterval(againMs);
+        connect(&m_again, &QTimer::timeout, this, &GnomeHotkeys::grab);
+        connect(&desktop, &GnomeDesktop::connected, this, &GnomeHotkeys::begin);
         connect(&desktop, &GnomeDesktop::disconnected, this, [this] {
             ++m_question;
+            m_again.stop();
+            m_isUnanswered = false;
             set({}, {});
         });
         connect(&desktop, &GnomeDesktop::pressed, this, [this](const QString& word) {
@@ -26,7 +32,13 @@ public:
             }
         });
         if (desktop.isConnected())
-            grab();
+            begin();
+    }
+
+    void askAgain() override
+    {
+        if (m_isUnanswered && m_desktop.isConnected())
+            begin();
     }
 
     Kind kind() const override { return Kind::Gnome; }
@@ -49,14 +61,32 @@ private:
     static constexpr std::array parts{Part{Function::Quick, QLatin1StringView("quick"), QLatin1StringView("<Control><Alt>v")},
                                       Part{Function::History, QLatin1StringView("history"), QLatin1StringView("<Control><Alt>h")}};
 
+    static constexpr int mostTries = 5;
+
+    void begin()
+    {
+        m_again.stop();
+        m_isUnanswered = true;
+        m_tries = 0;
+        grab();
+    }
+
+    // The extension gives back what it has before it grabs, so asking twice does no harm.
     void grab()
     {
+        ++m_tries;
         QList<GnomeDesktop::Combination> combinations;
         for (const Part& part : parts)
             combinations << GnomeDesktop::Combination{part.word, part.keys};
         m_desktop.grab(combinations, [that = QPointer<GnomeHotkeys>(this), question = ++m_question](const std::optional<QStringList>& granted) {
-            if (!that || question != that->m_question || !granted)
+            if (!that || question != that->m_question)
                 return;
+            if (!granted) {
+                if (that->m_tries < mostTries)
+                    that->m_again.start();
+                return;
+            }
+            that->m_isUnanswered = false;
             const auto stateOf = [&](const Part& part) {
                 const bool isGranted = granted->contains(part.word);
                 return HotkeyState{isGranted ? defaultHotkey(part.function) : QKeySequence(), !isGranted, {}};
@@ -77,13 +107,16 @@ private:
     GnomeDesktop& m_desktop;
     HotkeyState m_quick, m_history;
     int m_question = 0; // the last one
+    bool m_isUnanswered = false;
+    int m_tries = 0;
+    QTimer m_again;
 };
 
 } // namespace
 
-std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, [[maybe_unused]] int againMs)
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, int againMs)
 {
-    return std::make_unique<GnomeHotkeys>(desktop);
+    return std::make_unique<GnomeHotkeys>(desktop, againMs);
 }
 
 } // namespace clip::app
