@@ -29,7 +29,7 @@ qint64 usedMemory()
 
 } // namespace
 
-Link::Link() : m_reconnect(this), m_startClip(this), m_watch(this)
+Link::Link() : m_reconnect(this), m_startClip(this), m_alone(this), m_watch(this)
 {
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(200);
@@ -37,6 +37,11 @@ Link::Link() : m_reconnect(this), m_startClip(this), m_watch(this)
     // At the end of the session this program's display goes away in the same moment, and with it this program.
     m_startClip.setSingleShot(true);
     connect(&m_startClip, &QTimer::timeout, this, &Link::startClip);
+    // One that is started while clip ends would else stay behind. clip listens before it starts a recorder, so also one that
+    // stands still is reached.
+    m_alone.setSingleShot(true);
+    m_alone.setInterval(timeFor("alone", 10'000));
+    connect(&m_alone, &QTimer::timeout, this, &Link::end);
     m_watch.setInterval(100);
     connect(&m_watch, &QTimer::timeout, this, &Link::watch);
 }
@@ -46,6 +51,7 @@ Link::~Link() = default;
 void Link::start()
 {
     m_watch.start();
+    m_alone.start();
     connectToClip();
 }
 
@@ -124,6 +130,7 @@ void Link::connected(std::unique_ptr<Connection> connection)
     connect(m_connection.get(), &Connection::received, this, &Link::take);
     connect(m_connection.get(), &Connection::closed, this, &Link::disconnected);
     m_startClip.stop();
+    m_alone.stop();
     m_connection->send(Hello{protocolVersion, QCoreApplication::applicationPid()});
 }
 

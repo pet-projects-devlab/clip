@@ -643,3 +643,37 @@ TEST_CASE("Update waits for a pause between copies")
     CHECK(test.becomesNew());
     CHECK(test.clip.titles() == QStringList{"second", "first"});
 }
+
+TEST_CASE("Clip that answers late keeps its recorder")
+{
+    const bool isUpdate = GENERATE(false, true);
+    INFO("after an update: " << isUpdate);
+    Installed test("alone=300");
+    REQUIRE(test.clip.records("before"));
+    const qint64 first = test.clip.recorders().value(0);
+    REQUIRE(first > 0);
+    if (isUpdate)
+        test.update();
+    else
+        ::kill(pid_t(first), SIGKILL);
+    REQUIRE(eventually([&] {
+        // While an old Clip is there, the new files are only being checked.
+        return test.oldClips().isEmpty() && test.clip.clips().size() == 1 && test.clip.recorders().size() == 1 && !test.clip.recorders().contains(first);
+    }, 15'000));
+    const QList<qint64> recorder = test.clip.recorders();
+    const auto clip = pid_t(test.clip.clips().value(0));
+    // Before the recorder can have reached it, and for longer than Clip itself waits for the recorder's first word.
+    REQUIRE(::kill(clip, SIGSTOP) == 0);
+    QTest::qWait(6'000);
+    CHECK(test.clip.recorders() == recorder);
+    REQUIRE(::kill(clip, SIGCONT) == 0);
+    CHECK(test.clip.records("after"));
+    QTest::qWait(1'000); // a second recorder would have been started by now
+    CHECK(test.clip.recorders() == recorder);
+    CHECK(test.clip.isRecording());
+    if (!isUpdate) {
+        const QJsonObject state = test.tell("state");
+        CHECK(state["recording"].toString() == u"Запись включена");
+        CHECK(state["notices"].toArray().isEmpty());
+    }
+}
