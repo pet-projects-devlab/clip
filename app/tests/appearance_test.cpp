@@ -142,6 +142,30 @@ private:
     Fill m_fill;
 };
 
+// Where two pictures differ and how both windows are, for a difference that comes too rarely to be looked at.
+std::string differenceOf(PartWindow& changed, PartWindow& made, const QImage& one, const QImage& two)
+{
+    QString said;
+    QDebug say(&said);
+    QRect area;
+    if (one.size() == two.size()) {
+        for (int y = 0; y < one.height(); ++y)
+            for (int x = 0; x < one.width(); ++x)
+                if (one.pixel(x, y) != two.pixel(x, y))
+                    area |= QRect(x, y, 1, 1);
+    }
+    say << "sizes" << one.size() << two.size() << "formats" << one.format() << two.format() << "differ in" << area;
+    for (PartWindow* window : {&changed, &made}) {
+        say << "\n" << (window == &made ? "new" : "changed") << window->geometry() << window->isActiveWindow() << window->palette().color(QPalette::Window);
+        for (const QWidget* widget : window->findChildren<QWidget*>())
+            say << "\n " << widget << widget->geometry() << widget->sizeHint() << widget->isVisible() << widget->underMouse() << widget->hasFocus();
+    }
+    QTest::qWait(500);
+    const QImage oneLater = changed.picture(), twoLater = made.picture();
+    say << "\nhalf a second later: equal" << (oneLater == twoLater) << "changed as before" << (oneLater == one) << "new as before" << (twoLater == two);
+    return said.toStdString();
+}
+
 const PartChoice first{TextSize::Normal, false, Language::Russian};
 const PartChoice further[] = {{TextSize::Large, false, Language::Russian}, {TextSize::Large, true, Language::Russian}, {TextSize::Large, true, Language::English},
                           {TextSize::Small, false, Language::English}, {TextSize::Normal, false, Language::Russian}};
@@ -218,7 +242,9 @@ TEST_CASE("Changed parts equal new ones")
             CHECK(changing->minimumSize() == part->minimumSize());
             CHECK(changing->accessibleName() == part->accessibleName());
             CHECK(wordsIn(changed) == wordsIn(made));
-            CHECK(changed.picture() == made.picture());
+            const QImage one = changed.picture(), two = made.picture();
+            INFO((one == two ? std::string() : differenceOf(changed, made, one, two)));
+            CHECK(one == two);
         }
     }
 }
