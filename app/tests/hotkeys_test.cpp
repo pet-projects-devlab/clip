@@ -904,10 +904,10 @@ TEST_CASE("Combination entered in the settings of Clip")
     INFO((isWayland ? "KWin" : "X11"));
     Desktop desktop(isWayland, plasma);
     QuickClip clip(desktop, {"alpha"});
-    const auto beginEntering = [&] {
+    const auto beginEntering = [&](const QStringList& toField = {"tab", "tab", "tab"}) {
         clip.command({"--settings"});
         REQUIRE(eventually([&] { return clip.windows().size() == 1 && clip.windows().first().isActive; }));
-        desktop.press({"tab", "tab", "space", "tab", "tab", "tab", "space"}); // the page, then its first field
+        desktop.press(QStringList{"tab", "tab", "space"} + toField + QStringList{"space"}); // the page, then its first field
     };
     beginEntering();
     desktop.press({"meta+b"});
@@ -922,7 +922,7 @@ TEST_CASE("Combination entered in the settings of Clip")
         clip.start();
     }
     // It is killed while one is entered.
-    beginEntering();
+    beginEntering({"tab", "tab", "tab", "tab"}); // past the button for the default
     desktop.press({"ctrl+alt+h"});
     QTest::qWait(300);
     CHECK(clip.windows().size() == 1);

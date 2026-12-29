@@ -4,8 +4,6 @@
 #include "hotkey_rules.hpp"
 #include "shortcut_hold.hpp"
 
-#include <QTimer>
-
 #include <functional>
 #include <map>
 #include <memory>
@@ -55,7 +53,6 @@ private:
     void letGoIfDone();
     void forgetKeys();
     Qt::KeyboardModifiers heldModifiers() const;
-    Qt::KeyboardModifiers shownModifiers() const;
     void refresh();
     QStringList shownKeys() const;
     int contentWidth() const;
@@ -68,8 +65,6 @@ private:
     State m_state = State::Idle;
     bool m_isListening = false;       // from the beginning until all keys are up again
     std::map<quint32, int> m_down;    // the keys seen going down since then, by their places
-    QTimer m_untold;                  // looks for modifiers that no event tells of
-    Qt::KeyboardModifiers m_shown;
     std::unique_ptr<ShortcutHold> m_hold;
     Look m_look;
 };

@@ -811,8 +811,7 @@ TEST_CASE("Combination entered on GNOME")
     CHECK(clip.label("plainOnGnome") == u"Вставить без оформления можно в окне Clip: Shift+Enter.");
 
     clip.click("quickKeys");
-    user.key(Win, true);
-    CHECK(clip.says("quickKeys", "Win+…"));
+    user.key(Win, true); // GNOME does not tell of it before another key goes down
     user.key(B, true);
     CHECK(clip.says("quickKeys", "Win+B"));
     QTest::qWait(1'000); // both are still held
