@@ -29,6 +29,10 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::Copied, QStringLiteral("copied"), false, false);
     add(Kind::Saved, QStringLiteral("saved"), false, true);
     add(Kind::HotkeyHelp, QStringLiteral("hotkeyHelp"), false, true);
+    m_wording.onChange(this, [this] {
+        for (const auto& [kind, row] : m_rows)
+            showWords(row);
+    });
 }
 
 void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDismissed)
@@ -56,8 +60,10 @@ void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDism
     if (canBeDismissed) {
         auto* dismiss = new Button(Button::Kind::IconOnly, name + QStringLiteral("Dismiss"));
         dismiss->setSymbol(Icon::Close);
-        dismiss->setToolTip(m_wording(text::dismiss));
-        dismiss->setAccessibleName(m_wording(text::dismiss));
+        m_wording.keep(dismiss, [this, dismiss] {
+            dismiss->setToolTip(m_wording(text::dismiss));
+            dismiss->setAccessibleName(m_wording(text::dismiss));
+        });
         connect(dismiss, &Button::clicked, this, [this, kind] {
             hide(kind);
             emit dismissed(kind);
@@ -70,18 +76,35 @@ void Notices::add(Kind kind, const QString& name, bool isWarning, bool canBeDism
     layout()->addWidget(row.widget);
 }
 
-void Notices::show(Kind kind, const QString& message, int ms, const Action& action)
+void Notices::showWords(const Row& row)
+{
+    if (row.words && !row.widget->isHidden()) {
+        row.message->setText(row.words());
+        row.button->setLabel(row.label ? m_wording(*row.label) : QString());
+    }
+}
+
+void Notices::show(Kind kind, const Words& message, const Action& action)
 {
     Row& row = m_rows[kind];
-    row.message->setText(message);
-    row.button->setLabel(action.label);
+    row.words = message;
+    row.label = action.label;
     row.button->setKey(action.key);
     row.button->setVisible(action.run != nullptr);
     row.run = action.run;
-    if (ms > 0)
-        row.timer->start(ms);
-    else
-        row.timer->stop();
+    row.timer->stop();
+    row.widget->show();
+    showWords(row);
+}
+
+void Notices::showFor(int ms, Kind kind, const QString& message)
+{
+    Row& row = m_rows[kind];
+    row.words = {};
+    row.message->setText(message);
+    row.button->hide();
+    row.run = {};
+    row.timer->start(ms);
     row.widget->show();
 }
 

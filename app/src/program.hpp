@@ -16,6 +16,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QTranslator>
 
 #include <functional>
 #include <memory>
@@ -77,6 +78,7 @@ private:
     void openFromTray();
     void applyGeneral(); // the settings of that page
     void applyAppearance();
+    void speak(Language language);
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
@@ -85,6 +87,9 @@ private:
     ProgramFiles m_files; // first, to notice an update from the beginning
     const bool m_areFilesRefused;
     AppearanceSource m_scheme; // follows the desktop
+    const Language m_systemLanguage;
+    Wording m_wording; // all windows share its language
+    QTranslator m_ofQt; // for what Qt itself says
     PlasmaWindows m_plasmaWindows;
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
     std::unique_ptr<ReaderLookup> m_readers; // only on Wayland
@@ -94,7 +99,6 @@ private:
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
     std::unique_ptr<PlainPaste> m_plain;
-    const Wording m_wording;
     const QString m_settingsPath;
     std::unique_ptr<Settings> m_settings; // these two while it runs
     std::unique_ptr<Retention> m_retention;

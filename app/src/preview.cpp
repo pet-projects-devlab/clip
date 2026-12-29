@@ -76,8 +76,6 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     m_pin->setSymbol(Icon::Pin);
     m_pin->setCheckable(true);
     m_delete->setSymbol(Icon::Trash);
-    m_delete->setToolTip(m_wording(text::remove) + QStringLiteral(" (Del)"));
-    m_delete->setAccessibleName(m_wording(text::remove));
     connect(m_pin, &Button::clicked, this, [this] {
         m_pin->setChecked(!m_pin->isChecked()); // whoever pins says how it is
         emit pinWanted();
@@ -92,10 +90,7 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     top->addWidget(m_pin, 0, Qt::AlignTop);
     top->addWidget(m_delete, 0, Qt::AlignTop);
     rows->addLayout(top);
-    setPinned(false);
-
     m_text->setObjectName(QStringLiteral("previewText"));
-    m_text->setAccessibleName(m_wording(text::kindText));
     auto* inside = new QVBoxLayout(m_frame);
     inside->setContentsMargins(3, 3, 3, 3); // for the frame and its focus ring
     inside->addWidget(m_text);
@@ -107,19 +102,14 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     rows->addWidget(m_note);
     rows->addStretch(0);
 
-    m_copy->setLabel(m_wording(text::copy));
-    m_copyPlain->setLabel(m_wording(text::withoutFormatting));
     setKeys(QStringLiteral("Enter"), QStringLiteral("Shift+Enter"));
     m_copyPlain->hide();
     connect(m_copy, &Button::clicked, this, [this] { emit copyWanted(false); });
     connect(m_copyPlain, &Button::clicked, this, [this] { emit copyWanted(true); });
-    m_save->setLabel(m_wording(text::saveAs));
     m_save->setSymbol(Icon::Save);
     connect(m_save, &Button::clicked, this, &PreviewPane::saveWanted);
     m_copyPath->setSymbol(Icon::Copy);
-    m_open->setLabel(m_wording(text::open));
     m_open->setSymbol(Icon::Open);
-    m_showInFolder->setLabel(m_wording(text::showInFolder));
     m_showInFolder->setSymbol(Icon::ShowInFolder);
     connect(m_copyPath, &Button::clicked, this, &PreviewPane::copyPathWanted);
     connect(m_open, &Button::clicked, this, &PreviewPane::openWanted);
@@ -131,6 +121,17 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     rows->addLayout(buttons);
     m_note->hide();
     hideOthers(EntryType::Text);
+    m_wording.keep(this, [this] {
+        m_delete->setToolTip(m_wording(text::remove) + QStringLiteral(" (Del)"));
+        m_delete->setAccessibleName(m_wording(text::remove));
+        m_text->setAccessibleName(m_wording(text::kindText));
+        m_copy->setLabel(m_wording(text::copy));
+        m_copyPlain->setLabel(m_wording(text::withoutFormatting));
+        m_save->setLabel(m_wording(text::saveAs));
+        m_open->setLabel(m_wording(text::open));
+        m_showInFolder->setLabel(m_wording(text::showInFolder));
+        setPinned(m_pin->isChecked());
+    });
 }
 
 QWidget* PreviewPane::buildPictureDetails()
@@ -141,7 +142,7 @@ QWidget* PreviewPane::buildPictureDetails()
     int column = 0;
     const auto add = [&](const Text& meaning, const char* name) {
         auto* label = new Label({}, 13, &Colours::mute);
-        label->setText(m_wording(meaning));
+        m_wording.keep(label, [this, label, &meaning] { label->setText(m_wording(meaning)); });
         auto* value = new Label(QString::fromLatin1(name), 14, &Colours::ink);
         value->setOneLine();
         columns->addWidget(label, 0, column);

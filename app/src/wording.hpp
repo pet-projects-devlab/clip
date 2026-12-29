@@ -50,8 +50,11 @@ public:
     void keep(QObject* context, F set) const
     {
         set();
-        QObject::connect(m_shared.get(), &SharedLanguage::changed, context, std::move(set));
+        onChange(context, std::move(set));
     }
+    // The same, but not now.
+    template <class F>
+    void onChange(QObject* context, F set) const { QObject::connect(m_shared.get(), &SharedLanguage::changed, context, std::move(set)); }
 
     QString operator()(const Text& text) const;
     // Fills in all values at once, so a value may contain %1 itself.

@@ -20,7 +20,6 @@
 #include <QRegularExpression>
 #include <QSessionManager>
 #include <QThread>
-#include <QTranslator>
 #include <QWindow>
 
 #include <algorithm>
@@ -105,14 +104,16 @@ const std::pair<ClipApp::Show, const char*> showArguments[] = { // the first one
 ClipApp::ClipApp(const QString& historyPath, Language language, const Recording::Settings& settings, const QString& settingsPath,
                  std::optional<int> heldRecorder)
     : m_files(pathsFor(settings), ProgramFiles::Times(), heldRecorder.value_or(-1)), m_areFilesRefused(heldRecorder),
+      m_systemLanguage(language), m_wording(language),
       m_service(std::make_unique<HistoryService>(historyPath)),
-      m_window(std::make_unique<MainWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
+      m_window(std::make_unique<MainWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
-      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, Wording(language), [] { return QDateTime::currentDateTime(); },
+      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); },
                                             m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
       m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, withFiles(settings, m_files))),
-      m_wording(language), m_settingsPath(settingsPath)
+      m_settingsPath(settingsPath)
 {
+    speak(language);
     m_scheme.followDesktop();
     const auto entries = [this] { return m_window->icons().entries(); };
     if (KWindowSystem::isPlatformWayland())
@@ -388,7 +389,22 @@ void ClipApp::hotkeyPressed(Function function)
 
 void ClipApp::applyAppearance()
 {
-    m_scheme.choose(m_settings->appearance());
+    const Appearance& appearance = m_settings->appearance();
+    const Language language = appearance.language == LanguageChoice::System ? m_systemLanguage
+        : appearance.language == LanguageChoice::Russian                    ? Language::Russian
+                                                                            : Language::English;
+    if (language != m_wording.language())
+        speak(language);
+    m_scheme.choose(appearance);
+}
+
+void ClipApp::speak(Language language)
+{
+    // Qt's own words first, so that they are there when the windows look. Not every system has them.
+    QCoreApplication::removeTranslator(&m_ofQt);
+    if (language == Language::Russian && m_ofQt.load(QStringLiteral("qtbase_ru"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QCoreApplication::installTranslator(&m_ofQt);
+    m_wording.setLanguage(language);
 }
 
 void ClipApp::applyGeneral()
@@ -460,9 +476,6 @@ int runInApplication(const std::function<void(ClipApp&)>& started, std::optional
     QObject::connect(qApp, &QGuiApplication::saveStateRequest, qApp, neverRestart, Qt::DirectConnection);
 
     const Language language = languageFor(QLocale::system().uiLanguages());
-    QTranslator ofQt; // for what Qt itself says, if the system has it
-    if (language == Language::Russian && ofQt.load(QStringLiteral("qtbase_ru"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
-        QCoreApplication::installTranslator(&ofQt);
 
     Recording::Settings settings;
     settings.isSessionStart = show == ClipApp::Show::Nothing && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");

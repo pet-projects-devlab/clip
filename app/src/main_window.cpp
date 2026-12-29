@@ -95,6 +95,30 @@ MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const 
     connect(&m_service, &HistoryService::entriesHidden, this, &MainWindow::entriesHidden);
 
     updateLook();
+    m_wording.keep(this, [this] {
+        m_search->setPlaceholderText(m_wording(text::searchHistory));
+        m_search->setAccessibleName(m_wording(text::searchHistory));
+        m_clearSearch->setToolTip(m_wording(text::clearSearch));
+        m_clearSearch->setAccessibleName(m_wording(text::clearSearch));
+        m_menu->setToolTip(m_wording(text::menu));
+        m_menu->setAccessibleName(m_wording(text::menu));
+    });
+    m_wording.onChange(this, [this] { showLanguage(); }); // after everything in the window has changed
+}
+
+void MainWindow::showLanguage()
+{
+    showCounts();
+    if (m_recording)
+        showRecording();
+    if (m_pages->currentIndex() == 1) // else it is set when that page is shown
+        showPage();
+    showHint();
+    if (isUpToDate()) {
+        m_isPreviewOutdated = true;
+        updatePreview();
+    }
+    fitStatus();
 }
 
 QWidget* MainWindow::buildTop()
@@ -110,15 +134,11 @@ QWidget* MainWindow::buildTop()
     m_search->setObjectName(QStringLiteral("search"));
     m_search->setFrame(false);
     m_search->setMaxLength(1'000);
-    m_search->setPlaceholderText(m_wording(text::searchHistory));
-    m_search->setAccessibleName(m_wording(text::searchHistory));
     m_search->installEventFilter(this);
     field->setField(m_search);
     m_count = new Label(QStringLiteral("count"), 13, &Colours::mute);
     m_clearSearch = new Button(Button::Kind::IconOnly, QStringLiteral("clearSearch"));
     m_clearSearch->setSymbol(Icon::Close);
-    m_clearSearch->setToolTip(m_wording(text::clearSearch));
-    m_clearSearch->setAccessibleName(m_wording(text::clearSearch));
     m_clearSearch->hide();
     columns->addWidget(new Symbol(Icon::Search, &Colours::ink));
     columns->addWidget(m_search, 1);
@@ -136,8 +156,6 @@ QWidget* MainWindow::buildTop()
     connect(m_pause, &Button::clicked, this, [this] { m_recording->setPaused(!m_recording->isPaused()); });
     m_menu = new Button(Button::Kind::IconOnly, QStringLiteral("menu"));
     m_menu->setSymbol(Icon::Menu);
-    m_menu->setToolTip(m_wording(text::menu));
-    m_menu->setAccessibleName(m_wording(text::menu));
     connect(m_menu, &Button::clicked, this, &MainWindow::openMenu);
     for (Button* button : {m_pause, m_menu}) {
         button->hide(); // until there is something to record
@@ -258,7 +276,10 @@ QWidget* MainWindow::buildStatus()
         for (const QString& key : keys)
             row->addWidget(new KeyCap(key));
         auto* label = new Label({}, 13, &Colours::mute);
-        label->setText(m_wording(meaning));
+        if (&meaning != &text::keyCopy) // that changes, see showHint()
+            m_wording.keep(label, [this, label, &meaning] { label->setText(m_wording(meaning)); });
+        else
+            label->setText(m_wording(meaning));
         row->addWidget(label);
         columns->addWidget(part);
         m_hintParts.prepend(part);
@@ -417,26 +438,26 @@ void MainWindow::showPasting()
         return;
     showHint();
     if (m_desktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalTold, true))
-        m_notices->show(Notices::Kind::PasteRefused, m_wording(text::pasteRefused));
+        m_notices->show(Notices::Kind::PasteRefused, [this] { return m_wording(text::pasteRefused); });
 }
 
 void MainWindow::showHotkeys()
 {
-    const QString taken = m_hotkeys->isReportDismissed() ? QString() : takenText(*m_hotkeys, m_wording);
-    if (taken.isEmpty()) {
+    const auto taken = [this] { return m_hotkeys && !m_hotkeys->isReportDismissed() ? takenText(*m_hotkeys, m_wording) : QString(); };
+    if (taken().isEmpty()) {
         m_notices->hide(Notices::Kind::HotkeyTaken);
         return;
     }
     Notices::Action action;
     if (m_hotkeys->kind() == Hotkeys::Kind::Plasma)
-        action = {m_wording(text::openSettings), {}, [this] { openHotkeySettings(); }};
-    m_notices->show(Notices::Kind::HotkeyTaken, taken, 0, action);
+        action = {&text::openSettings, {}, [this] { openHotkeySettings(); }};
+    m_notices->show(Notices::Kind::HotkeyTaken, taken, action);
 }
 
 void MainWindow::openHotkeySettings()
 {
     if (!m_openHotkeySettings())
-        m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened), m_timings.failureNoticeMs);
+        m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened));
 }
 
 void MainWindow::attach(Retention& retention)
@@ -457,7 +478,7 @@ void MainWindow::attach(Retention& retention)
 void MainWindow::showUpdate(bool isWaiting)
 {
     if (isWaiting)
-        m_notices->show(Notices::Kind::Updated, m_wording(text::newVersionWaits));
+        m_notices->show(Notices::Kind::Updated, [this] { return m_wording(text::newVersionWaits); });
     else
         m_notices->hide(Notices::Kind::Updated);
 }
@@ -469,8 +490,8 @@ void MainWindow::showLargeSize()
         m_notices->hide(Notices::Kind::HistoryLarge);
         return;
     }
-    m_notices->show(Notices::Kind::HistoryLarge, m_wording(text::historyLarge, m_wording.size(*size)), 0,
-                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::History); }});
+    m_notices->show(Notices::Kind::HistoryLarge, [this, size = *size] { return m_wording(text::historyLarge, m_wording.size(size)); },
+                    {&text::setUp, {}, [this] { emit settingsWanted(SettingsPage::History); }});
     if (isVisible() && !isMinimized())
         m_retention->largeSizeSeen();
 }
@@ -482,7 +503,9 @@ void MainWindow::showNameless()
         return;
     const bool isExcluding = m_retention && !m_retention->settings().exclusions().isEmpty();
     if (m_recording->doesNotFitQt() && !m_isQtDismissed)
-        m_notices->show(Notices::Kind::OtherQt, m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString()));
+        m_notices->show(Notices::Kind::OtherQt, [this, isExcluding] {
+            return m_wording(text::otherQt) + (isExcluding ? u' ' + m_wording(text::exclusionsNeedPackage) : QString());
+        });
     else
         m_notices->hide(Notices::Kind::OtherQt);
     if (!m_retention)
@@ -491,7 +514,7 @@ void MainWindow::showNameless()
     if (m_recording->areNamesWorking())
         settings.setNamelessTold(false);
     if (isExcluding && !m_recording->doesNotFitQt() && m_recording->state() == Recording::State::On && m_recording->areNamesMissing() && !settings.isNamelessTold())
-        m_notices->show(Notices::Kind::ProgramsNameless, namelessText(*m_recording, m_wording));
+        m_notices->show(Notices::Kind::ProgramsNameless, [this] { return m_recording ? namelessText(*m_recording, m_wording) : QString(); });
     else
         m_notices->hide(Notices::Kind::ProgramsNameless);
 }
@@ -515,26 +538,26 @@ void MainWindow::showRecording()
     if (m_recording->trouble() == StoreError::Damaged)
         reportDamage();
     if (isGivenUp && state == Recording::State::NotWorking)
-        m_notices->show(Notices::Kind::RecorderGone, m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.', 0,
-                        {m_wording(text::tryAgain), {}, [this] { m_recording->startRecorderAgain(); }});
+        m_notices->show(Notices::Kind::RecorderGone, [this] { return m_wording(text::recordingFails, m_wording(text::reasonRecorder)) + u'.'; },
+                        {&text::tryAgain, {}, [this] { m_recording->startRecorderAgain(); }});
     else
         m_notices->hide(Notices::Kind::RecorderGone);
     if (const auto extension = m_recording->extensionTrouble()) {
         Notices::Action action;
         if (extension->trouble == GnomeExtension::Trouble::Off)
-            action = {m_wording(text::turnOnExtension), {}, [this] { m_recording->turnOnExtension(); }};
-        m_notices->show(Notices::Kind::Extension, extensionText(*extension, m_wording), 0, action);
+            action = {&text::turnOnExtension, {}, [this] { m_recording->turnOnExtension(); }};
+        m_notices->show(Notices::Kind::Extension, [this, reason = *extension] { return extensionText(reason, m_wording); }, action);
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
     showNameless();
-    const QString report = reportText(m_recording->report(), m_wording);
-    if (report.isEmpty())
+    const Recording::Report report = m_recording->report();
+    if (reportText(report, m_wording).isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
     else
-        m_notices->show(Notices::Kind::Unrecorded, report);
-    if (m_recording->report().loop)
-        m_notices->show(Notices::Kind::CopiedTooOften, m_wording(text::copiedTooOften));
+        m_notices->show(Notices::Kind::Unrecorded, [this, report] { return reportText(report, m_wording); });
+    if (report.loop)
+        m_notices->show(Notices::Kind::CopiedTooOften, [this] { return m_wording(text::copiedTooOften); });
     else
         m_notices->hide(Notices::Kind::CopiedTooOften);
 }
@@ -552,7 +575,7 @@ void MainWindow::openMenu()
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
                     openHotkeySettings();
                 else
-                    m_notices->show(Notices::Kind::HotkeyHelp, helpText(function, m_wording));
+                    m_notices->show(Notices::Kind::HotkeyHelp, [this, function] { return helpText(function, m_wording); });
             });
         }
         menu->addSeparator();
@@ -573,8 +596,9 @@ void MainWindow::openHistory()
 
 void MainWindow::showSettingsSetAside(const QString& keptFile)
 {
-    m_notices->show(Notices::Kind::SettingsSetAside, m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost), 0,
-                    {m_wording(text::setUp), {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
+    m_notices->show(Notices::Kind::SettingsSetAside,
+                    [this, keptFile] { return m_wording(text::settingsSetAside, keptFile) + u' ' + m_wording(text::ownExclusionsLost); },
+                    {&text::setUp, {}, [this] { emit settingsWanted(SettingsPage::Privacy); }});
 }
 
 void MainWindow::opened(const Result<Opening>& opening)
@@ -591,7 +615,7 @@ void MainWindow::opened(const Result<Opening>& opening)
         forgetHistory();
     if (opening.value().damagedFile) {
         forgetHistory();
-        m_notices->show(Notices::Kind::SetAside, m_wording(text::setAside, *opening.value().damagedFile));
+        m_notices->show(Notices::Kind::SetAside, [this, file = *opening.value().damagedFile] { return m_wording(text::setAside, file); });
     }
     startSearch();
 }
@@ -627,8 +651,8 @@ void MainWindow::forgetHistory()
 void MainWindow::reportDamage()
 {
     const bool isCopyWaiting = m_recording && m_recording->trouble() == StoreError::Damaged && m_recording->waitingCopies() > 0;
-    m_notices->show(Notices::Kind::DamageFound, m_wording(isCopyWaiting ? text::damageWhileRecording : text::damageFound), 0,
-                    {m_wording(isCopyWaiting ? text::startNewHistoryNow : text::startNewHistory), {}, [this] { startNewHistory(); }});
+    m_notices->show(Notices::Kind::DamageFound, [this, isCopyWaiting] { return m_wording(isCopyWaiting ? text::damageWhileRecording : text::damageFound); },
+                    {isCopyWaiting ? &text::startNewHistoryNow : &text::startNewHistory, {}, [this] { startNewHistory(); }});
 }
 
 void MainWindow::reportReadFailure(Reading what, StoreError error, const std::function<void()>& again)
@@ -649,8 +673,8 @@ void MainWindow::showReadFailure()
         return;
     }
     const ReadFailure& failure = m_readFailures.begin()->second;
-    m_notices->show(Notices::Kind::ReadFailed, m_wording(text::readFailed, m_wording(reasonOf(failure.error))), 0,
-                    {m_wording(text::tryAgain), {}, failure.again});
+    m_notices->show(Notices::Kind::ReadFailed, [this, error = failure.error] { return m_wording(text::readFailed, m_wording(reasonOf(error))); },
+                    {&text::tryAgain, {}, failure.again});
 }
 
 void MainWindow::readingWorks(Reading what)
@@ -1115,14 +1139,14 @@ void MainWindow::savePicture()
             const auto finish = [this, name = QFileInfo(path).fileName()](PictureSaver::Result result) {
                 if (result == PictureSaver::Result::Saved) {
                     m_notices->hide(Notices::Kind::ChangeFailed);
-                    m_notices->show(Notices::Kind::Saved, m_wording(text::pictureSaved, name), m_timings.failureNoticeMs);
+                    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::Saved, m_wording(text::pictureSaved, name));
                     return;
                 }
                 const Text& reason = result == PictureSaver::Result::NoAccess ? text::reasonNoFileAccess
                     : result == PictureSaver::Result::DiskFull               ? text::reasonDiskFull
                                                                              : text::reasonWriting;
                 m_notices->hide(Notices::Kind::Saved);
-                m_notices->show(Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)), m_timings.failureNoticeMs);
+                m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(text::pictureNotSaved, m_wording(reason)));
             };
             if (path.isEmpty()) {
                 finish(PictureSaver::Result::Failed); // a place that is not on this computer
@@ -1182,7 +1206,7 @@ void MainWindow::acted(const FileDetails& file, FileActions::Outcome outcome)
         m_notices->hide(Notices::Kind::ChangeFailed);
         return;
     }
-    m_notices->show(Notices::Kind::ChangeFailed, m_wording(*reason), m_timings.failureNoticeMs);
+    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(*reason));
     if (outcome == FileActions::Outcome::FileNotFound)
         m_contents.checkAgain(); // the preview shall say so too
 }
@@ -1232,7 +1256,7 @@ void MainWindow::copied(quint64 number, const CopyOutcome& outcome)
         if (outcome.result == CopyOutcome::Result::NotRead)
             reportFailure(text::copyFailed, outcome.error);
         else
-            m_notices->show(Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording), m_timings.failureNoticeMs);
+            m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, copyFailure(outcome, m_wording));
         return;
     }
     m_notices->hide(Notices::Kind::ChangeFailed);
@@ -1306,7 +1330,7 @@ void MainWindow::closeIfDone()
 
 void MainWindow::showSaid(const QString& words)
 {
-    m_notices->show(Notices::Kind::Copied, words.isEmpty() ? m_wording(text::copied) : words, m_timings.copiedNoticeMs);
+    m_notices->showFor(m_timings.copiedNoticeMs, Notices::Kind::Copied, words.isEmpty() ? m_wording(text::copied) : words);
 }
 
 void MainWindow::selectNear(int row)
@@ -1419,8 +1443,8 @@ void MainWindow::showOffer()
         return;
     }
     m_notices->show(Notices::Kind::UndoOffer,
-                    count == 1 ? m_wording(text::entryDeleted) : m_wording(text::entriesDeleted, m_wording.number(count)), 0,
-                    {m_wording(text::undo), QStringLiteral("Ctrl+Z"), [this] { undo(); }});
+                    [this, count] { return count == 1 ? m_wording(text::entryDeleted) : m_wording(text::entriesDeleted, m_wording.number(count)); },
+                    {&text::undo, QStringLiteral("Ctrl+Z"), [this] { undo(); }});
     if (m_offer.unconfirmed == 0)
         m_undoTime.start();
 }
@@ -1483,7 +1507,7 @@ void MainWindow::endOffer()
 
 void MainWindow::reportFailure(const Text& sentence, StoreError error)
 {
-    m_notices->show(Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))), m_timings.failureNoticeMs);
+    m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(sentence, m_wording(reasonOf(error))));
     if (error == StoreError::NotFound)
         readAgain();
     else if (error == StoreError::Damaged)

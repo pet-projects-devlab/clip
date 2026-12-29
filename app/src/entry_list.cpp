@@ -124,6 +124,10 @@ EntryList::EntryList(Wording wording, Clock clock, Order order, int most, QObjec
     connect(&m_midnight, &QTimer::timeout, this, &EntryList::checkDay);
     m_today = m_clock().date();
     checkDay();
+    m_wording.onChange(this, [this] {
+        if (rowCount() > 0)
+            emit dataChanged(index(0), index(rowCount() - 1));
+    });
 }
 
 void EntryList::checkDay()

@@ -118,6 +118,7 @@ private:
     QWidget* buildMiddle();
     QWidget* buildStatus();
     void updateLook();
+    void showLanguage(); // in everything that is shown now
     void showLook(); // everything but the place in the list, which it takes away
     void setLeastSizes();
     void setStartingSize();
