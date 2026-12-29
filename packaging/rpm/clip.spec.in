@@ -37,6 +37,8 @@ BuildRequires:  pkgconfig(xcb-xtest)
 # Qt loads its part for Wayland by itself when it is there, so no tool finds it.
 %if 0%{?suse_version}
 Requires:       qt6-wayland
+# The GNOME extension uses this part of GLib. openSUSE has it in a package of its own, which its GNOME does not bring.
+Requires:       (typelib(GLibUnix) if gnome-shell)
 %else
 Requires:       qt6-qtbase-gui
 %endif
