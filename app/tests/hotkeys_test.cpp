@@ -10,9 +10,12 @@
 #include <KGlobalShortcutInfo>
 
 #include <QDBusConnectionInterface>
+#include <QElapsedTimer>
 #include <QMenu>
 #include <QScopeGuard>
+#include <QTimer>
 
+#include <algorithm>
 #include <csignal>
 
 using namespace clip;
@@ -500,7 +503,15 @@ TEST_CASE("New combination cannot be set")
         else
             test.desktop.hang(4'000);
         const auto goOn = qScopeGuard([&] { ::kill(kwin, SIGCONT); });
+        QElapsedTimer sinceTick;
+        qint64 longestMs = 0;
+        QTimer tick;
+        QObject::connect(&tick, &QTimer::timeout, &tick, [&] { longestMs = std::max(longestMs, sinceTick.restart()); });
+        sinceTick.start();
+        tick.start(50);
         const Refusals refusals = test.changeTo({{Function::Quick, wanted}}, 5'000);
+        tick.stop();
+        CHECK(std::max(longestMs, sinceTick.elapsed()) < 1'500); // it does not stand still meanwhile
         ::kill(kwin, SIGCONT);
         CHECK_FALSE(test.desktop.kwin->isLoaded("nothing")); // answers when it works again
         CHECK(refusals == Refusals{{Function::Quick, Refused()}});
