@@ -1602,6 +1602,25 @@ TEST_CASE("Older extension without pasting")
     CHECK(clip.says("extensionOlder", {}));
 }
 
+TEST_CASE("Own copy lacks functions")
+{
+    const GnomeShell shell({"CLIP_SHELL_OLDER=1"});
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian); // so it is recorded
+    // For Clip the Shell's folder is one of the system, so this is the user's.
+    const QString folder = clip.environment.value("XDG_DATA_HOME") + "/gnome-shell/extensions/clip@devlab.by";
+    REQUIRE(QDir().mkpath(folder));
+    REQUIRE(QFile::copy(shell.home() + "/data/gnome-shell/extensions/clip@devlab.by/metadata.json", folder + "/metadata.json"));
+    clip.command();
+    REQUIRE(eventually([&] { return shell.ask("Activate", {mainTitle}).value(0).toBool() && user.activeTitle() == mainTitle; }));
+    CHECK(clip.says("extensionOlder",
+                    "GNOME использует отдельную копию расширения Clip из папки " + folder
+                        + ", а не установленную вместе с Clip. Удалите эту папку, выйдите из системы и войдите снова.",
+                    20'000));
+    CHECK(clip.label("extension").isEmpty());
+    CHECK(clip.records("beta"));
+}
+
 TEST_CASE("Extension turned on names the hotkeys")
 {
     const GnomeShell shell({"CLIP_SHELL_OFF=1"});
