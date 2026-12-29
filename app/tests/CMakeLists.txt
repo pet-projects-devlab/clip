@@ -63,7 +63,7 @@ target_link_libraries(clip_app_tests PRIVATE clip_app clip_warnings SQLite::SQLi
 # So that the libraries use the functions of file_watch.cpp.
 set_target_properties(clip_app_tests PROPERTIES ENABLE_EXPORTS ON)
 target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:clip>" CLIP_RECORDER="$<TARGET_FILE:clip-recorder>"
-    CLIP_TEXTS="${CMAKE_CURRENT_SOURCE_DIR}/../src/texts.hpp")
+    CLIP_TEXTS="${CMAKE_CURRENT_SOURCE_DIR}/../src/texts.hpp" CLIP_METADATA="${CMAKE_SOURCE_DIR}/gnome/extension/metadata.json.in")
 add_dependencies(clip_app_tests clip clip-recorder)
 if(CLIP_DEVELOPER_PROGRAMS)
     target_sources(clip_app_tests PRIVATE desktop_fixture.hpp hotkey_field_test.cpp hotkeys_page_test.cpp hotkeys_test.cpp paste_desktop_test.cpp plain_paste_test.cpp quick_desktop_test.cpp sample_test.cpp)

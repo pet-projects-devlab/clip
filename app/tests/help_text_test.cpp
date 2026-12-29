@@ -2,6 +2,9 @@
 #include "printing.hpp"
 
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 
 using namespace clip::app;
@@ -190,4 +193,279 @@ TEST_CASE("No address in the help")
             }
         }
     }
+}
+
+namespace {
+
+using Desktop = HelpDesktop;
+using Enter = HelpFacts::Enter;
+
+constexpr Language bothLanguages[] = {Language::Russian, Language::English};
+
+HelpFacts factsOn(Desktop desktop)
+{
+    const bool isKnown = desktop != Desktop::Other;
+    return {.desktop = desktop, .quick = isKnown ? "Ctrl+Alt+V" : "", .history = isKnown ? "Ctrl+Alt+H" : "",
+            .enter = isKnown ? Enter::Pastes : Enter::CannotPaste, .hasHotkeys = isKnown, .maxCopy = "64 MB", .gnomeVersions = "1, 2 and 3", .version = "7.8.9"};
+}
+
+QString saidIn(const HelpBlock& block)
+{
+    QString result;
+    for (const HelpRun& run : block.runs)
+        result += run.text;
+    return result;
+}
+
+QString saidIn(const QList<HelpPart>& parts, const QString& id = {})
+{
+    QStringList result;
+    for (const HelpPart& part : parts) {
+        if (!id.isEmpty() && part.id != id)
+            continue;
+        result << part.title;
+        for (const HelpBlock& block : part.blocks)
+            result << saidIn(block);
+    }
+    return result.join(u'\n');
+}
+
+// Every state of the program that the texts tell apart.
+QList<HelpFacts> allFacts()
+{
+    QList<HelpFacts> result;
+    for (const Desktop desktop : {Desktop::Plasma, Desktop::Gnome, Desktop::X11, Desktop::Other}) {
+        for (const Enter enter : {Enter::Pastes, Enter::OnlyCopies, Enter::CannotPaste}) {
+            for (int bits = 0; bits < 64; ++bits) {
+                HelpFacts facts = factsOn(desktop);
+                facts.enter = enter;
+                facts.quick = bits & 1 ? "Win+1" : "";
+                facts.history = bits & 2 ? "Win+2" : "";
+                facts.plain = bits & 4 ? "Win+3" : "";
+                facts.pause = bits & 8 ? "Win+4" : "";
+                facts.hasHotkeys = bits & 16;
+                facts.leavesFormatting = bits & 32;
+                result << facts;
+            }
+        }
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Texts for the desktop")
+{
+    struct Case { Desktop desktop; QStringList its; };
+    // What stands only in the texts for this desktop.
+    const Case cases[] = {{Desktop::Plasma, {"KDE подсказывает", "KDE knows"}},
+                          {Desktop::Gnome, {"В GNOME меняйте", "On GNOME change", "Включить расширение", "Turn on the extension"}},
+                          {Desktop::X11, {}},
+                          {Desktop::Other, {"запись не поддерживается", "Recording is not supported"}}};
+    for (const Language language : bothLanguages) {
+        const HelpText& help = builtInHelp(language);
+        for (const Case& present : cases) {
+            HelpFacts facts = factsOn(present.desktop);
+            facts.hasHotkeys = true; // so that nothing else decides
+            const QList<HelpPart> parts = shownHelp(help, facts, false);
+            const QString said = saidIn(parts);
+            INFO(static_cast<int>(present.desktop) << " " << static_cast<int>(language));
+            for (const Case& other : cases) {
+                for (const QString& words : other.its) {
+                    const bool isOfLanguage = saidIn(shownHelp(help, facts, true)).contains(words);
+                    INFO(words.toStdString());
+                    CHECK(said.contains(words) == (isOfLanguage && other.desktop == present.desktop));
+                }
+            }
+            CHECK((indexOf(parts, "gnome") >= 0) == (present.desktop == Desktop::Gnome));
+            for (const HelpPart& part : parts) {
+                CHECK(part.desktops.isEmpty());
+                for (const HelpBlock& block : part.blocks)
+                    CHECK(block.desktops.isEmpty());
+            }
+        }
+    }
+}
+
+TEST_CASE("Help is whole in every state")
+{
+    for (const Language language : bothLanguages) {
+        const HelpText& help = builtInHelp(language);
+        QMap<int, int> steps; // the number in the file of each step, by its line
+        QSet<int> all, sometimesShown, sometimesHidden;
+        for (const HelpPart& part : help.parts) {
+            for (const HelpBlock& block : part.blocks) {
+                all << block.line;
+                steps[block.line] = block.step;
+            }
+        }
+        QStringList wrong;
+        for (const HelpFacts& facts : allFacts()) {
+            for (const bool isForAll : {false, true}) {
+                const QList<HelpPart> parts = shownHelp(help, facts, isForAll);
+                QSet<int> shown;
+                for (const HelpPart& part : parts) {
+                    if (part.blocks.isEmpty())
+                        wrong << part.id + " is empty";
+                    for (qsizetype i = 0; i < part.blocks.size(); ++i) {
+                        const HelpBlock& block = part.blocks[i];
+                        const QString place = QString("%1, line %2").arg(part.id).arg(block.line);
+                        shown << block.line;
+                        if (block.kind == HelpBlock::Kind::Heading && (i + 1 == part.blocks.size() || part.blocks[i + 1].kind == HelpBlock::Kind::Heading))
+                            wrong << place + ": nothing below the heading";
+                        if (!isForAll && block.step != steps[block.line])
+                            wrong << place + ": another number than in the file";
+                        for (const HelpRun& run : block.runs) {
+                            if (run.text.isEmpty() || run.kind == HelpRun::Kind::Value)
+                                wrong << place + ": no value";
+                            if (run.kind == HelpRun::Kind::Link && indexOf(parts, run.target) < 0)
+                                wrong << place + ": link to a part that is not shown";
+                        }
+                    }
+                }
+                if (!isForAll) {
+                    sometimesShown += shown;
+                    sometimesHidden += all - shown;
+                }
+            }
+        }
+        wrong.removeDuplicates();
+        CHECK(wrong == QStringList());
+        CHECK(sometimesShown == all);
+        for (const HelpPart& part : help.parts) {
+            for (const HelpBlock& block : part.blocks) {
+                INFO(part.id.toStdString() << ", line " << block.line);
+                CHECK((block.condition.isEmpty() || sometimesHidden.contains(block.line)));
+            }
+        }
+    }
+}
+
+TEST_CASE("Combinations in the help")
+{
+    for (const Language language : bothLanguages) {
+        const HelpText& help = builtInHelp(language);
+        HelpFacts facts = factsOn(Desktop::Plasma);
+        const QString before = saidIn(shownHelp(help, facts, false));
+        CHECK(before.contains("Ctrl+Alt+V"));
+        // Names that would be marks in the files too.
+        for (const QString& keys : {"Win+B", "Win+`", "Win+[", "Win+*", "Win+{", "Win+%1"}) {
+            facts.quick = keys;
+            const QList<HelpPart> parts = shownHelp(help, facts, false);
+            CHECK(saidIn(parts) == QString(before).replace("Ctrl+Alt+V", keys));
+            const HelpBlock& first = parts[indexOf(parts, "paste")].blocks[1];
+            CHECK(std::ranges::count(first.runs, HelpRun{.kind = HelpRun::Kind::Key, .text = keys}) == 1);
+        }
+        facts.quick.clear();
+        const QList<HelpPart> without = shownHelp(help, facts, false);
+        CHECK_FALSE(saidIn(without).contains("Ctrl+Alt+V"));
+        const HelpBlock& first = without[indexOf(without, "paste")].blocks[1];
+        CHECK(first.step == 1);
+        CHECK(std::ranges::any_of(first.runs, [](const HelpRun& run) { return run.kind == HelpRun::Kind::Link && run.target == u"keys"; }));
+        CHECK(saidIn(without, "keys").contains(Wording(language)(text::hotkeysPage)));
+    }
+}
+
+TEST_CASE("Enter in the help")
+{
+    const HelpText& help = builtInHelp(Language::English);
+    struct Case { Enter enter; bool leaves; QStringList says; QStringList never; };
+    const QString pastes = "Enter: paste", copies = "Enter: copy", plainShift = "Shift+Enter: the same without formatting",
+                  plainEnter = "Shift+Enter: the same with formatting", chosen = "Only copy is chosen", cannot = "Clip cannot paste by itself now", reasons = "The usual reasons";
+    for (const Case& c : {Case{Enter::Pastes, false, {pastes, plainShift, reasons}, {copies, plainEnter, chosen, cannot}},
+                          Case{Enter::Pastes, true, {pastes, plainEnter, reasons}, {copies, plainShift, chosen, cannot}},
+                          Case{Enter::OnlyCopies, false, {copies, plainShift, chosen}, {pastes, plainEnter, reasons, cannot}},
+                          Case{Enter::OnlyCopies, true, {copies, plainEnter, chosen}, {pastes, plainShift, reasons, cannot}},
+                          Case{Enter::CannotPaste, false, {copies, plainShift, cannot}, {pastes, plainEnter, reasons, chosen}}}) {
+        HelpFacts facts = factsOn(Desktop::Plasma);
+        facts.enter = c.enter;
+        facts.leavesFormatting = c.leaves;
+        facts.plain = "Win+3";
+        const QString said = saidIn(shownHelp(help, facts, false));
+        INFO(static_cast<int>(c.enter) << " " << c.leaves);
+        for (const QString& words : c.says)
+            CHECK(said.contains(words));
+        for (const QString& words : c.never)
+            CHECK_FALSE(said.contains(words));
+        CHECK(said.contains("Win+3") == (c.enter != Enter::CannotPaste)); // the choice is only about Enter
+    }
+}
+
+TEST_CASE("No hotkeys possible")
+{
+    for (const Language language : bothLanguages) {
+        const QString page = Wording(language)(text::hotkeysPage);
+        for (const Desktop desktop : {Desktop::Gnome, Desktop::Other}) {
+            HelpFacts facts = factsOn(desktop);
+            facts.quick = facts.history = QString();
+            facts.hasHotkeys = false;
+            facts.enter = Enter::CannotPaste;
+            const QList<HelpPart> parts = shownHelp(builtInHelp(language), facts, false);
+            CHECK_FALSE(saidIn(parts).contains(page));
+            CHECK(saidIn(parts, "keys").contains("clip --quick"));
+            const HelpPart& keys = parts[indexOf(parts, "keys")];
+            CHECK(std::ranges::any_of(keys.blocks, [](const HelpBlock& block) {
+                return std::ranges::any_of(block.runs, [](const HelpRun& run) { return run.target == u"gnome"; });
+            }) == (desktop == Desktop::Gnome));
+        }
+    }
+}
+
+TEST_CASE("Values from the program")
+{
+    const QString source = contentsOf(QStringLiteral(CLIP_METADATA));
+    const QJsonArray versions = QJsonDocument::fromJson(source.toUtf8()).object().value("shell-version").toArray();
+    REQUIRE(versions.size() >= 2);
+    for (const Language language : bothLanguages) {
+        const Wording wording(language);
+        QString listed = versions.first().toString();
+        for (qsizetype i = 1; i < versions.size(); ++i)
+            listed += (i + 1 < versions.size() ? ", " : language == Language::Russian ? " и " : " and ") + versions[i].toString();
+        CHECK(gnomeVersions(wording) == listed);
+
+        HelpFacts facts = factsOn(Desktop::Gnome);
+        facts.maxCopy = "5 MB";
+        const QList<HelpPart> parts = shownHelp(builtInHelp(language), facts, false);
+        CHECK(saidIn(parts, "not-recorded").contains("5 MB"));
+        CHECK(saidIn(parts, "gnome").contains("GNOME 1, 2 and 3."));
+        CHECK(saidIn(parts, "about").contains("Clip 7.8.9"));
+    }
+}
+
+TEST_CASE("Limits that nobody may miss")
+{
+    struct Case { const char* part; const char* russian; const char* english; bool isWarning; };
+    for (const Case& c : {Case{"passwords", "попадёт в историю", "gets into the history", true}, Case{"storage", "История не зашифрована", "The history is not encrypted", true},
+                          Case{"gnome", "Без него в GNOME ничего не записывается", "Without it nothing is recorded on GNOME", false}}) {
+        for (const Language language : bothLanguages) {
+            const QList<HelpPart> parts = shownHelp(builtInHelp(language), factsOn(Desktop::Gnome), false);
+            const HelpPart& part = parts[indexOf(parts, c.part)];
+            const QString words = language == Language::Russian ? c.russian : c.english;
+            const auto block = std::ranges::find_if(part.blocks, [&](const HelpBlock& each) { return saidIn(each).contains(words); });
+            INFO(words.toStdString());
+            REQUIRE(block != part.blocks.end());
+            CHECK((block->kind == HelpBlock::Kind::Warning) == c.isWarning);
+        }
+    }
+}
+
+TEST_CASE("Desktops named in the help")
+{
+    const HelpText help = readHelp("= G\n# a | A\n@plasma x11 & quick\n- One\n@pastes gnome\n## Two\n@gnome\nThree\n@no-quick & gnome\nFour\n@gnome\n# b | B\nFive\n", "x.txt");
+    REQUIRE(help.faults == QStringList());
+    HelpFacts facts = factsOn(Desktop::Plasma);
+    QList<HelpPart> parts = shownHelp(help, facts, true);
+    REQUIRE(parts.size() == 2);
+    REQUIRE(parts[0].blocks.size() == 3);
+    CHECK(parts[0].desktops.isEmpty());
+    CHECK(parts[0].blocks[0].desktops == QList{Desktop::Plasma, Desktop::X11});
+    CHECK(parts[0].blocks[1].desktops.isEmpty()); // it is for everybody who can paste
+    CHECK(parts[0].blocks[2].desktops == QList{Desktop::Gnome});
+    CHECK(parts[1].desktops == QList{Desktop::Gnome});
+    CHECK(parts[1].blocks[0].desktops.isEmpty()); // its part says it
+    facts.enter = Enter::OnlyCopies;
+    CHECK(shownHelp(help, facts, true)[0].blocks[1].desktops == QList{Desktop::Gnome});
+    parts = shownHelp(help, facts, false);
+    REQUIRE(parts.size() == 1);
+    CHECK(parts[0].blocks.size() == 1); // what is below a hidden heading is hidden too
 }
