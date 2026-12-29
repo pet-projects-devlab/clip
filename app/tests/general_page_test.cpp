@@ -419,11 +419,13 @@ TEST_CASE("Choice on the page that cannot be saved")
 TEST_CASE("Size is still mentioned after only the general page")
 {
     constexpr qint64 gigabyte = 1'000'000'000;
+    bool isLarge = false; // the main window mentions the size at once while it is open
     GeneralTest test;
-    test.times.bytes = [] { return gigabyte; };
+    test.times.bytes = [&] { return isLarge ? gigabyte : 0; };
     test.times.everyMs = 40;
     test.open();
     test.window->hide();
+    isLarge = true;
     REQUIRE(eventually([&] { return test.retention->largeSize().has_value(); }));
     test.openPage();
     QTest::qWait(200);
