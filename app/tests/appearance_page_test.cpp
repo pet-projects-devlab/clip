@@ -692,6 +692,32 @@ TEST_CASE("Match far below in a low preview")
     CHECK(isMatchShown());
 }
 
+TEST_CASE("Match stays in view when something above it grows later")
+{
+    LowPreview low([](HistoryStore& store) {
+        REQUIRE(store.add(fileCopy({{"file:///home/needle/" + QByteArray("a very long name ").repeated(8).toPercentEncoding() + ".txt", false, 1'000, 1'000}})));
+    });
+    low.test.searchFor("needle");
+    low.choose(0);
+    const QWidget* folder = low.test.child("fileFolder");
+    REQUIRE(low.shows(folder, folder->rect()));
+    // As when the state of the file is known only after a while.
+    auto* state = low.test.child<QLabel>("fileState");
+    const int before = folder->mapTo(low.preview->widget(), QPoint()).y();
+    const auto grow = [&](int lines) {
+        state->setText(QString("line\n").repeated(lines));
+        QTest::qWait(50);
+    };
+    grow(4);
+    REQUIRE(folder->mapTo(low.preview->widget(), QPoint()).y() > before + low.preview->viewport()->height() / 2);
+    CHECK(low.shows(folder, folder->rect()));
+
+    // Whoever has scrolled stays there.
+    low.preview->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMinimum);
+    grow(6);
+    CHECK(low.scrolled() == 0);
+}
+
 TEST_CASE("Low preview fits its contents after each entry")
 {
     // The same length, minute and kind, so nothing but the text itself changes.
