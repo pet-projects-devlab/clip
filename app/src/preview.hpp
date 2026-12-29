@@ -73,7 +73,10 @@ private:
     std::unique_ptr<QTextDocument> m_document;
     QScrollArea* m_scroll; // everything above the buttons
     QWidget* m_upper; // in it
-    QTimer m_settled; // runs until new contents have their places; the first match is brought into view then
+    // The first match stays in view until the user moves something, because the heights above it can still change:
+    // the state of a file, for example, is known only after a while.
+    bool m_followsMatch = false;
+    QTimer m_settled; // runs until the places inside follow the last change of heights
     bool m_isLow = false; // it scrolls as one; nothing in it scrolls by itself then
     std::optional<qint64> m_shownId;
     ProgramSymbol* m_programIcon; // of a text

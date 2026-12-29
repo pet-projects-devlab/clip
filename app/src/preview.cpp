@@ -125,6 +125,8 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     m_text->installEventFilter(this);
     connect(qApp, &QApplication::focusChanged, this, &PreviewPane::revealFocus);
     connect(m_text, &QTextEdit::cursorPositionChanged, this, &PreviewPane::revealFocus);
+    for (const QAbstractScrollArea* area : std::initializer_list<const QAbstractScrollArea*>{m_scroll, m_text, m_files, findChild<FileList*>()})
+        connect(area->verticalScrollBar(), &QScrollBar::actionTriggered, this, [this] { m_followsMatch = false; }); // the user, never the program
     connect(findChild<FileList*>()->selectionModel(), &QItemSelectionModel::currentChanged, this, &PreviewPane::revealFocus);
 
     setKeys(QStringLiteral("Enter"), QStringLiteral("Shift+Enter"));
@@ -310,16 +312,13 @@ void PreviewPane::fit()
         + 2 * m_frame->layout()->contentsMargins().top();
     setLeastHeights(isText ? std::max(text, leastText) : leastText, isFiles ? std::max(m_files->heightFor(inside), leastFiles) : leastFiles);
     m_upper->resize(inside, rows->minimumHeightForWidth(inside));
-    if (m_settled.isActive())
-        revealMatch();
+    revealMatch();
+    m_settled.start();
 }
 
 void PreviewPane::contentsChanged(bool hasWords)
 {
-    if (hasWords)
-        m_settled.start();
-    else
-        m_settled.stop();
+    m_followsMatch = hasWords;
     fit(); // nobody may ask for a layout, if only the text is another one
 }
 
@@ -330,7 +329,7 @@ QRect PreviewPane::inUpper(const QWidget* widget, const QRect& area) const
 
 void PreviewPane::revealMatch()
 {
-    if (!m_isLow)
+    if (!m_isLow || !m_followsMatch)
         return; // text and list have done it themselves
     QRect place;
     if (const auto marks = m_text->extraSelections(); !m_frame->isHidden() && !marks.isEmpty()) {
@@ -362,6 +361,7 @@ void PreviewPane::revealFocus()
     const QWidget* focused = QApplication::focusWidget();
     if (!m_isLow || !focused || !m_upper->isAncestorOf(focused))
         return;
+    m_followsMatch = false;
     const auto* list = qobject_cast<const FileList*>(focused);
     const QWidget* inside = list ? list->viewport() : focused == m_text ? m_text->viewport() : focused;
     const QRect area = list ? list->visualRect(list->currentIndex()) : focused == m_text ? m_text->cursorRect() : focused->rect();
