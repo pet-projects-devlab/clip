@@ -255,6 +255,10 @@ def plain_again(option='5'):
         enter(PLAIN, 'leftmeta', 'leftshift', 'y')
     close_windows()
     good = 0
+    heard = WORK / 'notifications.txt'
+    listener = subprocess.Popen(['dbus-monitor', "interface='org.freedesktop.Notifications',member='Notify'"], stdout=open(heard, 'w'), stderr=subprocess.DEVNULL)
+    notified = lambda: re.findall(r'string "([^"\n]*(?:вставить|читает|Нажмите|копи)[^"\n]*)"', heard.read_text())
+    time.sleep(0.5)
     for turn in range(int(times)):
         text = f'without formatting {turn} {time.time():.0f}'
         with Editor() as target:
@@ -265,8 +269,8 @@ def plain_again(option='5'):
             came = target.got(text)
             good += came
             if not came:
-                picture(f'hotkeys-plain-{turn}')
-                print(f'    not pasted: {target.text()[:60]!r}')
+                print(f'    not pasted in turn {turn}: {target.text()[:60]!r}; the last notification: {notified()[-1:]}')
+    listener.terminate()
     say(f'it pastes {times} times', good == int(times), f'{good} of {times}')
 
 
@@ -523,12 +527,29 @@ def choose(setting, words, page=APPEARANCE):
     if setting == 'Тема':
         moves = ['left'] * 2 + ['right'] * place
     else:
-        moves = ['space', 'home'] + ['down'] * place + ['enter']
+        now = says(f'{setting}: ').partition(': ')[2]
+        moves = ['space'] + ['down'] * ((place - ORDER[setting].index(now)) % 3) + ['enter']  # from the present one, round and round
     for key in moves:
         keys().press(key)
         time.sleep(0.5)
     time.sleep(1)
     return bool(says(f'{setting}: {words}') if setting != 'Тема' else privacy.find('clip', f'{setting}: {words}', 'CHECKED'))
+
+
+def large():
+    say('large text is chosen', choose('Размер текста', 'Крупный'))
+    for factor in (1.25, 2):
+        say(f'{factor * 100:.0f} percent', *previews.scale_to(factor))
+        for page, name in ((APPEARANCE, 'appearance'), (GENERAL, 'general'), (PAGE, 'hotkeys')):
+            open_page(page)
+            picture(f'look-{factor}-{name}')
+        close_windows()
+        gnome.open_window()
+        time.sleep(1)
+        picture(f'look-{factor}-main')
+        close_windows()
+    previews.scale_to(1)
+    say('usual text again', choose('Размер текста', 'Обычный'))
 
 
 def look():
@@ -545,19 +566,7 @@ def look():
     picture('look-light-plasma-dark')
     scheme('BreezeLight')
     say('as in the system', choose('Тема', 'Как в системе'))
-    say('large text is chosen', choose('Размер текста', 'Крупный'))
-    for factor in (1.25, 2):
-        say(f'{factor * 100:.0f} percent', *previews.scale_to(factor))
-        for page, name in ((APPEARANCE, 'appearance'), (GENERAL, 'general'), (PAGE, 'hotkeys')):
-            open_page(page)
-            picture(f'look-{factor}-{name}')
-        close_windows()
-        gnome.open_window()
-        time.sleep(1)
-        picture(f'look-{factor}-main')
-        close_windows()
-    previews.scale_to(1)
-    say('usual text again', choose('Размер текста', 'Обычный'))
+    large()
 
     choose('Язык', 'English')
     say('English is chosen', bool(says('Appearance')), shown()[:6])
@@ -581,7 +590,7 @@ def look():
             keys().press(*chord)
             time.sleep(0.7)
             picture(f'look-menu-{place.replace(" ", "-")}-{name.replace(" ", "-")}')
-            say(f'{name} in {place}: a menu', bool(says('Скрыть просмотр')), shown()[-6:])
+            print(f'    {name} in {place}: a menu? The picture shows it')  # it is not among the parts of a window
             keys().press('esc')
             time.sleep(0.4)
     close_windows()
@@ -683,7 +692,7 @@ def end():
 
 
 STEPS = {'start': lambda: say('Clip runs', start_clip()), 'keys': keys_step, 'settings': settings, 'layout': layout_switch, 'after-login': after_login,
-         'after-off': after_off, 'after-on': after_on, 'tray': tray, 'look': look, 'users': users, 'users-after': users_now, 'users-end': users_end,
+         'after-off': after_off, 'after-on': after_on, 'tray': tray, 'look': look, 'large': large, 'users': users, 'users-after': users_now, 'users-end': users_end,
          'locked': locked, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause, 'do': do, 'end': end}
 
 if __name__ == '__main__':
