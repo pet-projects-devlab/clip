@@ -508,29 +508,44 @@ def locked():
 
 # ---- "Live checks" of settings-appearance, and this page looked at in the same way
 
-def choose(words):
-    """One of the choices of the page "Внешний вид"."""
-    open_page(APPEARANCE)
-    done = privacy.push(words)
-    time.sleep(0.7)
-    return done
+ORDER = {'Тема': ('Как в системе', 'Светлая', 'Тёмная'), 'Размер текста': ('Мелкий', 'Обычный', 'Крупный'),
+         'Язык': ('Как в системе', 'Русский', 'English'), 'Language': ('As in the system', 'Русский', 'English')}
+
+
+def choose(setting, words, page=APPEARANCE):
+    """One of the choices of the page "Внешний вид": the themes with the arrow keys, the others in the menu of their button."""
+    if page:
+        open_page(page)
+    if not privacy.tab_to(f'{setting}: '):
+        print(f'    {setting!r} was not reached with the Tab key')
+        return False
+    place = ORDER[setting].index(words)
+    if setting == 'Тема':
+        moves = ['left'] * 2 + ['right'] * place
+    else:
+        moves = ['space', 'home'] + ['down'] * place + ['enter']
+    for key in moves:
+        keys().press(key)
+        time.sleep(0.5)
+    time.sleep(1)
+    return bool(says(f'{setting}: {words}') if setting != 'Тема' else privacy.find('clip', f'{setting}: {words}', 'CHECKED'))
 
 
 def look():
     scheme = lambda name: subprocess.run(['plasma-apply-colorscheme', name], capture_output=True) and time.sleep(2)
     start_clip()
     scheme('BreezeLight')
-    say('dark is chosen', choose('Тёмная'))
+    say('dark is chosen', choose('Тема', 'Тёмная'))
     picture('look-dark-plasma-light')
     scheme('BreezeDark')
     picture('look-dark-plasma-dark')
     scheme('BreezeLight')
-    say('light is chosen while Plasma is dark', choose('Светлая'))
+    say('light is chosen while Plasma is dark', choose('Тема', 'Светлая'))
     scheme('BreezeDark')
     picture('look-light-plasma-dark')
     scheme('BreezeLight')
-    say('as in the system', choose('Как в системе'))
-    say('large text is chosen', choose('Крупный'))
+    say('as in the system', choose('Тема', 'Как в системе'))
+    say('large text is chosen', choose('Размер текста', 'Крупный'))
     for factor in (1.25, 2):
         say(f'{factor * 100:.0f} percent', *previews.scale_to(factor))
         for page, name in ((APPEARANCE, 'appearance'), (GENERAL, 'general'), (PAGE, 'hotkeys')):
@@ -542,17 +557,21 @@ def look():
         picture(f'look-{factor}-main')
         close_windows()
     previews.scale_to(1)
-    say('usual text again', choose('Обычный'))
+    say('usual text again', choose('Размер текста', 'Обычный'))
 
-    say('English is chosen', choose('English'))
+    choose('Язык', 'English')
+    say('English is chosen', bool(says('Appearance')), shown()[:6])
     close_windows()
     sources.click_icon('RIGHT')
     time.sleep(0.7)
     picture('look-tray-english')
     keys().press('esc')
     os.environ['LANGUAGE'] = 'ru'
-    privacy.push('Русский') if subprocess.run(['clip', '--settings'], timeout=10) and wait(lambda: active_window()[0] == 'clip', 5) \
-        and privacy.push('Appearance') else None
+    subprocess.run(['clip', '--settings'], timeout=10)
+    wait(lambda: active_window()[0] == 'clip', 5)
+    privacy.push('Appearance')
+    choose('Language', 'Русский', page=None)
+    say('Russian again', bool(says(APPEARANCE)), shown()[:6])
     close_windows()
 
     gnome.open_window()
@@ -562,8 +581,7 @@ def look():
             keys().press(*chord)
             time.sleep(0.7)
             picture(f'look-menu-{place.replace(" ", "-")}-{name.replace(" ", "-")}')
-            is_menu = any(previews.has(part, 'SHOWING') and part.get_role_name() in ('popup menu', 'menu') for window in quick.of_clip() for part in previews.parts(window))
-            say(f'{name} in {place}: a menu', is_menu)
+            say(f'{name} in {place}: a menu', bool(says('Скрыть просмотр')), shown()[-6:])
             keys().press('esc')
             time.sleep(0.4)
     close_windows()

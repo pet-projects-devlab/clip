@@ -212,7 +212,11 @@ int hotkeysPage()
     look.start(10);
     page.resize(700, 700);
     page.QWidget::show();
-    page.findChild<app::HotkeyField*>("quickKeys")->setFocus();
+    const auto focus = [field = page.findChild<app::HotkeyField*>("quickKeys")] { field->setFocus(); };
+    if (hotkeys->canBeSet())
+        focus();
+    else // the fields come with the answer of Plasma
+        QObject::connect(hotkeys.get(), &app::Hotkeys::changed, &page, focus, Qt::SingleShotConnection);
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp, [&](Qt::ApplicationState now) {
         if (now == Qt::ApplicationActive)
             say("active");
