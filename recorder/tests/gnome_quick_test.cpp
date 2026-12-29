@@ -1135,13 +1135,16 @@ TEST_CASE("Another window takes the keyboard on GNOME")
 {
     const GnomeShell shell;
     const User user(shell);
-    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian);
+    // On a busy computer Clip takes longer to look at the target's files; the checks come after that.
+    const bool isSlow = GENERATE(false, true);
+    INFO("slow: " << isSlow);
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + (isSlow ? QStringList{"CLIP_TEST_TIMES=target-pipes-before=250"} : QStringList()));
     REQUIRE(user.hasHotkeys());
     GnomeTarget other(shell, {"--desktop-file", "org.example.other"});
     GnomeTarget target(shell);
     QStringList told;
     // The first check comes within 20 ms after the keyboard, the second one 30 ms after the first.
-    for (const int ms : {0, 25}) {
+    for (const int ms : isSlow ? QList<int>{0, 100, 200} : QList<int>{0, 25}) {
         INFO(ms);
         target.activate();
         target.forget();
@@ -1579,7 +1582,7 @@ TEST_CASE("Files of the program cannot be looked at")
     const User user(shell);
     const bool isProtected = GENERATE(true, false); // else it takes too long
     INFO(isProtected);
-    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + (isProtected ? QStringList() : QStringList{"CLIP_TEST_TIMES=target-pipes=60"}));
+    const GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + (isProtected ? QStringList() : QStringList{"CLIP_TEST_TIMES=target-pipes=400"}));
     REQUIRE(user.hasHotkeys());
     GnomeTarget target(shell, isProtected ? QStringList{"--protected"} : QStringList());
     QStringList told;

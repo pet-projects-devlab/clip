@@ -110,12 +110,13 @@ private:
         HotkeyState state{};
     };
 
-    // KGlobalAccel waits for the service at every call, so nothing is done before it has answered.
+    // KGlobalAccel waits for the service at every call, up to 25 seconds, so nothing is done before it has answered. A ping
+    // would not do: D-Bus answers it in a thread of its own, also while KWin hangs. This is answered by the thread that does the work.
     void ifAnswering(std::function<void(bool)> then)
     {
-        const QDBusMessage ping = QDBusMessage::createMethodCall(serviceName, QStringLiteral("/kglobalaccel"),
-                                                                 QStringLiteral("org.freedesktop.DBus.Peer"), QStringLiteral("Ping"));
-        auto* answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(ping, 2'000), this);
+        const QDBusMessage question = QDBusMessage::createMethodCall(serviceName, QStringLiteral("/kglobalaccel"),
+                                                                     QStringLiteral("org.freedesktop.DBus.Introspectable"), QStringLiteral("Introspect"));
+        auto* answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(question, 2'000), this);
         connect(answer, &QDBusPendingCallWatcher::finished, this, [then = std::move(then), answer] {
             answer->deleteLater();
             then(!answer->isError());

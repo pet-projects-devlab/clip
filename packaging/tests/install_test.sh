@@ -223,11 +223,11 @@ S
       for word; do says_not "$word"; done
     }
     readme ru "GNOME @GNOME@" "выйдите из системы и войдите снова, затем откройте Clip и нажмите «Включить расширение»" \
-      "не установите новую версию Clip" "История не зашифрована" "если его пометил менеджер паролей или если программа исключена из записи" \
+      "не установите новую версию Clip" "История не зашифрована" "если его пометила программа или если он скопирован в исключённой программе" "семь известных менеджеров паролей исключены с самого начала" \
       "поставьте Clip на паузу" "Всё остальное есть в справке: откройте Clip и нажмите F1." \
       -- "МБ" "X11" "10 секунд" "Qt" "только путь"
     readme en "GNOME @GNOME@" "log out and log in again, then open Clip and press \"Turn on the extension\"" \
-      "installed a new version of Clip" "The history is not encrypted" "if the password manager has marked it or if the program is excluded from recording" \
+      "installed a new version of Clip" "The history is not encrypted" "if the program has marked it or if it is copied in an excluded program" "seven known password managers are excluded from the start" \
       "pause Clip" "Everything else is in the help: open Clip and press F1." \
       -- "MB" "X11" "10 seconds" "Qt" "only the path" ;;
 

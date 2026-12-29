@@ -94,15 +94,14 @@ public:
     // Runs this script in KWin. It stays loaded under this name, and no number is used twice as long as nothing is unloaded.
     void run(const QByteArray& script, const QString& name)
     {
-        QFile file(m_folder.filePath(name + ".js"));
-        REQUIRE(file.open(QIODevice::WriteOnly));
-        file.write(script);
-        file.close();
-        const QDBusReply<int> number = call("/Scripting", "org.kde.kwin.Scripting.loadScript", {file.fileName(), name});
-        REQUIRE(number.isValid());
-        REQUIRE(number.value() >= 0);
-        call("/Scripting/Script" + QString::number(number.value()), "org.kde.kwin.Script.run");
+        const QString path = load(script, name);
+        call(path, "org.kde.kwin.Script.run");
         call("/Scripting", "org.kde.kwin.Scripting.start"); // in case the number belongs to another script
+    }
+    // The same without waiting for it.
+    void begin(const QByteArray& script, const QString& name)
+    {
+        QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall("org.kde.KWin", load(script, name), "org.kde.kwin.Script", "run"));
     }
     bool isLoaded(const QString& name) const
     {
@@ -119,6 +118,17 @@ public:
     }
 
 private:
+    QString load(const QByteArray& script, const QString& name)
+    {
+        QFile file(m_folder.filePath(name + ".js"));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write(script);
+        file.close();
+        const QDBusReply<int> number = call("/Scripting", "org.kde.kwin.Scripting.loadScript", {file.fileName(), name});
+        REQUIRE(number.isValid());
+        REQUIRE(number.value() >= 0);
+        return "/Scripting/Script" + QString::number(number.value());
+    }
     void start()
     {
         QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();

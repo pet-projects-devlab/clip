@@ -200,17 +200,19 @@ void PasteGnome::send(const Target& target, PasteKeys keys, QDeadlineTimer end, 
 
 void PasteGnome::request(const Target& target, PasteKeys keys, QDeadlineTimer end)
 {
+    const auto window = m_windows.constFind(target.window.toULongLong());
+    const bool isX11 = window != m_windows.cend() && window->isX11;
+    if (isX11)
+        m_late.ambiguous();
+    else
+        m_pipes.prepare(target.pid);
+    // Asked after the preparation, which can take a while. The extension checks window, clipboard and keys after it, too.
     const qint64 leftMs = std::min(end.remainingTime(), mostMs);
     if (leftMs <= 0 || !m_desktop.isConnected()) {
         finish(Sent::Result::NotSent);
         return;
     }
-    const auto window = m_windows.constFind(target.window.toULongLong());
-    m_sending = Sending{target, window != m_windows.cend() && window->isX11};
-    if (m_sending->isX11)
-        m_late.ambiguous();
-    else
-        m_pipes.prepare(target.pid);
+    m_sending = Sending{target, isX11};
     noteKeyboard();
     m_sending->since = monotonicNow();
     m_isRequested = true;

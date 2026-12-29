@@ -146,18 +146,42 @@ TEST_CASE("Process that cannot be looked at before the paste")
     CHECK(pipes.look() == Look::Unreadable);
 }
 
+TEST_CASE("Looks on a busy computer still count")
+{
+    Processes all;
+    all.add(100, 1, {1});
+    TargetPipes pipes(60, all.path(), 200); // both have been longer under load: 76 and 208 ms
+    pipes.prepare(100);
+    CHECK(pipes.look() == Look::None);
+    all.open(100, 9);
+    CHECK(pipes.look() == Look::New);
+}
+
+TEST_CASE("Preparation that takes too long is given up")
+{
+    Processes all;
+    all.add(100, 1, {1});
+    TargetPipes pipes(0, all.path(), 800);
+    QElapsedTimer clock;
+    clock.start();
+    pipes.prepare(100);
+    CHECK(clock.elapsed() < 700); // 300 ms on a computer that has time
+    all.open(100, 9);
+    CHECK(pipes.look() == Look::Unreadable);
+}
+
 TEST_CASE("Look that takes too long is given up")
 {
     Processes all;
     all.add(100, 1, {1});
-    TargetPipes pipes(150, all.path());
+    TargetPipes pipes(500, all.path());
     pipes.prepare(100);
     all.open(100, 9);
     for (int i = 0; i < 3; ++i) { // while the thread is still busy with the first one
         QElapsedTimer clock;
         clock.start();
         CHECK(pipes.look() == Look::Unreadable);
-        CHECK(clock.elapsed() < 100); // 20 ms on a computer that has time
+        CHECK(clock.elapsed() < 400); // 100 ms on a computer that has time
     }
 }
 

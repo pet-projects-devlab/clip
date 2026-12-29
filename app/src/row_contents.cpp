@@ -76,6 +76,14 @@ bool RowContents::needsReading(const EntrySummary& entry) const
     return found == m_thumbnails.end() || found->second.box != m_box;
 }
 
+bool RowContents::isComplete() const
+{
+    return !m_isReading && m_decoding == 0 && std::ranges::none_of(m_inView, [this](const EntrySummary& entry) {
+        const RowFiles* const known = entry.type == EntryType::Files ? files(entry) : nullptr;
+        return needsReading(entry) || (known && known->count(FileState::Unknown) > 0);
+    });
+}
+
 void RowContents::next()
 {
     for (const EntrySummary& entry : m_inView) {
