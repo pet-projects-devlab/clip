@@ -1,8 +1,12 @@
 #include "helpers.hpp"
+#include "help_window.hpp"
 #include "hotkey_field.hpp"
 #include "hotkeys_page.hpp"
+#include "latin_keys.hpp"
+#include "main_window.hpp"
 #include "picture_reader.hpp"
 #include "pictures.hpp"
+#include "program_dialog.hpp"
 #include "service_fixture.hpp"
 #include "settings.hpp"
 
@@ -14,6 +18,8 @@
 #include <QClipboard>
 #include <QDataStream>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -21,6 +27,8 @@
 #include <QShortcut>
 #include <QSocketNotifier>
 #include <QTemporaryDir>
+#include <QTextDocumentFragment>
+#include <QTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -224,6 +232,76 @@ int hotkeysPage()
     return untilInputEnds();
 }
 
+// One of Clip's windows: "main" with two entries, "help", or "programs", the dialog of the settings with a field for text. Says as JSON
+// what a key can change, whenever it changes. Takes lines: "focus <name>", "set <text>" for the field with the keyboard, and "mark" for all in it.
+int window(const QByteArray& which)
+{
+    QGuiApplication::setDesktopFileName("org.example.window");
+    const HistoryFile file;
+    prepare(file, [](HistoryStore& store) {
+        for (const char* text : {"alpha", "beta"})
+            (void)store.add(textCopy(text, QDateTime::currentMSecsSinceEpoch()));
+    });
+    app::HistoryService service(file.path());
+    app::AppearanceSource scheme;
+    const app::Wording wording(app::Language::Russian);
+    app::MainWindow main(service, scheme, wording, [] { return QDateTime::currentDateTime(); }, {});
+    int settings = 0;
+    QObject::connect(&main, &app::MainWindow::settingsWanted, qApp, [&] { ++settings; });
+    std::unique_ptr<QWidget> other;
+    main.openHistory();
+    if (which == "help")
+        other = std::make_unique<app::HelpWindow>(app::HelpFacts{}, scheme, wording);
+    else if (which == "programs")
+        other = std::make_unique<app::ProgramDialog>(main.icons(), service, QList<app::Exclusion>(), wording, scheme.look(), nullptr);
+    const app::LatinKeys keys; // as in the program, after the windows
+    QWidget& shown = other ? *other : main;
+    other ? shown.show() : main.showFresh();
+
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, qApp, [&, before = QByteArray()]() mutable {
+        QString text, marked;
+        const QWidget* focus = QApplication::focusWidget();
+        if (const auto* line = qobject_cast<const QLineEdit*>(focus)) {
+            text = line->text();
+            marked = line->selectedText();
+        } else if (const auto* page = qobject_cast<const QTextEdit*>(focus)) {
+            text = page->toPlainText().left(20);
+            marked = page->textCursor().selection().toPlainText().left(20); // as it is copied
+        }
+        QStringList entries;
+        const auto& list = *static_cast<const app::EntryList*>(main.findChild<app::EntryView*>("list")->model());
+        for (int row = 0; row < list.rowCount(); ++row)
+            entries << (list.at(row).pinned ? "*" : "") + list.at(row).title;
+        const QByteArray now = QJsonDocument(QJsonObject{{"active", shown.isActiveWindow()}, {"focus", focus ? focus->objectName() : QString()},
+            {"text", text}, {"marked", marked}, {"entries", entries.join(' ')}, {"settings", settings},
+            {"clipboard", QApplication::clipboard()->text().left(20)}}).toJson(QJsonDocument::Compact);
+        if (now != before) {
+            before = now;
+            std::puts(now.constData());
+            std::fflush(stdout);
+        }
+    });
+    look.start(10);
+    QFile input;
+    if (!input.open(stdin, QIODevice::ReadOnly | QIODevice::Unbuffered))
+        return 1;
+    QSocketNotifier parent(0, QSocketNotifier::Read);
+    QObject::connect(&parent, &QSocketNotifier::activated, qApp, [&] {
+        const QByteArray line = input.readLine().trimmed();
+        auto* field = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+        if (line.isEmpty())
+            QCoreApplication::quit();
+        else if (line.startsWith("focus "))
+            shown.findChild<QWidget*>(QString::fromLatin1(line.sliced(6)))->setFocus();
+        else if (field && line.startsWith("set"))
+            field->setText(QString::fromLatin1(line.sliced(3).trimmed()));
+        else if (field && line == "mark")
+            field->selectAll();
+    });
+    return QApplication::exec();
+}
+
 // A program with a hotkey on X11, by the place that the key has on the English keyboard. Says "has" or "taken", and "pressed".
 int x11Hotkey(const QKeySequence& keys)
 {
@@ -260,7 +338,7 @@ std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
     if (mode != "--paste" && mode != "--copy" && mode != "--decode" && mode != "--field" && mode != "--plasma-hotkey" && mode != "--x11-hotkey"
-        && mode != "--hotkey-field" && mode != "--hotkeys-page")
+        && mode != "--hotkey-field" && mode != "--hotkeys-page" && mode != "--window")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
@@ -273,6 +351,8 @@ std::optional<int> runAsHelper(int& argc, char** argv)
         return hotkeyField(QString::fromUtf8(argv[2]));
     if (mode == "--hotkeys-page")
         return hotkeysPage();
+    if (mode == "--window")
+        return window(argv[2]);
     if (mode == "--x11-hotkey")
         return x11Hotkey(QKeySequence(argc > 2 ? QString::fromUtf8(argv[2]) : QStringLiteral("Ctrl+Alt+V")));
     if (mode == "--decode")

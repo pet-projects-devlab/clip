@@ -1752,7 +1752,8 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         openEntryMenu({});
         return true;
     }
-    if (modifiers != Qt::ControlModifier)
+    const bool isShiftedComma = modifiers == (Qt::ControlModifier | Qt::ShiftModifier) && event->key() == Qt::Key_Comma; // as on the Russian layout
+    if (modifiers != Qt::ControlModifier && !isShiftedComma)
         return false;
     switch (event->key()) {
     case Qt::Key_F:

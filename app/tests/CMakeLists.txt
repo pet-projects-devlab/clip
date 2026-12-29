@@ -67,7 +67,7 @@ target_compile_definitions(clip_app_tests PRIVATE CLIP_PROGRAM="$<TARGET_FILE:cl
     CLIP_TEXTS="${CMAKE_CURRENT_SOURCE_DIR}/../src/texts.hpp" CLIP_METADATA="${CMAKE_SOURCE_DIR}/gnome/extension/metadata.json.in")
 add_dependencies(clip_app_tests clip clip-recorder)
 if(CLIP_DEVELOPER_PROGRAMS)
-    target_sources(clip_app_tests PRIVATE desktop_fixture.hpp hotkey_field_test.cpp hotkeys_page_test.cpp hotkeys_test.cpp paste_desktop_test.cpp plain_paste_test.cpp quick_desktop_test.cpp sample_test.cpp)
+    target_sources(clip_app_tests PRIVATE ctrl_keys_test.cpp desktop_fixture.hpp hotkey_field_test.cpp hotkeys_page_test.cpp hotkeys_test.cpp paste_desktop_test.cpp plain_paste_test.cpp quick_desktop_test.cpp sample_test.cpp)
     target_include_directories(clip_app_tests PRIVATE ../../recorder/tests)
     target_compile_definitions(clip_app_tests PRIVATE CLIP_SAMPLE="$<TARGET_FILE:clip-sample>" CLIP_KEYS="$<TARGET_FILE:clip-keys>"
         CLIP_OFFER="$<TARGET_FILE:clip-offer>" CLIP_TARGET="$<TARGET_FILE:clip-target>")

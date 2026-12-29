@@ -2,6 +2,7 @@
 
 #include "help_window.hpp"
 #include "hotkeys.hpp"
+#include "latin_keys.hpp"
 #include "main_window.hpp"
 #include "notification.hpp"
 #include "paste.hpp"
@@ -113,6 +114,7 @@ private:
     std::unique_ptr<Paste> m_paste; // the windows use it
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
+    LatinKeys m_latinKeys; // after the main window, which looks for held keys
     struct MadeFor {
         Language language = Language::Russian;
         int entries = 0;

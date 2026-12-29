@@ -26,13 +26,6 @@ constexpr int mostRows = 12;
 constexpr int shadowWidth = 16;
 constexpr int keyRows = 10; // Alt+1 to Alt+9 and Alt+0
 
-// Where no layout has Latin letters, the key has another sign, and its place counts.
-bool isKeyC(const QKeyEvent& event)
-{
-    const bool isOtherLetter = event.key() > 0xff && event.key() < Qt::Key_Escape;
-    return event.key() == Qt::Key_C || (isOtherLetter && event.nativeScanCode() == 54);
-}
-
 } // namespace
 
 int visibleRows(int screenHeight, int rowHeight, int others)
@@ -681,7 +674,7 @@ std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
         if (digit >= 0)
             return Action{Action::ChooseByKey, (digit + 9) % 10, withShift};
     }
-    if (modifiers == Qt::ControlModifier && isKeyC(event))
+    if (modifiers == Qt::ControlModifier && event.key() == Qt::Key_C)
         return Action{Action::CopySelected};
     if ((modifiers & ~Qt::ShiftModifier) != Qt::NoModifier)
         return std::nullopt;

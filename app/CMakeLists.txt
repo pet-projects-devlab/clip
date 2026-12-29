@@ -46,6 +46,7 @@ add_library(clip_app STATIC
     src/hotkeys_page.cpp
     src/hotkey_rules.cpp
     src/late_readers.cpp
+    src/latin_keys.cpp
     src/hotkeys.cpp
     src/hotkeys_gnome.cpp
     src/hotkeys_plasma.cpp
