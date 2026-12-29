@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Clip VERSION 0.1.0 LANGUAGES CXX)
+project(Clip VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,6 +10,8 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(CLIP_WERROR "Treat compiler warnings as errors" OFF)
 option(CLIP_SANITIZE "Check memory, undefined behaviour and leaks at run time" OFF)
 option(CLIP_PERFORMANCE_TESTS "Build the performance tests" OFF)
+option(CLIP_CORE_TESTS_ONLY "Build only the tests of the storage, for packages" OFF)
+option(CLIP_GNOME_EXTENSION "Install the extension for GNOME Shell" ON)
 option(CLIP_DEVELOPER_PROGRAMS "Build clip-sample and clip-offer, and the tests that need them" OFF)
 
 include(CTest)
@@ -33,6 +35,19 @@ if(CLIP_DEVELOPER_PROGRAMS)
 endif()
 
 add_subdirectory(core)
+if(CLIP_CORE_TESTS_ONLY)
+    set(BUILD_TESTING OFF)
+endif()
 add_subdirectory(recorder)
 add_subdirectory(app)
-add_subdirectory(gnome)
+if(CLIP_GNOME_EXTENSION)
+    add_subdirectory(gnome)
+endif()
+
+if(BUILD_TESTING)
+    # The script of the folder that is handed over.
+    foreach(name IN ITEMS "Install and update with one command" "System without a package" "Damaged package file"
+            "GNOME is asked first" "Older than the installed version")
+        add_test(NAME "${name}" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/install_test.sh "${name}")
+    endforeach()
+endif()

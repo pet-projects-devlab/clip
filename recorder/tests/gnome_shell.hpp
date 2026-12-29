@@ -122,6 +122,16 @@ public:
         m_process.start("gjs", {"-m", QStringLiteral(CLIP_GNOME_TESTS "/window.js"), id, title});
         shell.activate(id);
     }
+    // What has been pressed in it: "a", "Ctrl+v".
+    QByteArrayList keys()
+    {
+        QCoreApplication::processEvents();
+        m_said += m_process.readAllStandardOutput();
+        QByteArrayList lines = m_said.split('\n');
+        lines.removeLast();
+        lines.removeAll("shown");
+        return lines;
+    }
     ~GnomeWindow()
     {
         m_process.kill();
@@ -130,6 +140,7 @@ public:
 
 private:
     QProcess m_process;
+    QByteArray m_said;
 };
 
 } // namespace clip::test

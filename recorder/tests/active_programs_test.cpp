@@ -161,6 +161,21 @@ TEST_CASE("Possible programs around a copy")
     CHECK_FALSE(around({{1'000, Kind::Program, kate}, {9'000, Kind::Lost}}).program);
 }
 
+TEST_CASE("Windows count with the names that they give themselves")
+{
+    const WindowReport window{.desktopFile = "/usr/share/applications/Org.Example.Vault.desktop", .windowClass = "vault"};
+    CHECK(namesOf(window) == QStringList{"Org.Example.Vault", "vault"});
+    CHECK(namesOf({.desktopFile = "vault", .windowClass = "Vault"}) == QStringList{"vault"});
+    CHECK(namesOf({}).isEmpty());
+    ActivePrograms programs;
+    programs.add(start, Kind::Nameless, {}, {"vault"});
+    programs.add(start + 9'800ms, Kind::Program, kate, {"appimagekit_1-kate", "Org.KDE.Kate"});
+    const FoundProgram found = programs.find(start + 10'000ms, start + 10'001ms);
+    CHECK(found.program == kate); // the name stays that of the entry
+    CHECK(possible(found) == std::set<QString>{"vault", "org.kde.kate", "appimagekit_1-kate"});
+    CHECK(possible(programs.find(start + 10'400ms, start + 10'401ms)) == std::set<QString>{"org.kde.kate", "appimagekit_1-kate"});
+}
+
 TEST_CASE("Only the reports of the last seconds are kept")
 {
     ActivePrograms programs = with({{0, Kind::Program, firefox}, {1'000, Kind::Program, kate}, {2'000, Kind::Program, firefox}});

@@ -112,8 +112,10 @@ public:
     }
 
     QList<Told> told;
+    QList<uint> withdrawn;
 
 public slots:
+    void CloseNotification(uint id) { withdrawn << id; }
     uint Notify(const QString&, uint replaced, const QString&, const QString& title, const QString& text, const QStringList& actions,
                 const QVariantMap& hints, int)
     {

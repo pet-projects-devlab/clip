@@ -28,6 +28,7 @@ public:
     void setPinned(bool pinned);
     // Copies the text that is marked in the preview. False if there is none.
     bool copySelection();
+    void setEnterCopies(bool copies); // else Enter pastes, and the buttons, which only copy, do not name it
 
     void setLook(const Look& look) override;
 

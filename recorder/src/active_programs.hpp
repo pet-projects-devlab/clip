@@ -2,6 +2,7 @@
 
 #include "clipboard_source.hpp"
 #include "desktop_entries.hpp"
+#include "running_program.hpp"
 
 #include <QElapsedTimer>
 
@@ -24,7 +25,8 @@ public:
     };
 
     // The times never go back.
-    void add(Time time, Kind kind, const Program& program = {});
+    // `names` are those that the window gives itself, for what is excluded. They are never told, stored or logged.
+    void add(Time time, Kind kind, const Program& program = {}, const QStringList& names = {});
     // Of a copy that was made between these two moments. Everything reported before the second one is there.
     // `why` gets the rule that decided, in words for developers.
     FoundProgram find(Time from, Time to, const char** why = nullptr) const;
@@ -35,6 +37,7 @@ private:
         Time time;
         Kind kind;
         Program program; // only of Kind::Program
+        QStringList names;
     };
 
     std::deque<Report> m_reports;
@@ -47,7 +50,13 @@ struct WindowReport {
     bool isHiddenFromTaskbar = false;
     bool isDesktop = false;
     bool isWindow = true; // false: none is active
+    bool isNamedAfterTitle = false; // the class is or was the title, so it may be the name of a document
+    RunningProgram process = {};
 };
+
+// What the window says that its program is, and what its process runs. The desktop entry found by it can have another id,
+// as with an AppImage. For the comparison with what is excluded only: a name can be a title.
+QStringList namesOf(const WindowReport& window);
 
 std::pair<ActivePrograms::Kind, Program> kindOf(const WindowReport& window, const DesktopEntries& entries);
 

@@ -1,5 +1,6 @@
 #include "kwin.hpp"
-#include "recording_fixture.hpp"
+#include "program_fixture.hpp"
+#include "x11_mark.hpp"
 
 using namespace clip;
 using namespace clip::handover;
@@ -69,6 +70,23 @@ TEST_CASE("Password of an X11 program on Wayland")
     const Offering ordinary({"--text", "no secret", "--mark", "public"});
     REQUIRE(eventually([&] { return reading.titles().value(0) == u"no secret"; }));
     CHECK(reading.listed().size() == 2);
+}
+
+TEST_CASE("Copy that the window manager repeats for X11 programs")
+{
+    // KWin does it with every copy of a Wayland program. Taken for one of an X11 program, it made the reader give up what it had read.
+    const X11Client program;
+    const Manager manager;
+    manager.copy();
+    recorder::X11Mark mark;
+    CHECK_FALSE(mark.hasNewCopy());
+    manager.copy();
+    CHECK_FALSE(mark.hasNewCopy());
+    CHECK((mark.copies() == 0 && mark.repeats() == 1));
+    copyWith(program);
+    CHECK(mark.hasNewCopy());
+    manager.copy();
+    CHECK((mark.copies() == 1 && mark.repeats() == 2));
 }
 
 TEST_CASE("Content kept out stays out on Wayland")

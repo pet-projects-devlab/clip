@@ -62,7 +62,7 @@ TEST_CASE("Own copy is not recorded")
         QTest::qWait(200);
         CHECK(QApplication::clipboard()->text() == u"first");
     }
-    CHECK(clip.results == QList<ReadingResult>(2, ReadingResult::KeptOut));
+    CHECK(clip.results == QList<ReadingResult>(2, ReadingResult::NotACopy));
     CHECK(clip.readings == 2); // for the marks; the content was not asked for
     CHECK(clip.copies.isEmpty());
     CHECK(clip.listed() == before);

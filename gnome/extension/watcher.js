@@ -20,16 +20,18 @@ function namesFrom(formats) {
     return [...names];
 }
 
-function textFrom(value) {
+export function textFrom(value) {
     return typeof value === 'string' ? value.toWellFormed().replaceAll('\0', '') : '';
 }
 
 export class Watcher {
     // `shell` has mimetypes(), isMemory(source), now() in microseconds, log(text), and app(): the active program as
-    // {id, name, windowClass}, the last one null if the program has a desktop entry; or null.
+    // {id, name, windowClass, windowNames}, windowClass null if the program has a desktop entry, empty if it has no name of
+    // its own; or null. windowNames are what its windows call themselves and what their processes run: the entry can have
+    // another id, as with an AppImage. They go to recentIds only.
     constructor(shell) {
         this._shell = shell;
-        this._active = null; // {id, name}
+        this._active = null; // {id, name, ids}
         this._recent = []; // {id, until}: programs that were active
         this._changes = 0; // since the last report
         this._isGone = false; // the owner, in this turn of the main loop
@@ -72,8 +74,8 @@ export class Watcher {
             const before = this._active;
             this._active = null; // unless the next line succeeds
             const active = this._program();
-            if (before && before.id !== active?.id)
-                this._recent.push({id: before.id, until: now});
+            if (before && before.ids.join('\0') !== active?.ids.join('\0'))
+                this._recent.push(...before.ids.map(id => ({id, until: now})));
             this._active = active;
             this._recent = this._recent.filter(({until}) => now - until <= RECENT);
         });
@@ -108,8 +110,10 @@ export class Watcher {
             const recent = this._recent.filter(({until}) => now - until < RECENT).map(({id}) => id);
             this._kind.recentIds = [...new Set(recent)];
             const program = this._program();
-            if (program && !recent.includes(program.id))
-                this._kind.recentIds.push(program.id);
+            for (const id of program?.ids ?? []) {
+                if (!this._kind.recentIds.includes(id))
+                    this._kind.recentIds.push(id);
+            }
             if (program && !isMemory) {
                 this._kind.programId = program.id;
                 this._kind.programName = program.name;
@@ -132,7 +136,8 @@ export class Watcher {
         if (!app)
             return null;
         const id = textFrom(app.windowClass ?? app.id?.replace(/\.desktop$/, ''));
-        return id ? {id, name: textFrom(app.windowClass ?? app.name)} : null;
+        const ids = new Set([id, ...(app.windowNames ?? []).map(textFrom)].filter(name => name));
+        return ids.size > 0 ? {id, name: textFrom(app.windowClass ?? app.name), ids: [...ids]} : null;
     }
 
     _report() {

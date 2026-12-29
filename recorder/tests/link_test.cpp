@@ -91,3 +91,25 @@ TEST_CASE("Copies while clip is away are handed over once")
     CHECK(clip.has("third"));
     CHECK(clip.copies.size() == 3);
 }
+
+TEST_CASE("Recorder names the copy that is on the clipboard")
+{
+    PlayedClip clip;
+    CHECK(clip.present() == 0);
+    {
+        const Offering first({"--text", "first"});
+        CHECK(clip.present() == 1);
+        CHECK(clip.texts() == QStringList{"first"}); // the copy comes before the answer
+    }
+    CHECK(clip.present() == 0);
+    {
+        const Offering password({"--text", "hunter2", "--mark", "secret"});
+        CHECK(clip.present() == 0);
+    }
+    const Offering second({"--text", "second"});
+    CHECK(clip.present() == 2);
+    CHECK(clip.texts() == QStringList{"first", "second"});
+    clip.connection->send(Pause{true});
+    const Offering third({"--text", "third"});
+    CHECK(clip.present() == 0);
+}

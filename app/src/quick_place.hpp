@@ -19,7 +19,8 @@ public:
     QSize screenSize() const { return m_screen.size(); }
     bool isTransparent() const { return m_isTransparent; } // else a shadow cannot be drawn
 
-    void show(); // in the middle of that screen, with the keyboard
+    // In the middle of that screen, with the keyboard. `isBrought`: somebody else sees to both.
+    void show(bool isBrought = false);
 
     // X11 repeats a held key as pairs of release and press. Qt takes a release for a real one if the press has not
     // arrived yet, so the keyboard itself is asked. Elsewhere a release is always real.
@@ -29,7 +30,9 @@ public:
     static qsizetype screenOf(const QRect& window, const QList<QRect>& screens);
 
 private:
-    enum class Kind { Layer, X11, Other };
+    enum class Kind { Layer, X11, Gnome, Other };
+
+    static Kind kindOfDesktop();
 
     QWidget& m_window;
     const Kind m_kind;

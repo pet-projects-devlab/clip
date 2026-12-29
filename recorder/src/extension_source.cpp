@@ -8,8 +8,6 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusUnixFileDescriptor>
 #include <QElapsedTimer>
-#include <QFile>
-#include <QStandardPaths>
 
 #include <algorithm>
 #include <cerrno>
@@ -28,23 +26,9 @@ constexpr int stepMs = 20;
 constexpr int pipeSize = 1024 * 1024;
 constexpr qsizetype chunkSize = 256 * 1024;
 
+const QString socketName = QStringLiteral("extension.sock");
 const QString extensionPath = QStringLiteral("/org/clip/Extension");
 const QString extensionInterface = QStringLiteral("org.clip.Extension1");
-
-QString folder()
-{
-    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QStringLiteral("/clip");
-}
-
-// Makes the folder private and removes what a killed recorder has left.
-QString freeAddress()
-{
-    const QString socket = folder() + QStringLiteral("/extension.sock");
-    QFile::setPermissions(folder(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    QFile::remove(socket);
-    // In addresses of D-Bus only these may stand for themselves.
-    return QStringLiteral("unix:path=") + QString::fromLatin1(QFile::encodeName(socket).toPercentEncoding("/\\*", "~"));
-}
 
 QDBusMessage extensionCall(const QString& method, const QVariantList& values)
 {
@@ -69,7 +53,7 @@ struct FileDescriptor {
 } // namespace
 
 ExtensionSource::ExtensionSource(const Times& times, const QDBusConnection& bus)
-    : m_times(times), m_bus(bus), m_server(freeAddress()), m_state{RecorderState::NotWorking, QStringLiteral("waiting-for-extension")}
+    : m_times(times), m_bus(bus), m_server(freePrivateAddress(socketName)), m_state{RecorderState::NotWorking, QStringLiteral("waiting-for-extension")}
 {
     connect(&m_server, &QDBusServer::newConnection, this, &ExtensionSource::take);
     QDBusConnectionInterface* const names = m_bus.interface();
@@ -87,7 +71,7 @@ ExtensionSource::~ExtensionSource()
         names->unregisterService(QStringLiteral("org.clip.Recorder"));
     for (const QDBusConnection& open : std::as_const(m_open))
         QDBusConnection::disconnectFromPeer(open.name());
-    QFile::remove(folder() + QStringLiteral("/extension.sock"));
+    removePrivateSocket(socketName);
 }
 
 bool ExtensionSource::isSupported()
@@ -150,6 +134,8 @@ void ExtensionSource::Changed(uint changes, bool present, bool refill, const QSt
 {
     if (m_state.state != RecorderState::Recording || connection().name() != m_connection->name())
         return;
+    if (timeFor("windows", 0) != 0) // for checks in real sessions
+        std::fprintf(stderr, "clip-recorder: window: %s, before it: %s\n", qUtf8Printable(programId), qUtf8Printable(recentIds.join(u' ')));
     m_names.clear();
     for (const QString& name : formats)
         m_names << name.toUtf8();

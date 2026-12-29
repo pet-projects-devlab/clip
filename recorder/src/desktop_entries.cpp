@@ -111,6 +111,11 @@ std::optional<Parsed> parsed(const QByteArray& content, const QByteArrayList& na
             result.entry.icon = text();
         } else if (key == "StartupWMClass") {
             result.entry.windowClass = text();
+        } else if (key == "Categories") {
+            for (const QString& category : text().split(u';')) {
+                if (const QString name = category.trimmed(); !name.isEmpty())
+                    result.entry.categories << name;
+            }
         } else if (key == "NoDisplay") {
             result.entry.isHidden = value == "true";
         } else if (key == "Hidden") {
@@ -208,7 +213,9 @@ DesktopEntries DesktopEntries::read(const QStringList& folders, const QStringLis
 const DesktopEntry* DesktopEntries::find(const QString& desktopFile, const QString& windowClass) const
 {
     const QString id = idIn(desktopFile), lowerClass = windowClass.toLower();
-    for (const auto& [index, key] : {std::pair(&m_byId, id), std::pair(&m_byLowerId, id.toLower()), std::pair(&m_byLowerId, lowerClass),
+    const QString whole = desktopFile.section(u'/', -1); // "com.bitwarden.desktop" is an id and no name of a file
+    for (const auto& [index, key] : {std::pair(&m_byId, whole), std::pair(&m_byId, id), std::pair(&m_byLowerId, whole.toLower()),
+                                     std::pair(&m_byLowerId, id.toLower()), std::pair(&m_byLowerId, lowerClass),
                                      std::pair(&m_byClass, lowerClass)}) {
         if (const auto found = index->constFind(key); found != index->constEnd())
             return &m_entries[*found];

@@ -35,6 +35,7 @@ private:
     QString shown(Limit limit, std::optional<qint64> value) const;
     void openChoices(Button* button, Limit limit);
     void choose(Limit limit, std::optional<qint64> value);
+    void openCopySizes();
     void openClearing();
     void openDeletion();
     void show(); // the state as it is now
@@ -48,6 +49,7 @@ private:
     Look m_look;
     QBoxLayout* m_rows;
     QList<std::pair<Button*, Limit>> m_choices;
+    Button* m_maxCopy;
     Label* m_notSaved;
     Label* m_pinnedExceed;
     Label* m_size;

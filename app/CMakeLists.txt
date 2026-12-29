@@ -3,7 +3,9 @@ find_package(KF6WindowSystem 6.13 REQUIRED)
 find_package(KF6GlobalAccel 6.13 REQUIRED)
 find_package(LayerShellQt 6.3 REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(KF6GuiAddons 6.13 REQUIRED)
 pkg_check_modules(XCB_KEYS REQUIRED IMPORTED_TARGET xcb xcb-keysyms)
+pkg_check_modules(XCB_PASTE REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-res)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 include(GNUInstallDirs)
@@ -30,8 +32,11 @@ add_library(clip_app STATIC
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/excluded_programs.cpp
     src/history_service.cpp
+    src/late_readers.cpp
     src/hotkeys.cpp
+    src/hotkeys_gnome.cpp
     src/hotkeys_plasma.cpp
     src/hotkeys_x11.cpp
     src/file_actions.cpp
@@ -40,23 +45,37 @@ add_library(clip_app STATIC
     src/file_view.cpp
     src/filter_bar.cpp
     src/flow_layout.cpp
+    src/gnome_desktop.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
+    src/privacy_page.cpp
+    src/program_dialog.cpp
     src/icons.cpp
     src/main_window.cpp
     src/notices.cpp
     src/marked_text.cpp
     src/notification.cpp
+    src/offered_entry.cpp
+    src/paste.cpp
+    src/paste_desktop.cpp
+    src/paste_gnome.cpp
+    src/paste_kwin.cpp
+    src/paste_rules.cpp
+    src/paste_x11.cpp
+    src/held_keys.cpp
     src/picture_reader.cpp
+    src/plain_paste.cpp
     src/plasma_windows.cpp
     src/picture_saver.cpp
     src/picture_view.cpp
     src/preview.cpp
     src/preview_document.cpp
     src/program.cpp
+    src/program_files.cpp
     src/program_icons.cpp
     src/quick_place.cpp
     src/quick_window.cpp
+    src/reader_lookup.cpp
     src/recording.cpp
     src/recording_text.cpp
     src/retention.cpp
@@ -64,20 +83,25 @@ add_library(clip_app STATIC
     src/session_notes.cpp
     src/settings.cpp
     src/settings_window.cpp
+    src/take_over.cpp
+    src/target_pipes.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp
 )
 target_include_directories(clip_app PUBLIC src)
 target_link_libraries(clip_app PUBLIC clip::core clip_handover clip_desktop_entries Qt6::Widgets Qt6::DBus
-    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::XCB_KEYS clip_warnings)
-clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/plasma-window-management.xml)
+    PRIVATE Qt6::Svg KF6::WindowSystem KF6::GlobalAccel LayerShellQt::Interface KF6::GuiAddons PkgConfig::WAYLAND PkgConfig::XCB_KEYS
+    PkgConfig::XCB_PASTE clip_warnings)
+foreach(protocol plasma-window-management fake-input keystate)
+    clip_wayland_protocol(clip_app ${CMAKE_CURRENT_SOURCE_DIR}/protocols/${protocol}.xml)
+endforeach()
 
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
 qt_add_resources(clip_app clip_icons PREFIX /clip BASE resources FILES ${CLIP_ICONS} data/org.clip.Clip.svg)
 
-add_executable(clip src/main.cpp)
+add_executable(clip src/main.cpp src/self_check.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)
 
 install(TARGETS clip DESTINATION ${CMAKE_INSTALL_BINDIR})

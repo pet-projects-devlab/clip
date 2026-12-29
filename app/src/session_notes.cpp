@@ -60,4 +60,11 @@ bool SessionNotes::has(const QString& name) const
     return false;
 }
 
+bool SessionNotes::hasForSure(const QString& name) const
+{
+    QFile file(fileOf(name));
+    const QByteArray now = login();
+    return file.open(QIODevice::ReadOnly) && file.readAll() == now && !(now.isEmpty() && isGnomeOnWayland());
+}
+
 } // namespace clip::app

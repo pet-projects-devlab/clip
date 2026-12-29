@@ -136,7 +136,7 @@ void take(QDataStream& in, Reading& m)
     in >> m.isPresent;
 }
 void put(QDataStream& out, const ReadingDone& m) { put(out, m.result); }
-void take(QDataStream& in, ReadingDone& m) { readEnum(in, m.result, ReadingResult::KeptOut); }
+void take(QDataStream& in, ReadingDone& m) { readEnum(in, m.result, ReadingResult::NotACopy); }
 void put(QDataStream& out, const Copy& m)
 {
     out << m.number << m.onlyIfNew;
@@ -156,7 +156,7 @@ void put(QDataStream& out, const Problem& m)
 }
 void take(QDataStream& in, Problem& m)
 {
-    readEnum(in, m.kind, ProblemKind::Lost);
+    readEnum(in, m.kind, ProblemKind::TooEarly);
     in >> m.count;
 }
 void put(QDataStream& out, const Pause& m) { out << m.on; }
@@ -169,6 +169,24 @@ void put(QDataStream&, const Pong&) {}
 void take(QDataStream&, Pong&) {}
 void put(QDataStream& out, const Goodbye& m) { put(out, m.reason); }
 void take(QDataStream& in, Goodbye& m) { readEnum(in, m.reason, Farewell::GaveUp); }
+void put(QDataStream& out, const AreYouCurrent& m) { out << m.number; }
+void take(QDataStream& in, AreYouCurrent& m) { in >> m.number; }
+void put(QDataStream& out, const Current& m) { out << m.number << m.copy << m.isRefillUnread; }
+void take(QDataStream& in, Current& m) { in >> m.number >> m.copy >> m.isRefillUnread; }
+void put(QDataStream& out, const Rules& m)
+{
+    out << static_cast<quint32>(m.excluded.size());
+    for (const QString& id : m.excluded)
+        out << id;
+    out << m.maxBytes << m.areRefillsRead << m.login;
+}
+void take(QDataStream& in, Rules& m)
+{
+    takeList(in, [&] { in >> m.excluded.emplace_back(); });
+    in >> m.maxBytes >> m.areRefillsRead >> m.login;
+}
+void put(QDataStream& out, const Naming& m) { out << m.isWorking; }
+void take(QDataStream& in, Naming& m) { in >> m.isWorking; }
 
 // An empty message of the type with this number.
 std::optional<Message> messageOfType(quint8 type)
