@@ -1,4 +1,6 @@
 #include "help_window.hpp"
+#include "program.hpp"
+#include "version.hpp"
 #include "printing.hpp"
 #include "service_fixture.hpp"
 #include "window_fixture.hpp"
@@ -12,6 +14,7 @@
 #include <QTextBrowser>
 #include <QTextLayout>
 #include <QTextTable>
+#include <QTemporaryDir>
 
 using namespace clip;
 using namespace clip::app;
@@ -96,6 +99,8 @@ public:
         text()->setTextCursor(inside);
         QTest::mouseClick(text()->viewport(), Qt::LeftButton, {}, text()->cursorRect(inside).center());
     }
+    // The number in its part of the first text that is in view.
+    int first() const { return text()->cursorForPosition({text()->viewport()->width() / 2, 2}).block().userState(); }
     static void press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
     {
         REQUIRE(QApplication::focusWidget());
@@ -106,6 +111,22 @@ public:
     Wording wording;
     std::unique_ptr<HelpWindow> window;
 };
+
+// The whole text of each part in the list, as one reads it.
+QMap<QString, QString> textsOf(HelpWindow& window)
+{
+    QMap<QString, QString> result;
+    const auto* list = window.findChild<QListWidget*>("parts");
+    const auto* text = window.findChild<QTextBrowser*>("text");
+    for (int row = 0; row < list->count(); ++row) {
+        if (!(list->item(row)->flags() & Qt::ItemIsSelectable))
+            continue;
+        window.findChild<QListWidget*>("parts")->setCurrentRow(row);
+        QString words = text->toPlainText();
+        result[list->item(row)->text()] = words.remove(QChar(0x202f));
+    }
+    return result;
+}
 
 } // namespace
 
@@ -397,4 +418,185 @@ TEST_CASE("Texts for all desktops")
     HelpTest again;
     CHECK_FALSE(again.turner()->isChecked());
     CHECK_FALSE(again.parts().contains("Clip в GNOME"));
+}
+
+TEST_CASE("Look of the help is changed")
+{
+    QApplication::setCursorFlashTime(0);
+    HelpTest help;
+    help.search()->setFocus();
+    typeInto(help.search(), "clip");
+    help.click("Почему записи нет в истории");
+    QScrollBar* bar = help.text()->verticalScrollBar();
+    bar->setValue(bar->maximum() / 2);
+    const int first = help.first();
+    REQUIRE(first > 3);
+    const auto stays = [&](const QString& title) {
+        CHECK(help.title() == title);
+        CHECK(help.chosen() == title);
+        CHECK(help.search()->text() == u"clip");
+        CHECK(help.marks().contains("Clip"));
+        CHECK(help.first() == first);
+
+        HelpWindow fresh(onPlasma(), help.scheme, help.wording);
+        fresh.resize(help.window->size());
+        fresh.findChild<QLineEdit*>("helpSearch")->setText("clip");
+        fresh.showPart("not-recorded");
+        fresh.show();
+        REQUIRE(QTest::qWaitForWindowExposed(&fresh));
+        const auto* text = fresh.findChild<QTextBrowser*>("text");
+        CHECK(text->verticalScrollBar()->maximum() == bar->maximum());
+        text->verticalScrollBar()->setValue(bar->value());
+        CHECK(text->viewport()->grab().toImage() == help.text()->viewport()->grab().toImage());
+        CHECK(fresh.windowTitle() == help.window->windowTitle());
+        CHECK(fresh.minimumSize() == help.window->minimumSize());
+        for (const char* name : {"helpSearch", "parts", "forAllDesktopsLabel", "forAllDesktops"}) {
+            INFO(name);
+            const auto *one = fresh.findChild<QWidget*>(name), *other = help.child(name);
+            CHECK(one->geometry() == other->geometry());
+            CHECK(one->accessibleName() == other->accessibleName());
+            CHECK(one->font() == other->font());
+        }
+    };
+    help.wording.setLanguage(Language::English);
+    stays("Why something is not in the history");
+    help.scheme.set(Qt::ColorScheme::Dark);
+    stays("Why something is not in the history");
+    help.scheme.choose({.textSize = TextSize::Large});
+    stays("Why something is not in the history");
+    help.scheme.choose({.theme = Theme::Light, .textSize = TextSize::Small});
+    help.wording.setLanguage(Language::Russian);
+    stays("Почему записи нет в истории");
+    // The lines get longer and shorter.
+    help.window->resize(help.window->minimumSize());
+    CHECK(help.first() == first);
+    help.window->resize(1'300, 700);
+    CHECK(help.first() == first);
+}
+
+TEST_CASE("Combinations change in the open help")
+{
+    HelpFacts facts = onPlasma();
+    HelpTest help(facts);
+    SECTION("in every part")
+    {
+        QMap<QString, QString> texts = textsOf(*help.window);
+        facts.quick = "Win+B";
+        help.window->setFacts(facts);
+        for (QString& text : texts)
+            text.replace("Ctrl+Alt+V", "Win+B");
+        CHECK(textsOf(*help.window) == texts);
+        CHECK(texts["Вставить скопированное раньше"].contains("Win+B"));
+        facts.quick.clear();
+        help.window->setFacts(facts);
+        for (const QString& text : textsOf(*help.window)) {
+            CHECK_FALSE(text.contains("Win+B"));
+            CHECK_FALSE(text.contains("Ctrl+Alt+V"));
+        }
+        CHECK(textsOf(*help.window)["Вставить скопированное раньше"].contains("Горячие клавиши")); // where to set it
+    }
+    SECTION("while one reads")
+    {
+        help.window->resize(help.window->minimumSize());
+        help.click("Сочетания клавиш");
+        QScrollBar* bar = help.text()->verticalScrollBar();
+        bar->setValue(bar->maximum() / 2);
+        const int first = help.first();
+        REQUIRE(first > 3);
+        const QTextDocument* before = help.text()->document();
+        help.window->setFacts(facts);
+        CHECK(help.text()->document() == before); // nothing has changed
+        // Two changes at once, and the text above gets longer.
+        facts.pause = "Win+P";
+        help.window->setFacts(facts);
+        facts.plain = "Win+Shift+V";
+        help.window->setFacts(facts);
+        CHECK(help.title() == u"Сочетания клавиш");
+        CHECK(help.first() == first);
+    }
+    SECTION("while a search is typed")
+    {
+        help.search()->setFocus();
+        typeInto(help.search(), "win+b");
+        CHECK(help.parts().isEmpty());
+        facts.quick = "Win+B";
+        help.window->setFacts(facts);
+        CHECK(help.search()->text() == u"win+b");
+        CHECK_FALSE(help.parts().isEmpty());
+        CHECK(help.parts().contains(help.title()));
+        CHECK(help.chosen() == help.title());
+        CHECK(help.marks().contains("Win+B"));
+        CHECK(help.isFirstMarkInView());
+        CHECK(QApplication::focusWidget() == help.search());
+        facts.quick = "Win+Y";
+        help.window->setFacts(facts);
+        CHECK(help.parts().isEmpty());
+        CHECK(help.title() == u"Ничего не найдено");
+        CHECK(help.marks().isEmpty());
+    }
+}
+
+TEST_CASE("Open help follows the program")
+{
+    const HistoryFile file;
+    const QTemporaryDir folder;
+    Recording::Settings recording;
+    recording.recorder = "/nonexistent";
+    ClipApp clip(file.path(), Language::Russian, recording, folder.filePath("clip.conf"));
+    REQUIRE(clip.start() == ClipApp::Start::Running);
+    Settings& settings = clip.retention().settings();
+    HelpFacts expected{.desktop = HelpDesktop::X11, .quick = "Ctrl+Alt+V", .history = "Ctrl+Alt+H", .enter = HelpFacts::Enter::Pastes, .hasHotkeys = true,
+                       .maxCopy = "64 МБ", .version = QString::fromLatin1(handover::version)};
+    AppearanceSource scheme;
+    const auto isShown = [&](Language language = Language::Russian) {
+        const Wording wording(language);
+        expected.gnomeVersions = gnomeVersions(wording);
+        HelpWindow right(expected, scheme, wording);
+        const QMap<QString, QString> texts = textsOf(right);
+        return eventually([&] { return clip.helpWindow() && textsOf(*clip.helpWindow()) == texts; });
+    };
+    clip.openHelp();
+    CHECK(isShown());
+
+    settings.setMaxCopyBytes(5 * 1024 * 1024);
+    expected.maxCopy = "5 МБ";
+    CHECK(isShown());
+    for (const Choosing& choosing : {Choosing{false, false}, Choosing{false, true}, Choosing{true, true}, Choosing{true, false}}) {
+        General general = settings.general();
+        general.choosing = choosing;
+        settings.setGeneral(general);
+        expected.enter = choosing.pastes ? HelpFacts::Enter::Pastes : HelpFacts::Enter::OnlyCopies;
+        expected.leavesFormatting = choosing.isPlain;
+        CHECK(isShown());
+    }
+
+    const auto enter = [&](Qt::Key key, Qt::KeyboardModifiers held) {
+        clip.openSettings({}, SettingsPage::Hotkeys);
+        REQUIRE(QTest::qWaitForWindowActive(clip.settingsWindow()));
+        QTest::mouseClick(clip.settingsWindow()->findChild<QPushButton*>("quickKeys"), Qt::LeftButton);
+        for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent event(type, key, held);
+            QApplication::sendEvent(QApplication::focusWidget(), &event);
+        }
+    };
+    enter(Qt::Key_B, Qt::MetaModifier);
+    expected.quick = "Win+B";
+    CHECK(isShown());
+    enter(Qt::Key_Backspace, {});
+    expected.quick.clear();
+    CHECK(isShown());
+
+    Appearance appearance = settings.appearance();
+    appearance.language = LanguageChoice::English;
+    settings.setAppearance(appearance);
+    expected.maxCopy = "5 MB";
+    CHECK(isShown(Language::English));
+
+    // While it is closed.
+    clip.helpWindow()->close();
+    CHECK(eventually([&] { return !clip.helpWindow(); }));
+    settings.setMaxCopyBytes(16 * 1024 * 1024);
+    expected.maxCopy = "16 MB";
+    clip.openHelp();
+    CHECK(isShown(Language::English));
 }
