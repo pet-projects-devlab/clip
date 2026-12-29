@@ -36,13 +36,9 @@ GOOD TO KNOW
     GNOME @GNOME@ are supported. After an update of GNOME to another version Clip records nothing until you have
     installed a new version of Clip and logged in again; the history stays.
   * The history is not encrypted. Whoever can read your files can read it.
-  * A password stays out of the history only if the program it was copied from marks it as one. To be certain, pause Clip.
-  * Of a copied file only the path is kept. If the file is deleted or moved, its entry is of no use.
-  * Clip does not record more than 64 MB at once. In an X11 session on a busy computer something slightly smaller can
-    be missed too.
-  * On KDE, something copied in the first 10 seconds after a login can be missed.
-  * Now and then an update of the library Qt takes away the names of programs and pasting into programs. Recording,
-    searching and copying go on. Clip says so itself; then a new package of Clip is needed.
+  * A password stays out of the history if the password manager has marked it or if the program is excluded from
+    recording. To be certain, pause Clip.
+  Everything else is in the help: open Clip and press F1.
 
 IF SOMETHING DOES NOT WORK
   The command clip --check shows whether Clip fits your system. What it prints has no names and paths in it, so you can
