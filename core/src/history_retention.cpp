@@ -246,6 +246,7 @@ void HistoryStore::Private::eraseTexts(const std::stop_token& stop)
     Transaction transaction(db);
     db.exec("DROP TRIGGER entry_text_removed");
     db.run("DELETE FROM entry_text WHERE entry_id IN (SELECT id FROM entry WHERE deletion <= ?)", endedDeletion);
+    reached(EraseStep::TextsDeleted);
     refillIndex(db);
     db.exec(removalTrigger);
     markRewriteDue();
