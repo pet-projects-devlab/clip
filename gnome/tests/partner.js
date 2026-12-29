@@ -4,20 +4,21 @@ import GLib from 'gi://GLib';
 
 import {call, until} from './harness.js';
 
-const RECORDER = `<node><interface name="org.clip.Recorder1">
+// Parsed only once, for the reason in gnome/extension/channel.js.
+const RECORDER = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="org.clip.Recorder1">
   <method name="Hello"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
   <method name="Changed">
     <arg type="u" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="in"/><arg type="as" direction="in"/>
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/>
   </method>
-</interface></node>`;
+</interface></node>`);
 
-const WINDOW = `<node><interface name="org.clip.Window1">
+const WINDOW = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="org.clip.Window1">
   <method name="Hello"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
   <method name="Pressed"><arg type="s" direction="in"/><arg type="(tisssbb)" direction="in"/></method>
   <method name="Active"><arg type="(tisssbb)" direction="in"/></method>
   <method name="Gone"><arg type="t" direction="in"/></method>
-</interface></node>`;
+</interface></node>`);
 
 const socketFolder = `${GLib.get_user_runtime_dir()}/clip`;
 
@@ -36,8 +37,8 @@ export function pipe() {
 // One end of a private connection: `name` on the bus, its socket, and what it offers at `path`. `theirs` are the path and
 // the interface of the extension there.
 class Peer {
-    constructor({name, socket, xml, path, theirs, interfaceNumber = 1}) {
-        Object.assign(this, {busName: name, socketPath: `${socketFolder}/${socket}`, xml, path, theirs, interfaceNumber});
+    constructor({name, socket, info, path, theirs, interfaceNumber = 1}) {
+        Object.assign(this, {busName: name, socketPath: `${socketFolder}/${socket}`, info, path, theirs, interfaceNumber});
         this.hellos = [];
         this.closed = 0;
         this.holdsBack = false; // reports are not answered
@@ -50,7 +51,7 @@ class Peer {
         this.server = Gio.DBusServer.new_sync(`unix:path=${Gio.dbus_address_escape_value(this.socketPath)}`, Gio.DBusServerFlags.NONE, Gio.dbus_generate_guid(), null, null);
         this.server.connect('new-connection', (_server, connection) => {
             this.connection = connection;
-            this.object = Gio.DBusExportedObject.wrapJSObject(this.xml, this);
+            this.object = Gio.DBusExportedObject.wrapJSObject(this.info, this);
             this.object.export(connection, this.path);
             connection.connect('closed', () => ++this.closed);
             return true;
@@ -125,7 +126,7 @@ class Peer {
 
 export class Partner extends Peer {
     constructor({interfaceNumber} = {}) {
-        super({name: 'org.clip.Recorder', socket: 'extension.sock', xml: RECORDER, path: '/org/clip/Recorder',
+        super({name: 'org.clip.Recorder', socket: 'extension.sock', info: RECORDER, path: '/org/clip/Recorder',
             theirs: {path: '/org/clip/Extension', iface: 'org.clip.Extension1'}, interfaceNumber});
         this.reports = []; // as objects
     }
@@ -161,7 +162,7 @@ export class Partner extends Peer {
 // The end of `clip`.
 export class PlayedClip extends Peer {
     constructor({interfaceNumber} = {}) {
-        super({name: 'org.clip.Clip', socket: 'window.sock', xml: WINDOW, path: '/org/clip/Window',
+        super({name: 'org.clip.Clip', socket: 'window.sock', info: WINDOW, path: '/org/clip/Window',
             theirs: {path: '/org/clip/Desktop', iface: 'org.clip.Desktop1'}, interfaceNumber});
         this.said = []; // every message after the first, as {method, values}
         for (const method of ['Pressed', 'Active', 'Gone']) {
