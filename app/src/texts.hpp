@@ -567,6 +567,7 @@ inline constexpr Text keyPastePlain{u"вставить без оформлени
 inline constexpr Text keyPasteIntoPlain{u"вставить в «%1» без оформления", u"paste into “%1” without formatting"};
 inline constexpr Text keyCopyPlain{u"копировать без оформления", u"copy without formatting"};
 inline constexpr Text keyWholeHistory{u"вся история", u"whole history"};
+inline constexpr Text keyHistory{u"история", u"history"}; // where there is no room for the whole one
 inline constexpr Text keyClear{u"очистить поиск", u"clear search"};
 inline constexpr Text keyDelete{u"удалить", u"delete"};
 

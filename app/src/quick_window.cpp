@@ -26,6 +26,13 @@ constexpr int mostRows = 12;
 constexpr int shadowWidth = 16;
 constexpr int keyRows = 10; // Alt+1 to Alt+9 and Alt+0
 
+// Where no layout has Latin letters, the key has another sign, and its place counts.
+bool isKeyC(const QKeyEvent& event)
+{
+    const bool isOtherLetter = event.key() > 0xff && event.key() < Qt::Key_Escape;
+    return event.key() == Qt::Key_C || (isOtherLetter && event.nativeScanCode() == 54);
+}
+
 } // namespace
 
 int visibleRows(int screenHeight, int rowHeight, int others)
@@ -174,9 +181,15 @@ QWidget* QuickWindow::buildBottom()
     const auto [other, shiftEnter] = hint(QStringLiteral("Shift+Enter"), text::keyPlain);
     m_shiftEnter = shiftEnter;
     m_shiftEnter->setObjectName(QStringLiteral("quickShiftEnter"));
+    const auto [copyKeys, copies] = hint(QStringLiteral("Ctrl+C"), text::keyCopy);
+    copies->setObjectName(QStringLiteral("quickCopy"));
+    m_copyHint = copyKeys;
     columns->addStretch();
-    hint(QStringLiteral("Tab"), text::keyWholeHistory);
-    m_hints = {other, copy};
+    const auto [tab, history] = hint(QStringLiteral("Tab"), text::keyWholeHistory);
+    m_tabHint = tab;
+    m_tab = history;
+    m_tab->setObjectName(QStringLiteral("quickTab"));
+    m_hints = {other, copyKeys, copy};
     return bottom;
 }
 
@@ -213,26 +226,42 @@ void QuickWindow::layOut()
     m_field->layout()->setSpacing(px(10));
     m_bottom->setFixedHeight(px(40));
     auto* columns = static_cast<QHBoxLayout*>(m_bottom->layout());
-    columns->setContentsMargins(px(14) - 1, 0, px(14) - 1, 0);
-    columns->setSpacing(px(10));
-    for (QHBoxLayout* hint : m_bottom->findChildren<QHBoxLayout*>()) {
-        if (hint != columns)
-            hint->setSpacing(px(5));
-    }
+    const auto space = [&](double around, double between, double inside) {
+        columns->setContentsMargins(px(around) - 1, 0, px(around) - 1, 0);
+        for (QHBoxLayout* hint : m_bottom->findChildren<QHBoxLayout*>())
+            hint->setSpacing(hint == columns ? px(between) : px(inside));
+    };
+    space(14, 10, 5);
 
     const int around = 2 * shadow;
     int width = std::min(px(580) + around, screen.width());
-    for (QWidget* hint : m_hints) {
+    const auto show = [](QWidget* hint, bool isShown = true) {
         hint->layout()->invalidate(); // else its size from before the last text counts
         hint->updateGeometry();
-        hint->show();
-    }
+        hint->setVisible(isShown);
+    };
+    m_tab->setText(m_wording(text::keyWholeHistory));
+    show(m_tabHint);
+    for (QWidget* hint : m_hints)
+        show(hint, hint != m_copyHint || pastes());
     const auto fits = [&] {
         columns->invalidate();
         return columns->sizeHint().width() <= width - around - 2;
     };
     if (!fits())
-        columns->setSpacing(px(6)); // the longest words need it
+        space(14, 6, 5); // the longest words need it
+    if (pastes() && !fits()) { // the way to the whole history gives way to the third choice
+        m_tab->setText(m_wording(text::keyHistory));
+        show(m_tabHint);
+        if (!fits())
+            space(8, 5, 4);
+        if (!fits()) {
+            m_tabHint->hide();
+            space(14, 6, 5);
+            if (!fits())
+                space(8, 5, 4);
+        }
+    }
     if (const int missing = columns->sizeHint().width() - (width - around - 2); missing > 0 && missing <= px(20))
         width = std::min(width + missing, screen.width()); // in some sizes letters are a little wider than their share
     for (QWidget* hint : m_hints) {
@@ -652,6 +681,8 @@ std::optional<QuickWindow::Action> QuickWindow::actionOf(const QKeyEvent& event)
         if (digit >= 0)
             return Action{Action::ChooseByKey, (digit + 9) % 10, withShift};
     }
+    if (modifiers == Qt::ControlModifier && isKeyC(event))
+        return Action{Action::CopySelected};
     if ((modifiers & ~Qt::ShiftModifier) != Qt::NoModifier)
         return std::nullopt;
     switch (event.key()) {
@@ -782,6 +813,10 @@ bool QuickWindow::handleKey(const QKeyEvent& event)
         m_waiting.removeLast(); // the user has thought better of it
     if (!action)
         return false;
+    if (action->kind == Action::CopySelected && m_search->hasSelectedText()) {
+        m_search->copy();
+        return true;
+    }
     if (!m_isOutdated) {
         act(*action);
         return true;
@@ -809,10 +844,11 @@ void QuickWindow::act(const Action& action)
         if (action.key < m_view->rowsInView().size())
             choose(firstInView() + action.key, action.withShift);
         break;
+    case Action::CopySelected: choose(current, Form::Whole, false); break;
     }
 }
 
-void QuickWindow::choose(int row, bool withShift)
+void QuickWindow::choose(int row, Form form, bool isPasted)
 {
     if (m_isBusy || row < 0 || row >= m_list->rowCount())
         return;
@@ -830,11 +866,10 @@ void QuickWindow::choose(int row, bool withShift)
     m_isPasteCopied = false;
     if (m_paste)
         m_paste->takeOver(); // the one before must not paste this entry
-    if (m_paste && pastes()) {
+    if (m_paste && isPasted) {
         m_pasting = m_choice;
         m_pasteRun = m_paste->begin({*m_target, entry.type, m_target->keys}, [this] { return m_pressed.empty(); });
     }
-    const Form form = m_choosing.form(withShift);
     emit chosen(id, form != Form::Whole);
     ++m_copying;
     copyEntry(m_service, id, form, this, [this, choice = m_choice](const CopyOutcome& outcome) {

@@ -945,3 +945,61 @@ TEST_CASE("Clip follows its settings")
     }
     CHECK(test.told().isEmpty());
 }
+
+TEST_CASE("Copy keys held")
+{
+    const bool isWayland = GENERATE(true, false);
+    const bool isCtrlFirst = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11") << (isCtrlFirst ? ", Ctrl released first" : ", C released first"));
+    Desktop desktop(isWayland);
+    PastingClip test(desktop, {"alpha", "beta"});
+    PasteTarget target(desktop);
+    test.clip.command();
+    REQUIRE(target.becomesActive(false));
+    target.forget();
+    QStringList keys{"down:ctrl", "down:c", "wait:800"};
+    if (!isWayland)
+        keys << "repeat:c"; // a slow program sees the release alone
+    keys << "wait:1200" << (isCtrlFirst ? "up:ctrl" : "up:c") << "wait:600" << (isCtrlFirst ? "up:c" : "up:ctrl");
+    if (!isWayland)
+        keys.prepend("--x11");
+    OtherProgram fingers(CLIP_KEYS, keys);
+    QTest::qWait(1'500);
+    CHECK_FALSE(target.isActive());
+    CHECK(test.clip.windows().size() == 1);
+    REQUIRE(fingers.wait() == 0);
+    CHECK(target.becomesActive());
+    CHECK(test.tells(copiedPressCtrlV));
+    QTest::qWait(500);
+    CHECK(target.keys().isEmpty());
+    CHECK(target.pasted().isEmpty());
+    desktop.press({"ctrl+v"});
+    CHECK(target.gets("beta"));
+    CHECK(test.clip.titles().size() == 2);
+}
+
+TEST_CASE("Copy keys with the Russian layout")
+{
+    const bool isWayland = GENERATE(true, false);
+    const char* layouts = GENERATE("ru,us", "ru");
+    INFO((isWayland ? "KWin, " : "X11, ") << layouts);
+    Desktop desktop(isWayland, {.layouts = layouts});
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"-layout", layouts}) == 0);
+    {
+        PastingClip test(desktop, {"alpha", "beta"});
+        PasteTarget target(desktop);
+        test.clip.command();
+        REQUIRE(target.becomesActive(false));
+        target.forget();
+        desktop.press({"down", "ctrl+c"});
+        CHECK(target.becomesActive());
+        CHECK(test.tells(copiedPressCtrlV));
+        QTest::qWait(300);
+        CHECK(target.keys().isEmpty());
+        desktop.press({"ctrl+v"});
+        CHECK(target.gets("alpha"));
+    }
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"-layout", "us"}) == 0);
+}

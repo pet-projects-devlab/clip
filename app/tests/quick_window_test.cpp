@@ -1559,6 +1559,142 @@ TEST_CASE("Copying always takes everything")
     CHECK(both.played.desktop.sent.isEmpty());
 }
 
+TEST_CASE("Copied without pasting")
+{
+    ChoosingWindows both({.isPlain = GENERATE(false, true)});
+    const auto copies = [&](const QString& words) {
+        both.test.show();
+        both.test.hit(Qt::Key_Down);
+        both.test.hit(Qt::Key_C, Qt::ControlModifier);
+        CHECK(eventually([&] { return !both.test.quick->isVisible(); }));
+        CHECK(eventually([&] { return both.told() == QStringList{words}; }));
+        checkClipboard("entry 7", false);
+        QTest::qWait(400); // longer than a paste takes
+        CHECK(both.played.desktop.sent.isEmpty());
+        CHECK(both.played.desktop.activated == 0);
+        CHECK(both.told().size() == 1);
+    };
+    both.forget();
+    copies(pressCtrlV);
+    both.forget();
+    both.played.desktop.below->keys = PasteKeys::CtrlShiftV;
+    copies("Скопировано. Нажмите Ctrl+Shift+V");
+    // The next Enter pastes as before.
+    both.forget();
+    both.chooseSmall("Enter");
+    CHECK(both.isPasted());
+}
+
+TEST_CASE("Selected search text is copied")
+{
+    ChoosingWindows both({});
+    both.forget();
+    both.test.show();
+    both.test.typeWord("entry");
+    REQUIRE(both.test.isSettled());
+    both.test.part<QLineEdit>("quickSearch")->selectAll();
+    both.test.hit(Qt::Key_C, Qt::ControlModifier);
+    CHECK(eventually([] { return QApplication::clipboard()->text() == u"entry"; }));
+    QTest::qWait(100);
+    CHECK(both.test.quick->isVisible());
+    CHECK_FALSE(both.test.quick->isBusy());
+    CHECK(both.test.field() == u"entry");
+    CHECK(both.test.chosen.isEmpty());
+    CHECK(both.told().isEmpty());
+}
+
+TEST_CASE("Copying without an entry")
+{
+    ChoosingWindows both({});
+    QuickTest& test = both.test;
+    both.forget();
+    test.show();
+    SECTION("nothing found")
+    {
+        test.typeWord("нет такого");
+        REQUIRE(test.isSettled());
+        test.hit(Qt::Key_C, Qt::ControlModifier);
+        QTest::qWait(100);
+        CHECK(test.said("quickMessage") == u"Ничего не найдено");
+    }
+    SECTION("it has left the history")
+    {
+        bool isRemoved = false;
+        test.service->remove({test.listed().at(0).id}, test.quick.get(), [&](const Result<qint64>& done) { isRemoved = done.ok(); });
+        REQUIRE(eventually([&] { return isRemoved; }));
+        test.hit(Qt::Key_C, Qt::ControlModifier);
+        CHECK(eventually([&] { return test.said("quickFailure") == u"Не удалось скопировать: записи больше нет"; }));
+    }
+    CHECK(test.quick->isVisible());
+    CHECK(QApplication::clipboard()->text() == u"untouched");
+    CHECK(both.told().isEmpty());
+}
+
+TEST_CASE("Copying before the result")
+{
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) {
+        addTexts(store, "договор", 12);
+        addTexts(store, "прочее", 20);
+    });
+    test.begin();
+    test.show();
+    Occupied busy(*test.service);
+    test.typeWord("договор");
+    const auto press = [&](bool isRepeat) {
+        QKeyEvent event(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier, 54, 0, 0, {}, isRepeat);
+        QApplication::sendEvent(test.part("quickSearch"), &event);
+    };
+    press(false);
+    press(true);
+    CHECK(test.chosen.isEmpty());
+    busy.release();
+    REQUIRE(eventually([&] { return !test.chosen.isEmpty(); }));
+    for (int i = 0; i < 5; ++i)
+        press(true);
+    QTest::qWait(100);
+    CHECK(test.takeChosen() == QStringList{"договор 12"});
+}
+
+TEST_CASE("Bottom line names the copy keys")
+{
+    const TextSize size = GENERATE(TextSize::Small, TextSize::Normal, TextSize::Large);
+    const Language language = GENERATE(Language::Russian, Language::English);
+    const bool isRussian = language == Language::Russian;
+    ChoosingWindows both({}, {}, language);
+    QuickTest& test = both.test;
+    for (const bool isDark : {false, true}) {
+        test.scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        test.scheme.choose({.textSize = size});
+        for (const bool isPlain : {false, true}) {
+            both.set({.isPlain = isPlain});
+            int widest = 0; // where Enter copies, the words are longer
+            for (const bool pastes : {false, true}) {
+                const QString name = QString("copy-keys-%1-%2-%3-%4%5").arg(isRussian ? "ru" : "en").arg(static_cast<int>(size))
+                                         .arg(isDark ? "dark" : "light", isPlain ? "plain-" : "", pastes ? "pastes" : "copies");
+                INFO(name.toStdString());
+                both.played.desktop.below = pastes ? std::optional(PlayedPasteDesktop::target()) : std::nullopt;
+                test.show();
+                keepPicture(test, name);
+                CHECK_FALSE(test.said("quickEnter").isEmpty());
+                CHECK_FALSE(test.said("quickShiftEnter").isEmpty());
+                CHECK(test.said("quickCopy") == (!pastes ? "" : isRussian ? "копировать" : "copy"));
+                for (const QLabel* label : test.quick->findChildren<QLabel*>()) {
+                    if (label->isVisible()) {
+                        INFO(label->text().toStdString());
+                        CHECK(label->width() >= label->sizeHint().width());
+                    }
+                }
+                CHECK((isPlain || !test.said("quickTab").isEmpty()));
+                if (pastes)
+                    CHECK(test.quick->width() <= widest);
+                widest = test.quick->width();
+                test.quick->close();
+            }
+        }
+    }
+}
+
 TEST_CASE("Words in all four cases")
 {
     struct Case { Choosing choosing; QString enter, main, shift, copyKey, plainKey; };
