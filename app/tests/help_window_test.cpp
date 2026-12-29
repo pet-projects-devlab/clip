@@ -1,3 +1,4 @@
+#include "cut_off.hpp"
 #include "help_window.hpp"
 #include "helpers.hpp"
 #include "program.hpp"
@@ -37,6 +38,10 @@ class HelpTest {
 public:
     explicit HelpTest(const HelpFacts& facts = onPlasma(), Language language = Language::Russian) : wording(language)
     {
+        // As the main window does it, before the others hear of a change.
+        const auto colour = [this] { QApplication::setPalette(paletteOf(scheme.look().colours())); };
+        colour();
+        QObject::connect(&scheme, &AppearanceSource::changed, &scheme, colour);
         window = std::make_unique<HelpWindow>(facts, scheme, wording);
         window->show();
         REQUIRE(QTest::qWaitForWindowActive(window.get()));
@@ -498,6 +503,56 @@ TEST_CASE("Look of the help is changed")
     help.scheme.choose({.theme = Theme::Light, .textSize = TextSize::Small});
     help.wording.setLanguage(Language::Russian);
     stays("Вставить скопированное раньше");
+}
+
+TEST_CASE("Help in both languages and themes")
+{
+    const auto restore = qScopeGuard([before = QApplication::font()] { QApplication::setFont(before); });
+    QFont font = QApplication::font();
+    font.setPixelSize(QFontInfo(font).pixelSize() * GENERATE(1, 2));
+    QApplication::setFont(font);
+    for (const Language language : {Language::Russian, Language::English}) {
+        for (const bool dark : {false, true}) {
+            HelpFacts facts = onPlasma();
+            facts.plain = "Win+Ctrl+Alt+Shift+V";
+            HelpTest help(facts, language);
+            help.scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+            help.turner()->click();
+            help.window->resize(help.window->minimumSize());
+            QTest::qWait(20);
+            const Colours& colours = coloursOf(dark);
+            const QStringList wrong = cutOff(*help.window);
+            INFO(wrong.join('\n').toStdString());
+            CHECK(wrong.isEmpty());
+            const QImage field = help.search()->grab().toImage();
+            CHECK(field.pixelColor(field.width() - 3, 3).name() == colours.field.name());
+            const QStringList parts = help.parts();
+            CHECK(parts.size() == 15);
+            for (const QString& part : parts) {
+                help.click(part);
+                INFO(part.toStdString() << (dark ? ", dark" : ", light"));
+                REQUIRE(help.chosen() == part);
+                REQUIRE(help.text()->accessibleName() == part);
+                CHECK(help.text()->horizontalScrollBar()->maximum() == 0);
+                for (QTextBlock block = help.text()->document()->begin(); block.isValid(); block = block.next()) {
+                    const QString text = block.text();
+                    const QTextLayout* layout = block.layout();
+                    for (int i = 0; i < layout->lineCount(); ++i) {
+                        const QTextLine line = layout->lineAt(i);
+                        INFO(text.mid(line.textStart(), line.textLength()).toStdString());
+                        CHECK(line.naturalTextWidth() <= line.width() + 1);
+                        const int end = line.textStart() + line.textLength(); // not in the middle of a word
+                        CHECK((end >= text.size() || !text[end - 1].isLetterOrNumber() || !text[end].isLetterOrNumber()));
+                    }
+                    for (auto piece = block.begin(); !piece.atEnd(); ++piece) {
+                        const QColor ink = piece.fragment().charFormat().foreground().color();
+                        INFO(piece.fragment().text().toStdString() << " " << ink.name().toStdString());
+                        CHECK((ink == colours.ink || ink == colours.mute || ink == colours.acc || ink == colours.later));
+                    }
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("Combinations change in the open help")

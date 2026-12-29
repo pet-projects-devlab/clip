@@ -139,7 +139,7 @@ With the Russian layout the place of the key counts: `Ctrl+Alt+Г` is the same a
 If a combination is taken, Clip does not take it away.
 The button **Back to the default combinations** undoes all your changes on this page.
 @plasma
-KDE knows what has it, and Clip shows it. The same combinations are in the system settings, and you can change them there too.
+KDE knows what has the combination, and Clip shows it. The same combinations are in the system settings, and you can change them there too.
 @gnome
 On GNOME change Clip's combinations only in Clip. If you set the same one in GNOME's settings, it no longer opens Clip after the next login.
 

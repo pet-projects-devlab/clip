@@ -297,7 +297,7 @@ void HelpWindow::updateLook()
     m_look = m_scheme.look();
     setMinimumSize(leastWindowSize(m_look, 760, 480, roomFor(*this)));
     setFont(m_look.font(15));
-    setPalette(paletteOf(m_look.colours()));
+    setPalette(paletteOf(m_look.colours())); // the search field has that of the program, which the main window sets
     setStyleSheet(styleSheetOf(m_look));
     findChild<QWidget*>(QStringLiteral("side"))->setFixedWidth(m_look.px(290));
     applyLook(this, m_look);

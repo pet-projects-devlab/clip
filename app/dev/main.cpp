@@ -14,6 +14,8 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTextBrowser>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -218,6 +220,7 @@ HelpFacts helpFacts(HelpDesktop desktop, const Wording& wording)
 void takeHelpPictures(const QString& folder, AppearanceSource& scheme, bool isDark)
 {
     scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    QApplication::setPalette(paletteOf(scheme.look().colours())); // as the main window does it
     const QString theme = isDark ? "dark" : "light";
     for (const Language language : {Language::Russian, Language::English}) {
         const Wording wording(language);
@@ -237,6 +240,24 @@ void takeHelpPictures(const QString& folder, AppearanceSource& scheme, bool isDa
         }
     }
     scheme.choose({});
+
+    // Each part for all desktops, as tall as its text.
+    for (const Language language : {Language::Russian, Language::English}) {
+        const Wording wording(language);
+        HelpWindow help(helpFacts(HelpDesktop::Plasma, wording), scheme, wording);
+        help.findChild<QAbstractButton*>("forAllDesktops")->click();
+        help.show();
+        auto* text = help.findChild<QTextBrowser*>("text");
+        for (const HelpPart& part : builtInHelp(language).parts) {
+            help.showPart(part.id);
+            const int height = help.height();
+            help.resize(help.width(), height + text->verticalScrollBar()->maximum());
+            letPass(20);
+            if (!text->grab().save(folder + "/help-part-" + part.id + '-' + theme + (language == Language::English ? "-english.png" : ".png")))
+                std::exit(1);
+            help.resize(help.width(), height);
+        }
+    }
 }
 
 void useFontOfMockups()
