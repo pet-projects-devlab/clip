@@ -1,5 +1,6 @@
 #include "helpers.hpp"
 #include "hotkey_field.hpp"
+#include "hotkeys_page.hpp"
 #include "picture_reader.hpp"
 #include "pictures.hpp"
 #include "service_fixture.hpp"
@@ -13,6 +14,7 @@
 #include <QClipboard>
 #include <QDataStream>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPointer>
@@ -26,6 +28,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace clip::test {
 
@@ -180,7 +183,44 @@ int hotkeyField(const QString& free)
     return untilInputEnds();
 }
 
-// The same on X11, by the place that the key has on the English keyboard. Says "has" or "taken", and "pressed".
+// The page of the hotkeys beside the real ones of Clip, with the settings of XDG_CONFIG_HOME. Says what each row shows, and what is pressed.
+int hotkeysPage()
+{
+    QGuiApplication::setDesktopFileName("org.example.hotkey");
+    const auto say = [](const QString& line) {
+        std::printf("%s\n", qUtf8Printable(line));
+        std::fflush(stdout);
+    };
+    const app::Wording wording(app::Language::Russian);
+    app::Settings settings(qEnvironmentVariable("XDG_CONFIG_HOME") + "/clip/clip.conf");
+    const auto hotkeys = app::Hotkeys::forDesktop(wording, nullptr, settings);
+    QObject::connect(hotkeys.get(), &app::Hotkeys::pressed, qApp, [&](app::Function function) {
+        say("pressed " + QStringList{"quick", "history", "plain", "pause"}.at(static_cast<int>(function)));
+    });
+    app::HotkeysPageState state;
+    app::HotkeysPage page(state, *hotkeys, settings, wording, app::Look(false, QApplication::font()));
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, qApp, [&, before = QMap<QString, QString>()]() mutable {
+        for (const auto* field : page.findChildren<app::HotkeyField*>()) {
+            const QString row = field->objectName().chopped(4);
+            const auto* reason = page.findChild<QLabel*>(row + "Reason");
+            const QString now = field->text() + (reason->isVisible() ? " | " + reason->text() : QString());
+            if (now != std::exchange(before[row], now))
+                say(row + ": " + now);
+        }
+    });
+    look.start(10);
+    page.resize(700, 700);
+    page.show();
+    page.findChild<app::HotkeyField*>("quickKeys")->setFocus();
+    QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp, [&](Qt::ApplicationState now) {
+        if (now == Qt::ApplicationActive)
+            say("active");
+    });
+    return untilInputEnds();
+}
+
+// A program with a hotkey on X11, by the place that the key has on the English keyboard. Says "has" or "taken", and "pressed".
 int x11Hotkey(const QKeySequence& keys)
 {
     quint16 held = 0;
@@ -216,7 +256,7 @@ std::optional<int> runAsHelper(int& argc, char** argv)
 {
     const QByteArray mode = argc > 1 ? argv[1] : "";
     if (mode != "--paste" && mode != "--copy" && mode != "--decode" && mode != "--field" && mode != "--plasma-hotkey" && mode != "--x11-hotkey"
-        && mode != "--hotkey-field")
+        && mode != "--hotkey-field" && mode != "--hotkeys-page")
         return {};
     const QApplication app(argc, argv);
     if (mode == "--paste")
@@ -227,6 +267,8 @@ std::optional<int> runAsHelper(int& argc, char** argv)
         return plasmaHotkey(QString::fromUtf8(argv[2]), QString::fromUtf8(argv[3]));
     if (mode == "--hotkey-field")
         return hotkeyField(QString::fromUtf8(argv[2]));
+    if (mode == "--hotkeys-page")
+        return hotkeysPage();
     if (mode == "--x11-hotkey")
         return x11Hotkey(QKeySequence(argc > 2 ? QString::fromUtf8(argv[2]) : QStringLiteral("Ctrl+Alt+V")));
     if (mode == "--decode")

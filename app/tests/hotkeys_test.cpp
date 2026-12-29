@@ -1,6 +1,7 @@
 #include "desktop_fixture.hpp"
 #include "hotkeys.hpp"
 #include "paste_fixture.hpp"
+#include "played_hotkeys.hpp"
 #include "program.hpp"
 #include "recording_window_fixture.hpp"
 #include "settings_file.hpp"
@@ -190,48 +191,6 @@ TEST_CASE("Combination taken on Plasma")
 }
 
 namespace {
-
-// A desktop that gives combinations or not, as the test says.
-class PlayedDesktop : public Hotkeys {
-public:
-    PlayedDesktop(const QKeySequence& quick, const QKeySequence& history) : has{{Function::Quick, quick}, {Function::History, history}} {}
-    Kind kind() const override { return Kind::X11; }
-    HotkeyState state(Function function) const override
-    {
-        const QKeySequence keys = has.value(function);
-        const bool isTaken = refused.value(function).isTaken;
-        return {.works = isTaken ? QKeySequence() : keys, .isTaken = isTaken, .owner = refused.value(function).owner, .wanted = keys};
-    }
-    Refusals changeTo(const Combinations& wanted)
-    {
-        std::optional<Refusals> result;
-        change(wanted, [&](const Refusals& refusals) { result = refusals; });
-        REQUIRE(result);
-        return *result;
-    }
-
-    Combinations has;
-    Refusals refused;                 // now
-    QMap<QKeySequence, Refused> denied; // what is not given, and why
-    int applied = 0;
-    std::optional<std::function<void()>> late; // set: the answers wait for the test
-
-protected:
-    void apply(const Combinations& whole, std::function<void(const Refusals&)> answered) override
-    {
-        ++applied;
-        has = whole;
-        refused.clear();
-        for (const auto& [function, keys] : whole.asKeyValueRange()) {
-            if (denied.contains(keys))
-                refused[function] = denied[keys];
-        }
-        if (late)
-            late = [answered, refusals = refused] { answered(refusals); };
-        else
-            answered(refused);
-    }
-};
 
 const Combinations defaults{{Function::Quick, defaultHotkey(Function::Quick)}, {Function::History, defaultHotkey(Function::History)},
                             {Function::Plain, {}}, {Function::Pause, {}}};
@@ -463,7 +422,7 @@ TEST_CASE("Defaults for all functions")
     const QKeySequence quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History), pause("Meta+P");
     SECTION("of a played desktop")
     {
-        PlayedDesktop hotkeys(history, quick);
+        ChangeableHotkeys hotkeys(history, quick);
         hotkeys.has[Function::Pause] = pause;
         CHECK(hotkeys.changeTo(defaults).isEmpty());
         CHECK(hotkeys.has == defaults);
@@ -489,7 +448,7 @@ TEST_CASE("Default is taken meanwhile")
     const Refusals expected{{Function::Quick, ofOther}, {Function::History, ofClip(Function::Quick)}};
     SECTION("of a played desktop")
     {
-        PlayedDesktop hotkeys(history, other);
+        ChangeableHotkeys hotkeys(history, other);
         hotkeys.denied = {{quick, ofOther}};
         CHECK(hotkeys.changeTo(defaults) == expected);
         CHECK(hotkeys.has.value(Function::Quick) == history);
@@ -515,7 +474,7 @@ TEST_CASE("New combination cannot be set")
     const QKeySequence quick = defaultHotkey(Function::Quick), wanted("Meta+B");
     SECTION("not given by a played desktop")
     {
-        PlayedDesktop hotkeys(quick, defaultHotkey(Function::History));
+        ChangeableHotkeys hotkeys(quick, defaultHotkey(Function::History));
         hotkeys.denied = {{wanted, Refused()}};
         CHECK(hotkeys.changeTo({{Function::Quick, wanted}}) == Refusals{{Function::Quick, Refused()}});
         CHECK(hotkeys.state(Function::Quick).works == quick);
@@ -615,7 +574,7 @@ TEST_CASE("Orders in which combinations are refused")
              Row{"two without any", {{Quick, {}}, {History, {}}}, {}, {}, {{Quick, {}}, {History, {}}}},
          }) {
         INFO(row.what);
-        PlayedDesktop hotkeys(a, b);
+        ChangeableHotkeys hotkeys(a, b);
         hotkeys.denied = row.denied;
         CHECK(hotkeys.changeTo(row.wanted) == row.refused);
         for (const auto& [function, keys] : row.result.asKeyValueRange())
@@ -623,7 +582,7 @@ TEST_CASE("Orders in which combinations are refused")
     }
 
     // One that is taken since the start does not stand in the way of another function.
-    PlayedDesktop hotkeys(a, b);
+    ChangeableHotkeys hotkeys(a, b);
     hotkeys.denied = {{a, ofOther}};
     hotkeys.refused = {{Quick, ofOther}};
     CHECK(hotkeys.changeTo({{History, c}}).isEmpty());
@@ -633,7 +592,7 @@ TEST_CASE("Orders in which combinations are refused")
 
 TEST_CASE("Second change waits for the first")
 {
-    PlayedDesktop hotkeys(defaultHotkey(Function::Quick), defaultHotkey(Function::History));
+    ChangeableHotkeys hotkeys(defaultHotkey(Function::Quick), defaultHotkey(Function::History));
     hotkeys.late = [] {};
     QStringList said;
     const QKeySequence first("Meta+A"), second("Meta+B");
