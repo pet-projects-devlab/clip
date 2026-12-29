@@ -335,6 +335,27 @@ TEST_CASE("Facts about GNOME")
         send(handover::RecorderState::NotWorking, "extension-version");
         say("заработают после следующего входа в систему.", "заработает после следующего входа в систему, пока Clip копирует.");
     }
+    SECTION("GNOME is newer than Clip")
+    {
+        gnome.set(PlayedGnome::OutOfDate, true);
+        connect(false);
+        send(handover::RecorderState::NotWorking, "waiting-for-extension");
+        say("заработают после обновления Clip.", "заработает после обновления Clip, пока Clip копирует.");
+    }
+    SECTION("the extension has stopped with an error")
+    {
+        gnome.set(PlayedGnome::Error, true, "x");
+        connect(false);
+        send(handover::RecorderState::NotWorking, "waiting-for-extension");
+        say("заработают после следующего входа в систему.", "заработает после следующего входа в систему, пока Clip копирует.");
+    }
+    SECTION("only the recorder cannot work with it")
+    {
+        connect(true);
+        send(handover::RecorderState::NotWorking, "extension-version");
+        REQUIRE(eventually([&] { return test.recording->extensionTrouble().has_value(); }));
+        say("работают.", "работает.");
+    }
     SECTION("an older one that records but does not paste")
     {
         connect(false);

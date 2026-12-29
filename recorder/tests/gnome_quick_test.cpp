@@ -38,7 +38,7 @@ const QString copiedPressCtrlV = QStringLiteral("Скопировано. Наж�
 const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -1662,4 +1662,39 @@ TEST_CASE("Only copying on GNOME names the keys of the terminal")
     QTest::qWait(300);
     CHECK_FALSE(target.keys().contains("down 118"));
     CHECK(target.pasted().isEmpty());
+}
+
+TEST_CASE("Without formatting by default on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian + settingsWith("formatting=leave"));
+    {
+        const Offering offer({"--text", "bold words", "--html", "<b>bold words</b>"});
+        REQUIRE(eventually([&] { return clip.titles().size() == 1; }));
+    }
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    user.choose(target);
+    CHECK(target.gets("bold words"));
+    CHECK(target.becomesActive());
+    QTest::qWait(1'200); // longer than the wait for the proof
+    user.choose(target, {Shift, Enter});
+    CHECK(target.gets("<b>bold words</b>"));
+    CHECK(user.told().isEmpty());
+}
+
+TEST_CASE("Settings come forward on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian);
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell);
+    for (int round = 0; round < 2; ++round) { // opened, then behind the other window
+        INFO(round);
+        clip.command({"--settings"});
+        CHECK(user.sees("Clip — настройки — Clip"));
+        target.activate();
+    }
 }
