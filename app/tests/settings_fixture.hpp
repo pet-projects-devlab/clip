@@ -55,7 +55,7 @@ public:
     {
         page = std::make_unique<app::SettingsWindow>(
             app::GeneralPage::Sources{.settings = *values, .autostart = autostart, .hotkeys = hotkeys, .recording = recording.get(), .paste = paste,
-                                      .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = "KDE Plasma, Wayland"},
+                                      .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = isGnome ? "GNOME, Wayland" : "KDE Plasma, Wayland"},
             *retention, window->icons(), scheme, app::Wording(language), clock);
         page->showPage(shown);
         page->show();

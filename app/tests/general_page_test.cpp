@@ -1,9 +1,11 @@
 #include "general_page.hpp"
+#include "played_gnome.hpp"
 #include "settings_fixture.hpp"
 
 #include <QAccessible>
 #include <QMenu>
 #include <QScrollArea>
+#include <QScrollBar>
 
 using namespace clip;
 using namespace clip::app;
@@ -271,6 +273,86 @@ TEST_CASE("Facts about this computer")
     }
 }
 
+TEST_CASE("Facts about GNOME")
+{
+    qputenv("XDG_CURRENT_DESKTOP", "GNOME");
+    qputenv("WAYLAND_DISPLAY", "wayland-0");
+    const auto restore = qScopeGuard([] {
+        qunsetenv("XDG_CURRENT_DESKTOP");
+        qunsetenv("WAYLAND_DISPLAY");
+    });
+    PlayedGnome gnome;
+    gnome.set(PlayedGnome::Active, true);
+    GeneralTest test;
+    test.isGnome = true;
+    test.isPlasmaWayland = false;
+    test.settings.extension = {.holdMs = 100, .silenceMs = 400, .askMs = 50};
+    test.settings.olderMs = 300;
+    const HotkeyState quick = test.hotkeys.quick, history = test.hotkeys.history;
+    const auto connect = [&](bool on) { // the extension, which holds the hotkeys and pastes
+        test.recording->setDesktopConnected(on);
+        test.paste.where = on ? PasteDesktop::Access::Ready : PasteDesktop::Access::None;
+        test.paste.tellChange();
+        test.hotkeys.set(on ? quick : noKeys, on ? history : noKeys);
+    };
+    const auto say = [&](const QString& hotkeys, const QString& paste) {
+        INFO("wanted: " << hotkeys.toStdString() << " " << paste.toStdString());
+        const bool isSaid = eventually([&] {
+            return test.said("hotkeysFact") == "Горячие клавиши: " + hotkeys && test.said("pasteFact") == "Вставка в программы: " + paste;
+        }, 1'000);
+        INFO("said: " << test.said("hotkeysFact").toStdString() << " " << test.said("pasteFact").toStdString());
+        CHECK(isSaid);
+    };
+    test.hotkeys.present = Hotkeys::Kind::Gnome;
+    test.hotkeys.quick = test.hotkeys.history = noKeys;
+    test.paste.where = PasteDesktop::Access::Pending;
+    test.open();
+    test.connectRecorder();
+    test.openPage();
+    say("проверяются.", "проверяется."); // the first seconds
+    connect(true);
+    say("работают.", "работает.");
+    test.hotkeys.set(noKeys, noKeys); // before the answer which ones are free
+    say("проверяются.", "работает.");
+    test.hotkeys.set(takenKeys, history);
+    say("занято Ctrl+Alt+V.", "работает.");
+
+    const auto send = [&](handover::RecorderState state, const char* reason) { test.recorder->send(handover::State{state, QString::fromLatin1(reason)}); };
+    SECTION("the extension is switched off, and on while the page is open")
+    {
+        gnome.set(PlayedGnome::Inactive, false);
+        connect(false);
+        send(handover::RecorderState::NotWorking, "waiting-for-extension");
+        say("нужно расширение Clip для GNOME.", "нужно расширение Clip для GNOME, пока Clip копирует.");
+        gnome.set(PlayedGnome::Active, true);
+        send(handover::RecorderState::Recording, "");
+        connect(true);
+        say("работают.", "работает.");
+    }
+    SECTION("it waits for the next login")
+    {
+        connect(false);
+        send(handover::RecorderState::NotWorking, "extension-version");
+        say("заработают после следующего входа в систему.", "заработает после следующего входа в систему, пока Clip копирует.");
+    }
+    SECTION("an older one that records but does not paste")
+    {
+        connect(false);
+        say("проверяются.", "проверяется.");
+        say("заработают после следующего входа в систему.", "заработает после следующего входа в систему, пока Clip копирует.");
+        connect(true);
+        say("работают.", "работает.");
+    }
+    SECTION("the screen is locked")
+    {
+        gnome.set(PlayedGnome::Inactive, true);
+        connect(false);
+        send(handover::RecorderState::NotWorking, "waiting-for-extension");
+        QTest::qWait(600);
+        say("проверяются.", "проверяется.");
+    }
+}
+
 TEST_CASE("Recording that is starting is named on the page")
 {
     qputenv("XDG_CURRENT_DESKTOP", "GNOME");
@@ -338,6 +420,7 @@ TEST_CASE("General page in both languages and themes")
     font.setPixelSize(GENERATE(15, 30));
     QApplication::setFont(font);
     GeneralTest test;
+    test.settings.olderMs = 50;
     test.language = GENERATE(Language::Russian, Language::English);
     const bool isDark = GENERATE(false, true);
     test.scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
@@ -367,10 +450,17 @@ TEST_CASE("General page in both languages and themes")
     test.page->resize(test.page->minimumSize());
     QTest::qWait(100);
     checkLook(test.page.get());
+    test.hotkeys.present = Hotkeys::Kind::Gnome;
+    test.recording->setDesktopConnected(false);
+    REQUIRE(eventually([&] { return test.recording->isExtensionOlder(); }));
+    QTest::qWait(100);
+    checkLook(test.page.get());
     const auto* page = test.page->findChild<QScrollArea*>("page");
     CHECK(page->widget()->width() <= page->viewport()->width()); // it only scrolls down
     CHECK(page->viewport()->grab().toImage().pixelColor(5, 5) == coloursOf(isDark).win);
     save("everything");
+    page->verticalScrollBar()->setValue(page->verticalScrollBar()->maximum());
+    save("gnome");
     setMode(test.userFolder(), 0700);
     setMode(folder, 0700);
 }

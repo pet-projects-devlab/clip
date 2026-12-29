@@ -9,12 +9,14 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QBuffer>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QDBusConnectionInterface>
 #include <QImage>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLocalSocket>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cstdio>
@@ -120,6 +122,17 @@ private:
 
     const GnomeShell& m_shell;
 };
+
+// For a Clip that finds this line among its settings.
+QStringList settingsWith(const QByteArray& line)
+{
+    static const QTemporaryDir folder;
+    REQUIRE(QDir(folder.path()).mkpath("clip"));
+    QFile file(folder.filePath("clip/clip.conf"));
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    REQUIRE(file.write("[program]\n" + line + "\n") > 0);
+    return {"XDG_CONFIG_HOME=" + folder.path()};
+}
 
 // The real Clip in the session of this Shell, with some entries.
 struct GnomeClip : RunningClip {
@@ -1620,4 +1633,33 @@ TEST_CASE("Plain paste command on GNOME")
     CHECK(offer.offers() == 1);
     user.press({Ctrl, V});
     CHECK(target.gets("<b>bold words</b>")); // the clipboard is as it was
+}
+
+TEST_CASE("Plain paste command names the right key")
+{
+    const bool isPlain = GENERATE(false, true);
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Real, inRussian + settingsWith(isPlain ? "formatting=leave" : "formatting=keep"));
+    clip.command({"--paste-plain"});
+    CHECK(user.isTold({QString("GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите %1.").arg(isPlain ? "Enter" : "Shift+Enter")}));
+}
+
+TEST_CASE("Only copying on GNOME names the keys of the terminal")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Quitting, inRussian + settingsWith("choice=copy"));
+    REQUIRE(user.hasHotkeys());
+    GnomeTarget target(shell, {"--desktop-file", "org.gnome.Ptyxis", "--insert"});
+    target.forget();
+    user.press({Ctrl, Alt, V});
+    REQUIRE(user.sees(russianTitle));
+    CHECK(clip.says("quickEnter", copyHint));
+    user.press({Enter});
+    CHECK(user.isTold({"Скопировано. Нажмите Ctrl+Shift+Insert"}));
+    CHECK(eventually([&] { return user.clipboard() == "alpha"; }));
+    QTest::qWait(300);
+    CHECK_FALSE(target.keys().contains("down 118"));
+    CHECK(target.pasted().isEmpty());
 }
