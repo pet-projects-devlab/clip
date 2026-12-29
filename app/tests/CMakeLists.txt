@@ -22,6 +22,7 @@ add_executable(clip_app_tests
     general_page_test.cpp
     gnome_extension_test.cpp
     help_text_test.cpp
+    help_window_test.cpp
     helpers.cpp
     history_service_test.cpp
     hotkey_rules_test.cpp
