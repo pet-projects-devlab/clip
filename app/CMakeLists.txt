@@ -38,6 +38,7 @@ add_library(clip_app STATIC
     src/entry_list.cpp
     src/entry_menu.cpp
     src/excluded_programs.cpp
+    src/help_text.cpp
     src/history_service.cpp
     src/hotkey_field.cpp
     src/hotkeys_page.cpp
@@ -110,6 +111,7 @@ endforeach()
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
 qt_add_resources(clip_app clip_icons PREFIX /clip BASE resources FILES ${CLIP_ICONS} data/org.clip.Clip.svg)
+qt_add_resources(clip_app clip_help PREFIX /clip FILES help/ru.txt help/en.txt)
 
 add_executable(clip src/main.cpp src/self_check.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)

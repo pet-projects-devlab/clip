@@ -64,9 +64,9 @@ QString difference(const HelpText& russian, const HelpText& english)
 // Every text of the program in one language, as a pattern in which %1 stands for anything.
 QStringList textsOfProgram(Language language)
 {
-    static const QString literals = QStringLiteral(R"(((?:u"(?:[^"\\]|\\.)*"\s*)+))");
+    static const QString literals = QStringLiteral(R"re(((?:u"(?:[^"\\]|\\.)*"\s*)+))re");
     static const QRegularExpression both("constexpr Text \\w+\\{\\s*" + literals + ",\\s*" + literals + "\\}");
-    static const QRegularExpression piece(QStringLiteral(R"(u"((?:[^"\\]|\\.)*)")"));
+    static const QRegularExpression piece(QStringLiteral(R"re(u"((?:[^"\\]|\\.)*)")re"));
     const QString source = contentsOf(QStringLiteral(CLIP_TEXTS));
     QStringList result;
     for (const auto& match : both.globalMatch(source)) {
