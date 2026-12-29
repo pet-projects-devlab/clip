@@ -825,6 +825,8 @@ TEST_CASE("Words about GNOME fit in every size")
     test.recording->setDesktopConnected(false);
     REQUIRE(eventually([&] { return test.child("extensionOlder")->isVisible(); }));
     QTest::qWait(30);
+    // The new height of a line can take longer: 235 ms have been measured on a busy computer.
+    (void)eventually([&] { return cutOffInMain(*test.window).isEmpty(); }, 1'000);
     CHECK(cutOffInMain(*test.window) == QStringList());
     CHECK(test.label("extensionOlder") == wording(text::extensionOlder));
 
@@ -837,6 +839,7 @@ TEST_CASE("Words about GNOME fit in every size")
         QTest::qWait(30);
         INFO(test.said("hotkeysFact").toStdString());
         const auto* area = test.part<QScrollArea>("page");
+        (void)eventually([&] { return cutOff(*area->widget()).isEmpty(); }, 1'000);
         CHECK(cutOff(*area->widget()) == QStringList());
         CHECK(area->widget()->width() <= area->viewport()->width());
     };
