@@ -28,6 +28,7 @@ endfunction()
 
 add_library(clip_app STATIC
     src/appearance.cpp
+    src/appearance_page.cpp
     src/autostart.cpp
     src/choosing.cpp
     src/clipboard.cpp

@@ -26,7 +26,7 @@ struct General {
 };
 
 // The pages of the settings window.
-enum class SettingsPage { General, History, Privacy };
+enum class SettingsPage { General, History, Privacy, Appearance };
 
 // What the user has set. Only the one running Clip may use it, because a damaged file is renamed. Changes are used and
 // written at once; settings that this version does not know stay in the file.

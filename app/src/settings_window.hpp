@@ -7,6 +7,7 @@
 #include "retention.hpp"
 #include "wording.hpp"
 
+#include <QTimer>
 #include <QWidget>
 
 class QScrollArea;
@@ -36,6 +37,8 @@ protected:
 
 private:
     void updateLook();
+    void buildSoon(); // once, however much changes until then
+    void buildInPlace(); // what the user looks at stays
     void fillPage();
 
     const GeneralPage::Sources m_sources;
@@ -50,6 +53,9 @@ private:
     QList<std::pair<Button*, SettingsPage>> m_items; // in the list at the side
     SettingsPage m_shown = SettingsPage::General;
     PrivacyPageState m_privacy;
+    TextSize m_builtFor{};
+    QTimer m_build;
+    int m_scrolled = 0; // when it was started
 };
 
 } // namespace clip::app

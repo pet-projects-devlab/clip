@@ -509,7 +509,7 @@ TEST_CASE("Settings in both languages and themes")
     test.service->failErasing(StoreError::DiskFull);
     test.service->setErasePace(20, 60'000, 60'000);
     test.openSettings();
-    test.page->resize(test.page->minimumSize());
+    test.page->resize(test.scheme.look().px(760), test.scheme.look().px(480)); // on a screen that has room for it
     // With all lines that can appear.
     test.retention->setKeepRules({.bytes = 1'000'000});
     test.retention->clear({});
