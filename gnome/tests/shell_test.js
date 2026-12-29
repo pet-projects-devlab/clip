@@ -15,12 +15,14 @@ async function extension() {
     return info;
 }
 
-// The open files of the Shell.
+// The pipes, connections and the like that the Shell holds. Files with a path are left out: a transfer opens none, and the
+// Shell loads its own search at some moment and then keeps the folder with the search providers open.
 function openFiles() {
-    const files = Gio.File.new_for_path(`/proc/${GLib.getenv('CLIP_SHELL_PID')}/fd`).enumerate_children('standard::name', 0, null);
+    const folder = Gio.File.new_for_path(`/proc/${GLib.getenv('CLIP_SHELL_PID')}/fd`);
+    const files = folder.enumerate_children('standard::symlink-target', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
     let count = 0;
-    while (files.next_file(null))
-        ++count;
+    for (let file = files.next_file(null); file; file = files.next_file(null))
+        count += file.get_symlink_target()?.startsWith('/') ? 0 : 1;
     files.close(null);
     return count;
 }
