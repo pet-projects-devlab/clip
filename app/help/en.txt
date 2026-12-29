@@ -107,9 +107,9 @@ The button **Open** opens the file in its usual program, **Show in folder** show
 # pause | Pause recording
 Press **Pause recording** in the window of Clip or in the menu of its icon near the clock. What you copy during the pause does not get into the history, not later either.
 You can pause for 5 minutes or 1 hour in the settings on the page **Privacy**. Then recording goes on by itself.
-A pause without an end lasts until you press **Resume recording** or log out. After the next login Clip records again.
+A pause without a time limit lasts until you press **Resume recording** or log out. After the next login Clip records again.
 @pause
-{pause} pauses and resumes recording in any program. This pause has no end.
+{pause} pauses and resumes recording in any program. This pause has no time limit.
 @no-pause & hotkeys
 A key combination can switch the pause on and off too. Set it in the settings on the page **Hotkeys**.
 
@@ -221,7 +221,7 @@ Clip pastes an entry only if it is certain that it gets into the right window. O
 @chosen
 On the page **General** of the settings **Only copy** is chosen. So Clip only copies the entry. Paste it in the program you want as usual, mostly with `Ctrl+V`. If Clip is to paste by itself, choose **Paste at once** there.
 @cannot
-Clip cannot paste by itself now, so it copies the entry. Paste it with the keys it names: usually `Ctrl+V`, other ones in terminals. The reason is in the settings on the page **General**.
+Clip cannot paste by itself now, so it copies the entry. Paste it yourself: usually with `Ctrl+V`, in terminals mostly with `Ctrl+Shift+V`. The reason is in the settings on the page **General**.
 
 @pastes
 ## The usual reasons
@@ -279,7 +279,7 @@ Rarely an update of the system does not fit the installed Clip. Then it goes on 
 
 ## Remove
 Remove the package `clip` like any other program. History and settings stay on the computer.
-If you do not need the history, first press **Delete everything…** in the settings on the page **History and storage**, then **Quit Clip** in the menu of its window, and only then remove the package.
+If you do not need the history, first press **Delete everything…** in the settings on the page **History and storage**. Wait until the line **The old file is being overwritten…** is gone there: before that the old history is still on the disk. Then press **Quit Clip** in the menu of its window, and only then remove the package.
 
 # limits | Known limits
 These things are rare, but they explain small oddities.

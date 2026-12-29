@@ -222,12 +222,22 @@ TEST_CASE("Help with the keyboard alone")
     const auto isMarked = [&](QWidget* widget) { // that it has the keyboard
         widget->setFocus();
         QTest::qWait(20);
-        const QImage with = help.window->grab().toImage();
+        // The ring, not only a caret: much more of its colour.
+        const auto coloured = [&] {
+            const QImage picture = help.window->grab().toImage();
+            int count = 0;
+            for (int y = 0; y < picture.height(); ++y) {
+                for (int x = 0; x < picture.width(); ++x)
+                    count += picture.pixelColor(x, y).rgb() == coloursOf(false).acc.rgb();
+            }
+            return count;
+        };
+        const int with = coloured();
         widget->clearFocus();
         QTest::qWait(20);
-        const QImage without = help.window->grab().toImage();
+        const int without = coloured();
         widget->setFocus();
-        return with != without;
+        return with - without > widget->width();
     };
     CHECK(isMarked(help.search()));
     CHECK(isMarked(help.turner()));
