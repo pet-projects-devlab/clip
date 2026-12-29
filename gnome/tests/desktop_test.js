@@ -406,18 +406,20 @@ test('Request without a choice is refused', () => withChoice(async ({clip, keys,
 }));
 
 test('Extension stops between the keys', () => withChoice(async ({clip, keys, choose, paste, typesLetter}) => {
-    await helper('SetGap', '(s)', '500');
+    // The first key is seen late, because the Shell is still busy with the window that has closed: up to 2.5 s with five Shells at once.
+    await helper('SetGap', '(s)', '4000');
     for (const [last, what] of [['Control_L', 'after Ctrl'], ['Ctrl+v', 'after V']]) {
         await choose();
         keys.length = 0;
         const answer = paste().catch(() => {}); // the connection ends
-        await until(() => keys.at(-1) === last, `the keys ${what}`);
+        await until(() => keys.at(-1) === last, `the keys ${what}`, 10_000);
         await helper('Hold', '(i)', 5000); // the keys are released, but the Shell has not dealt with that yet
         await setExtension(false);
         await helper('Hold', '(i)', 0);
         await until(async () => (await helper('Held'))[0] === 0, `nothing is held ${what}`, 100);
         await answer;
-        await sleep(600); // when the next key would come
+        equal((await helper('Counts'))[1], 0, `timers of the extension ${what}`); // so no further key can come
+        await sleep(200);
         equal(keys.at(-1), last, `last key ${what}`);
         await typesLetter(what);
         await until(async () => (await helper('Keyboards'))[0] === 0, `no keyboard of the extension ${what}`);
