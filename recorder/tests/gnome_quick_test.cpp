@@ -868,7 +868,7 @@ TEST_CASE("Pause by a hotkey on GNOME")
 {
     const GnomeShell shell;
     const User user(shell);
-    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + settingsWith("[hotkeys]\npauseKeys=Ctrl+Meta+J"));
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, inRussian + settingsWith("[hotkeys]\npauseKeys=Meta+Ctrl+J"));
     REQUIRE(user.hasHotkeys());
     const GnomeWindow program(shell, editor);
     user.press({Win, Ctrl, J});

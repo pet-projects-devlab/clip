@@ -119,9 +119,10 @@ public:
     void enter(const QString& row, const QKeySequence& keys)
     {
         auto* field = part<HotkeyField>(row + "Keys");
-        if (field->text() != waiting)
+        const QString isEntering = language == Language::Russian ? waiting : "Press the keys…";
+        if (field->text() != isEntering)
             QTest::mouseClick(field, Qt::LeftButton);
-        REQUIRE(field->text() == waiting);
+        REQUIRE(field->text() == isEntering);
         tap(keys[0].key(), keys[0].keyboardModifiers());
     }
     static void tap(Qt::Key key, Qt::KeyboardModifiers held = {})

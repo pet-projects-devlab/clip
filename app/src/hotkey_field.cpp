@@ -70,6 +70,11 @@ HotkeyField::HotkeyField(const QString& name, const Wording& wording, Hold hold,
     setProperty(FocusRing::wanted, true);
     setAutoDefault(false); // else Enter in a dialog would click it from anywhere
     connect(this, &QPushButton::clicked, this, &HotkeyField::begin);
+    m_untold.setInterval(50);
+    connect(&m_untold, &QTimer::timeout, this, [this] {
+        if (m_shown != shownModifiers())
+            refresh();
+    });
     refresh();
 }
 
@@ -104,6 +109,7 @@ void HotkeyField::begin()
         qApp->installEventFilter(this);
     if (!m_hold && m_makeHold)
         m_hold = m_makeHold(this);
+    m_untold.start();
     refresh();
 }
 
@@ -124,6 +130,7 @@ void HotkeyField::end()
     if (m_state == State::Idle)
         return;
     m_state = State::Idle;
+    m_untold.stop();
     setAccessibleDescription({});
     refresh();
     letGoIfDone();
@@ -271,17 +278,24 @@ Qt::KeyboardModifiers HotkeyField::heldModifiers() const
     return held;
 }
 
+// GNOME keeps the Win key to itself when it goes down first, and only the state of the modifiers tells of it.
+Qt::KeyboardModifiers HotkeyField::shownModifiers() const
+{
+    const Qt::KeyboardModifiers ours = Qt::MetaModifier | Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier;
+    return (heldModifiers() | QGuiApplication::queryKeyboardModifiers()) & ours;
+}
+
 // The text says what is drawn.
 void HotkeyField::refresh()
 {
     const QKeySequence keys = m_state == State::Waiting ? m_tried : m_keys;
     QString shown = keys.isEmpty() ? m_wording(text::hotkeyNotSet) : hotkeyText(keys);
     if (m_state == State::Entering) {
-        const Qt::KeyboardModifiers held = heldModifiers();
+        m_shown = shownModifiers();
         shown.clear();
         for (const auto& [modifier, name] : {std::pair(Qt::MetaModifier, "Win+"), {Qt::ControlModifier, "Ctrl+"}, {Qt::AltModifier, "Alt+"},
                                              {Qt::ShiftModifier, "Shift+"}}) {
-            if (held & modifier)
+            if (m_shown & modifier)
                 shown += QLatin1String(name);
         }
         shown = shown.isEmpty() ? m_wording(text::hotkeyPress) : shown + QChar(u'…');
@@ -299,7 +313,7 @@ void HotkeyField::refresh()
 // Each key by itself, or nothing if the text is a sentence.
 QStringList HotkeyField::shownKeys() const
 {
-    const bool isSentence = m_state == State::Entering ? !heldModifiers().toInt() || heldModifiers() == Qt::GroupSwitchModifier
+    const bool isSentence = m_state == State::Entering ? !m_shown.toInt()
                                                        : (m_state == State::Waiting ? m_tried : m_keys).isEmpty();
     // The plus sign can be a key itself.
     static const QRegularExpression between(QStringLiteral("(?<=[^+])\\+(?=.)"));

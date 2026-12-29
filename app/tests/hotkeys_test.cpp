@@ -704,7 +704,7 @@ public:
     std::unique_ptr<ClipApp> app;
 };
 
-const char* const pauseSet = "[hotkeys]\npauseKeys=Ctrl+Meta+J\n";
+const char* const pauseSet = "[hotkeys]\npauseKeys=Meta+Ctrl+J\n";
 
 } // namespace
 
@@ -788,7 +788,7 @@ TEST_CASE("Pause by a hotkey when nothing can be recorded")
         CHECK(eventually([&] { return test.told() == QStringList{"Запись приостановлена"}; }));
         CHECK(test.app->recording().isPaused());
         test.desktop.press({"meta+ctrl+j"});
-        CHECK(eventually([&] { return test.told().size() == 2; }));
+        REQUIRE(eventually([&] { return test.told().size() == 2; }));
         CHECK(test.told().last() == u"Запись не работает: на диске нет места");
         test.app->service().failNext(StoreError::DiskFull, 0);
     }

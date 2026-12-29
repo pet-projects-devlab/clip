@@ -106,13 +106,16 @@ private:
     xcb_keycode_t codeOf(int key) const
     {
         const auto usual = static_cast<xcb_keycode_t>(usualPlaceOf(key));
-        const auto has = [&](int code) {
+        const auto gives = [&](int code, int sign) {
             for (const int column : {0, 2}) { // of the first two layouts; behind them come the signs with AltGr
-                if (xcb_key_symbols_get_keysym(m_signs, static_cast<xcb_keycode_t>(code), column) == signOf(key))
+                if (xcb_key_symbols_get_keysym(m_signs, static_cast<xcb_keycode_t>(code), column) == signOf(sign))
                     return true;
             }
             return false;
         };
+        const auto has = [&](int code) { return gives(code, key); };
+        if (key == Qt::Key_Slash && gives(usual, Qt::Key_Period))
+            return usual;
         const xcb_setup_t* setup = xcb_get_setup(m_connection);
         for (int code = setup->min_keycode; !has(usual) && code <= setup->max_keycode; ++code) {
             if (has(code) && !(key == Qt::Key_Period && code == static_cast<int>(usualPlaceOf(Qt::Key_Slash))))
