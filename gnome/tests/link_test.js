@@ -1,12 +1,14 @@
 // The connection between extension and recorder, without a Shell: the test plays both of its neighbours.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import System from 'system';
 
 import {Channel} from '../extension/channel.js';
+import {Desktop} from '../extension/desktop.js';
 import {Link} from '../extension/link.js';
 import {Watcher} from '../extension/watcher.js';
 import {call, check, equal, run, sleep, test, until} from './harness.js';
-import {Partner, textOf} from './partner.js';
+import {Partner, PlayedClip, textOf} from './partner.js';
 
 const openFiles = () => {
     let count = 0;
@@ -288,5 +290,29 @@ test('Process on the other side', async () => {
     equal(channel.pid, 0, 'after the connection');
     await partner.stop();
 });
+
+// As when Clip starts again or the extension is switched off and on.
+test('Methods are there after every new connection', () => together(async (_extension, partner) => {
+    const display = {focus_window: null, connect: () => 1, disconnect: () => {}};
+    const desktop = new Desktop({shell: {display}, version: '1.2.3', log: () => {}, retryMs: 50});
+    desktop.start();
+    const clip = await PlayedClip.started();
+    const failed = [];
+    try {
+        for (let i = 1; i <= 40; ++i) {
+            for (const [peer, method] of [[partner, 'Cancel'], [clip, 'ActiveWindow']]) {
+                const before = peer.hellos.length;
+                await call(peer.connection, 'close', 'close_finish', null);
+                System.gc();
+                await until(() => peer.hellos.length > before, `connection ${i} for ${method}`);
+                await peer.ask(method).catch(error => failed.push(`${i}: ${error.message}`));
+            }
+        }
+        equal(failed, [], 'calls that failed');
+    } finally {
+        desktop.stop();
+        await clip.stop();
+    }
+}));
 
 run(ARGV);
