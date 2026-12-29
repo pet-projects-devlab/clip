@@ -187,8 +187,10 @@ step_record() {
 }
 
 # The folder that is handed over, with one package.
+supported_gnome() { sed -n 's/.*"shell-version": *\[\(.*\)\].*/\1/p' "$1" | tr -d '"'; }     # supported_gnome <metadata.json>: 48, 50, 51
 folder_of() {                # folder_of <name> <package>
-  mkdir -p "/tmp/$1" && cp "$2" "$here/folder/install.sh" "/tmp/$1/" && (cd "/tmp/$1" && sha256sum clip* > SHA256SUMS)
+  mkdir -p "/tmp/$1" && cp "$2" "/tmp/$1/" &&
+    sed "s/@GNOME@/$(supported_gnome "$here/../gnome/extension/metadata.json.in")/" "$here/folder/install.sh" > "/tmp/$1/install.sh" && (cd "/tmp/$1" && sha256sum clip* > SHA256SUMS)
 }
 changes_to() {               # changes_to <version>: every user's Clip becomes the installed version in the same process
   local user program
@@ -285,6 +287,18 @@ step_gnome() {
   quietly remove_clip || fail "$last"
   touch $talk/done-remove
   if wait $session && beside_gnome gone; then pass "$last"; else fail "$last"; fi
+  [ "${ID-}" != fedora ] || if notices_newer_gnome; then pass "System has a newer GNOME"; else fail "System has a newer GNOME"; fi
+}
+
+notices_newer_gnome() {      # a GNOME that the extension does not name is played by taking its number out of the installed list
+  local number said; number=$(gnome_version) number=${number%%[!0-9]*}
+  quietly install_bare "$new" || return
+  names_gnome "$(gnome_version)" && names_gnome 48.beta || { echo "a GNOME that is named was not found"; return 1; }
+  sed -i "s/, \"$number\"//" $extension/metadata.json
+  for number in "$(gnome_version)" 52.beta 52~rc-1 5; do
+    said=$(names_gnome "$number") && { echo "GNOME $number is not named, and nothing noticed it"; return 1; }
+    [[ $said == *"GNOME ${number%%[!0-9]*} "* ]] || { echo "the version is not in: $said"; return 1; }
+  done
 }
 
 step_fits() {
