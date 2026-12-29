@@ -122,12 +122,13 @@ TEST_CASE("Reading the help")
     help.text()->setTextCursor(sentence);
     help.text()->setFocus();
     help.press(Qt::Key_C, Qt::ControlModifier);
-    CHECK(QApplication::clipboard()->text() == u"Нажмите Enter. Запись вставится туда, где стоял курсор.");
+    CHECK(QApplication::clipboard()->text() == QString("Нажмите Enter. Запись вставится туда, где стоял курсор."));
     CHECK_FALSE(QApplication::clipboard()->mimeData()->hasHtml());
 
     // Over a box the lines stay lines.
     help.click("Где хранится история");
     help.text()->selectAll();
+    help.text()->setFocus();
     help.press(Qt::Key_C, Qt::ControlModifier);
     const QStringList lines = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
     CHECK(lines.size() == 6);

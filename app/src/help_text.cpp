@@ -116,7 +116,7 @@ private:
             return;
         }
         using Kind = HelpBlock::Kind;
-        HelpBlock block{.condition = takeCondition(), .line = m_line};
+        HelpBlock block{.condition = takeCondition(), .line = m_line, .index = static_cast<int>(m_help.parts.last().blocks.size())};
         qsizetype mark = 2;
         if (line.startsWith(QStringLiteral("## "))) {
             block.kind = Kind::Heading;

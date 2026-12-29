@@ -38,7 +38,9 @@ add_library(clip_app STATIC
     src/entry_list.cpp
     src/entry_menu.cpp
     src/excluded_programs.cpp
+    src/help_document.cpp
     src/help_text.cpp
+    src/help_window.cpp
     src/history_service.cpp
     src/hotkey_field.cpp
     src/hotkeys_page.cpp

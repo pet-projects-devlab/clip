@@ -39,6 +39,7 @@ struct HelpBlock {
     QList<HelpRun> runs = {};
     HelpCondition condition = {}; // that of a heading is for everything below it
     int line = 0; // in the file
+    int index = 0; // in its part of the file; the same in both languages
     int step = 0; // its number, if it is one
     QList<HelpDesktop> desktops = {}; // after shownHelp() for all desktops: only these have it
     bool operator==(const HelpBlock&) const = default;
