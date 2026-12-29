@@ -182,6 +182,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
+    connect(m_window.get(), &MainWindow::helpWanted, this, &ClipApp::openHelp);
     // While the signal is sent the window is still visible.
     connect(m_window.get(), &MainWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
     makeQuick();
@@ -233,6 +234,7 @@ bool ClipApp::isWindowVisible() const
 bool ClipApp::isInUse() const
 {
     return m_window->isAtWork() || m_quick->isAtWork() || (m_settingsWindow && m_settingsWindow->isVisible())
+        || (m_helpWindow && m_helpWindow->isVisible())
         || QApplication::activeModalWidget() || QApplication::activePopupWidget() || m_paste->isBusy() || (m_plain && m_plain->isAtWork())
         || m_recording->isAtWork() || (m_retention && (m_retention->isDeletingAll() || m_retention->isOverwriting()))
         // What Clip offers goes with it. The first question does not see an entry that was offered without the keyboard.
@@ -400,14 +402,20 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
                                            .desktop = desktopName(desktop, isWayland)};
         m_settingsWindow = new SettingsWindow(sources, *m_retention, m_window->icons(), m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
         m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_settingsWindow, &SettingsWindow::helpWanted, this, &ClipApp::openHelp);
     }
     if (page)
         m_settingsWindow->showPage(*page);
-    m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
-    m_settingsWindow->show();
-    if (!bringOnGnome(*m_settingsWindow, false)) {
-        m_settingsWindow->raise();
-        m_settingsWindow->activateWindow();
+    showInFront(*m_settingsWindow);
+}
+
+void ClipApp::showInFront(QWidget& window)
+{
+    window.setWindowState(window.windowState() & ~Qt::WindowMinimized);
+    window.show();
+    if (!bringOnGnome(window, false)) {
+        window.raise();
+        window.activateWindow();
     }
 }
 
@@ -438,15 +446,16 @@ void ClipApp::updateHelp()
 
 void ClipApp::openHelp(const QString& part)
 {
-    if (!m_hotkeys)
+    if (!m_hotkeys || isForNext(Show::Window)) // the help cannot be asked for at the start
         return;
+    dropFirst();
     if (!m_helpWindow) {
         m_helpWindow = new HelpWindow(helpFacts(), m_scheme, m_wording);
         m_helpWindow->setAttribute(Qt::WA_DeleteOnClose);
     }
     if (!part.isEmpty())
         m_helpWindow->showPart(part);
-    m_helpWindow->show();
+    showInFront(*m_helpWindow);
 }
 
 void ClipApp::toggleQuick(const QString& token)
@@ -617,6 +626,8 @@ void ClipApp::quit()
         m_tray->hide();
     if (m_settingsWindow)
         m_settingsWindow->close();
+    if (m_helpWindow)
+        m_helpWindow->close();
     m_window->close();
     m_quick->dismiss();
     m_recording->finish(5'000);

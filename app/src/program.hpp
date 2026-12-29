@@ -93,6 +93,7 @@ private:
     void makeQuick(); // the small window, and everything that is connected to it
     void renewQuick(); // if it was made for other settings and has nothing to do
     void sendRules(); // to the recording
+    void showInFront(QWidget& window); // one that Clip has opened itself
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     void turnPause();

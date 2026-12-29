@@ -104,6 +104,7 @@ signals:
     void closed();
     void quitWanted();
     void settingsWanted(clip::app::SettingsPage page = SettingsPage::General);
+    void helpWanted(const QString& part = {}); // one of app/help/ru.txt, else as ClipApp::openHelp()
 
 protected:
     bool event(QEvent* event) override;

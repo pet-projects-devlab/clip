@@ -31,6 +31,7 @@ public:
 
 signals:
     void closed();
+    void helpWanted(const QString& part); // the one that fits the page
 
 protected:
     void showEvent(QShowEvent* event) override;
