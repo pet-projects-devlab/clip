@@ -30,7 +30,8 @@ case $ID in
     update_to() { install_bare "$1"; }
     remove_clip() { zypper remove clip; }
     install_desktop() { zypper install --no-recommends kwin6 wl-clipboard sqlite3 dbus-1-daemon util-linux shadow; }
-    install_gnome() { zypper install --no-recommends gnome-shell xwayland gjs Mesa-dri dbus-1-daemon sqlite3 glib2-tools util-linux shadow; }
+    # The fonts are only recommended there, and GNOME Shell crashes at its start when the system has none.
+    install_gnome() { zypper install --no-recommends gnome-shell dejavu-fonts xwayland gjs Mesa-dri dbus-1-daemon sqlite3 glib2-tools util-linux shadow; }
     ;;
 esac
 gnome_version() { rpm -q --qf '%{VERSION}' gnome-shell; }
