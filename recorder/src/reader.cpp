@@ -513,6 +513,8 @@ void Reader::read(const Change& change, const QDateTime& copiedAt, const Welcome
         m_hasFailed = false;
         m_known.fingerprint = fingerprintOf(offer.names);
         m_known.keptOut = true;
+        if (m_changes == m_changesBefore)
+            m_isRefillUnread = isKlippers && !m_areRefillsRead;
         if (change.changes == 1 && m_changes == m_changesBefore) {
             m_refilled = beforeEmptied;
             m_refillNames = offer.names;

@@ -452,6 +452,20 @@ TEST_CASE("Refill with an earlier copy stays out")
     }
 }
 
+TEST_CASE("Refill that the recorder finds at its start")
+{
+    MadeReading reading(MadeReading::Later);
+    const bool areRead = GENERATE(false, true);
+    reading.reader.setRules({.excluded = {secret}, .areRefillsRead = areRead});
+    reading.clipboard.copy({{refillMark, ""}, {"text/plain", "hunter2"}}, {.present = true});
+    reading.reader.begin({});
+    const PresentCopy present = reading.presentCopy();
+    CHECK(present.copy == 0);
+    CHECK(present.isRefillUnread == !areRead); // so that "paste without formatting" can say why it refuses
+    CHECK(reading.clipboard.requests.isEmpty());
+    CHECK(reading.entries.isEmpty());
+}
+
 TEST_CASE("Early copy that nobody looked at")
 {
     // Klipper can have kept it, and puts it back later.
