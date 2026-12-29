@@ -214,7 +214,7 @@ void QuickWindow::layOut()
     }
 
     const int around = 2 * shadow;
-    const int width = std::min(px(580) + around, screen.width());
+    int width = std::min(px(580) + around, screen.width());
     for (QWidget* hint : m_hints) {
         hint->layout()->invalidate(); // else its size from before the last text counts
         hint->updateGeometry();
@@ -226,6 +226,8 @@ void QuickWindow::layOut()
     };
     if (!fits())
         columns->setSpacing(px(6)); // the longest words need it
+    if (const int missing = columns->sizeHint().width() - (width - around - 2); missing > 0 && missing <= px(20))
+        width = std::min(width + missing, screen.width()); // in some sizes letters are a little wider than their share
     for (QWidget* hint : m_hints) {
         if (fits())
             break;

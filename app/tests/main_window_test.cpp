@@ -290,7 +290,7 @@ TEST_CASE("Nothing is cut off with a large font in a small window")
     test.open();
     test.window->resize(test.window->minimumSize());
     QTest::qWait(300);
-    CHECK(cutOff(*test.window, test.child("fileView")) == QStringList());
+    CHECK(cutOffInMain(*test.window) == QStringList());
 }
 
 TEST_CASE("Enter without a target copies")

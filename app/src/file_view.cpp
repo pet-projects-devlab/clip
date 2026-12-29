@@ -368,7 +368,13 @@ QSize FileList::sizeHint() const
 
 QSize FileList::minimumSizeHint() const
 {
-    return {1, std::min(m_model->rowCount(), 2) * rowHeight()};
+    return {1, (m_isWhole ? m_model->rowCount() : std::min(m_model->rowCount(), 2)) * rowHeight()};
+}
+
+void FileList::setWhole(bool isWhole)
+{
+    if (std::exchange(m_isWhole, isWhole) != isWhole)
+        updateGeometry();
 }
 
 void FileList::fitHeight()
@@ -473,6 +479,12 @@ std::optional<FileDetails> FileView::chosen() const
 {
     const int row = m_list->isHidden() ? 0 : m_list->currentIndex().row();
     return row >= 0 && row < m_files.size() ? std::optional(m_files[row]) : std::nullopt;
+}
+
+void FileView::setWhole(bool isWhole)
+{
+    m_list->setWhole(isWhole);
+    setVerticalScrollBarPolicy(isWhole ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
 }
 
 QWidget* FileView::buildRow(const Text& meaning, QWidget* value)

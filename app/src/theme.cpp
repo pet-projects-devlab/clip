@@ -83,7 +83,8 @@ double factorOf(TextSize size)
 
 Look::Look(bool dark, const QFont& desktopFont, TextSize size)
     : m_dark(dark), m_colours(&coloursOf(dark)), m_font(desktopFont),
-      m_scale(std::max(QFontInfo(desktopFont).pixelSize(), 8) / 15.0 * factorOf(size))
+      // Whole pixels, so that spaces and windows grow exactly as the text does and every size is one that a desktop can ask for too.
+      m_scale(qRound(std::max(QFontInfo(desktopFont).pixelSize(), 8) * factorOf(size)) / 15.0)
 {
 }
 

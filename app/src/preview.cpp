@@ -7,7 +7,10 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QGridLayout>
+#include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QScrollBar>
+#include <QtMath>
 
 namespace clip::app {
 
@@ -42,7 +45,7 @@ std::unique_ptr<QTextDocument> emptyDocument(const Look& look)
 } // namespace
 
 PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* parent)
-    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()),
+    : Area(&Colours::win, parent), m_wording(wording), m_look(false, QApplication::font()), m_scroll(new QScrollArea), m_upper(new QWidget),
       m_programIcon(new ProgramSymbol(QStringLiteral("programIcon"), icons, 28)),
       m_pictureProgramIcon(new ProgramSymbol(QStringLiteral("pictureProgramIcon"), icons, 16)), m_heading(new QWidget),
       m_title(new Label(QStringLiteral("previewTitle"), 16, &Colours::ink, QFont::DemiBold)),
@@ -58,8 +61,17 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
       m_open(new Button(Button::Kind::Normal, QStringLiteral("openFile"))),
       m_showInFolder(new Button(Button::Kind::Normal, QStringLiteral("showFile")))
 {
-    auto* rows = new QVBoxLayout(this);
-    setMeasures(rows, {20, 16, 20, 16}, 12);
+    auto* all = new QVBoxLayout(this);
+    setMeasures(all, {20, 16, 20, 16}, 12);
+    auto* rows = new QVBoxLayout(m_upper);
+    setMeasures(rows, {}, 12);
+    m_scroll->setObjectName(QStringLiteral("previewScroll"));
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setFocusPolicy(Qt::NoFocus);
+    m_scroll->setProperty(FocusRing::wanted, true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setLeastSize(m_scroll, 0, 60);
     setLeastSize(this, 404, 0); // the four buttons for files need two rows then
 
     // A long name must not make the pane wider.
@@ -101,6 +113,16 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     rows->addWidget(m_files, 1);
     rows->addWidget(m_note);
     rows->addStretch(0);
+    m_scroll->setWidget(m_upper);
+    for (QWidget* widget : {m_upper, m_scroll->viewport()})
+        widget->setAutoFillBackground(false); // both stand on the ground of the pane
+    all->addWidget(m_scroll, 1);
+    m_upper->installEventFilter(this);
+    m_scroll->installEventFilter(this);
+    m_text->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this, &PreviewPane::revealFocus);
+    connect(m_text, &QTextEdit::cursorPositionChanged, this, &PreviewPane::revealFocus);
+    connect(findChild<FileList*>()->selectionModel(), &QItemSelectionModel::currentChanged, this, &PreviewPane::revealFocus);
 
     setKeys(QStringLiteral("Enter"), QStringLiteral("Shift+Enter"));
     m_copyPlain->hide();
@@ -118,10 +140,11 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     setMeasures(buttons, {}, 10);
     for (Button* button : {m_copy, m_copyPlain, m_save, m_copyPath, m_open, m_showInFolder})
         buttons->addWidget(button);
-    rows->addLayout(buttons);
+    all->addLayout(buttons);
     m_note->hide();
     hideOthers(EntryType::Text);
     m_wording.keep(this, [this] {
+        m_scroll->setAccessibleName(m_wording(text::preview));
         m_delete->setToolTip(m_wording(text::remove) + QStringLiteral(" (Del)"));
         m_delete->setAccessibleName(m_wording(text::remove));
         m_text->setAccessibleName(m_wording(text::kindText));
@@ -217,6 +240,95 @@ void PreviewPane::setLook(const Look& look)
 {
     Area::setLook(look);
     m_look = look;
+    fit();
+}
+
+bool PreviewPane::eventFilter(QObject* watched, QEvent* event)
+{
+    if ((watched == m_scroll && event->type() == QEvent::Resize) || (watched == m_upper && event->type() == QEvent::LayoutRequest))
+        fit();
+    if (watched == m_text && m_isLow && event->type() == QEvent::KeyPress) {
+        // The text would take its whole height for a page.
+        const auto* key = static_cast<QKeyEvent*>(event);
+        const bool isDown = key->key() == Qt::Key_PageDown;
+        if ((isDown || key->key() == Qt::Key_PageUp) && key->modifiers() == Qt::NoModifier) {
+            m_scroll->verticalScrollBar()->triggerAction(isDown ? QAbstractSlider::SliderPageStepAdd : QAbstractSlider::SliderPageStepSub);
+            return true;
+        }
+    }
+    return Area::eventFilter(watched, event);
+}
+
+void PreviewPane::startAtTop(std::optional<qint64> id)
+{
+    if (std::exchange(m_shownId, id) != id)
+        m_scroll->verticalScrollBar()->setValue(0);
+}
+
+void PreviewPane::setLeastHeights(int text, int files)
+{
+    for (const auto& [widget, height] : {std::pair<QWidget*, int>(m_frame, text), std::pair<QWidget*, int>(m_files, files)}) {
+        if (widget->minimumHeight() != height)
+            widget->setMinimumHeight(height);
+    }
+}
+
+// In a low window the picture gets smaller first, then its details go. If that is not enough, everything above the
+// buttons scrolls as one, at the height that it needs.
+void PreviewPane::fit()
+{
+    auto* const rows = static_cast<QBoxLayout*>(m_upper->layout());
+    const int leastText = m_look.px(66), leastFiles = m_look.px(48), room = m_scroll->height(), width = m_scroll->width();
+    const bool isPicture = !m_picture->isHidden(), isText = !m_frame->isHidden(), isFiles = !m_files->isHidden();
+    const int details = isPicture ? m_pictureDetails->minimumSizeHint().height() + rows->spacing() : 0;
+    // What is needed at least, whatever the state is now.
+    const int needed = rows->minimumHeightForWidth(width) - (isPicture && !m_pictureDetails->isHidden() ? details : 0)
+        - (isText ? m_frame->minimumHeight() - leastText : 0) - (isFiles ? m_files->minimumHeight() - leastFiles : 0);
+    if (isPicture)
+        m_pictureDetails->setVisible(room >= needed + details);
+    m_isLow = room < needed;
+    m_files->setWhole(m_isLow);
+    m_text->setVerticalScrollBarPolicy(m_isLow ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    m_scroll->setVerticalScrollBarPolicy(m_isLow ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+    m_scroll->setFocusPolicy(m_isLow && !isText ? Qt::StrongFocus : Qt::NoFocus); // the text is a stop for the keyboard itself
+    if (!m_isLow) {
+        setLeastHeights(leastText, leastFiles);
+        m_upper->resize(width, room);
+        return;
+    }
+    const int inside = width - m_scroll->verticalScrollBar()->sizeHint().width();
+    if (isText) { // it breaks its lines for the new width first
+        m_upper->resize(inside, m_upper->height());
+        rows->activate();
+        m_frame->layout()->activate();
+    }
+    const QScrollBar* across = m_text->horizontalScrollBar();
+    const int text = qCeil(m_text->document()->size().height()) + (across->maximum() > 0 ? across->sizeHint().height() : 0)
+        + 2 * m_frame->layout()->contentsMargins().top();
+    setLeastHeights(isText ? std::max(text, leastText) : leastText, isFiles ? std::max(m_files->heightFor(inside), leastFiles) : leastFiles);
+    m_upper->resize(inside, rows->minimumHeightForWidth(inside));
+}
+
+void PreviewPane::reveal(const QRect& area)
+{
+    QScrollBar* const bar = m_scroll->verticalScrollBar();
+    const int top = bar->value(), room = m_scroll->viewport()->height();
+    const QRect wanted = area.adjusted(0, -m_look.px(4), 0, m_look.px(4)); // with its ring
+    if (wanted.height() > room ? wanted.bottom() < top || wanted.top() > top + room : wanted.top() < top)
+        bar->setValue(wanted.top());
+    else if (wanted.height() <= room && wanted.bottom() >= top + room)
+        bar->setValue(wanted.bottom() + 1 - room);
+}
+
+void PreviewPane::revealFocus()
+{
+    const QWidget* focused = QApplication::focusWidget();
+    if (!m_isLow || !focused || !m_upper->isAncestorOf(focused))
+        return;
+    const auto* list = qobject_cast<const FileList*>(focused);
+    const QWidget* inside = list ? list->viewport() : focused == m_text ? m_text->viewport() : focused;
+    const QRect area = list ? list->visualRect(list->currentIndex()) : focused == m_text ? m_text->cursorRect() : focused->rect();
+    reveal(QRect(inside->mapTo(m_upper, area.topLeft()), area.size()));
 }
 
 void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
@@ -232,6 +344,7 @@ void PreviewPane::setDocument(std::unique_ptr<QTextDocument> document)
 void PreviewPane::show(const Entry& entry, const QString& words, QDate today, bool expectPicture)
 {
     const EntrySummary& summary = entry.summary;
+    startAtTop(summary.id);
     hideOthers(summary.type);
     QStringList details = originOf(summary, m_wording, today);
     QStringList notes;
@@ -303,6 +416,7 @@ void PreviewPane::showHeading(const EntrySummary& entry, const QStringList& deta
 
 void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 {
+    startAtTop(entry.id);
     setDocument(nullptr);
     hideOthers(EntryType::Text);
     showHeading(entry, originOf(entry, m_wording, today));
@@ -313,6 +427,7 @@ void PreviewPane::showUnread(const EntrySummary& entry, QDate today)
 
 void PreviewPane::clear()
 {
+    startAtTop({});
     setDocument(nullptr);
     hideOthers(EntryType::Text);
     m_title->clear();

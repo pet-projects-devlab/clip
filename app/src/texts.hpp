@@ -173,6 +173,7 @@ inline constexpr Text saveAs{u"Сохранить как…", u"Save as…"};
 inline constexpr Text open{u"Открыть", u"Open"};
 inline constexpr Text showInFolder{u"Показать в папке", u"Show in folder"};
 inline constexpr Text chooseFile{u"Выбрать файл…", u"Choose a file…"};
+inline constexpr Text preview{u"Просмотр", u"Preview"};
 inline constexpr Text showPreview{u"Показать просмотр", u"Show preview"};
 inline constexpr Text hidePreview{u"Скрыть просмотр", u"Hide preview"};
 inline constexpr Text copyPath{u"Копировать путь", u"Copy path"};

@@ -6,6 +6,8 @@
 #include <QAbstractButton>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 
 namespace clip::test {
 
@@ -36,8 +38,6 @@ inline QStringList cutOff(const QWidget& window, const QWidget* scrolling = null
             controls << widget;
     }
     QStringList wrong;
-    if (controls.size() < 9)
-        wrong << "too few controls";
     const auto name = [](const QWidget* widget) {
         const auto* label = qobject_cast<const QLabel*>(widget);
         return QString("%1 %2 \"%3\"").arg(QString::fromLatin1(widget->metaObject()->className()), widget->objectName(), label ? label->text().left(40) : widget->accessibleName());
@@ -89,6 +89,16 @@ inline void checkLook(QWidget* window)
         CAPTURE(place.x(), place.y(), place.width(), place.height(), parent->width(), parent->height(), window->width(), window->height());
         CHECK(parent->rect().contains(place));
     }
+}
+
+// The same for the main window, whose preview scrolls as one if it is too low.
+inline QStringList cutOffInMain(const QWidget& window)
+{
+    const auto* preview = window.findChild<const QScrollArea*>("previewScroll");
+    const auto* files = window.findChild<const QWidget*>("fileView");
+    if (preview->verticalScrollBar()->maximum() == 0)
+        return cutOff(window, files);
+    return cutOff(window, preview) + cutOff(*preview->widget(), files);
 }
 
 } // namespace clip::test

@@ -21,7 +21,7 @@ PictureView::PictureView(const Wording& wording, QWidget* parent)
       m_symbol(new Symbol(Icon::Image, &Colours::mute, 36)), m_note(new Label(QStringLiteral("pictureNote"), 14, &Colours::mute))
 {
     setObjectName(QStringLiteral("picture"));
-    setLeastSize(this, 0, 110);
+    setLeastSize(this, 0, 40);
     auto* rows = new QVBoxLayout(this);
     setMeasures(rows, {16, 12, 16, 12}, 10);
     m_note->setAlignment(Qt::AlignCenter);

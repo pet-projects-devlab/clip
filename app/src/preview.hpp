@@ -6,6 +6,10 @@
 #include "program_icons.hpp"
 #include "wording.hpp"
 
+#include <QScrollArea>
+
+#include <optional>
+
 namespace clip::app {
 
 // Shows one entry: what it is, where it came from and what is in it.
@@ -34,6 +38,9 @@ public:
 
     void setLook(const Look& look) override;
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 signals:
     void copyWanted(bool plain);
     void pinWanted();
@@ -48,6 +55,11 @@ private:
     void showProgram(ProgramSymbol* symbol, const EntrySummary& entry);
     void showPictureDetails(const EntrySummary& entry);
     void hideOthers(EntryType type); // what belongs to other kinds of entries
+    void startAtTop(std::optional<qint64> id); // unless this entry is shown already
+    void fit();
+    void setLeastHeights(int text, int files);
+    void reveal(const QRect& area); // of m_upper
+    void revealFocus();
     void showHeading(const EntrySummary& entry, const QStringList& details);
     void setDocument(std::unique_ptr<QTextDocument> document);
     void mark(const QString& words);
@@ -55,6 +67,10 @@ private:
     const Wording m_wording;
     Look m_look;
     std::unique_ptr<QTextDocument> m_document;
+    QScrollArea* m_scroll; // everything above the buttons
+    QWidget* m_upper; // in it
+    bool m_isLow = false; // it scrolls as one; nothing in it scrolls by itself then
+    std::optional<qint64> m_shownId;
     ProgramSymbol* m_programIcon; // of a text
     ProgramSymbol* m_pictureProgramIcon;
     QWidget* m_heading;

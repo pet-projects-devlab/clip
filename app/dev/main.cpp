@@ -31,6 +31,7 @@ struct Options {
     QStringList added = {};
     bool isLarge = false; // the size of the history is invented too
     bool isAtHome = false; // the files of the sample are shown as if they were in the home folder
+    Appearance appearance = {};
 };
 
 // For the page "Общие": a desktop on which everything works.
@@ -48,8 +49,10 @@ public:
 // A window on its own new history.
 class Sample {
 public:
-    Sample(const Options& options, AppearanceSource& scheme, const Clock& clock) : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX")
+    Sample(const Options& options, AppearanceSource& scheme, const Clock& clock)
+        : m_folder(QDir::tempPath() + "/clip-sample-XXXXXX"), m_wording(options.language)
     {
+        scheme.choose(options.appearance);
         const QString path = m_folder.path() + "/clip/history.db", home = m_folder.path() + "/home", programs = m_folder.path() + "/programs";
         if (options.isAtHome)
             qputenv("HOME", home.toUtf8());
@@ -70,8 +73,15 @@ public:
         Outside outside;
         outside.markFolder = m_folder.path() + "/marks"; // not that of a real Clip
         outside.readPrograms = [programs] { return recorder::DesktopEntries::read({programs}, {}); };
-        m_window = std::make_unique<MainWindow>(*m_service, scheme, Wording(options.language), clock, MainWindow::Timings(), outside);
+        m_window = std::make_unique<MainWindow>(*m_service, scheme, m_wording, clock, MainWindow::Timings(), outside);
         m_settings = std::make_unique<Settings>(m_folder.path() + "/clip.conf");
+        m_settings->setAppearance(options.appearance);
+        QObject::connect(m_settings.get(), &Settings::changed, m_window.get(), [this, &scheme, system = options.language] {
+            const Appearance& now = m_settings->appearance();
+            m_wording.setLanguage(now.language == LanguageChoice::System ? system
+                                      : now.language == LanguageChoice::Russian ? Language::Russian : Language::English);
+            scheme.choose(now);
+        });
         Retention::Times times;
         times.wallMs = [clock] { return clock().toMSecsSinceEpoch(); };
         if (options.isLarge) {
@@ -80,12 +90,12 @@ public:
         }
         m_retention = std::make_unique<Retention>(*m_service, nullptr, *m_settings, times);
         m_window->attach(*m_retention);
-        QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, wording = Wording(options.language), clock](SettingsPage page) {
+        QObject::connect(m_window.get(), &MainWindow::settingsWanted, m_window.get(), [this, clock](SettingsPage page) {
             if (!m_page)
                 m_page = std::make_unique<SettingsWindow>(
                     GeneralPage::Sources{.settings = *m_settings, .autostart = *m_autostart, .hotkeys = m_hotkeys, .recording = nullptr, .paste = m_pasting,
                                          .isGnome = false, .isPlasmaWayland = true, .desktop = QStringLiteral("KDE Plasma, Wayland")},
-                    *m_retention, m_window->icons(), m_window->scheme(), wording, clock);
+                    *m_retention, m_window->icons(), m_window->scheme(), m_wording, clock);
             m_page->showPage(page);
             m_page->show();
             m_page->activateWindow();
@@ -108,6 +118,7 @@ public:
 
 private:
     QTemporaryDir m_folder; // goes last
+    Wording m_wording;
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<Settings> m_settings;
     std::unique_ptr<Autostart> m_autostart;
@@ -272,6 +283,9 @@ void takePictures(const QString& folder)
             saveWidget(sample.page(), "settings-history");
             emit sample.window().settingsWanted();
             saveWidget(sample.page(), "settings-general");
+            emit sample.window().settingsWanted(SettingsPage::Appearance);
+            saveWidget(sample.page(), "settings-appearance");
+            emit sample.window().settingsWanted(SettingsPage::General);
             for (int i = 0; i < 2; ++i) // it changes only files of the sample
                 sample.page()->findChild<QAbstractButton*>("autostart")->click();
             emit sample.window().settingsWanted(SettingsPage::History);
@@ -303,6 +317,15 @@ void takePictures(const QString& folder)
             sample.retention().clear(today);
             waitFor([&] { return sample.retention().erasingTrouble().has_value(); });
             saveWidget(sample.page(), "settings-waiting");
+        }
+        for (const auto& [name, appearance] : std::initializer_list<std::pair<const char*, Appearance>>{
+                 {"compact", {.density = Density::Compact}},
+                 {"without-details", {.hasRowDetails = false}},
+                 {"large", {.textSize = TextSize::Large}},
+                 {"without-preview", {.hasPreview = false}},
+             }) {
+            Sample sample({.isAtHome = true, .appearance = appearance}, scheme, day);
+            save(sample, name + ('-' + theme));
         }
         {
             Sample sample({.entries = 0}, scheme, day);
@@ -337,6 +360,10 @@ int main(int argc, char** argv)
         {"add-file", "Add an entry for this file or folder; may be given several times. The file is not opened.", "path"},
         {"theme", "Instead of the desktop's theme: light or dark.", "theme"},
         {"language", "Instead of the system's language: ru or en.", "language"},
+        {"text-size", "small, normal or large.", "size", "normal"},
+        {"density", "spacious or compact.", "density", "spacious"},
+        {"no-row-details", "Hide program and time in the rows."},
+        {"no-preview", "Hide the preview."},
         {"damaged", "Start with a damaged history."},
         {"screenshots", "Write pictures of the window into this folder and end.", "folder"},
     });
@@ -347,8 +374,12 @@ int main(int argc, char** argv)
     options.language = languageFor(parser.isSet("language") ? QStringList(parser.value("language")) : QLocale::system().uiLanguages());
     options.isDamaged = parser.isSet("damaged");
     options.added = parser.values("add-file");
-    const QString theme = parser.value("theme");
-    if (!isNumber || options.entries < 0 || !QStringList{"", "light", "dark"}.contains(theme))
+    const QString theme = parser.value("theme"), textSize = parser.value("text-size"), density = parser.value("density");
+    options.appearance = appearanceOf({{"textSize", textSize}, {"density", density}});
+    options.appearance.hasRowDetails = !parser.isSet("no-row-details");
+    options.appearance.hasPreview = !parser.isSet("no-preview");
+    if (!isNumber || options.entries < 0 || !QStringList{"", "light", "dark"}.contains(theme)
+        || !QStringList{"small", "normal", "large"}.contains(textSize) || !QStringList{"spacious", "compact"}.contains(density))
         parser.showHelp(64);
 
     if (parser.isSet("screenshots")) {

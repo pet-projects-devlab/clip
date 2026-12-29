@@ -4,9 +4,12 @@
 #include "words_shown.hpp"
 
 #include <QProcess>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTextEdit>
+#include <QWindow>
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -405,7 +408,10 @@ void checkEverySize(int fontSize)
                         test.view()->setCurrentIndex(test.list().index(row));
                         INFO("entry " << test.selected().toStdString());
                         REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
-                        checkFits(test.window.get(), leastWindowSize(test.scheme.look(), 800, 500, room), [&] { return cutOff(*test.window, test.child("fileView")); });
+                        checkFits(test.window.get(), leastWindowSize(test.scheme.look(), 800, 500, room), [&] { return cutOffInMain(*test.window); });
+                        // It scrolls only where the screen has no room for the window that large text needs.
+                        if (textSize != TextSize::Large || scale != 2)
+                            CHECK(eventually([&] { return test.child<QScrollArea>("previewScroll")->verticalScrollBar()->maximum() == 0; }, 1'000));
                     }
                     area = test.part<QScrollArea>("page");
                     checkFits(test.page.get(), leastWindowSize(test.scheme.look(), 760, 480, room), [&] {
@@ -473,4 +479,121 @@ exec "$1" "Nothing is cut off in any size")";
         CHECK(process->exitStatus() == QProcess::NormalExit);
         CHECK(process->exitCode() == 0);
     }
+}
+
+namespace {
+
+// The bars in the preview that can be moved up and down.
+QStringList barsIn(const QScrollArea* preview)
+{
+    QStringList result;
+    for (const QScrollBar* bar : preview->findChildren<QScrollBar*>()) {
+        if (bar->orientation() == Qt::Vertical && bar->isVisible() && bar->maximum() > 0)
+            result << bar->parentWidget()->parentWidget()->objectName();
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Preview that is too low scrolls as one")
+{
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    AppearanceTest test;
+    test.outside.lookUp = [](const QByteArray&) { return FileFacts{FileFacts::Found::Yes, false, 123'456'789, 1'800'000'000'000}; };
+    QStringList lines;
+    for (int i = 0; i < 200; ++i)
+        lines << QString("line %1").arg(i);
+    prepare(test.file, [&](HistoryStore& store) {
+        fillWithEachKind(store);
+        QList<FileDetails> files;
+        for (int i = 0; i < 30; ++i)
+            files << FileDetails{"file:///home/u/" + QByteArray::number(i) + ".txt", false, 1'000, 1'000};
+        REQUIRE(store.add(fileCopy(files)));
+        REQUIRE(store.add(formattedCopy(lines.join('\n'), "<p>" + lines.join("</p><p>").toUtf8() + "</p>")));
+    });
+    test.scheme.choose({.textSize = TextSize::Large});
+    test.open();
+    const auto* preview = test.child<QScrollArea>("previewScroll");
+    QScrollBar* const bar = preview->verticalScrollBar();
+    const auto choose = [&](int row) {
+        test.view()->setCurrentIndex(test.list().index(row));
+        REQUIRE(eventually([&] { return test.window->isPreviewUpToDate(); }));
+        QTest::qWait(50);
+    };
+    const auto isInView = [&](const QWidget* widget) {
+        return preview->viewport()->rect().contains(QRect(widget->mapTo(preview->viewport(), QPoint()), widget->size()));
+    };
+    REQUIRE(test.list().rowCount() == 6);
+    constexpr int longText = 0, manyFiles = 1, oneFile = 3;
+
+    // With enough room each scrolls by itself, as ever.
+    for (const auto& [row, name] : {std::pair(longText, "previewText"), std::pair(manyFiles, "fileList")}) {
+        choose(row);
+        CHECK(barsIn(preview) == QStringList{name});
+        CHECK(bar->maximum() == 0);
+    }
+
+    test.window->setMinimumSize(900, 490);
+    test.window->resize(900, 490);
+    REQUIRE(eventually([&] { return test.window->size() == QSize(900, 490); }));
+    for (int row = 0; row < 6; ++row) {
+        INFO("row " << row);
+        choose(row);
+        CHECK(cutOffInMain(*test.window) == QStringList());
+        CHECK(barsIn(preview).size() <= 1);
+        CHECK((bar->maximum() == 0 || barsIn(preview) == QStringList{"previewScroll"}));
+        CHECK(bar->value() == 0);
+        bar->setValue(bar->maximum()); // the next one begins at the top all the same
+    }
+
+    // The wheel over the text moves all of it, and so do the keys in it.
+    choose(longText);
+    REQUIRE(bar->maximum() > 1'000);
+    auto* text = test.child<QTextEdit>("previewText");
+    // As from a real mouse, because only then it goes on to what is around the text.
+    const QPoint place = preview->viewport()->mapTo(test.window.get(), preview->viewport()->rect().center() + QPoint(0, 40));
+    REQUIRE(text->isAncestorOf(test.window->childAt(place)));
+    QTest::wheelEvent(test.window->windowHandle(), place, {0, -120});
+    CHECK(eventually([&] { return bar->value() > 0; }));
+    CHECK(text->verticalScrollBar()->value() == 0);
+    text->setFocus();
+    bar->setValue(0);
+    test.press(Qt::Key_PageDown);
+    CHECK(bar->value() == bar->pageStep());
+    test.press(Qt::Key_End, Qt::ControlModifier);
+    CHECK(bar->value() > bar->maximum() - preview->height());
+    // Tab brings back what is out of view.
+    for (int i = 0; i < 40 && QApplication::focusWidget()->objectName() != u"pin"; ++i)
+        test.press(Qt::Key_Tab);
+    REQUIRE(QApplication::focusWidget()->objectName() == u"pin");
+    CHECK(isInView(test.child("pin")));
+    CHECK(isInView(test.child("delete")));
+
+    // The arrows in the list of files keep the chosen one in view.
+    choose(manyFiles);
+    auto* files = test.child<FileList>("fileList");
+    files->setFocus();
+    for (int i = 0; i < 29; ++i)
+        test.press(Qt::Key_Down);
+    CHECK(files->currentIndex().row() == 29);
+    const QRect chosen = files->visualRect(files->currentIndex());
+    CHECK(preview->viewport()->rect().contains(QRect(files->viewport()->mapTo(preview->viewport(), chosen.topLeft()), chosen.size())));
+
+    // What cannot be moved by its own keys has a stop for them.
+    choose(oneFile);
+    REQUIRE(bar->maximum() > 0);
+    test.child<QScrollArea>("previewScroll")->setFocus(Qt::TabFocusReason);
+    REQUIRE(QApplication::focusWidget() == preview);
+    test.press(Qt::Key_End);
+    test.press(Qt::Key_PageDown);
+    CHECK(bar->value() > 0);
+
+    test.window->resize(1'150, 750);
+    CHECK(eventually([&] { return bar->maximum() == 0; }));
+    CHECK(preview->focusPolicy() == Qt::NoFocus);
 }
