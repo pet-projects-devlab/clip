@@ -3,6 +3,8 @@
 #include "entry_copy.hpp"
 #include "offered_entry.hpp"
 
+#include "version.hpp"
+
 #include <QApplication>
 #include <QBoxLayout>
 #include <QClipboard>
@@ -474,7 +476,8 @@ void MainWindow::showPasting()
         return;
     showHint();
     if (m_desktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalTold, true))
-        m_notices->show(Notices::Kind::PasteRefused, [this] { return m_wording(text::pasteRefused); });
+        m_notices->show(Notices::Kind::PasteRefused, [this] { return m_wording(text::pasteRefused); },
+                        {&text::more, {}, [this] { emit helpWanted(QStringLiteral("not-pasted")); }});
 }
 
 void MainWindow::showHotkeys()
@@ -601,7 +604,8 @@ void MainWindow::showRecording()
     if (reportText(report, m_wording).isEmpty())
         m_notices->hide(Notices::Kind::Unrecorded);
     else
-        m_notices->show(Notices::Kind::Unrecorded, [this, report] { return reportText(report, m_wording); });
+        m_notices->show(Notices::Kind::Unrecorded, [this, report] { return reportText(report, m_wording); },
+                        {&text::more, {}, [this] { emit helpWanted(QStringLiteral("not-recorded")); }});
     if (report.loop)
         m_notices->show(Notices::Kind::CopiedTooOften, [this] { return m_wording(text::copiedTooOften); });
     else
@@ -620,6 +624,13 @@ void MainWindow::openMenu()
     settings->setObjectName(QStringLiteral("settings"));
     settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
     connect(settings, &QAction::triggered, this, [this] { emit settingsWanted(); }, Qt::QueuedConnection); // after the menu has gone
+    QAction* help = menu->addAction(m_wording(text::help));
+    help->setObjectName(QStringLiteral("help"));
+    help->setShortcut(Qt::Key_F1); // like the others
+    connect(help, &QAction::triggered, this, [this] { emit helpWanted(); }, Qt::QueuedConnection);
+    QAction* about = menu->addAction(m_wording(text::aboutClip, QString::fromLatin1(handover::version)));
+    about->setObjectName(QStringLiteral("about"));
+    connect(about, &QAction::triggered, this, [this] { emit helpWanted(QStringLiteral("about")); }, Qt::QueuedConnection);
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
@@ -1697,6 +1708,10 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
         case Qt::Key_Enter:
             if (!event->isAutoRepeat())
                 choose(false);
+            return true;
+        case Qt::Key_F1:
+            if (!event->isAutoRepeat())
+                emit helpWanted();
             return true;
         case Qt::Key_F9:
             if (!event->isAutoRepeat())

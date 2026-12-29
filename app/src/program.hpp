@@ -1,5 +1,6 @@
 #pragma once
 
+#include "help_window.hpp"
 #include "hotkeys.hpp"
 #include "main_window.hpp"
 #include "notification.hpp"
@@ -50,6 +51,7 @@ public:
     Recording& recording() { return *m_recording; }
     Retention& retention() { return *m_retention; } // while it runs
     SettingsWindow* settingsWindow() const { return m_settingsWindow; }
+    HelpWindow* helpWindow() const { return m_helpWindow; }
 
     // Whether the user is doing something with Clip, or Clip something for the user, that another version could not go on
     // with. A new window or dialog belongs here too.
@@ -66,6 +68,7 @@ public:
     // Called by a further start.
     void activate(const QString& token);
     void openSettings(const QString& token = {}, std::optional<SettingsPage> page = {}); // else the one that it shows
+    void openHelp(const QString& part = {}); // else the one that it shows, or the first
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
     void pastePlain(); // what is on the clipboard; on GNOME it only tells that this cannot be done
@@ -84,10 +87,13 @@ private:
     void openFromTray();
     void applyGeneral(); // the settings of that page
     void applyAppearance();
+    HelpFacts helpFacts() const;
+    void updateHelp(); // if something has changed of what it says
     void speak(Language language);
     void makeQuick(); // the small window, and everything that is connected to it
     void renewQuick(); // if it was made for other settings and has nothing to do
     void sendRules(); // to the recording
+    void showInFront(QWidget& window); // one that Clip has opened itself
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
     void turnPause();
@@ -125,6 +131,7 @@ private:
     std::unique_ptr<Retention> m_retention;
     const Autostart m_autostart = Autostart::ofSession();
     QPointer<SettingsWindow> m_settingsWindow;
+    QPointer<HelpWindow> m_helpWindow;
     std::unique_ptr<Tray> m_tray; // while it runs
     std::unique_ptr<TroubleNotification> m_notification;
     std::unique_ptr<Hotkeys> m_hotkeys;

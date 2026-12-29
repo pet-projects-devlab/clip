@@ -178,10 +178,28 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
     emit closed();
 }
 
+namespace {
+
+QString helpFor(SettingsPage page)
+{
+    switch (page) {
+    case SettingsPage::General: return QStringLiteral("paste");
+    case SettingsPage::History: return QStringLiteral("storage");
+    case SettingsPage::Hotkeys: return QStringLiteral("keys");
+    case SettingsPage::Privacy: return QStringLiteral("passwords");
+    case SettingsPage::Appearance: return QStringLiteral("start");
+    }
+    return {};
+}
+
+} // namespace
+
 void SettingsWindow::keyPressEvent(QKeyEvent* event)
 {
     if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier)
         close();
+    else if (event->key() == Qt::Key_F1 && event->modifiers() == Qt::NoModifier && !event->isAutoRepeat())
+        emit helpWanted(helpFor(m_shown));
     else
         QWidget::keyPressEvent(event);
 }

@@ -38,6 +38,9 @@ add_library(clip_app STATIC
     src/entry_list.cpp
     src/entry_menu.cpp
     src/excluded_programs.cpp
+    src/help_document.cpp
+    src/help_text.cpp
+    src/help_window.cpp
     src/history_service.cpp
     src/hotkey_field.cpp
     src/hotkeys_page.cpp
@@ -110,6 +113,21 @@ endforeach()
 file(GLOB CLIP_ICONS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} resources/icons/*.svg)
 set_source_files_properties(data/org.clip.Clip.svg PROPERTIES QT_RESOURCE_ALIAS icons/program.svg)
 qt_add_resources(clip_app clip_icons PREFIX /clip BASE resources FILES ${CLIP_ICONS} data/org.clip.Clip.svg)
+qt_add_resources(clip_app clip_help PREFIX /clip FILES help/ru.txt help/en.txt)
+
+# The help names the versions of GNOME for which the extension was made.
+set(metadata ${PROJECT_SOURCE_DIR}/gnome/extension/metadata.json.in)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${metadata})
+file(READ ${metadata} metadata)
+string(JSON count LENGTH ${metadata} shell-version)
+math(EXPR last "${count} - 1")
+set(gnome_versions)
+foreach(index RANGE ${last})
+    string(JSON gnome_version GET ${metadata} shell-version ${index})
+    list(APPEND gnome_versions ${gnome_version})
+endforeach()
+list(JOIN gnome_versions " " gnome_versions)
+set_source_files_properties(src/help_text.cpp PROPERTIES COMPILE_DEFINITIONS "CLIP_GNOME_VERSIONS=\"${gnome_versions}\"")
 
 add_executable(clip src/main.cpp src/self_check.cpp)
 target_link_libraries(clip PRIVATE clip_app clip_warnings)

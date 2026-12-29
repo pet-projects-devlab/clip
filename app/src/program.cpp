@@ -1,5 +1,7 @@
 #include "program.hpp"
 #include "gnome_desktop.hpp"
+#include "history_page.hpp"
+#include "hotkey_rules.hpp"
 #include "paste_gnome.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
@@ -8,6 +10,7 @@
 #include "recording_text.hpp"
 
 #include "process.hpp"
+#include "version.hpp"
 
 #include <KWindowSystem>
 #include <KX11Extras>
@@ -162,6 +165,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_pasteDesktop.get(), &PasteDesktop::changed, this, [this] {
         if (m_pasteDesktop->access() == PasteDesktop::Access::Refused && !std::exchange(m_isRefusalNoted, true))
             std::fputs("clip: KWin does not let Clip paste\n", stderr);
+        updateHelp();
     });
     connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
     m_window->icons().prepare();
@@ -178,6 +182,7 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
+    connect(m_window.get(), &MainWindow::helpWanted, this, &ClipApp::openHelp);
     // While the signal is sent the window is still visible.
     connect(m_window.get(), &MainWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
     makeQuick();
@@ -229,6 +234,7 @@ bool ClipApp::isWindowVisible() const
 bool ClipApp::isInUse() const
 {
     return m_window->isAtWork() || m_quick->isAtWork() || (m_settingsWindow && m_settingsWindow->isVisible())
+        || (m_helpWindow && m_helpWindow->isVisible())
         || QApplication::activeModalWidget() || QApplication::activePopupWidget() || m_paste->isBusy() || (m_plain && m_plain->isAtWork())
         || m_recording->isAtWork() || (m_retention && (m_retention->isDeletingAll() || m_retention->isOverwriting()))
         // What Clip offers goes with it. The first question does not see an entry that was offered without the keyboard.
@@ -269,6 +275,7 @@ void ClipApp::endNow()
 ClipApp::~ClipApp()
 {
     m_takeOver.reset();
+    delete m_helpWindow.data();
     delete m_settingsWindow.data(); // it uses the hotkeys
     m_hotkeys.reset();
     m_retention.reset();
@@ -327,6 +334,8 @@ ClipApp::Start ClipApp::start(Show show)
             m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get(), *m_settings);
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
+            connect(m_hotkeys.get(), &Hotkeys::changed, this, &ClipApp::updateHelp);
+            connect(m_settings.get(), &Settings::changed, this, &ClipApp::updateHelp); // the language has been changed before
             m_window->openHistory();
             watchForUpdate();
             openFirst(show);
@@ -393,15 +402,60 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
                                            .desktop = desktopName(desktop, isWayland)};
         m_settingsWindow = new SettingsWindow(sources, *m_retention, m_window->icons(), m_scheme, m_wording, [] { return QDateTime::currentDateTime(); });
         m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_settingsWindow, &SettingsWindow::helpWanted, this, &ClipApp::openHelp);
     }
     if (page)
         m_settingsWindow->showPage(*page);
-    m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
-    m_settingsWindow->show();
-    if (!bringOnGnome(*m_settingsWindow, false)) {
-        m_settingsWindow->raise();
-        m_settingsWindow->activateWindow();
+    showInFront(*m_settingsWindow);
+}
+
+void ClipApp::showInFront(QWidget& window)
+{
+    window.setWindowState(window.windowState() & ~Qt::WindowMinimized);
+    window.show();
+    if (!bringOnGnome(window, false)) {
+        window.raise();
+        window.activateWindow();
     }
+}
+
+HelpFacts ClipApp::helpFacts() const
+{
+    const bool isPlasma = qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE");
+    const auto keysOf = [this](Function function) { return hotkeyText(m_hotkeys->state(function).works); };
+    const Choosing choosing = m_settings->general().choosing;
+    const PasteDesktop::Access access = m_pasteDesktop->access();
+    return {.desktop = m_gnome               ? HelpDesktop::Gnome
+                : isPlasma                       ? HelpDesktop::Plasma
+                : KWindowSystem::isPlatformX11() ? HelpDesktop::X11
+                                                 : HelpDesktop::Other,
+            .quick = keysOf(Function::Quick), .history = keysOf(Function::History),
+            .plain = m_gnome ? QString() : keysOf(Function::Plain), .pause = keysOf(Function::Pause),
+            .enter = access == PasteDesktop::Access::None || access == PasteDesktop::Access::Refused ? HelpFacts::Enter::CannotPaste
+                : choosing.pastes                                                                    ? HelpFacts::Enter::Pastes
+                                                                                                     : HelpFacts::Enter::OnlyCopies,
+            .hasHotkeys = m_hotkeys->canBeSet(), .leavesFormatting = choosing.isPlain, .maxCopy = megabytes(m_wording, m_settings->maxCopyBytes()),
+            .gnomeVersions = gnomeVersions(m_wording), .version = QString::fromLatin1(handover::version)};
+}
+
+void ClipApp::updateHelp()
+{
+    if (m_helpWindow)
+        m_helpWindow->setFacts(helpFacts());
+}
+
+void ClipApp::openHelp(const QString& part)
+{
+    if (!m_hotkeys || isForNext(Show::Window)) // the help cannot be asked for at the start
+        return;
+    dropFirst();
+    if (!m_helpWindow) {
+        m_helpWindow = new HelpWindow(helpFacts(), m_scheme, m_wording);
+        m_helpWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    if (!part.isEmpty())
+        m_helpWindow->showPart(part);
+    showInFront(*m_helpWindow);
 }
 
 void ClipApp::toggleQuick(const QString& token)
@@ -572,6 +626,8 @@ void ClipApp::quit()
         m_tray->hide();
     if (m_settingsWindow)
         m_settingsWindow->close();
+    if (m_helpWindow)
+        m_helpWindow->close();
     m_window->close();
     m_quick->dismiss();
     m_recording->finish(5'000);

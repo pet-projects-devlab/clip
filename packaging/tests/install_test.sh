@@ -214,6 +214,23 @@ opensuse-leap 16.1 0.10.0-1.leap16.1 zypper|install|--allow-unsigned-rpm|--oldpa
 manjaro - 0.10.0-1 pacman|-U|FILE/clip-0.9.0-1-x86_64.pkg.tar.zst
 S
     ;;
+  "README is short")
+    # What one needs before Clip runs, and the way to the rest.
+    readme() {               # readme <language> <needed...> -- <limits that only the help has...>
+      tr -s ' \n' ' ' < "$(dirname "$script")/README-$1.txt.in" > "$root/said"; shift
+      while [ "$1" != -- ]; do says "$1"; shift; done
+      shift
+      for word; do says_not "$word"; done
+    }
+    readme ru "GNOME @GNOME@" "выйдите из системы и войдите снова, затем откройте Clip и нажмите «Включить расширение»" \
+      "не установите новую версию Clip" "История не зашифрована" "если его пометила программа или если он скопирован в исключённой программе" "семь известных менеджеров паролей исключены с самого начала" \
+      "поставьте Clip на паузу" "Всё остальное есть в справке: откройте Clip и нажмите F1." \
+      -- "МБ" "X11" "10 секунд" "Qt" "только путь"
+    readme en "GNOME @GNOME@" "log out and log in again, then open Clip and press \"Turn on the extension\"" \
+      "installed a new version of Clip" "The history is not encrypted" "if the program has marked it or if it is copied in an excluded program" "seven known password managers are excluded from the start" \
+      "pause Clip" "Everything else is in the help: open Clip and press F1." \
+      -- "MB" "X11" "10 seconds" "Qt" "only the path" ;;
+
   *) echo "no such test: ${1-}"; exit 1 ;;
 esac
 exit $failed

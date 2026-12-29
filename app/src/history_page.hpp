@@ -18,6 +18,9 @@ enum class ClearChoice { LastHour, Today, OlderThan30Days, OlderThanYear, Dates 
 // The entries that belong to it at this moment. The days are the user's local days, also those of 23 or 25 hours.
 HistoryStore::Range rangeFor(ClearChoice choice, const QDateTime& now, QDate firstDay = {}, QDate lastDay = {});
 
+// Of one copy, as the user reads it. The limit counts in 1024 x 1024 bytes, and nobody needs to know.
+QString megabytes(const Wording& wording, qint64 bytes);
+
 // How long and how much is kept, and how to get rid of it. It keeps nothing that has to outlast it.
 class HistoryPage : public QWidget, public Themed {
     Q_OBJECT

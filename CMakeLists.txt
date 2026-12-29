@@ -47,7 +47,7 @@ endif()
 if(BUILD_TESTING)
     # The script of the folder that is handed over.
     foreach(name IN ITEMS "Install and update with one command" "System without a package" "Damaged package file"
-            "Older than the installed version" "Steps left on GNOME" "GNOME version unknown to the extension" "Nobody answers")
+            "Older than the installed version" "Steps left on GNOME" "GNOME version unknown to the extension" "Nobody answers" "README is short")
         add_test(NAME "${name}" COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/install_test.sh "${name}")
     endforeach()
 endif()

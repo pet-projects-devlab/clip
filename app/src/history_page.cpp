@@ -181,13 +181,12 @@ void setValue(KeepRules& rules, int limit, std::optional<qint64> value)
     }
 }
 
-// Of one copy. The limit counts in 1024 x 1024 bytes, and nobody needs to know.
+} // namespace
+
 QString megabytes(const Wording& wording, qint64 bytes)
 {
     return wording.size(bytes / (1024 * 1024) * 1'000'000);
 }
-
-} // namespace
 
 QString HistoryPage::shown(Limit limit, std::optional<qint64> value) const
 {

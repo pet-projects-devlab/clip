@@ -1,4 +1,5 @@
 // The window of Clip with invented data in a temporary folder. It cannot reach a real history: it takes no path.
+#include "help_window.hpp"
 #include "main_window.hpp"
 #include "sample_data.hpp"
 #include "settings_window.hpp"
@@ -13,6 +14,8 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTextBrowser>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -207,14 +210,67 @@ QPixmap trayLooks()
     return sheet;
 }
 
+HelpFacts helpFacts(HelpDesktop desktop, const Wording& wording)
+{
+    return {.desktop = desktop, .quick = QStringLiteral("Ctrl+Alt+V"), .history = QStringLiteral("Ctrl+Alt+H"), .enter = HelpFacts::Enter::Pastes,
+            .hasHotkeys = true, .maxCopy = wording.size(64'000'000), .gnomeVersions = gnomeVersions(wording), .version = QStringLiteral("0.10.0")};
+}
+
+// The help as a window: on both desktops, with large text, and as small as it gets.
+void takeHelpPictures(const QString& folder, AppearanceSource& scheme, bool isDark)
+{
+    scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    QApplication::setPalette(paletteOf(scheme.look().colours())); // as the main window does it
+    const QString theme = isDark ? "dark" : "light";
+    for (const Language language : {Language::Russian, Language::English}) {
+        const Wording wording(language);
+        const QString suffix = '-' + theme + (language == Language::English ? "-english.png" : ".png");
+        struct Case { const char* name; HelpDesktop desktop; const char* part; TextSize size; bool isSmallest; };
+        for (const Case& c : {Case{"help-plasma", HelpDesktop::Plasma, "paste", TextSize::Normal, false}, Case{"help-gnome", HelpDesktop::Gnome, "gnome", TextSize::Normal, false},
+                              Case{"help-large", HelpDesktop::Plasma, "passwords", TextSize::Large, false}, Case{"help-smallest", HelpDesktop::Gnome, "keys", TextSize::Normal, true}}) {
+            scheme.choose({.textSize = c.size});
+            HelpWindow help(helpFacts(c.desktop, wording), scheme, wording);
+            help.showPart(QString::fromLatin1(c.part));
+            help.show();
+            if (c.isSmallest)
+                help.resize(help.minimumSize());
+            letPass(50);
+            if (!help.grab().save(folder + '/' + c.name + suffix))
+                std::exit(1);
+        }
+    }
+    scheme.choose({});
+
+    // Each part for all desktops, as tall as its text.
+    for (const Language language : {Language::Russian, Language::English}) {
+        const Wording wording(language);
+        HelpWindow help(helpFacts(HelpDesktop::Plasma, wording), scheme, wording);
+        help.findChild<QAbstractButton*>("forAllDesktops")->click();
+        help.show();
+        auto* text = help.findChild<QTextBrowser*>("text");
+        for (const HelpPart& part : builtInHelp(language).parts) {
+            help.showPart(part.id);
+            const int height = help.height();
+            help.resize(help.width(), height + text->verticalScrollBar()->maximum());
+            letPass(20);
+            if (!text->grab().save(folder + "/help-part-" + part.id + '-' + theme + (language == Language::English ? "-english.png" : ".png")))
+                std::exit(1);
+            help.resize(help.width(), height);
+        }
+    }
+}
+
+void useFontOfMockups()
+{
+    QFont font = QApplication::font();
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+}
+
 void takePictures(const QString& folder)
 {
     if (!trayLooks().save(folder + "/tray-looks.png"))
         std::exit(1);
-    // The text size and the day of the mockups.
-    QFont font = QApplication::font();
-    font.setPixelSize(15);
-    QApplication::setFont(font);
     const Clock day = [] { return QDateTime(QDate(2026, 12, 27), QTime(15, 0)); };
     AppearanceSource scheme;
     const auto ready = [&](Sample& sample) {
@@ -246,6 +302,7 @@ void takePictures(const QString& folder)
     for (const bool dark : {false, true}) {
         scheme.set(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
         const QString theme = dark ? "dark" : "light";
+        takeHelpPictures(folder, scheme, dark);
         {
             Sample sample({.isAtHome = true}, scheme, day);
             auto* search = sample.child<QLineEdit>("search");
@@ -398,7 +455,8 @@ int main(int argc, char** argv)
         {"no-row-details", "Hide program and time in the rows."},
         {"no-preview", "Hide the preview."},
         {"damaged", "Start with a damaged history."},
-        {"screenshots", "Write pictures of the window into this folder and end.", "folder"},
+        {"screenshots", "Write pictures of the windows into this folder and end.", "folder"},
+        {"help-screenshots", "The same, only of the help.", "folder"},
     });
     parser.process(app);
     bool isNumber = false;
@@ -415,6 +473,14 @@ int main(int argc, char** argv)
         || !QStringList{"small", "normal", "large"}.contains(textSize) || !QStringList{"spacious", "compact"}.contains(density))
         parser.showHelp(64);
 
+    if (parser.isSet("screenshots") || parser.isSet("help-screenshots"))
+        useFontOfMockups();
+    if (parser.isSet("help-screenshots")) {
+        AppearanceSource scheme;
+        for (const bool isDark : {false, true})
+            takeHelpPictures(parser.value("help-screenshots"), scheme, isDark);
+        return 0;
+    }
     if (parser.isSet("screenshots")) {
         takePictures(parser.value("screenshots"));
         return 0;
