@@ -25,7 +25,7 @@ set -uo pipefail
 SCRIPT=tools/package.sh
 . "$(dirname "$0")/laptop.sh" || exit 70
 
-MAINTAINER='Pet Projects <pet.projects@devlab.by>'
+MAINTAINER='Pet Projects DevLab <pet.projects@devlab.by>'
 PACKAGES='/packages/Пакеты для проверки'         # in the containers; 0.0.1/ and new/ hold one file each
 
 usage() { sed -n '2,/^set /{/^#/p}' "$0" >&2; exit 64; }
