@@ -3,6 +3,7 @@
 #include "choosing.hpp"
 #include "clip/history_store.hpp"
 #include "excluded_programs.hpp"
+#include "hotkeys.hpp"
 
 #include <QObject>
 #include <QSet>
@@ -42,6 +43,11 @@ public:
     const General& general() const { return m_general; }
     void setGeneral(const General& general);
 
+    // The combinations in sessions of X11 without Plasma and on GNOME, the same for both. What the file has but cannot be read
+    // or does not suit counts as the default, and stays there until the user changes it.
+    QKeySequence hotkey(Function function) const { return m_hotkeys.value(function, defaultHotkey(function)); }
+    void setHotkeys(const Combinations& combinations);
+
     // The programs from which nothing is recorded: the known password managers but those the user has removed, then the
     // user's own.
     QList<Exclusion> exclusions() const;
@@ -74,6 +80,7 @@ private:
     void save();
     void readGeneral(const QSettings& file);
     void writeGeneral(QSettings& file) const;
+    void readHotkeys(const QSettings& file);
     void change(); // saves and tells
 
     const QString m_path;
@@ -81,6 +88,8 @@ private:
     qint64 m_sizeTold = 0;
     General m_general;
     QSet<QString> m_knownGeneral; // its keys that the file had with a known word, or the user has set
+    Combinations m_hotkeys;
+    QSet<Function> m_changedHotkeys; // by the user, since the start
     QStringList m_removedManagers; // their keys, also those of a later version
     QList<Exclusion> m_programs;   // the user's own
     qint64 m_maxCopyBytes = 0;     // read() sets it

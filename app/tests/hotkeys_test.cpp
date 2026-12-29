@@ -342,13 +342,14 @@ TEST_CASE("Chosen combination is taken at the next login")
 
 TEST_CASE("Kept combination that does not suit")
 {
-    const QByteArray kept = "quickKeys=hello\nhistoryKeys=Ctrl+C\nplainKeys=\"Meta+A, Meta+B\"";
-    X11Test test("[hotkeys]\n" + kept + "\n");
+    const QByteArrayList kept{"quickKeys=hello", "historyKeys=Ctrl+C", "plainKeys=\"Meta+A, Meta+B\""};
+    X11Test test("[hotkeys]\n" + kept.join('\n') + "\n");
     for (const auto& [function, keys] : defaults.asKeyValueRange())
         CHECK(test.state(function) == HotkeyState{.works = keys, .wanted = keys});
     CHECK(takenText(*test.hotkeys, Wording(Language::Russian)).isEmpty());
     CHECK(test.changeTo({{Function::Pause, QKeySequence("Meta+P")}}).isEmpty());
-    CHECK(bytesOf(test.file.path()).contains(kept));
+    for (const QByteArray& line : kept)
+        CHECK(bytesOf(test.file.path()).split('\n').contains(line));
     CHECK(bytesOf(test.file.path()).contains("pauseKeys=Meta+P"));
     CHECK(test.changeTo({{Function::History, QKeySequence("Meta+H")}}).isEmpty());
     CHECK(bytesOf(test.file.path()).contains("quickKeys=hello\n"));

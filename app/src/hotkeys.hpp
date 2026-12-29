@@ -14,6 +14,7 @@
 namespace clip::app {
 
 class GnomeDesktop;
+class Settings;
 
 // What can be called from any program by a key combination, in the order of the settings page.
 enum class Function {
@@ -58,8 +59,8 @@ public:
     };
 
     // Those of this session. The start does not wait for the desktop: what works comes with changed(). `gnome`: in a
-    // session of GNOME on Wayland.
-    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording, GnomeDesktop* gnome);
+    // session of GNOME on Wayland. The settings keep the combinations where the desktop does not.
+    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording, GnomeDesktop* gnome, Settings& settings);
 
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;
@@ -84,6 +85,8 @@ protected:
     // Tries to give all functions these combinations, brings state() in line and answers with those that did not get theirs.
     // Touches only what differs. No two are the same, unless they have been so before. Without a way to do it, all are refused.
     virtual void apply(const Combinations& whole, Answered answered);
+    // What the user has got, where the desktop does not keep it.
+    virtual void keep(const Combinations&) {}
 
 private:
     struct Change {
@@ -114,7 +117,7 @@ using OwnersOf = std::function<QList<HotkeyOwner>(const QKeySequence&)>;
 QList<HotkeyOwner> ownersInPlasma(const QKeySequence& keys); // up to Plasma 6.3 one at most
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording, OwnersOf owners = ownersInPlasma);
-std::unique_ptr<Hotkeys> makeX11Hotkeys();
+std::unique_ptr<Hotkeys> makeX11Hotkeys(Settings& settings);
 std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, int againMs = 1'000);
 
 // What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.

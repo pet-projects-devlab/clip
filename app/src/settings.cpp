@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "hotkey_rules.hpp"
 
 #include <QDateTime>
 #include <QDir>
@@ -38,6 +39,18 @@ const QString programsKey = QStringLiteral("privacy/programs");
 const QString namelessToldKey = QStringLiteral("privacy/namelessTold");
 const QString nameKey = QStringLiteral("name");
 const QString idsKey = QStringLiteral("ids");
+
+// Beside them are the notes of the hotkeys on Plasma, which keeps the combinations itself.
+QString hotkeyKey(Function function)
+{
+    switch (function) {
+    case Function::Quick: return QStringLiteral("hotkeys/quickKeys");
+    case Function::History: return QStringLiteral("hotkeys/historyKeys");
+    case Function::Plain: return QStringLiteral("hotkeys/plainKeys");
+    case Function::Pause: return QStringLiteral("hotkeys/pauseKeys");
+    }
+    Q_UNREACHABLE_RETURN({});
+}
 
 std::optional<qint64> number(const QSettings& file, const QString& key, qint64 most)
 {
@@ -117,6 +130,7 @@ void Settings::read()
                 m_rules.bytes = *megabytes * megabyte;
             m_sizeTold = number(file, sizeToldKey, mostMegabytes).value_or(0) * megabyte;
             readGeneral(file);
+            readHotkeys(file);
             m_maxCopyBytes = number(file, maxCopyKey, mostCopyMegabytes).value_or(mostCopyMegabytes) * copyMegabyte;
             m_removedManagers = file.value(removedManagersKey).toStringList();
             m_programs = programsIn(file);
@@ -218,6 +232,28 @@ void Settings::writeGeneral(QSettings& file) const
         file.setValue(key, words.value(key));
 }
 
+void Settings::readHotkeys(const QSettings& file)
+{
+    for (const Function function : {Function::Quick, Function::History, Function::Plain, Function::Pause}) {
+        const QVariant value = file.value(hotkeyKey(function)); // a comma without quotes makes it a list
+        if (value.typeId() != QMetaType::QString)
+            continue;
+        const QString words = value.toString();
+        const QKeySequence keys = QKeySequence::fromString(words, QKeySequence::PortableText);
+        if (words.isEmpty() || (keys.toString(QKeySequence::PortableText) == words && !refusalOf(keys)))
+            m_hotkeys[function] = keys;
+    }
+}
+
+void Settings::setHotkeys(const Combinations& combinations)
+{
+    for (const auto& [function, keys] : combinations.asKeyValueRange()) {
+        m_hotkeys[function] = keys;
+        m_changedHotkeys << function;
+    }
+    save();
+}
+
 void Settings::setNamelessTold(bool on)
 {
     if (on == m_isNamelessTold)
@@ -260,6 +296,12 @@ void Settings::save()
     put(megabytesKey, m_rules.bytes ? std::optional(*m_rules.bytes / megabyte) : std::nullopt);
     put(sizeToldKey, m_sizeTold > 0 ? std::optional(m_sizeTold / megabyte) : std::nullopt);
     writeGeneral(file);
+    for (const Function function : std::as_const(m_changedHotkeys)) {
+        if (const QKeySequence keys = hotkey(function); keys == defaultHotkey(function))
+            file.remove(hotkeyKey(function));
+        else
+            file.setValue(hotkeyKey(function), keys.toString(QKeySequence::PortableText));
+    }
     put(maxCopyKey, m_maxCopyBytes < mostCopyMegabytes * copyMegabyte ? std::optional(m_maxCopyBytes / copyMegabyte) : std::nullopt);
     if (m_removedManagers.isEmpty())
         file.remove(removedManagersKey);

@@ -298,7 +298,7 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
             applyGeneral();
             connect(m_settings.get(), &Settings::changed, this, &ClipApp::applyGeneral);
-            m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get());
+            m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get(), *m_settings);
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
             m_window->openHistory();

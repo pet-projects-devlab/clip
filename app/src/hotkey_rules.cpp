@@ -50,6 +50,17 @@ QKeySequence meantBy(const Stroke& stroke)
     return QKeyCombination(stroke.modifiers, Qt::Key(key));
 }
 
+quint32 usualPlaceOf(int key)
+{
+    if (isFunctionKey(key))
+        return static_cast<quint32>(key <= Qt::Key_F10 ? 67 + (key - Qt::Key_F1) : 95 + (key - Qt::Key_F11));
+    for (quint32 place = 10; place <= slashPlace; ++place) {
+        if (englishKeyAt(place) == key)
+            return place;
+    }
+    return 0;
+}
+
 std::variant<QKeySequence, Refusal> hotkeyOf(const Stroke& stroke)
 {
     const QKeySequence keys = meantBy(stroke);

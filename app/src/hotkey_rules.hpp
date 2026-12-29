@@ -30,6 +30,7 @@ enum class Refusal {
 
 // The key as it is on the English keyboard if the layout has no Latin letter or sign there: Win+М is Win+V.
 QKeySequence meantBy(const Stroke& stroke);
+quint32 usualPlaceOf(int key); // of a key that the rules accept: its number on the English keyboard
 std::variant<QKeySequence, Refusal> hotkeyOf(const Stroke& stroke);
 std::optional<Refusal> refusalOf(const QKeySequence& keys); // a sequence of two is WrongKey
 

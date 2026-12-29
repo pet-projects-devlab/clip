@@ -1,21 +1,32 @@
+#include "hotkey_rules.hpp"
 #include "hotkeys.hpp"
+#include "settings.hpp"
 
 #include <QSocketNotifier>
 #include <QTimer>
 
 #include <xcb/xcb_keysyms.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace clip::app {
 
 namespace {
 
-constexpr xcb_keysym_t numLockSign = 0xff7f;
-constexpr uint16_t hotkeyModifiers = XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_1;
-constexpr uint16_t otherModifiers = XCB_MOD_MASK_SHIFT | XCB_MOD_MASK_4;
+constexpr xcb_keysym_t numLockSign = 0xff7f, winSign = 0xffeb, altSign = 0xffe9, firstFunctionSign = 0xffbe;
+
+xcb_keysym_t signOf(int key)
+{
+    if (key >= Qt::Key_F1 && key <= Qt::Key_F12)
+        return firstFunctionSign + static_cast<xcb_keysym_t>(key - Qt::Key_F1);
+    // Qt has the number of the capital letter, else that of the sign itself.
+    return static_cast<xcb_keysym_t>(key >= Qt::Key_A && key <= Qt::Key_Z ? key + ('a' - 'A') : key);
+}
 
 template <class T>
 std::unique_ptr<T, decltype(&std::free)> owned(T* reply)
@@ -27,8 +38,10 @@ std::unique_ptr<T, decltype(&std::free)> owned(T* reply)
 // handling does not hide a change of the keymap.
 class X11Hotkeys : public Hotkeys {
 public:
-    X11Hotkeys() : m_connection(xcb_connect(nullptr, nullptr))
+    explicit X11Hotkeys(Settings& settings) : m_settings(settings), m_connection(xcb_connect(nullptr, nullptr))
     {
+        for (Part& part : m_parts)
+            part.wanted = settings.hotkey(part.function);
         if (xcb_connection_has_error(m_connection) != 0)
             return;
         m_root = xcb_setup_roots_iterator(xcb_get_setup(m_connection)).data->root;
@@ -38,9 +51,9 @@ public:
         // A new keyboard or layout is told in several steps.
         m_newKeymap.setSingleShot(true);
         m_newKeymap.setInterval(100);
-        connect(&m_newKeymap, &QTimer::timeout, this, [this] { grabAll(); });
+        connect(&m_newKeymap, &QTimer::timeout, this, &X11Hotkeys::begin);
         // After whoever made this has connected to the signals.
-        QTimer::singleShot(0, this, [this] { grabAll(); });
+        QTimer::singleShot(0, this, &X11Hotkeys::begin);
     }
     ~X11Hotkeys() override
     {
@@ -50,41 +63,70 @@ public:
     }
 
     Kind kind() const override { return Kind::X11; }
-    HotkeyState state(Function function) const override
+    HotkeyState state(Function function) const override { return m_parts[static_cast<std::size_t>(function)].state; }
+
+protected:
+    void apply(const Combinations& whole, Answered answered) override
     {
-        const auto place = static_cast<std::size_t>(function);
-        return place < m_parts.size() ? m_parts[place].state : HotkeyState();
+        for (Part& part : m_parts)
+            part.wanted = whole.value(part.function);
+        answered(m_signs ? grabAll() : Refusals());
+        handleEvents(); // that have come with the answers
     }
+    void keep(const Combinations& got) override { m_settings.setHotkeys(got); }
 
 private:
+    // A key with modifiers. Those that lock belong to it too, and X11 takes each set of them by itself.
+    struct Grab {
+        xcb_keycode_t code;
+        uint16_t held;
+        uint16_t numLock;
+        bool operator==(const Grab&) const = default;
+        std::array<uint16_t, 4> sets() const
+        {
+            return {held, static_cast<uint16_t>(held | XCB_MOD_MASK_LOCK), static_cast<uint16_t>(held | numLock),
+                    static_cast<uint16_t>(held | XCB_MOD_MASK_LOCK | numLock)};
+        }
+    };
+    using Sets = std::set<std::pair<xcb_keycode_t, uint16_t>>;
     struct Part {
         Function function;
-        xcb_keysym_t sign;
-        xcb_keycode_t usual; // its place on a keyboard whose layouts do not have the sign
-        HotkeyState state;
-        std::optional<xcb_keycode_t> grabbed;
+        QKeySequence wanted = {};
+        HotkeyState state = {};
+        std::optional<Grab> grabbed = {};
         bool isHeld = false;
-        std::optional<xcb_timestamp_t> released;
+        std::optional<xcb_timestamp_t> released = {};
+    };
+    struct Masks {
+        uint16_t win = XCB_MOD_MASK_4, alt = XCB_MOD_MASK_1, numLock = XCB_MOD_MASK_2;
     };
 
-    xcb_keycode_t codeOf(const Part& part) const
+    // Where the sign is without Shift and AltGr, first of all in its usual place. On a keyboard without it that place counts,
+    // and also for the point of the Russian layout, which stands where the English one has the slash.
+    xcb_keycode_t codeOf(int key) const
     {
-        const xcb_setup_t* setup = xcb_get_setup(m_connection);
-        for (int code = setup->min_keycode; code <= setup->max_keycode; ++code) {
-            for (int column = 0; column < 8; ++column) { // two signs for each layout
-                if (xcb_key_symbols_get_keysym(m_signs, static_cast<xcb_keycode_t>(code), column) == part.sign)
-                    return static_cast<xcb_keycode_t>(code);
+        const auto usual = static_cast<xcb_keycode_t>(usualPlaceOf(key));
+        const auto has = [&](int code) {
+            for (const int column : {0, 2}) { // of the first two layouts; behind them come the signs with AltGr
+                if (xcb_key_symbols_get_keysym(m_signs, static_cast<xcb_keycode_t>(code), column) == signOf(key))
+                    return true;
             }
+            return false;
+        };
+        const xcb_setup_t* setup = xcb_get_setup(m_connection);
+        for (int code = setup->min_keycode; !has(usual) && code <= setup->max_keycode; ++code) {
+            if (has(code) && !(key == Qt::Key_Period && code == static_cast<int>(usualPlaceOf(Qt::Key_Slash))))
+                return static_cast<xcb_keycode_t>(code);
         }
-        return part.usual;
+        return usual;
     }
 
-    uint16_t numLock() const
+    uint16_t maskOf(xcb_keysym_t sign, uint16_t usual) const
     {
-        const auto codes = owned(xcb_key_symbols_get_keycode(m_signs, numLockSign));
+        const auto codes = owned(xcb_key_symbols_get_keycode(m_signs, sign));
         const auto modifiers = owned(xcb_get_modifier_mapping_reply(m_connection, xcb_get_modifier_mapping(m_connection), nullptr));
         if (!codes || !modifiers)
-            return XCB_MOD_MASK_2;
+            return usual;
         const xcb_keycode_t* keys = xcb_get_modifier_mapping_keycodes(modifiers.get());
         for (int modifier = 0; modifier < 8; ++modifier) {
             for (int i = 0; i < modifiers->keycodes_per_modifier; ++i) {
@@ -95,45 +137,92 @@ private:
                 }
             }
         }
-        return XCB_MOD_MASK_2;
+        return usual;
     }
 
-    void release(Part& part)
+    Grab grabOf(const QKeySequence& keys) const
     {
-        if (part.grabbed)
-            xcb_ungrab_key(m_connection, *part.grabbed, m_root, XCB_MOD_MASK_ANY);
-        part.grabbed.reset();
-        part.isHeld = false;
-    }
-
-    void grabAll()
-    {
-        const uint16_t lock = numLock();
-        bool isChanged = false;
-        for (Part& part : m_parts) {
-            const xcb_keycode_t code = codeOf(part);
-            if (part.grabbed == code && lock == m_numLock)
-                continue;
-            release(part);
-            QList<xcb_void_cookie_t> requests;
-            for (const uint16_t locks : {uint16_t{0}, uint16_t{XCB_MOD_MASK_LOCK}, lock, static_cast<uint16_t>(XCB_MOD_MASK_LOCK | lock)}) {
-                requests << xcb_grab_key_checked(m_connection, 0, m_root, static_cast<uint16_t>(hotkeyModifiers | locks), code,
-                                                 XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
-            }
-            bool isTaken = false;
-            for (const xcb_void_cookie_t& request : requests)
-                isTaken = owned(xcb_request_check(m_connection, request)) || isTaken;
-            part.grabbed = code;
-            if (isTaken)
-                release(part); // of all four, not only of those that somebody else has
-            const QKeySequence keys = defaultHotkey(part.function);
-            const HotkeyState state{.works = isTaken ? QKeySequence() : keys, .isTaken = isTaken, .wanted = keys};
-            isChanged = isChanged || state != part.state;
-            part.state = state;
+        const Qt::KeyboardModifiers modifiers = keys[0].keyboardModifiers();
+        uint16_t held = 0;
+        for (const auto& [modifier, mask] : {std::pair(Qt::ControlModifier, uint16_t{XCB_MOD_MASK_CONTROL}), {Qt::ShiftModifier, uint16_t{XCB_MOD_MASK_SHIFT}},
+                                             {Qt::AltModifier, m_masks.alt}, {Qt::MetaModifier, m_masks.win}}) {
+            if (modifiers & modifier)
+                held = static_cast<uint16_t>(held | mask);
         }
-        m_numLock = lock;
+        return {codeOf(keys[0].key()), held, m_masks.numLock};
+    }
+
+    Sets grabbedSets() const
+    {
+        Sets result;
+        for (const Part& part : m_parts) {
+            if (!part.grabbed)
+                continue;
+            for (const uint16_t set : part.grabbed->sets())
+                result.emplace(part.grabbed->code, set);
+        }
+        return result;
+    }
+    void release(const Sets& sets)
+    {
+        for (const auto& [code, set] : sets)
+            xcb_ungrab_key(m_connection, code, m_root, set);
+    }
+
+    bool isGiven(const Grab& grab)
+    {
+        QList<xcb_void_cookie_t> requests;
+        for (const uint16_t set : grab.sets())
+            requests << xcb_grab_key_checked(m_connection, 0, m_root, set, grab.code, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+        bool isTaken = false;
+        for (const xcb_void_cookie_t& request : requests)
+            isTaken = owned(xcb_request_check(m_connection, request)) || isTaken;
+        return !isTaken;
+    }
+
+    // Brings every function to what is wanted for it, and tells which of them do not get it.
+    Refusals grabAll()
+    {
+        const Sets before = grabbedSets();
+        Sets tried;
+        Refusals refused;
+        m_masks = {maskOf(winSign, XCB_MOD_MASK_4), maskOf(altSign, XCB_MOD_MASK_1), maskOf(numLockSign, XCB_MOD_MASK_2)};
+        // Those of Clip itself do not stand in the way of the new ones, so the old ones are given back afterwards.
+        for (Part& part : m_parts) {
+            const auto first = std::ranges::find(m_parts, part.wanted, &Part::wanted);
+            const std::optional<Grab> earlier = part.grabbed;
+            part.grabbed = part.wanted.isEmpty() || &*first != &part ? std::nullopt : std::optional(grabOf(part.wanted));
+            if (part.grabbed != earlier) {
+                part.isHeld = false;
+                part.released.reset();
+            }
+            if (part.grabbed && part.grabbed != earlier && !isGiven(*part.grabbed)) {
+                for (const uint16_t set : part.grabbed->sets()) // not only those that somebody else has
+                    tried.emplace(part.grabbed->code, set);
+                part.grabbed.reset();
+            }
+            part.state = {.works = part.grabbed ? part.wanted : QKeySequence(), .isTaken = !part.grabbed && !part.wanted.isEmpty(), .wanted = part.wanted};
+            if (!part.state.isTaken)
+                continue;
+            if (&*first != &part)
+                part.state.holder = first->function;
+            refused[part.function] = {.isTaken = true, .holder = part.state.holder};
+        }
+        Sets old = before;
+        old.merge(tried);
+        for (const auto& set : grabbedSets())
+            old.erase(set);
+        release(old);
         xcb_flush(m_connection);
-        if (isChanged)
+        return refused;
+    }
+
+    void begin()
+    {
+        std::array<HotkeyState, 4> before;
+        std::ranges::transform(m_parts, before.begin(), &Part::state);
+        grabAll();
+        if (!std::ranges::equal(m_parts, before, {}, &Part::state))
             emit changed();
         handleEvents(); // that have come with the answers
     }
@@ -157,8 +246,9 @@ private:
 
     void keyPressed(const xcb_key_press_event_t& event)
     {
+        const int held = XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_SHIFT | m_masks.alt | m_masks.win;
         for (Part& part : m_parts) {
-            if (part.grabbed != event.detail || (event.state & (hotkeyModifiers | otherModifiers)) != hotkeyModifiers)
+            if (!part.grabbed || part.grabbed->code != event.detail || (event.state & held) != part.grabbed->held)
                 continue;
             // A held key is told as releases and presses in pairs of the same time.
             const bool isRepeat = part.isHeld && (!part.released || *part.released == event.time);
@@ -172,26 +262,26 @@ private:
     void keyReleased(const xcb_key_release_event_t& event)
     {
         for (Part& part : m_parts) {
-            if (part.grabbed == event.detail)
+            if (part.grabbed && part.grabbed->code == event.detail)
                 part.released = event.time;
         }
     }
 
+    Settings& m_settings;
     xcb_connection_t* const m_connection;
     xcb_window_t m_root = 0;
     xcb_key_symbols_t* m_signs = nullptr;
     std::unique_ptr<QSocketNotifier> m_events;
     QTimer m_newKeymap;
-    uint16_t m_numLock = 0;
-    // In the order of Function. Pasting without formatting has no combination here.
-    std::array<Part, 2> m_parts{Part{Function::Quick, 'v', 55, {}, {}, false, {}}, Part{Function::History, 'h', 43, {}, {}, false, {}}};
+    Masks m_masks;
+    std::array<Part, 4> m_parts{Part{Function::Quick}, Part{Function::History}, Part{Function::Plain}, Part{Function::Pause}}; // in the order of Function
 };
 
 } // namespace
 
-std::unique_ptr<Hotkeys> makeX11Hotkeys()
+std::unique_ptr<Hotkeys> makeX11Hotkeys(Settings& settings)
 {
-    return std::make_unique<X11Hotkeys>();
+    return std::make_unique<X11Hotkeys>(settings);
 }
 
 } // namespace clip::app

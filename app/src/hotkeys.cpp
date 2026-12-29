@@ -82,14 +82,14 @@ QKeySequence defaultHotkey(Function function)
     return {};
 }
 
-std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome)
+std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome, Settings& settings)
 {
     if (gnome)
         return makeGnomeHotkeys(*gnome);
     if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
         return makePlasmaHotkeys(wording);
     if (QGuiApplication::platformName() == u"xcb")
-        return makeX11Hotkeys();
+        return makeX11Hotkeys(settings);
     return std::make_unique<NoHotkeys>();
 }
 
@@ -163,6 +163,10 @@ void Hotkeys::tryChange()
             return;
         }
         const Change done = m_changes.dequeue();
+        Combinations got = done.wanted;
+        got.removeIf([&](Combinations::iterator one) { return done.refused.contains(one.key()); });
+        if (!got.isEmpty())
+            keep(got);
         emit changed();
         done.answered(done.refused);
         beginNextChange();
