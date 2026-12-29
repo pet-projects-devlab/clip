@@ -510,6 +510,55 @@ def locked():
             gnome_quick.close_history()
 
 
+def stops(times='20'):
+    """The screen is locked, and the extension switched off, 0 to 150 ms after a choice, while its keys go out."""
+    shell = lambda: output('pgrep', '-xo', '-u', str(os.getuid()), 'gnome-shell')
+    first, since = shell(), time.strftime('%Y-%m-%d %H:%M:%S')
+    gnome_quick.setting('set', 'org.gnome.desktop.lockdown', 'disable-lock-screen', 'false')
+    start_clip()
+    end()
+    # Started beforehand, because a new process takes longer than the keys.
+    call = lambda *words: subprocess.Popen(['sh', '-c', 'read go; exec "$@"', 'sh', *words], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ways = {'locked': (('loginctl', 'lock-session', check.session_number()), gnome.unlock),
+            'switched off': (('busctl', '--user', 'call', 'org.gnome.Shell', '/org/gnome/Shell', 'org.gnome.Shell.Extensions', 'DisableExtension', 's', gnome.UUID),
+                             lambda: (gnome.extension('EnableExtension', gnome.UUID), time.sleep(2)))}
+    for name, (command, back) in ways.items():
+        good = arrived = 0
+        with Editor() as target:
+            for turn in range(int(times)):
+                target.clean()
+                text = paste.offer_text()
+                stopping = call(*command)
+                if not gnome_quick.opens(quick.QUICK, quick.is_open):
+                    print(f'    {name}, turn {turn}: the small window did not open')
+                    back()
+                    continue
+                keys().press('down')
+                keys().press('enter')
+                time.sleep(0.15 * turn / max(1, int(times) - 1))
+                stopping.communicate(b'\n', timeout=10)
+                time.sleep(1.5)
+                if turn == 0:
+                    picture(f'stops-{name.replace(" ", "-")}')
+                back()
+                if shell() != first:
+                    raise paste.Stop(f'{name}, turn {turn}: the Shell has crashed')
+                wait(target.is_active, 3)
+                before = target.text()
+                keys().type('b')  # no key is left down
+                time.sleep(0.4)
+                now = target.text()
+                arrived += text in before
+                fine = before.strip() in ('', text) and now == before + 'b'
+                good += fine
+                if not fine:
+                    print(f'    {name}, turn {turn}: {before!r}, then {now!r}')
+            say(f'{name} right after a choice, {times} times: the Shell lives, no key is left down, no stray letter', good == int(times), f'{good} of {times}; pasted {arrived}')
+    with Editor() as target:
+        gnome_quick.rounds(target, 3, 'afterwards')
+    say('the Shell complains about nothing', not gnome.complaints(since), gnome.complaints(since))
+
+
 # ---- "Live checks" of settings-appearance, and this page looked at in the same way
 
 ORDER = {'Тема': ('Как в системе', 'Светлая', 'Тёмная'), 'Размер текста': ('Мелкий', 'Обычный', 'Крупный'),
@@ -693,7 +742,7 @@ def end():
 
 STEPS = {'start': lambda: say('Clip runs', start_clip()), 'keys': keys_step, 'settings': settings, 'layout': layout_switch, 'after-login': after_login,
          'after-off': after_off, 'after-on': after_on, 'tray': tray, 'look': look, 'large': large, 'users': users, 'users-after': users_now, 'users-end': users_end,
-         'locked': locked, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause, 'do': do, 'end': end}
+         'locked': locked, 'stops': stops, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause, 'do': do, 'end': end}
 
 if __name__ == '__main__':
     os.environ['LANGUAGE'] = 'ru'
