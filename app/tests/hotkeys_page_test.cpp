@@ -169,7 +169,7 @@ TEST_CASE("Combination is entered")
     }
     // What is held is shown.
     if (isWayland) {
-        test.press({"space", "down:meta", "wait:300", "esc"});
+        test.press({"space", "down:meta", "wait:300", "up:meta", "esc"}); // KWin lets go of all keys when clip-keys ends
     } else {
         test.press({"space", "down:meta"});
         CHECK(test.shows("quick", "Win+…"));
@@ -438,7 +438,7 @@ TEST_CASE("Hotkeys page with the keyboard alone")
         CHECK(QApplication::focusWidget() == test.part(item));
         PlayedPage::tap(Qt::Key_Tab);
     }
-    int lowest = -1;
+    QRect last;
     for (const auto& [name, spoken] : {std::pair("quickKeys", "Быстрая вставка: Ctrl+Alt+V"), {"historyKeys", "Открыть всю историю: Ctrl+Alt+H"},
                                        {"plainKeys", "Вставить без оформления: Не задано"},
                                        {"pauseToDefault", "Приостановить или возобновить запись: Вернуть «не задано»"},
@@ -446,9 +446,9 @@ TEST_CASE("Hotkeys page with the keyboard alone")
         INFO(name);
         QWidget* const control = test.part(name);
         REQUIRE(QApplication::focusWidget() == control);
-        const int place = control->mapTo(test.rows(), QPoint()).y() * 1'000 + control->mapTo(test.rows(), QPoint()).x();
-        CHECK(place > lowest);
-        lowest = place;
+        const QRect place(control->mapTo(test.rows(), QPoint()), control->size());
+        CHECK((last.isNull() || place.top() > last.bottom() || place.left() > last.right()));
+        last = place;
         const auto* ring = test.page->findChild<FocusRing*>();
         CHECK(eventually([&] { return ring->isVisible() && ring->geometry().contains(QRect(control->mapTo(test.page.get(), QPoint()), control->size())); }));
         CHECK(QAccessible::queryAccessibleInterface(control)->text(QAccessible::Name) == spoken);
