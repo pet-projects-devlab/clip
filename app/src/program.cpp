@@ -108,8 +108,6 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_service(std::make_unique<HistoryService>(historyPath)),
       m_window(std::make_unique<MainWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); },
                                             MainWindow::Timings())),
-      m_quick(std::make_unique<QuickWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); },
-                                            m_window->pictures(), m_window->files(), m_window->icons(), 32, QuickWindow::Timings())),
       m_recording(std::make_unique<Recording>(*m_service, [this] { return isWindowVisible(); }, withFiles(settings, m_files))),
       m_settingsPath(settingsPath)
 {
@@ -147,7 +145,6 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     });
     connect(&m_window->icons(), &ProgramIcons::entriesRead, m_pasteDesktop.get(), &PasteDesktop::programsKnown);
     m_window->icons().prepare();
-    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);
     m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
     new Activation(this);
@@ -155,23 +152,50 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
+    // While the signal is sent the window is still visible.
+    connect(m_window.get(), &MainWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
+    makeQuick();
+}
+
+void ClipApp::windowClosed()
+{
+    if (!isWindowVisible())
+        m_recording->windowClosed();
+    if (m_takeOver)
+        m_takeOver->look();
+}
+
+ClipApp::MadeFor ClipApp::quickSettings() const
+{
+    const Appearance& appearance = m_scheme.chosen();
+    return {m_wording.language(), appearance.quickEntries, appearance.hasRowDetails};
+}
+
+void ClipApp::makeQuick()
+{
+    m_quickMadeFor = quickSettings();
+    m_quick = std::make_unique<QuickWindow>(*m_service, m_scheme, m_wording, [] { return QDateTime::currentDateTime(); }, m_window->pictures(),
+                                            m_window->files(), m_window->icons(), m_quickMadeFor.entries, QuickWindow::Timings());
+    m_quick->pasteWith(*m_pasteDesktop, *m_paste);
+    if (m_settings)
+        m_quick->setChoosing(m_settings->general().choosing);
     connect(m_recording.get(), &Recording::saved, m_quick.get(), &QuickWindow::copySaved);
     connect(m_quick.get(), &QuickWindow::historyWanted, m_window.get(), [this](const QString& words) {
         qunsetenv("XDG_ACTIVATION_TOKEN"); // that of the command, which the small window may have left; Clip has the keyboard now
         m_window->showWith(words);
     });
-    const auto closed = [this] {
-        if (!isWindowVisible())
-            m_recording->windowClosed();
-    };
-    // While the signals are sent the windows are still visible.
-    connect(m_window.get(), &MainWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
-    connect(m_quick.get(), &QuickWindow::closed, m_recording.get(), closed, Qt::QueuedConnection);
+    connect(m_quick.get(), &QuickWindow::closed, this, &ClipApp::windowClosed, Qt::QueuedConnection);
+}
+
+void ClipApp::renewQuick()
+{
+    if (m_quickMadeFor != quickSettings() && !m_quick->isAtWork())
+        makeQuick();
 }
 
 bool ClipApp::isWindowVisible() const
 {
-    return (m_window->isVisible() && !m_window->isMinimized()) || m_quick->isVisible();
+    return (m_window->isVisible() && !m_window->isMinimized()) || (m_quick && m_quick->isVisible());
 }
 
 bool ClipApp::isInUse() const
@@ -192,13 +216,10 @@ void ClipApp::watchForUpdate()
         endPaste();
         m_recording->handOver(30'000);
     });
-    // While the signals are sent the windows are still visible.
     connect(&m_files, &ProgramFiles::changed, this, [this] {
         if (m_files.isRemoved())
             quit();
     });
-    connect(m_window.get(), &MainWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
-    connect(m_quick.get(), &QuickWindow::closed, m_takeOver.get(), &TakeOver::look, Qt::QueuedConnection);
 }
 
 bool ClipApp::isForNext(Show show)
@@ -356,8 +377,10 @@ void ClipApp::toggleQuick(const QString& token)
 {
     if (!m_quick->isVisible())
         takeToken(token);
-    if (!isForNext(Show::Quick))
-        m_quick->toggle();
+    if (isForNext(Show::Quick))
+        return;
+    renewQuick(); // it may have been at work when the settings were changed
+    m_quick->toggle();
 }
 
 void ClipApp::pastePlain()
@@ -396,6 +419,7 @@ void ClipApp::applyAppearance()
     if (language != m_wording.language())
         speak(language);
     m_scheme.choose(appearance);
+    renewQuick();
 }
 
 void ClipApp::speak(Language language)

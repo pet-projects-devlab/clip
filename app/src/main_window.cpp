@@ -331,7 +331,7 @@ void MainWindow::setLeastSizes() { setMinimumSize(leastWindowSize(m_look, 800, 5
 
 void MainWindow::setStartingSize()
 {
-    resize(m_look.px(1150), m_look.px(750));
+    resize(leastWindowSize(m_look, 1150, 750, roomFor(*this))); // never larger than the screen
     m_splitter->setSizes({m_look.px(540), m_look.px(610)});
 }
 

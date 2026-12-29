@@ -74,11 +74,14 @@ signals:
 
 private:
     void watchForUpdate();
+    void windowClosed(); // one of them
     bool isForNext(Show show); // it opens there, because this Clip is just ending
     void openFromTray();
     void applyGeneral(); // the settings of that page
     void applyAppearance();
     void speak(Language language);
+    void makeQuick(); // the small window, and everything that is connected to it
+    void renewQuick(); // if it was made for other settings and has nothing to do
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
@@ -96,6 +99,14 @@ private:
     std::unique_ptr<Paste> m_paste; // the windows use it
     std::unique_ptr<HistoryService> m_service;
     std::unique_ptr<MainWindow> m_window;
+    struct MadeFor {
+        Language language = Language::Russian;
+        int entries = 0;
+        bool hasRowDetails = true;
+        bool operator==(const MadeFor&) const = default;
+    };
+    MadeFor quickSettings() const;
+    MadeFor m_quickMadeFor;
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
     std::unique_ptr<PlainPaste> m_plain;

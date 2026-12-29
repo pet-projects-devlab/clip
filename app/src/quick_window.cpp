@@ -45,7 +45,10 @@ QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, cons
     setWindowIcon(programIcon());
     m_list->setContents(m_contents);
     m_delegate->setIcons(m_icons);
-    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true});
+    // The rows are always as high as if they had everything, so that as many of them are in view.
+    const bool hasDetails = scheme.chosen().hasRowDetails;
+    m_delegate->setStyle({.density = Density::Compact, .hasKeys = true, .hasDetails = hasDetails, .isEven = true});
+    m_list->setHasDetails(hasDetails);
     build();
 
     m_searchDelay.setSingleShot(true);
