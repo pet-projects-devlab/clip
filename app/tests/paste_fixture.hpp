@@ -82,11 +82,18 @@ class WrittenSettings {
 public:
     WrittenSettings(const QString& key, const QString& value)
     {
-        QSettings(m_folder.filePath("clip/clip.conf"), QSettings::IniFormat).setValue(key, value);
+        QSettings(path(), QSettings::IniFormat).setValue(key, value);
+    }
+    QByteArray bytes() const
+    {
+        QFile file(path());
+        REQUIRE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
     }
     QStringList environment() const { return {"XDG_CONFIG_HOME=" + m_folder.path()}; }
 
 private:
+    QString path() const { return m_folder.filePath("clip/clip.conf"); }
     QTemporaryDir m_folder;
 };
 

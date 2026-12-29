@@ -109,6 +109,13 @@ TEST_CASE("Key meant in other layouts")
     CHECK(hotkeyText(meantBy({alt, 0x41c, 55})) == "Alt+V"); // for the sentence about it
 }
 
+TEST_CASE("Place of a key on the English keyboard")
+{
+    for (const auto& [key, place] : {std::pair(int(Qt::Key_1), 10U), {Qt::Key_V, 55U}, {Qt::Key_QuoteLeft, 49U}, {Qt::Key_Slash, 61U},
+                                     {Qt::Key_F1, 67U}, {Qt::Key_F10, 76U}, {Qt::Key_F11, 95U}, {Qt::Key_F12, 96U}})
+        CHECK(usualPlaceOf(key) == place);
+}
+
 TEST_CASE("Names of combinations")
 {
     CHECK(hotkeyText(QKeySequence("Ctrl+Meta+Shift+Alt+V")) == "Win+Ctrl+Alt+Shift+V");

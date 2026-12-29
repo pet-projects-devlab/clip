@@ -3,6 +3,7 @@
 #include "picture_reader.hpp"
 #include "pictures.hpp"
 #include "service_fixture.hpp"
+#include "settings.hpp"
 
 #include <KGlobalAccel>
 #include <KSystemClipboard>
@@ -17,6 +18,7 @@
 #include <QPointer>
 #include <QShortcut>
 #include <QSocketNotifier>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -132,7 +134,9 @@ int hotkeyField(const QString& free)
         std::fflush(stdout);
     };
     const app::Wording wording(app::Language::Russian);
-    const auto hotkeys = app::Hotkeys::forDesktop(wording, nullptr);
+    const QTemporaryDir folder;
+    app::Settings settings(folder.filePath("clip.conf"));
+    const auto hotkeys = app::Hotkeys::forDesktop(wording, nullptr, settings);
     QObject::connect(hotkeys.get(), &app::Hotkeys::pressed, qApp, [&](app::Function function) {
         say(function == app::Function::History ? "pressed history" : "pressed quick");
     });
@@ -176,12 +180,18 @@ int hotkeyField(const QString& free)
     return untilInputEnds();
 }
 
-// The same on X11, only for Ctrl+Alt+V, by the place of the key. Says "has" or "taken", and "pressed".
-int x11Hotkey()
+// The same on X11, by the place that the key has on the English keyboard. Says "has" or "taken", and "pressed".
+int x11Hotkey(const QKeySequence& keys)
 {
+    quint16 held = 0;
+    for (const auto& [modifier, mask] : {std::pair(Qt::ControlModifier, XCB_MOD_MASK_CONTROL), {Qt::AltModifier, XCB_MOD_MASK_1},
+                                         {Qt::MetaModifier, XCB_MOD_MASK_4}, {Qt::ShiftModifier, XCB_MOD_MASK_SHIFT}}) {
+        if (keys[0].keyboardModifiers() & modifier)
+            held |= static_cast<quint16>(mask);
+    }
     xcb_connection_t* connection = xcb_connect(nullptr, nullptr);
     const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
-    const auto request = xcb_grab_key_checked(connection, 0, root, XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_1, 55, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+    const auto request = xcb_grab_key_checked(connection, 0, root, held, static_cast<xcb_keycode_t>(app::usualPlaceOf(keys[0].key())), XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
     xcb_generic_error_t* error = xcb_request_check(connection, request);
     std::puts(error ? "taken" : "has");
     std::fflush(stdout);
@@ -218,7 +228,7 @@ std::optional<int> runAsHelper(int& argc, char** argv)
     if (mode == "--hotkey-field")
         return hotkeyField(QString::fromUtf8(argv[2]));
     if (mode == "--x11-hotkey")
-        return x11Hotkey();
+        return x11Hotkey(QKeySequence(argc > 2 ? QString::fromUtf8(argv[2]) : QStringLiteral("Ctrl+Alt+V")));
     if (mode == "--decode")
         return decode(QString::fromUtf8(argv[2]), QCoreApplication::arguments().sliced(3));
     return copy(QString::fromUtf8(argv[2]));

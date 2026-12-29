@@ -1,5 +1,6 @@
 #include "printing.hpp"
 #include "settings.hpp"
+#include "settings_file.hpp"
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -9,23 +10,6 @@ using namespace clip::app;
 using namespace clip::test;
 
 namespace {
-
-class SettingsFile {
-public:
-    QString folder() const { return m_temporary.path() + "/config/clip"; }
-    QString path() const { return folder() + "/clip.conf"; }
-    void write(const QByteArray& bytes) const
-    {
-        REQUIRE(QDir().mkpath(folder()));
-        QFile file(path());
-        REQUIRE(file.open(QIODevice::WriteOnly));
-        REQUIRE(file.write(bytes) == bytes.size());
-    }
-    QStringList names() const { return QDir(folder()).entryList(QDir::Files | QDir::Hidden, QDir::Name); }
-
-private:
-    QTemporaryDir m_temporary;
-};
 
 QStringList namesOf(const QList<Exclusion>& exclusions)
 {

@@ -3,6 +3,7 @@
 #include "paste_fixture.hpp"
 #include "program.hpp"
 #include "recording_window_fixture.hpp"
+#include "settings_file.hpp"
 
 #include <KGlobalAccel>
 #include <KGlobalShortcutInfo>
@@ -264,7 +265,162 @@ public:
     std::unique_ptr<Hotkeys> hotkeys;
 };
 
+// The part of Clip that takes them on X11, with the settings in a file.
+class X11Test {
+public:
+    explicit X11Test(const QByteArray& written = {})
+    {
+        if (!written.isEmpty())
+            file.write(written);
+        start(file.path());
+    }
+    void start(const QString& path)
+    {
+        m_path = path;
+        hotkeys.reset();
+        settings = std::make_unique<Settings>(path);
+        hotkeys = makeX11Hotkeys(*settings);
+        QObject::connect(hotkeys.get(), &Hotkeys::pressed, hotkeys.get(), [this](Function function) { m_pressed << function; });
+        QTest::qWait(50);
+    }
+    // As the next process reads it: Qt answers for the same path from memory.
+    void startAgain()
+    {
+        SettingsFile next;
+        next.write(bytesOf(m_path));
+        start(next.path());
+        std::swap(m_next, next);
+    }
+    HotkeyState state(Function function) const { return hotkeys->state(function); }
+    Refusals changeTo(const Combinations& wanted)
+    {
+        std::optional<Refusals> result;
+        hotkeys->change(wanted, [&](const Refusals& refusals) { result = refusals; });
+        REQUIRE(result);
+        return *result;
+    }
+    QList<Function> presses(const QString& keys)
+    {
+        m_pressed.clear();
+        desktop.press({keys});
+        QTest::qWait(50);
+        return std::exchange(m_pressed, {});
+    }
+
+    const Desktop desktop{false};
+    const SettingsFile file;
+    std::unique_ptr<Settings> settings;
+    std::unique_ptr<Hotkeys> hotkeys;
+
+private:
+    SettingsFile m_next;
+    QString m_path;
+    QList<Function> m_pressed;
+};
+
 } // namespace
+
+TEST_CASE("Chosen combination is taken at the next login")
+{
+    Desktop desktop(false);
+    const WrittenSettings written("hotkeys/quickKeys", "Meta+B");
+    auto other = std::make_unique<OtherProgram>(thisProgram(), QStringList{"--x11-hotkey", "Meta+B"});
+    other->waitForOutput();
+    REQUIRE(other->output() == "has\n");
+    QuickClip clip(desktop, {"alpha"}, written.environment());
+    CHECK_FALSE(opens(clip, desktop, "meta+b"));
+    CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+    CHECK(opens(clip, desktop, "ctrl+alt+h"));
+    clip.end();
+    CHECK(written.bytes().contains("quickKeys=Meta+B"));
+    other.reset();
+    clip.start();
+    QTest::qWait(500);
+    CHECK(opens(clip, desktop, "meta+b"));
+    CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+}
+
+TEST_CASE("Kept combination that does not suit")
+{
+    const QByteArray kept = "quickKeys=hello\nhistoryKeys=Ctrl+C\nplainKeys=\"Meta+A, Meta+B\"";
+    X11Test test("[hotkeys]\n" + kept + "\n");
+    for (const auto& [function, keys] : defaults.asKeyValueRange())
+        CHECK(test.state(function) == HotkeyState{.works = keys, .wanted = keys});
+    CHECK(takenText(*test.hotkeys, Wording(Language::Russian)).isEmpty());
+    CHECK(test.changeTo({{Function::Pause, QKeySequence("Meta+P")}}).isEmpty());
+    CHECK(bytesOf(test.file.path()).contains(kept));
+    CHECK(bytesOf(test.file.path()).contains("pauseKeys=Meta+P"));
+    CHECK(test.changeTo({{Function::History, QKeySequence("Meta+H")}}).isEmpty());
+    CHECK(bytesOf(test.file.path()).contains("quickKeys=hello\n"));
+    CHECK_FALSE(bytesOf(test.file.path()).contains("Ctrl+C"));
+}
+
+TEST_CASE("Signs in kept combinations")
+{
+    X11Test test;
+    const std::pair<const char*, const char*> signs[]{{"`", "grave"}, {"-", "minus"}, {"=", "equal"}, {"[", "bracketleft"}, {"]", "bracketright"},
+                                                      {"\\", "backslash"}, {";", "semicolon"}, {"'", "apostrophe"}, {",", "comma"}, {".", "dot"}, {"/", "slash"}};
+    for (const auto& [sign, name] : signs) {
+        INFO(sign);
+        const QKeySequence keys(QString("Meta+") + sign);
+        CHECK(test.changeTo({{Function::Quick, keys}}).isEmpty());
+        test.startAgain();
+        CHECK(test.state(Function::Quick) == HotkeyState{.works = keys, .wanted = keys});
+        CHECK(test.presses(QString("meta+") + name) == QList{Function::Quick});
+    }
+}
+
+TEST_CASE("Combinations on X11 with the same key")
+{
+    X11Test test;
+    const QKeySequence quick = defaultHotkey(Function::Quick), history = defaultHotkey(Function::History), win("Meta+V");
+    CHECK(test.changeTo({{Function::History, win}}).isEmpty());
+    CHECK(test.presses("meta+v") == QList{Function::History});
+    CHECK(test.presses("ctrl+alt+v") == QList{Function::Quick});
+    for (const QStringList& locks : {QStringList{"capslock"}, QStringList{"numlock"}, QStringList{"capslock", "numlock"}}) {
+        INFO(locks.join('+').toStdString());
+        test.desktop.press(locks);
+        CHECK(test.presses("meta+v") == QList{Function::History});
+        CHECK(test.presses("ctrl+alt+v") == QList{Function::Quick});
+        test.desktop.press(locks);
+    }
+    // While the keymap changes, and with one of them given up.
+    setKeymap({"-layout", "us", "-variant", "dvorak"});
+    CHECK(test.presses("meta+dot") == QList{Function::History});
+    CHECK(test.changeTo({{Function::Quick, {}}}).isEmpty());
+    CHECK(test.presses("ctrl+alt+dot").isEmpty());
+    CHECK(test.presses("meta+dot") == QList{Function::History});
+    setKeymap({"-layout", "ru,us"});
+    CHECK(test.presses("meta+v") == QList{Function::History});
+    CHECK(test.changeTo({{Function::Quick, QKeySequence("Meta+/")}, {Function::Pause, QKeySequence("Meta+.")}}).isEmpty());
+    CHECK(test.presses("meta+slash") == QList{Function::Quick});
+    CHECK(test.presses("meta+dot") == QList{Function::Pause});
+    setKeymap({"-layout", "ru"}); // no such signs, or elsewhere: the places of the English keyboard
+    CHECK(test.presses("meta+slash") == QList{Function::Quick});
+    CHECK(test.presses("meta+dot") == QList{Function::Pause});
+    setKeymap({"-layout", "us"});
+
+    CHECK(test.changeTo(defaults).isEmpty());
+    CHECK(test.changeTo({{Function::Quick, history}, {Function::History, quick}}).isEmpty());
+    CHECK(test.presses("ctrl+alt+h") == QList{Function::Quick});
+    CHECK(test.presses("ctrl+alt+v") == QList{Function::History});
+    CHECK(test.changeTo({{Function::Quick, QKeySequence("Meta+F5")}, {Function::History, QKeySequence("Meta+Shift+V")}}).isEmpty());
+    CHECK(test.presses("meta+f5") == QList{Function::Quick});
+    CHECK(test.presses("meta+shift+v") == QList{Function::History});
+    CHECK(test.presses("meta+v").isEmpty());
+}
+
+TEST_CASE("Same combination twice in the file")
+{
+    X11Test test("[hotkeys]\nhistoryKeys=Meta+B\nplainKeys=Meta+B\npauseKeys=Meta+v\n"); // small letters are not read
+    const QKeySequence keys("Meta+B");
+    CHECK(test.state(Function::History) == HotkeyState{.works = keys, .wanted = keys});
+    CHECK(test.state(Function::Plain) == HotkeyState{.isTaken = true, .wanted = keys, .holder = Function::History});
+    CHECK(test.state(Function::Pause) == HotkeyState());
+    CHECK(test.presses("meta+b") == QList{Function::History});
+    CHECK(test.changeTo({{Function::History, {}}}).isEmpty());
+    CHECK(test.presses("meta+b") == QList{Function::Plain});
+}
 
 TEST_CASE("Both places show the same")
 {
@@ -382,6 +538,23 @@ TEST_CASE("New combination cannot be set")
 
 TEST_CASE("Taken combination is named")
 {
+    SECTION("on X11")
+    {
+        X11Test test;
+        OtherProgram program(thisProgram(), {"--x11-hotkey", "Meta+B"});
+        program.waitForOutput();
+        REQUIRE(program.output() == "has\n");
+        const HotkeyState quick = test.state(Function::Quick), history = test.state(Function::History);
+        CHECK(test.changeTo({{Function::Quick, QKeySequence("Meta+B")}}) == Refusals{{Function::Quick, {.isTaken = true}}});
+        CHECK(test.changeTo({{Function::Quick, history.works}}) == Refusals{{Function::Quick, ofClip(Function::History)}});
+        CHECK(test.state(Function::Quick) == quick);
+        CHECK(test.state(Function::History) == history);
+        CHECK(test.presses("meta+b").isEmpty());
+        CHECK(program.output() == "pressed\n");
+        CHECK(test.presses("ctrl+alt+v") == QList{Function::Quick});
+        CHECK(test.presses("ctrl+alt+h") == QList{Function::History});
+        return;
+    }
     PlasmaTest test;
     OtherProgram program(thisProgram(), {"--plasma-hotkey", "other", "Meta+B"});
     program.waitForOutput();
@@ -498,7 +671,9 @@ TEST_CASE("Combination taken on X11")
     OtherProgram other(thisProgram(), {"--x11-hotkey"});
     other.waitForOutput();
     REQUIRE(other.output() == "has\n");
-    WindowWithHotkeys test(makeX11Hotkeys());
+    const SettingsFile file;
+    Settings settings(file.path());
+    WindowWithHotkeys test(makeX11Hotkeys(settings));
     CHECK(test.tells(takenOnX11));
     CHECK_FALSE(test.child("hotkeyTakenButton")->isVisible());
     QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
@@ -726,6 +901,23 @@ TEST_CASE("Hotkey removed in the system settings")
 
 TEST_CASE("Hotkey for pasting without formatting")
 {
+    SECTION("on X11")
+    {
+        X11Test page;
+        CHECK(page.state(Function::Plain) == HotkeyState());
+        CHECK(page.changeTo({{Function::Plain, QKeySequence("Meta+Shift+V")}}).isEmpty());
+        const QString written = page.settings->hotkey(Function::Plain).toString();
+        page.hotkeys.reset(); // the real one takes it
+        const WrittenSettings settings("hotkeys/plainKeys", written);
+        Desktop desktop(false);
+        PastingClip test(desktop, {}, {}, settings.environment());
+        PasteTarget target(desktop);
+        const Offering offer({"--text", "bold words", "--html", "<b>bold words</b>"});
+        desktop.press({"meta+shift+v"});
+        CHECK(target.gets("bold words"));
+        CHECK(target.count("<b>bold words</b>") == 0);
+        return;
+    }
     Desktop desktop(true, plasma);
     const QKeySequence keys("Meta+Shift+V");
     {
