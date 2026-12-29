@@ -305,8 +305,71 @@ def handed():
     shutil.rmtree(HOME / '.config/clip', ignore_errors=True)
 
 
+def repaired():
+    """A package with the same version and a higher revision, as an update of the one that runs; a new login follows."""
+    begin()
+    before, process = packages.content(), pids('clip')
+    install('repaired')
+    say('the higher revision is installed', output('dpkg-query', '-W', '-f', '${Version}', 'clip').split('-')[1].startswith('2'), output('dpkg-query', '-W', 'clip'))
+    packages.takes_over(process, 180)
+    packages.all_there(before, 'after the update')
+    say('a copy is recorded', copy(f'repaired {time.time():.0f}'))
+    shell_is_quiet('update to the repaired package')
+
+
+def again(times=20):
+    """The extension connects anew, by a new start of Clip and by its switch; each time a copy, the hotkey and a paste."""
+    begin()
+    say('the extension is on', wait(lambda: loaded()[1], 15), loaded())
+    command = re.search('^Exec=(.*)$', pathlib.Path('/etc/xdg/autostart/org.clip.Clip.desktop').read_text(), re.M).group(1).split()
+
+    def start_again():
+        check.quit_clip()
+        check.start(*command, seconds=0)
+        return wait(packages.is_current, 10)
+
+    def switch():
+        gnome.extension('DisableExtension', gnome.UUID)
+        off = wait(lambda: not loaded()[1], 5)
+        time.sleep(0.5)
+        gnome.extension('EnableExtension', gnome.UUID)
+        return off and wait(lambda: loaded()[1], 5)
+
+    with Editor() as target:
+        for name, connect in (('Clip started again', start_again), ('extension switched off and on', switch)):
+            good = {'connected': 0, 'copy': 0, 'hotkey': 0, 'paste': 0}
+            for i in range(times):
+                good['connected'] += connect()
+                time.sleep(4)  # until all three have met
+                text = f'again {time.time():.1f}'
+                good['copy'] += packages.copy(text) and packages.copy(f'other {time.time():.1f}')
+                if not wait(target.is_active, 3):
+                    raise Stop(f'{name} {i + 1}: {active_window()} is active before the paste')
+                target.clean()
+                opened = paste.choose_in_small()
+                good['hotkey'] += opened
+                time.sleep(0.7)
+                if not wait(target.is_active, 3):
+                    raise Stop(f'{name} {i + 1}: after the paste {active_window()} is active')
+                good['paste'] += opened and target.got(text)
+                print(f'    {name} {i + 1}: {good}', flush=True)
+            say(f'{name} {times} times: always a copy, the hotkey and a paste', all(count == times for count in good.values()), good)
+    shell_is_quiet('new connections')
+
+
+def journal():
+    """Of the whole time since the machine was started, also from before the last login."""
+    lines = subprocess.run(['sudo', 'journalctl', '-b', '-o', 'short-iso', '--no-pager'], capture_output=True, text=True).stdout.splitlines()
+    signs = re.compile('No such method|double free|corruption|corrupted|invalid pointer|gnome-shell.*(segfault|dumped core|SIGSEGV|SIGABRT)|GNOME Shell crashed', re.I)
+    found = [line for line in lines if signs.search(line)]
+    say(f'nothing about lost methods, damaged memory or an end of the Shell in {len(lines)} lines', len(lines) > 100 and not found, '\n'.join(found[:12]))
+    crashes = [file.name for file in pathlib.Path('/var/crash').glob('*.crash')]  # Ubuntu puts them there
+    say('no program has crashed', not crashes, crashes)
+
+
 STEPS = {'prepare': prepare, 'handed': handed, 'install': first, 'turn-on': turn_on, 'update': update, 'after': after, 'own-copy': own_copy,
-         'own-copy-told': own_copy_told, 'version': version, 'version-told': version_told, 'remove': remove, 'gone': gone}
+         'own-copy-told': own_copy_told, 'version': version, 'version-told': version_told, 'repaired': repaired, 'again': again, 'journal': journal, 'remove': remove,
+         'gone': gone}
 
 if __name__ == '__main__':
     WORK.mkdir(exist_ok=True)
