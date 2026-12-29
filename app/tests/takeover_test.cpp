@@ -460,6 +460,7 @@ TEST_CASE("Copy waits for a locked history during an update")
     const Offering offer({"--text", "waits"});
     {
         Database other(test.clip.history(), SQLITE_OPEN_READWRITE);
+        sqlite3_busy_timeout(other.handle(), 5'000); // Clip may still be saving the first copy
         other.exec("BEGIN IMMEDIATE");
         const Offering last({"--text", "waits longer"});
         test.update();
