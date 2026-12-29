@@ -71,6 +71,7 @@ private:
     std::optional<QDeadlineTimer> m_finish;
     QTimer m_reconnect;
     QTimer m_startClip; // runs while clip is away although it has not said goodbye
+    QTimer m_alone; // runs until clip has been reached for the first time
     handover::RestartLimit m_restarts;
     QTimer m_watch;
 

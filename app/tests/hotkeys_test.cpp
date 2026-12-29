@@ -757,6 +757,8 @@ public:
         REQUIRE(app->start() == ClipApp::Start::Running);
         REQUIRE(eventually([&] { return app->window().isUpToDate() && app->window().isActiveWindow(); }, 10'000));
     }
+    // A recorder that connects later finds no Clip and holds the output of this program until it gives up.
+    ~ClipHere() { (void)eventually([&] { return app->recording().recorderPid() > 0; }, 10'000); }
     QStringList told() const
     {
         QStringList result;
