@@ -39,6 +39,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Delay"><arg type="i" direction="in"/></method>
+  <method name="Hold"><arg type="i" direction="in"/></method>
   <method name="Unasked"><arg type="b" direction="in"/></method>
   <method name="AfterV"><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Timeline"><arg type="as" direction="out"/></method>
@@ -144,6 +145,8 @@ export default class ClipTestHelper extends Extension {
                 ++this._keyboards;
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
+                    for (let i = 0; i < (this._ahead ?? 0); ++i)
+                        this._pointer.notify_relative_motion(time, 0, 0);
                     const send = () => Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
                     if (this._delay)
                         setTimeout(send, this._delay);
@@ -295,6 +298,11 @@ export default class ClipTestHelper extends Extension {
     // The keys of the extension reach the Shell so many ms later, as on a busy computer.
     Delay(ms) {
         this._delay = ms;
+    }
+    // So many events of a mouse wait before each key of the extension, in the part of the Shell that deals with them.
+    Hold(events) {
+        this._pointer ??= this._seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+        this._ahead = events;
     }
     // The Shell does not ask the extension about its combination, and hands it to the window.
     Unasked(isSo) {

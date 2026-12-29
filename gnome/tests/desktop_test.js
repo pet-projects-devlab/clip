@@ -405,7 +405,9 @@ test('Extension stops between the keys', () => withChoice(async ({clip, keys, ch
         keys.length = 0;
         const answer = paste().catch(() => {}); // the connection ends
         await until(() => keys.at(-1) === last, `the keys ${what}`);
+        await helper('Hold', '(i)', 5000); // the keys are released, but the Shell has not dealt with that yet
         await setExtension(false);
+        await helper('Hold', '(i)', 0);
         await until(async () => (await helper('Held'))[0] === 0, `nothing is held ${what}`, 100);
         await answer;
         await sleep(600); // when the next key would come
