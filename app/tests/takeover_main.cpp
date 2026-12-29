@@ -58,6 +58,8 @@ void obey(ClipApp& program, const QString& command)
         window.showMinimized();
     else if (name == "settings")
         program.openSettings();
+    else if (name == "help")
+        program.openHelp();
     else if (name == "quick")
         program.toggleQuick();
     else if (name == "plain")

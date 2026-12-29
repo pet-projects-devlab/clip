@@ -1,13 +1,17 @@
 #include "help_window.hpp"
+#include "helpers.hpp"
 #include "program.hpp"
 #include "version.hpp"
 #include "printing.hpp"
+#include "played_paste.hpp"
+#include "recording_window_fixture.hpp"
 #include "service_fixture.hpp"
 #include "window_fixture.hpp"
 
 #include <QClipboard>
 #include <QListWidget>
 #include <QAbstractTextDocumentLayout>
+#include <QMenu>
 #include <QMimeData>
 #include <QScrollBar>
 #include <QTextBlock>
@@ -621,4 +625,182 @@ TEST_CASE("Open help follows the program")
     expected.maxCopy = "16 MB";
     clip.openHelp();
     CHECK(isShown(Language::English));
+}
+
+namespace {
+
+// The whole program, without a recorder.
+class ClipWithHelp {
+public:
+    ClipWithHelp()
+    {
+        Recording::Settings recording;
+        recording.recorder = "/nonexistent";
+        clip = std::make_unique<ClipApp>(m_file.path(), Language::Russian, recording, m_folder.filePath("clip.conf"));
+        REQUIRE(clip->start() == ClipApp::Start::Running);
+        toMain();
+    }
+    void toMain() const
+    {
+        clip->window().showFresh();
+        clip->window().activateWindow();
+        REQUIRE(eventually([&] { return clip->window().isUpToDate() && clip->window().isActiveWindow(); }));
+    }
+    static int windows()
+    {
+        return static_cast<int>(std::ranges::count_if(QApplication::topLevelWidgets(), [](const QWidget* one) { return one->objectName() == u"help" && one->isVisible(); }));
+    }
+    // One window, in front, with this part.
+    [[nodiscard]] bool shows(const QString& part) const
+    {
+        const bool isThere = eventually([&] { return windows() == 1 && clip->helpWindow() && clip->helpWindow()->isActiveWindow() && title() == part; });
+        if (!isThere)
+            UNSCOPED_INFO(windows() << " windows, the part " << title().toStdString());
+        return isThere;
+    }
+    QString title() const { return clip->helpWindow() ? text()->document()->firstBlock().text() : QString(); }
+    QTextBrowser* text() const { return clip->helpWindow()->findChild<QTextBrowser*>("text"); }
+    void closeHelp() const
+    {
+        clip->helpWindow()->close();
+        REQUIRE(eventually([&] { return !clip->helpWindow(); }));
+    }
+    // A line of the menu of the main window; what it says.
+    QString choose(const char* name) const
+    {
+        clip->window().findChild<QPushButton*>("menu")->click();
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu);
+        auto* action = menu->findChild<QAction*>(name);
+        REQUIRE(action);
+        const QString words = action->text();
+        action->trigger();
+        menu->close();
+        return words;
+    }
+    void pressInMain(Qt::Key key) const { QTest::keyClick(clip->window().findChild<QLineEdit*>("search"), key); }
+
+    std::unique_ptr<ClipApp> clip;
+
+private:
+    const HistoryFile m_file;
+    const QTemporaryDir m_folder;
+};
+
+} // namespace
+
+TEST_CASE("Help opens in each way")
+{
+    const QString firstPart = "Что умеет Clip";
+    SECTION("from the windows")
+    {
+        const ClipWithHelp test;
+        CHECK(test.choose("help") == u"Справка");
+        CHECK(test.shows(firstPart));
+        test.closeHelp();
+        test.toMain();
+        test.pressInMain(Qt::Key_F1);
+        CHECK(test.shows(firstPart));
+        test.closeHelp();
+
+        // Also when the main window is not open.
+        test.clip->window().close();
+        const std::pair<SettingsPage, QString> pages[] = {{SettingsPage::General, "Вставить скопированное раньше"}, {SettingsPage::History, "Где хранится история"},
+                                                          {SettingsPage::Hotkeys, "Сочетания клавиш"}, {SettingsPage::Privacy, "Пароли"},
+                                                          {SettingsPage::Appearance, firstPart}};
+        for (const auto& [page, part] : pages) {
+            INFO(part.toStdString());
+            test.clip->openSettings({}, page);
+            REQUIRE(QTest::qWaitForWindowActive(test.clip->settingsWindow()));
+            QTest::keyClick(QApplication::focusWidget() ? QApplication::focusWidget() : test.clip->settingsWindow(), Qt::Key_F1);
+            CHECK(test.shows(part));
+        }
+        CHECK_FALSE(test.clip->window().isVisible());
+    }
+    SECTION("not from a dialog")
+    {
+        const ClipWithHelp test;
+        test.clip->openSettings({}, SettingsPage::History);
+        REQUIRE(QTest::qWaitForWindowActive(test.clip->settingsWindow()));
+        auto* deletion = test.clip->settingsWindow()->findChild<QPushButton*>("deleteAll");
+        REQUIRE(eventually([&] { return deletion->isEnabled(); }));
+        deletion->click();
+        REQUIRE(eventually([] { return QApplication::activeModalWidget(); }));
+        QTest::keyClick(QApplication::activeModalWidget(), Qt::Key_F1);
+        QTest::qWait(100);
+        CHECK(QApplication::activeModalWidget());
+        CHECK(ClipWithHelp::windows() == 0);
+        QApplication::activeModalWidget()->close();
+    }
+    SECTION("from the messages")
+    {
+        RecordingWindow test;
+        test.open();
+        test.connectRecorder();
+        QStringList wanted;
+        QObject::connect(test.window.get(), &MainWindow::helpWanted, [&](const QString& part) { wanted << part; });
+        test.recorder->send(handover::Problem{handover::ProblemKind::TooLarge, 1});
+        REQUIRE(eventually([&] { return test.child("unrecorded")->isVisible(); }));
+        CHECK(test.child<QPushButton>("unrecordedButton")->text() == u"Подробнее");
+        test.click("unrecordedButton");
+        CHECK(test.child("unrecorded")->isVisible());
+
+        PlayedPaste played;
+        played.desktop.where = PasteDesktop::Access::Refused;
+        test.window->attach(played.desktop, played.paste);
+        played.desktop.tellChange();
+        REQUIRE(eventually([&] { return test.child("pasteRefused")->isVisible(); }));
+        CHECK(test.child<QPushButton>("pasteRefusedButton")->text() == u"Подробнее");
+        test.click("pasteRefusedButton");
+        CHECK(test.child("pasteRefused")->isVisible());
+        CHECK(wanted == QStringList{"not-recorded", "not-pasted"});
+        test.window.reset(); // before what the test plays
+    }
+}
+
+TEST_CASE("Help is open already")
+{
+    const ClipWithHelp test;
+    test.pressInMain(Qt::Key_F1);
+    REQUIRE(test.shows("Что умеет Clip"));
+    const HelpWindow* const window = test.clip->helpWindow();
+    test.clip->helpWindow()->resize(window->minimumSize());
+    test.clip->helpWindow()->showPart("keys");
+    QScrollBar* bar = test.text()->verticalScrollBar();
+    bar->setValue(bar->maximum() / 2);
+    const int place = bar->value();
+    REQUIRE(place > 0);
+    test.toMain();
+    test.pressInMain(Qt::Key_F1);
+    CHECK(test.shows("Сочетания клавиш"));
+    CHECK(bar->value() == place);
+
+    test.clip->helpWindow()->showMinimized();
+    test.toMain();
+    emit test.clip->window().helpWanted("not-recorded"); // as the button of the message
+    CHECK(test.shows("Почему записи нет в истории"));
+    CHECK_FALSE(window->isMinimized());
+    test.toMain();
+    emit test.clip->window().helpWanted("not-pasted");
+    CHECK(test.shows("Почему запись не вставилась"));
+    CHECK(test.clip->helpWindow() == window);
+
+    test.clip->quit();
+    CHECK(eventually([&] { return !test.clip->helpWindow(); }));
+}
+
+TEST_CASE("Version in the menu")
+{
+    OtherProgram asked(CLIP_PROGRAM, {"--version"});
+    REQUIRE(asked.wait() == 0);
+    const QString version = QString::fromUtf8(asked.output()).trimmed().section(' ', 1);
+    REQUIRE_FALSE(version.isEmpty());
+    const ClipWithHelp test;
+    CHECK(test.choose("about") == "О программе Clip " + version);
+    CHECK(test.shows("О программе"));
+    const QString text = test.text()->toPlainText();
+    for (const QString& words : {"Clip " + version, QString("Copyright (c) 2026 Pet Projects DevLab"), QString("MIT"), QString("GPL версии 2 или новее")}) {
+        INFO(words.toStdString());
+        CHECK(text.contains(words));
+    }
 }

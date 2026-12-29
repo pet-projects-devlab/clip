@@ -186,6 +186,17 @@ TEST_CASE("Clip is in use after an update")
     CHECK(test.clip.records("after"));
 }
 
+TEST_CASE("Help window and a new version")
+{
+    Installed test;
+    test.tell("help");
+    REQUIRE(test.shows([](const QJsonObject& state) { return state["windows"].toInt() == 1; }));
+    test.update();
+    CHECK(test.staysOld());
+    test.clip.process.write("close\n");
+    CHECK(test.becomesNew());
+}
+
 TEST_CASE("Undo is running after an update")
 {
     Installed test;
