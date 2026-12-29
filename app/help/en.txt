@@ -1,0 +1,316 @@
+% The help of Clip in English. How to write it: ru.txt.
+
+= The main things
+
+# start | What Clip does
+Clip remembers everything you copy: texts, links, pictures and files. You can find any of it later and paste it again.
+Clip works in the background and usually starts by itself when you log in. You can close its window; recording goes on.
+
+## Where to begin
+@quick
+- Paste a recent copy: press {quick} in any program. [More](#paste)
+@history
+- Open the whole history: press {history} in any program. [More](#find)
+@no-history
+- Open the whole history: start Clip from the application menu. [More](#find)
+- Keep something for long: pin the entry. [More](#keep)
+- Copy something that must not get into the history: pause recording first. [More](#pause)
+- Something is missing from the history? [These are the possible reasons](#not-recorded)
+@gnome
+On GNOME Clip needs its own extension. [How to turn it on](#gnome)
+
+## Icon and start
+The icon near the clock shows whether Clip is recording. You can remove it in the settings on the page **General**. Then open Clip from the application menu or with a key combination. You can pause recording and press **Quit Clip** in its window.
+On the same page you can switch off the start at login. A Clip that is running already does not close.
+
+## Appearance
+You can choose the theme, the language, the text size and the number of entries in the quick paste window in the settings on the page **Appearance**. Every change is visible at once.
+
+# paste | Paste something copied earlier
+## Quick paste
+@quick
+1. In the program you are working in, press {quick}. A small window with the latest entries opens.
+@no-quick
+1. Click Clip in the application menu with the right button and choose **Quick paste**. It is easier to [set a key combination for this](#keys).
+2. Choose an entry with the arrow keys or the mouse. You can also start typing, and Clip finds the entry by its words.
+@pastes
+3. Press `Enter`. The entry is pasted where the cursor was.
+@copies
+3. Press `Enter`. Clip copies the entry and names the keys that paste it.
+`Ctrl+C` in this window copies the chosen entry with all its formatting and pastes nothing. If text in the search field is selected, that text is copied.
+The first ten entries in view can be chosen directly: `Alt+1` … `Alt+9` and `Alt+0`. `Tab` opens the whole history, `Esc` closes the window.
+The five latest entries come first, then the pinned ones, then older ones.
+
+## From the window of Clip
+@pastes
+Select an entry and press `Enter`. The window closes, and the entry is pasted into the program you used before. The bottom of the window says what `Enter` will do.
+@copies
+Select an entry and press `Enter`. Clip copies it; paste it in the program you want, as usual.
+The button **Copy** and `Ctrl+C` only copy and paste nothing.
+
+## Without formatting
+@keeps
+To take only the text, without fonts and colours, press `Shift+Enter` instead of `Enter`.
+@leaves
+The settings say to paste without formatting: `Enter` takes only the text, and `Shift+Enter` takes it with its fonts and colours. `Ctrl+C` always copies everything.
+@plasma x11 & pastes chosen
+The latest copy can be pasted without formatting by one key combination, without opening Clip.
+@plain & pastes chosen
+It is {plain} now.
+@plasma x11 & no-plain & hotkeys & pastes chosen
+You can set it in the settings on the page **Hotkeys**.
+
+Nothing is pasted? [These are the possible reasons](#not-pasted)
+
+# find | Find an entry
+Open the window of Clip and start typing. Clip searches the whole history.
+- Words can be typed in any order and in part: “pay contr” finds “Contract: terms of payment”.
+- Capital and small letters are the same.
+- A copied file is found by its name and folder, but not by what is written in it.
+- Pictures are not found by words. Choose **Pictures** below the search field.
+
+## Narrow the search
+Below the search field you can choose the kind of entries, the time, and the program they were copied from. `Esc` clears the search and all conditions.
+Next to an entry stands the program whose window was open when it was copied. **Unknown source** means that Clip could not tell for certain.
+
+## See the whole entry
+The selected entry is shown in full on the right. `F9` hides the preview and shows it again.
+Everything you can do with an entry is in its menu: click it with the right button or press `Shift+F10`.
+
+## The same thing copied twice
+If you copy the same thing again, there is no second entry. The earlier one moves to the top.
+
+# keep | Pin, delete, bring back
+## Pin
+Select an entry and press `Ctrl+P` or the button with the pin. Pinned entries stand at the top of the list. They stay when Clip deletes old entries by your settings, and when you clear a part of the history.
+
+## Delete one entry
+Select an entry and press `Del`. For ten seconds you can bring it back: press **Undo** or `Ctrl+Z`. If you close the window within that time, the entry is deleted for good.
+@pastes
+Pasting with `Enter` closes the window too.
+
+## Delete many at once
+Open **Settings…**, page **History and storage**. There you can delete the entries of the last hour, of today, of chosen days, or the whole history. They cannot be brought back.
+**Delete everything…** deletes the pinned entries too.
+
+## Delete old entries automatically
+Clip deletes nothing by itself. On the same page you can limit the age of entries, their number, or the size of the history.
+
+# files | Pictures and files
+## Pictures
+The history keeps the whole picture. You can paste it again, or save it to a file with the button **Save as…**
+
+## Files
+Clip keeps the path to a file, not the file itself. If the file is deleted, renamed or moved, it can no longer be pasted. If it is changed, the new version is pasted.
+The button **Open** opens the file in its usual program, **Show in folder** shows where it is. Clip does not start programs or scripts.
+
+# pause | Pause recording
+Press **Pause recording** in the window of Clip or in the menu of its icon near the clock. What you copy during the pause does not get into the history, not later either.
+You can pause for 5 minutes or 1 hour in the settings on the page **Privacy**. Then recording goes on by itself.
+A pause without an end lasts until you press **Resume recording** or log out. After the next login Clip records again.
+@pause
+{pause} pauses and resumes recording in any program. This pause has no end.
+@no-pause & hotkeys
+A key combination can switch the pause on and off too. Set it in the settings on the page **Hotkeys**.
+
+# keys | Keys
+## In any program
+@quick
+- {quick}: quick paste
+@history
+- {history}: whole history
+@plain & pastes chosen
+- {plain}: paste the latest copy without formatting
+@pause
+- {pause}: pause or resume recording
+@hotkeys
+Combinations are set in the settings on the page **Hotkeys**.
+@no-hotkeys
+Clip cannot set combinations itself now. In the settings of the desktop assign one to the command `clip --quick`, which opens quick paste.
+@gnome & no-hotkeys
+On GNOME combinations will work once [Clip's extension](#gnome) works.
+
+@hotkeys
+## Change a combination
+1. Open the page **Hotkeys** in the settings and click a combination.
+2. Press the new one. `Esc` keeps the old one, `Backspace` removes the combination.
+A letter, a digit or a sign will do together with `Win` or `Ctrl+Alt`. Press the keys from `F1` to `F12` together with `Win`, `Ctrl` or `Alt`. `Ctrl+Shift` and `Alt+Shift` will not: they can switch the keyboard layout.
+With the Russian layout the place of the key counts: `Ctrl+Alt+Г` is the same as `Ctrl+Alt+U`.
+If a combination is taken, Clip does not take it away.
+The button **Back to the default combinations** undoes all your changes on this page.
+@plasma
+KDE knows what has it, and Clip shows it. The same combinations are in the system settings, and you can change them there too.
+@gnome
+On GNOME change Clip's combinations only in Clip. If you set the same one in GNOME's settings, it no longer opens Clip after the next login.
+
+## In the window of Clip
+- `↑` `↓`: select an entry
+@pastes
+- `Enter`: paste
+@copies
+- `Enter`: copy
+@keeps
+- `Shift+Enter`: the same without formatting
+@leaves
+- `Shift+Enter`: the same with formatting
+- `Ctrl+C`: copy
+- `Ctrl+P`: pin or unpin
+- `Del`: delete
+- `Ctrl+Z`: bring back what was deleted
+- `Ctrl+F`: go to the search
+- `Esc`: clear the search
+- `F9`: show or hide the preview
+- `Shift+F10`: menu of the entry
+- `Ctrl+,`: settings
+- `F1`: help
+
+= Privacy
+
+# passwords | Passwords
+Clip does not record passwords in two cases:
+- The password manager has marked the password as secret. Such copies are never recorded.
+- The program is excluded from recording. The known password managers are excluded from the start: KeePassXC, KeePass, Bitwarden, 1Password, Enpass, Proton Pass and GNOME Secrets.
+! In all other cases a password looks like ordinary text to Clip and gets into the history. For example, if you copy it from a mail, from notes, or through a password manager's browser extension.
+To be certain, [pause recording](#pause) before you copy. [Delete](#keep) a password that has been recorded already.
+Closing Clip instead of pausing is not enough: when it starts, it may record what is still on the clipboard.
+@plasma
+KDE has a clipboard history of its own, and Clip does not change it. If you choose an old password there, Clip may record it.
+
+## Exclude another program
+Open the page **Privacy** in the settings and press **Add a program**. Clip looks at which program's window is open when something is copied. If a program copies in the background, without its window, Clip may not recognise it.
+
+# storage | Where the history is kept
+The history stays on this computer. Clip sends nothing to the internet. Where the file is and how large it is stands in the settings on the page **History and storage**.
+! The history is not encrypted. Everybody who can open your files can read it, for example the administrator of the computer, or somebody who uses it under your name.
+
+## What is left after deleting
+Clip does not only hide deleted entries, it erases them from its file. After a large clearing this takes time. The same page says how many are not erased yet.
+No program can promise that nothing is left: old data can remain on an SSD, in snapshots of the system and in backups.
+
+= If something is wrong
+
+# not-recorded | Why something is not in the history
+Look at the most common things first:
+- The bottom of the window of Clip should say **Recording is on**. If it says something else, the reason stands next to it.
+- Perhaps a search or a kind of entries is set. `Esc` shows the whole history again.
+- You had copied the same thing before. Then the earlier entry has moved to the top, and there is no second one.
+
+## Clip leaves it out on purpose
+- Copies made during a pause.
+- Copies made while Clip was not running. It may record the last of them when it starts.
+- Marked passwords and copies from excluded programs. For half a second after you leave such a program Clip records nothing either.
+- Text that was only selected with the mouse. It has to be copied, for example with `Ctrl+C`.
+- Copies that are only spaces.
+- Copies larger than {max-copy}. Clip tells you about them in its window.
+
+## Clip could not record it
+- The program did not hand over what was copied. Clip tells you about it in its window. Copy it again.
+- A program changed the clipboard too often. Then only the last content was recorded.
+@plasma
+- The first copy in the first 10 seconds after logging in can be missed. KDE puts old content back on the clipboard then, and Clip leaves it out.
+@gnome
+- Clip's extension is not turned on, or GNOME was updated to a version that Clip does not know yet. [More](#gnome)
+@other
+- Clip records only in KDE Plasma, in GNOME and in X11 sessions. Recording is not supported on other desktops.
+
+Something copied earlier may have been deleted if you have limited [the age or the size of the history](#keep).
+
+# not-pasted | Why an entry was not pasted
+@pastes
+Clip pastes an entry only if it is certain that it gets into the right window. Otherwise it copies the entry and names the keys that paste it. Press them in the program you want.
+@chosen
+On the page **General** of the settings **Only copy** is chosen. So Clip only copies the entry. Paste it in the program you want as usual, mostly with `Ctrl+V`. If Clip is to paste by itself, choose **Paste at once** there.
+@cannot
+Clip cannot paste by itself now, so it copies the entry. Paste it with the keys it names: usually `Ctrl+V`, other ones in terminals. The reason is in the settings on the page **General**.
+
+@pastes
+## The usual reasons
+- After choosing you held a key for long, or went to another window.
+- No window that can be pasted into was open before.
+- The program does not take pictures or files.
+- Another program copied something at that moment.
+- The file was deleted or moved. [More](#files)
+- Clip never pastes into windows in which the system asks for a password.
+
+@pastes gnome
+## Terminals
+@pastes
+In terminals Clip pastes with another combination than in other programs, and knows it by itself. In xterm, urxvt and st it only copies. Paste there with the program's own command.
+@gnome
+In the terminals of Ubuntu and GNOME (Ptyxis and Console) `Ctrl+Shift+V` does nothing with the Russian layout; this is a fault of these terminals. Press `Ctrl+Shift+Insert`.
+
+@gnome & pastes
+## “If the text did not appear…”
+On GNOME Clip cannot always check whether a program has taken the text. Then it pastes the text and names the keys just in case. If the text is there, you need not do anything.
+More rarely Clip says that the text may have gone to another window. Then look into both windows before you paste again.
+
+## The quick paste window does not open
+@hotkeys
+Another program may have the combination. Clip says so in its window; press **Choose another** there.
+@no-hotkeys
+Clip cannot set combinations itself now. [What to do](#keys)
+@gnome
+The combinations do not work while the overview of GNOME, a menu or a question of the system is open.
+
+@gnome
+# gnome | Clip on GNOME
+GNOME does not let ordinary programs watch the clipboard, that is, what you copy. So Clip has an extension of its own. Without it nothing is recorded on GNOME, and key combinations and pasting do not work.
+
+## Turn on the extension
+1. After installing Clip, log out and log in again.
+2. Open Clip and press **Turn on the extension**.
+
+## After an update of GNOME
+Clip works with GNOME {gnome-versions}. A new version of GNOME comes about every half year. As long as Clip does not know it, it records nothing, and key combinations and pasting do not work. Your history is kept. Install a new version of Clip, log out and log in again.
+
+## The icon near the clock
+The icon needs one more extension, AppIndicator. Ubuntu has it already. Without the icon Clip works just the same; open it from the application menu.
+
+# update | Update or remove Clip
+## Update
+You get a new version from where you got Clip. Open a terminal in its folder and run `sh install.sh`. History and settings are kept.
+Clip changes to the new version by itself when its windows are closed. If the clipboard holds an entry chosen in Clip, it waits for your next copy first. The new version starts at the next login at the latest.
+@gnome
+The extension for GNOME is updated at the next login. Recording goes on until then.
+
+@plasma
+## After an update of the system
+Rarely an update of the system does not fit the installed Clip. Then it goes on recording, but does not see the names of programs, does not paste, and does not recognise excluded programs. Clip tells you so. A new package of Clip helps.
+
+## Remove
+Remove the package `clip` like any other program. History and settings stay on the computer.
+If you do not need the history, first press **Delete everything…** in the settings on the page **History and storage**, then **Quit Clip** in the menu of its window, and only then remove the package.
+
+# limits | Known limits
+These things are rare, but they explain small oddities.
+## When recording
+- What was copied before Clip started is recorded without the name of a program. In this way a copy from an excluded program can be recorded too.
+- If Clip is closed while something it left out is still copied, a password for example, it skips whatever it finds on the clipboard at its next start.
+- While one program does not answer, a copy from another one made in the same seconds can be missed.
+@plasma
+- After a password from a program of the older kind (X11) Clip records nothing for a second.
+@gnome
+- A screenshot made just before Clip starts is not recorded.
+## Names of programs
+- If a program copies in the background, without its window, the entry gets the name of the program you were working in. This happens with screenshots.
+@plasma
+- Right after a click on the panel or its menus a copy can be without the name of a program.
+@pastes gnome
+## When pasting
+@pastes
+- A key pressed at the very moment of pasting can be lost or act together with `Ctrl`. Wait until the text is there.
+@gnome
+- Letters typed right after the combination for quick paste can get into the program below the window.
+@gnome & pastes
+- While a very large picture is pasted, GNOME can stand still for a few seconds. This happens without Clip too.
+## When searching and deleting
+- In a very long text the search covers only the first million characters. The text itself is kept whole.
+- While you copy more often than every 5 seconds, the final clean-up of the history file is put off.
+
+# about | About Clip
+Clip {version}
+Copyright (c) 2026 Pet Projects DevLab. MIT licence.
+Clip's extension for GNOME: GPL version 2 or later.
+
+## If you have found a fault
+Tell the person you got Clip from. Write what you did and what Clip showed. Add what the command `clip --check` prints in a terminal: only version numbers, none of your copies.
