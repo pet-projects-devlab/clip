@@ -30,6 +30,7 @@ private:
     void connect();
     void takeEvents();
     void take(const void* event);
+    bool isCompositor(uint32_t owner);
     State ask();
     // Whether there was an answer in time; its property is none if the program refuses.
     bool request(uint32_t target, QDeadlineTimer deadline);
@@ -41,6 +42,7 @@ private:
     uint32_t m_targets = 0;
     uint32_t m_mark = 0;
     uint32_t m_property = 0;
+    uint32_t m_managerCheck = 0;
 
     bool m_isNew = false; // the last copy, and it has not been asked yet
     State m_state = State::None;

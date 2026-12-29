@@ -1,5 +1,8 @@
 #include "kwin.hpp"
 #include "recording_fixture.hpp"
+#include "x11_mark.hpp"
+
+#include <xcb/xcb.h>
 
 using namespace clip;
 using namespace clip::handover;
@@ -69,6 +72,52 @@ TEST_CASE("Password of an X11 program on Wayland")
     const Offering ordinary({"--text", "no secret", "--mark", "public"});
     REQUIRE(eventually([&] { return reading.titles().value(0) == u"no secret"; }));
     CHECK(reading.listed().size() == 2);
+}
+
+TEST_CASE("Copy that the window manager repeats for X11 programs")
+{
+    // KWin does it with every copy of a Wayland program. Taken for one of an X11 program, it made the reader give up what it had read.
+    struct Program {
+        xcb_connection_t* x = xcb_connect(nullptr, nullptr);
+        xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
+        ~Program() { xcb_disconnect(x); }
+        xcb_window_t window() const
+        {
+            const xcb_window_t made = xcb_generate_id(x);
+            xcb_create_window(x, XCB_COPY_FROM_PARENT, made, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
+            return made;
+        }
+        xcb_atom_t atom(const QByteArray& name) const
+        {
+            const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
+                xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, static_cast<uint16_t>(name.size()), name.data()), nullptr), &std::free);
+            return reply->atom;
+        }
+        void copy() const
+        {
+            xcb_set_selection_owner(x, window(), atom("CLIPBOARD"), XCB_CURRENT_TIME);
+            std::free(xcb_get_input_focus_reply(x, xcb_get_input_focus(x), nullptr)); // the X server has done it
+        }
+    };
+    const Program manager, program;
+    const xcb_window_t named = manager.window();
+    const xcb_atom_t check = manager.atom("_NET_SUPPORTING_WM_CHECK");
+    xcb_change_property(manager.x, XCB_PROP_MODE_REPLACE, manager.root, check, XCB_ATOM_WINDOW, 32, 1, &named);
+    manager.copy();
+
+    recorder::X11Mark mark;
+    CHECK_FALSE(mark.hasNewCopy());
+    manager.copy();
+    CHECK_FALSE(mark.hasNewCopy());
+    CHECK(mark.copies() == 0);
+    program.copy();
+    CHECK(mark.hasNewCopy());
+    CHECK(mark.copies() == 1);
+    manager.copy();
+    CHECK(mark.copies() == 1);
+
+    xcb_delete_property(manager.x, manager.root, check);
+    xcb_flush(manager.x);
 }
 
 TEST_CASE("Content kept out stays out on Wayland")
