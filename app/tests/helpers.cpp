@@ -211,7 +211,7 @@ int hotkeysPage()
     });
     look.start(10);
     page.resize(700, 700);
-    page.show();
+    page.QWidget::show();
     page.findChild<app::HotkeyField*>("quickKeys")->setFocus();
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged, qApp, [&](Qt::ApplicationState now) {
         if (now == Qt::ApplicationActive)

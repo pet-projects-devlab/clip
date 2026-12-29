@@ -8,6 +8,7 @@
 #include <QAccessible>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QVBoxLayout>
 
 using namespace clip::app;
 using namespace clip::test;
