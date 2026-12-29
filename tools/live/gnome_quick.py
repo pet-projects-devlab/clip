@@ -16,6 +16,7 @@ import time
 
 import check
 import gnome
+import packages
 import paste
 import previews
 import quick
@@ -743,7 +744,50 @@ def punto():
             say(f'{name}: after a paste Pause makes "привет" of the word', now.removeprefix(had).strip() == 'привет', repr(now[-40:]))
 
 
-STEPS = {'old': old, 'setup': setup, 'hotkeys': hotkeys, 'before-login': before_login, 'taken': taken, 'before-last': before_last, 'programs': programs, 'kinds': kinds,
+def history(count='25'):
+    """Choices in the main window: by its hotkey, and by Tab in the small window, whose release goes to neither window."""
+    def by_hotkey():
+        return opens(quick.HISTORY, is_history)
+
+    def by_tab():
+        if not opens(quick.QUICK, quick.is_open):
+            return False
+        keys().press('tab')
+        return wait(is_history, 3)
+
+    def then_enter(open_window):
+        def choose():
+            if not open_window():
+                return False
+            time.sleep(0.5)
+            keys().type(str(paste.number))
+            time.sleep(0.8)
+            keys().press('enter')
+            return True
+        return choose
+
+    layout('us')
+    with Editor() as target:
+        rounds(target, int(count), 'from the main window', choose=then_enter(by_hotkey))
+        rounds(target, int(count), 'from the main window after Tab', choose=then_enter(by_tab))
+
+
+def update():
+    """The files of Clip are renamed over the old ones, as a package does it. Not while the small window is open or Clip has an entry on the clipboard."""
+    say('Clip runs', paste.start_clip('log=1,files-look=1000,files-settle=5000'))
+    before = pids('clip')
+    with Editor() as target:
+        say('the small window opens', opens(quick.QUICK, quick.is_open))
+        for name in packages.PROGRAMS:
+            subprocess.run(['sudo', 'sh', '-c', f'cp -p /usr/bin/{name} /usr/bin/{name}.new && mv -f /usr/bin/{name}.new /usr/bin/{name}'], check=True)
+        time.sleep(20)
+        say('the old one stays while the small window is open', not packages.is_current() and pids('clip') == before and quick.is_open())
+        keys().press('esc')
+        packages.takes_over(before, 60)
+        rounds(target, 5, 'after the update')
+
+
+STEPS = {'history': history, 'update': update, 'old': old, 'setup': setup, 'hotkeys': hotkeys, 'before-login': before_login, 'taken': taken, 'before-last': before_last, 'programs': programs, 'kinds': kinds,
          'windows': windows, 'ibus': ibus, 'large': large, 'breaks': breaks, 'locked': locked, 'readers': readers, 'shell': shell, 'punto': punto,
          'start': lambda: say('Clip runs', paste.start_clip())}
 
@@ -757,7 +801,7 @@ if __name__ == '__main__':
         begun = time.monotonic()
         try:
             left_open()
-            if step in ('hotkeys', 'programs', 'kinds', 'windows', 'ibus', 'large', 'breaks', 'locked', 'shell'):
+            if step in ('hotkeys', 'history', 'update', 'programs', 'kinds', 'windows', 'ibus', 'large', 'breaks', 'locked', 'shell'):
                 layout('us')
             STEPS[step](*([value] if value else []))
         except Stop as reason:
