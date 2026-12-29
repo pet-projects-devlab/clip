@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import System from 'system';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -136,13 +137,13 @@ export default class ClipTestHelper extends Extension {
     }
     // The extension's virtual ones.
     _countKeyboards(seat) {
-        this._keyboards = 0;
+        this._keyboards = [];
         this._seat = seat; // kept, or the change would be lost
         const create = seat.create_virtual_device;
         seat.create_virtual_device = type => {
             const keyboard = create.call(seat, type);
             if (isClips()) {
-                ++this._keyboards;
+                this._keyboards.push(new WeakRef(keyboard));
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
                     for (let i = 0; i < (this._ahead ?? 0); ++i)
@@ -152,11 +153,6 @@ export default class ClipTestHelper extends Extension {
                         setTimeout(send, this._delay);
                     else
                         send();
-                };
-                const dispose = keyboard.run_dispose;
-                keyboard.run_dispose = () => {
-                    --this._keyboards;
-                    dispose.call(keyboard);
                 };
             }
             return keyboard;
@@ -264,8 +260,12 @@ export default class ClipTestHelper extends Extension {
         else
             GLib.unsetenv('CLIP_TEST_PASTE_GAP');
     }
-    Keyboards() {
-        return this._keyboards;
+    // Those that somebody still has.
+    async KeyboardsAsync(_values, invocation) {
+        System.gc();
+        const {length} = this._keyboards.filter(each => each.deref());
+        await null; // what deref() has given is kept until a promise is dealt with, so the next call would find it again
+        invocation.return_value(new GLib.Variant('(i)', [length]));
     }
     Take(accelerator) {
         const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
