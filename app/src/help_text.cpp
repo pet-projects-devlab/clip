@@ -1,11 +1,13 @@
 #include "help_text.hpp"
 
 #include <QFile>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace clip::app {
 
@@ -206,6 +208,72 @@ HelpText readBuiltIn(const QString& name)
     return readHelp(file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString(), name);
 }
 
+QString wordOf(HelpDesktop desktop)
+{
+    switch (desktop) {
+    case HelpDesktop::Plasma: return QStringLiteral("plasma");
+    case HelpDesktop::Gnome: return QStringLiteral("gnome");
+    case HelpDesktop::X11: return QStringLiteral("x11");
+    case HelpDesktop::Other: break;
+    }
+    return QStringLiteral("other");
+}
+
+// Decides what applies, and what to write in the place of a value.
+class Chooser {
+public:
+    Chooser(const HelpFacts& facts, bool isForAllDesktops) : m_isForAll(isForAllDesktops), m_present(wordOf(facts.desktop))
+    {
+        const std::pair<const char*, QString> keys[] = {{"quick", facts.quick}, {"history", facts.history}, {"plain", facts.plain}, {"pause", facts.pause}};
+        for (const auto& [name, combination] : keys) {
+            const QString word = QString::fromLatin1(name);
+            m_true << (combination.isEmpty() ? QStringLiteral("no-") + word : word);
+            m_values[word] = {.kind = HelpRun::Kind::Key, .text = combination};
+        }
+        m_values[QStringLiteral("max-copy")] = {.text = facts.maxCopy};
+        m_values[QStringLiteral("gnome-versions")] = {.text = facts.gnomeVersions};
+        m_values[QStringLiteral("version")] = {.text = facts.version};
+        m_true << (facts.hasHotkeys ? QStringLiteral("hotkeys") : QStringLiteral("no-hotkeys"))
+               << (facts.leavesFormatting ? QStringLiteral("leaves") : QStringLiteral("keeps"));
+        switch (facts.enter) {
+        case HelpFacts::Enter::Pastes: m_true << QStringLiteral("pastes"); break;
+        case HelpFacts::Enter::OnlyCopies: m_true << QStringLiteral("copies") << QStringLiteral("chosen"); break;
+        case HelpFacts::Enter::CannotPaste: m_true << QStringLiteral("copies") << QStringLiteral("cannot"); break;
+        }
+    }
+
+    // `desktops`: those that it holds for, if it does not hold for everybody and all desktops are wanted.
+    bool holds(const HelpCondition& condition, QList<HelpDesktop>& desktops) const
+    {
+        return std::ranges::all_of(condition, [&](const QStringList& group) {
+            if (std::ranges::any_of(group, [this](const QString& word) { return m_true.contains(word); }))
+                return true;
+            if (!m_isForAll)
+                return group.contains(m_present);
+            const qsizetype before = desktops.size();
+            for (const HelpDesktop desktop : {HelpDesktop::Plasma, HelpDesktop::Gnome, HelpDesktop::X11, HelpDesktop::Other}) {
+                if (group.contains(wordOf(desktop)))
+                    desktops << desktop;
+            }
+            return desktops.size() > before;
+        });
+    }
+
+    void putValues(HelpBlock& block) const
+    {
+        for (HelpRun& run : block.runs) {
+            if (run.kind == HelpRun::Kind::Value)
+                run = m_values[run.target];
+        }
+    }
+
+private:
+    const bool m_isForAll;
+    const QString m_present;
+    QSet<QString> m_true;
+    QHash<QString, HelpRun> m_values;
+};
+
 } // namespace
 
 qsizetype indexOf(const QList<HelpPart>& parts, const QString& id)
@@ -220,6 +288,39 @@ const HelpText& builtInHelp(Language language)
 {
     static const HelpText russian = readBuiltIn(QStringLiteral("ru.txt")), english = readBuiltIn(QStringLiteral("en.txt"));
     return language == Language::Russian ? russian : english;
+}
+
+QString gnomeVersions(const Wording& wording)
+{
+    QStringList versions = QStringLiteral(CLIP_GNOME_VERSIONS).split(u' ');
+    const QString last = versions.takeLast();
+    return versions.isEmpty() ? last : wording(text::listAnd, versions.join(QStringLiteral(", ")), last);
+}
+
+QList<HelpPart> shownHelp(const HelpText& help, const HelpFacts& facts, bool isForAllDesktops)
+{
+    const Chooser chooser(facts, isForAllDesktops);
+    QList<HelpPart> result;
+    for (HelpPart part : help.parts) {
+        if (!chooser.holds(part.condition, part.desktops))
+            continue;
+        bool isSectionShown = true;
+        int step = 0;
+        for (HelpBlock& block : std::exchange(part.blocks, {})) {
+            const bool isHeading = block.kind == HelpBlock::Kind::Heading;
+            const bool isShown = (isHeading || isSectionShown) && chooser.holds(block.condition, block.desktops);
+            if (isHeading)
+                isSectionShown = isShown;
+            if (!isShown)
+                continue;
+            step = block.kind == HelpBlock::Kind::Step ? step + 1 : 0;
+            block.step = step;
+            chooser.putValues(block);
+            part.blocks << block;
+        }
+        result << part;
+    }
+    return result;
 }
 
 } // namespace clip::app

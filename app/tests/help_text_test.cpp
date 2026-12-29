@@ -349,7 +349,7 @@ TEST_CASE("Combinations in the help")
         const QString before = saidIn(shownHelp(help, facts, false));
         CHECK(before.contains("Ctrl+Alt+V"));
         // Names that would be marks in the files too.
-        for (const QString& keys : {"Win+B", "Win+`", "Win+[", "Win+*", "Win+{", "Win+%1"}) {
+        for (const QString keys : {"Win+B", "Win+`", "Win+[", "Win+*", "Win+{", "Win+%1"}) {
             facts.quick = keys;
             const QList<HelpPart> parts = shownHelp(help, facts, false);
             CHECK(saidIn(parts) == QString(before).replace("Ctrl+Alt+V", keys));

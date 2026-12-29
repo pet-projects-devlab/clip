@@ -343,6 +343,16 @@ inline constexpr Text menu{u"Меню", u"Menu"};
 inline constexpr Text openClip{u"Открыть Clip", u"Open Clip"};
 inline constexpr Text trayNotRecorded{u"Не записано копий: %1", u"Copies not recorded: %1"};
 inline constexpr Text settingsMore{u"Настройки…", u"Settings…"};
+inline constexpr Text listAnd{u"%1 и %2", u"%1 and %2"};
+inline constexpr Text help{u"Справка", u"Help"};
+inline constexpr Text aboutClip{u"О программе Clip %1", u"About Clip %1"};
+inline constexpr Text helpTitle{u"Clip — справка", u"Clip help"};
+inline constexpr Text searchHelp{u"Поиск по справке", u"Search the help"};
+inline constexpr Text foundForOthers{u"Это есть в текстах для других рабочих столов. Включите «Для всех рабочих столов».",
+                                     u"The texts for other desktops have it. Turn on “For all desktops”."};
+inline constexpr Text forAllDesktops{u"Для всех рабочих столов", u"For all desktops"};
+inline constexpr Text otherDesktops{u"Другие рабочие столы", u"Other desktops"};
+inline constexpr Text helpParts{u"Разделы справки", u"Parts of the help"};
 inline constexpr Text settingsTitle{u"Clip — настройки", u"Clip settings"};
 inline constexpr Text historyPage{u"История и хранение", u"History and storage"};
 inline constexpr Text historyPageHint{u"Сколько хранить и где лежат данные. Изменения применяются сразу.", u"How much to keep and where it is. Changes work at once."};
