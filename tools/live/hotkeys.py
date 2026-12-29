@@ -212,18 +212,62 @@ def pause_and_plain():
     say('a hotkey for pausing', (got := enter(PAUSE, 'leftmeta', 'leftshift', 'u')) == 'Win+Shift+U', got)
     say('a hotkey for pasting without formatting', (got := enter(PLAIN, 'leftmeta', 'leftshift', 'y')) == 'Win+Shift+Y', got)
     close_windows()
-    text = f'without formatting {time.time():.0f}'
-    with Editor() as target:
+    with Editor():
         keys().press('leftmeta', 'leftshift', 'u')
         say('it pauses', wait(paused.exists, 3))
         time.sleep(0.5)
         picture('hotkeys-paused')
         keys().press('leftmeta', 'leftshift', 'u')
         say('and goes on', wait(lambda: not paused.exists(), 3))
-        paste.copy('--text', text, '--html', f'<b>{text}</b>')
-        wait(target.is_active, 3)
-        keys().press('leftmeta', 'leftshift', 'y')
-        say('it pastes', target.got(text), repr(target.text()[:60]))
+    plain_again('5')
+
+
+def plain_after_pause(times='6'):
+    """With combinations that have just been entered, at once after recording goes on."""
+    good = 0
+    for turn in range(int(times)):
+        to_default()
+        entered = [enter(PAUSE, 'leftmeta', 'leftshift', 'u'), enter(PLAIN, 'leftmeta', 'leftshift', 'y')]
+        close_windows()
+        text = f'after a pause {turn} {time.time():.0f}'
+        with Editor() as target:
+            for is_paused in (True, False):
+                keys().press('leftmeta', 'leftshift', 'u')
+                wait(lambda: paused.exists() == is_paused, 3)
+                time.sleep(0.5 * is_paused)
+            paste.copy('--text', text, '--html', f'<b>{text}</b>')
+            wait(target.is_active, 3)
+            keys().press('leftmeta', 'leftshift', 'y')
+            came = target.got(text)
+            good += came
+            if not came:
+                picture(f'hotkeys-plain-after-pause-{turn}')
+                print(f'    not pasted: {target.text()[:60]!r}; entered {entered}; Clip says {shown()}')
+    say(f'it pastes {times} times after a pause', good == int(times), f'{good} of {times}')
+
+
+def plain_again(option='5'):
+    """Plasma puts the copy back when its program has closed; a user is not quicker than that."""
+    times, _, settle = option.partition(':')
+    settle = settle or '1'
+    open_page()
+    if value(PLAIN) != 'Win+Shift+Y':
+        enter(PLAIN, 'leftmeta', 'leftshift', 'y')
+    close_windows()
+    good = 0
+    for turn in range(int(times)):
+        text = f'without formatting {turn} {time.time():.0f}'
+        with Editor() as target:
+            paste.copy('--text', text, '--html', f'<b>{text}</b>')
+            time.sleep(float(settle))
+            wait(target.is_active, 3)
+            keys().press('leftmeta', 'leftshift', 'y')
+            came = target.got(text)
+            good += came
+            if not came:
+                picture(f'hotkeys-plain-{turn}')
+                print(f'    not pasted: {target.text()[:60]!r}')
+    say(f'it pastes {times} times', good == int(times), f'{good} of {times}')
 
 
 def on_gnome():
@@ -542,11 +586,14 @@ def from_small(times='20'):
         keys().press('enter')
         return True
     start_clip()
+    end()
     with paste.witness(), Editor() as target:
         paste.rounds(target, int(times), 'Tab in the small window, chosen in the main window', limit=0, choose=choice)
 
 
-X11_COPIES = ('--text', 'copied by an X11 program', '--rapid', '1000', '20')
+def files():
+    end()
+    paste.kinds()
 
 
 def pairs(count='20'):
@@ -619,7 +666,7 @@ def end():
 
 STEPS = {'start': lambda: say('Clip runs', start_clip()), 'keys': keys_step, 'settings': settings, 'layout': layout_switch, 'after-login': after_login,
          'after-off': after_off, 'after-on': after_on, 'tray': tray, 'look': look, 'users': users, 'users-after': users_now, 'users-end': users_end,
-         'locked': locked, 'from-small': from_small, 'pairs': pairs, 'files': paste.kinds, 'do': do, 'end': end}
+         'locked': locked, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause, 'do': do, 'end': end}
 
 if __name__ == '__main__':
     os.environ['LANGUAGE'] = 'ru'

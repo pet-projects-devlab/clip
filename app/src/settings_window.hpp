@@ -22,6 +22,7 @@ public:
     // What the sources name must live longer.
     SettingsWindow(const GeneralPage::Sources& sources, Retention& retention, ProgramIcons& icons, AppearanceSource& scheme, const Wording& wording,
                    const Clock& clock);
+    ~SettingsWindow() override { delete m_contents; } // it says where the keyboard goes, and needs the states of the pages for it
 
     void showPage(SettingsPage page);
 

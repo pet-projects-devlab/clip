@@ -548,14 +548,15 @@ TEST_CASE("Hotkeys page in both languages and themes")
     const bool hasPlain = kind != Hotkeys::Kind::Gnome;
     const QKeySequence denied("Meta+Ctrl+Alt+P");
     test.hotkeys.denied = {{denied, {.isTaken = true, .owner = "KDE Plasma Workspace", .ownerFunction = "Switch the power profile"}}};
+    test.hotkeys.has = {{Function::Quick, QKeySequence("Meta+Ctrl+Alt+V")}, {Function::History, QKeySequence("Meta+Ctrl+Alt+\\")},
+                        {Function::Plain, QKeySequence("Meta+Shift+F12")}, {Function::Pause, QKeySequence("Meta+Ctrl+Alt+M")}};
+    emit test.hotkeys.changed();
     test.enter("pause", denied);
     PlayedPage::tap(Qt::Key_Escape);
     if (hasPlain) {
         test.enter("plain", QKeySequence("Ctrl+Shift+V"));
         PlayedPage::tap(Qt::Key_Escape);
     }
-    test.hotkeys.has = {{Function::Quick, QKeySequence("Meta+Ctrl+Alt+V")}, {Function::History, QKeySequence("Meta+Ctrl+Alt+\\")},
-                        {Function::Plain, QKeySequence("Meta+Shift+F12")}, {Function::Pause, QKeySequence("Meta+Ctrl+Alt+M")}};
     test.hotkeys.refused = {{Function::Quick, {.isTaken = true, .owner = "KDE Plasma Workspace"}}};
     test.hotkeys.shared = {{Function::History, "KDE Plasma Workspace"}};
     test.values->setGeneral({.choosing = {.pastes = false, .isPlain = true}});
