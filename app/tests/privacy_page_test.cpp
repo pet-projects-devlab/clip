@@ -688,7 +688,7 @@ TEST_CASE("Privacy page with the keyboard alone")
         return order;
     };
     const QString keepass = "remove:org.keepassxc.keepassxc";
-    CHECK(around() == QStringList{"privacyItem", keepass, "addProgram", "moreLimits", "pause5Minutes", "pause1Hour", "pauseOpen", "generalItem", "historyItem"});
+    CHECK(around() == QStringList{"privacyItem", "appearanceItem", keepass, "addProgram", "moreLimits", "pause5Minutes", "pause1Hour", "pauseOpen", "generalItem", "historyItem"});
 
     goTo("addProgram");
     test.press(Qt::Key_Return);

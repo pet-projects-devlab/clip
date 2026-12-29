@@ -1,0 +1,357 @@
+#include "appearance_page.hpp"
+#include "settings_fixture.hpp"
+#include "words_shown.hpp"
+
+#include <QScrollArea>
+#include <QScrollBar>
+
+#include <catch2/generators/catch_generators.hpp>
+
+using namespace clip;
+using namespace clip::app;
+using namespace clip::test;
+
+namespace {
+
+// The settings window, with the choices applied as the program does it.
+class AppearanceTest : public SettingsTest {
+public:
+    void openPage(SettingsPage shown = SettingsPage::Appearance)
+    {
+        open();
+        QObject::connect(values.get(), &Settings::changed, window.get(), [this] {
+            const LanguageChoice chosen = values->appearance().language;
+            wording->setLanguage(chosen == LanguageChoice::English ? Language::English : Language::Russian);
+            scheme.choose(values->appearance());
+        });
+        openSettings(shown);
+    }
+    template <class Change>
+    void change(Change change)
+    {
+        Appearance appearance = values->appearance();
+        change(appearance);
+        values->setAppearance(appearance);
+    }
+    // What a button offers, the present choice in brackets.
+    QStringList offered(const char* name)
+    {
+        part<QPushButton>(name)->click();
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu);
+        QStringList result;
+        for (const QAction* action : menu->actions())
+            result << (action->isChecked() ? "[" + action->text() + "]" : action->text());
+        menu->close();
+        return result;
+    }
+    QScrollBar* scrolling() const { return part<QScrollArea>("page")->verticalScrollBar(); }
+    void setInTheWay() const // of the settings file
+    {
+        QFile::remove(settingsPath());
+        REQUIRE(QDir().mkpath(settingsPath() + "/in the way"));
+    }
+};
+
+QString focused() { return QApplication::focusWidget() ? QApplication::focusWidget()->objectName() : QString(); }
+
+// How often the window has got new contents.
+class Built : public QObject {
+public:
+    explicit Built(QWidget* window) { window->installEventFilter(this); }
+    int times = 0;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::ChildAdded && static_cast<QChildEvent*>(event)->child()->isWidgetType())
+            ++times;
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Appearance page with its defaults")
+{
+    AppearanceTest test;
+    test.openPage();
+    REQUIRE_FALSE(QFile::exists(test.settingsPath()));
+    CHECK(test.part<QRadioButton>("themeSystem")->isChecked());
+    QStringList themes;
+    for (const QRadioButton* card : test.page->findChildren<QRadioButton*>())
+        themes << card->text();
+    CHECK(themes == QStringList{"Как в системе", "Светлая", "Тёмная"});
+    CHECK(test.offered("language") == QStringList{"[Как в системе]", "Русский", "English"});
+    CHECK(test.offered("textSize") == QStringList{"Мелкий", "[Обычный]", "Крупный"});
+    CHECK(test.offered("density") == QStringList{"[Просторная]", "Компактная"});
+    CHECK(test.offered("quickEntries") == QStringList{"12", "[32]", "64", "100"});
+    for (const char* name : {"language", "textSize", "density", "quickEntries"}) {
+        INFO(name);
+        CHECK(test.offered(name).contains("[" + test.part<QPushButton>(name)->text() + "]"));
+    }
+    CHECK(test.part<Switch>("rowDetails")->isChecked());
+    CHECK(test.part<Switch>("showPreview")->isChecked());
+    // Nothing else, so no accent colour either.
+    QStringList rows;
+    for (const QLabel* label : test.part<QScrollArea>("page")->findChildren<QLabel*>()) {
+        if (label->isVisible())
+            rows << label->text();
+    }
+    CHECK(rows == QStringList{"Внешний вид", "Изменения видны сразу.", "Тема", "Язык", "Размер текста", "Плотность списка", "Записей в окне быстрой вставки",
+                              "Показывать программу и время под записью", "Показывать панель просмотра"});
+    CHECK_FALSE(QFile::exists(test.settingsPath())); // looking writes nothing
+}
+
+TEST_CASE("Appearance page with the keyboard alone")
+{
+    AppearanceTest test;
+    test.openPage(SettingsPage::General);
+    const auto goTo = [&](const QString& name) {
+        for (int i = 0; i < 30 && focused() != name; ++i)
+            test.press(Qt::Key_Tab);
+        REQUIRE(focused() == name);
+    };
+    const auto isNamed = [&](const QString& name) {
+        INFO(focused().toStdString());
+        return eventually([&] { return QApplication::focusWidget() && QApplication::focusWidget()->accessibleName() == name; });
+    };
+    const auto next = [&] { // one further in the list that is open
+        REQUIRE(eventually([] { return QApplication::activePopupWidget() != nullptr; }));
+        QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Down);
+        QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Return);
+    };
+    goTo("appearanceItem");
+    test.press(Qt::Key_Space);
+    REQUIRE(eventually([&] { return test.page->findChild<QWidget*>("themeSystem") != nullptr; }));
+    QTest::qWait(50);
+
+    // Once around in the order seen.
+    QStringList order;
+    int lowest = -1;
+    for (int i = 0; i < 30 && !order.contains(focused()); ++i) {
+        const QWidget* widget = QApplication::focusWidget();
+        INFO(focused().toStdString());
+        order << focused();
+        const auto* ring = test.page->findChild<FocusRing*>();
+        CHECK(ring->isVisible());
+        CHECK(ring->geometry().contains(QRect(widget->mapTo(test.page.get(), QPoint()), widget->size())));
+        if (!focused().endsWith("Item")) {
+            const int top = widget->mapTo(test.page.get(), QPoint()).y() + test.scrolling()->value();
+            CHECK(top > lowest);
+            lowest = top;
+        }
+        test.press(Qt::Key_Tab);
+    }
+    CHECK(order == QStringList{"appearanceItem", "themeSystem", "language", "textSize", "density", "quickEntries", "rowDetails", "showPreview", "generalItem",
+                               "historyItem", "privacyItem"});
+
+    goTo("themeSystem");
+    CHECK(isNamed("Тема: Как в системе"));
+    test.press(Qt::Key_Right);
+    CHECK(isNamed("Тема: Светлая"));
+    CHECK(test.values->appearance().theme == Theme::Light);
+    test.press(Qt::Key_Right);
+    CHECK(isNamed("Тема: Тёмная"));
+    CHECK(test.values->appearance().theme == Theme::Dark);
+    goTo("quickEntries");
+    CHECK(isNamed("Записей в окне быстрой вставки: 32"));
+    test.press(Qt::Key_Space);
+    next();
+    CHECK(isNamed("Записей в окне быстрой вставки: 64"));
+    goTo("rowDetails");
+    CHECK(isNamed("Показывать программу и время под записью: включено"));
+    test.press(Qt::Key_Space);
+    CHECK(isNamed("Показывать программу и время под записью: выключено"));
+    goTo("showPreview");
+    test.press(Qt::Key_Space);
+    CHECK(isNamed("Показывать панель просмотра: выключено"));
+    goTo("density");
+    test.press(Qt::Key_Return);
+    next();
+    CHECK(isNamed("Плотность списка: Компактная"));
+    goTo("textSize");
+    test.press(Qt::Key_Return);
+    next();
+    CHECK(isNamed("Размер текста: Крупный"));
+    goTo("language");
+    test.press(Qt::Key_Return);
+    next();
+    CHECK(isNamed("Язык: Русский"));
+    test.press(Qt::Key_Return);
+    next();
+    CHECK(isNamed("Language: English"));
+    CHECK(focused() == u"language");
+    const Appearance wanted{.theme = Theme::Dark, .language = LanguageChoice::English, .textSize = TextSize::Large, .density = Density::Compact,
+                            .quickEntries = 64, .hasRowDetails = false, .hasPreview = false};
+    CHECK(test.values->appearance() == wanted);
+    CHECK(Settings(test.settingsPath()).appearance() == wanted);
+    test.press(Qt::Key_Escape);
+    CHECK_FALSE(test.page->isVisible());
+}
+
+TEST_CASE("Settings window keeps its place")
+{
+    AppearanceTest test;
+    test.openPage();
+    test.page->resize(test.page->minimumSize());
+    QTest::qWait(50);
+    REQUIRE(test.scrolling()->maximum() > 0);
+    const auto isInView = [&] {
+        const QWidget* widget = QApplication::focusWidget();
+        const auto* area = test.part<QScrollArea>("page");
+        return area->viewport()->rect().contains(QRect(widget->mapTo(area->viewport(), QPoint()), widget->size()));
+    };
+    const auto choose = [&](const char* name, Qt::Key way) {
+        test.press(Qt::Key_Space);
+        REQUIRE(eventually([] { return QApplication::activePopupWidget() != nullptr; }));
+        const QPointer<QWidget> before = test.part(name);
+        QTest::keyClick(QApplication::activePopupWidget(), way);
+        QTest::keyClick(QApplication::activePopupWidget(), Qt::Key_Return);
+        REQUIRE(eventually([&] { return !before; })); // it is built anew
+        QTest::qWait(50);
+    };
+    const QSize size = test.page->size();
+    test.part("language")->setFocus(Qt::TabFocusReason);
+    test.scrolling()->setValue(test.scrolling()->maximum());
+    REQUIRE(isInView());
+    const int place = test.scrolling()->value();
+
+    choose("language", Qt::Key_Up); // from "as in the system" around to the last one
+    CHECK(test.values->appearance().language == LanguageChoice::English);
+    CHECK(test.page->windowTitle() == Wording(Language::English)(text::settingsTitle));
+    CHECK(inWrongLanguage(saidIn(*test.page), Language::English) == QStringList());
+    CHECK(focused() == u"language");
+    CHECK(isInView());
+    CHECK(test.scrolling()->value() == place);
+    CHECK(test.page->size() == size);
+
+    test.press(Qt::Key_Tab);
+    REQUIRE(focused() == u"textSize");
+    REQUIRE(isInView());
+    const int placeNow = test.scrolling()->value();
+    choose("textSize", Qt::Key_Down);
+    CHECK(test.values->appearance().textSize == TextSize::Large);
+    CHECK(focused() == u"textSize");
+    CHECK(isInView());
+    CHECK(test.scrolling()->value() == placeNow);
+    CHECK(test.page->minimumWidth() > size.width());
+    CHECK(test.page->size() == test.page->minimumSize());
+    checkLook(test.page.get());
+
+    choose("textSize", Qt::Key_Up);
+    CHECK(test.values->appearance().textSize == TextSize::Normal);
+    CHECK(test.page->size().width() > size.width()); // it does not shrink by itself
+    checkLook(test.page.get());
+}
+
+TEST_CASE("Several choices build the settings window once")
+{
+    AppearanceTest test;
+    test.openPage();
+    Built built(test.page.get());
+    test.change([](Appearance& appearance) { appearance.language = LanguageChoice::English; });
+    test.change([](Appearance& appearance) { appearance.textSize = TextSize::Large; });
+    test.change([](Appearance& appearance) { appearance.density = Density::Compact; });
+    test.scheme.set(Qt::ColorScheme::Dark); // just before it is built
+    CHECK(built.times == 0);
+    REQUIRE(eventually([&] { return built.times > 0; }));
+    QTest::qWait(100);
+    CHECK(built.times == 1);
+    CHECK(inWrongLanguage(saidIn(*test.page), Language::English) == QStringList());
+    CHECK(test.part<QPushButton>("language")->text() == u"English");
+    CHECK(test.part<QPushButton>("textSize")->text() == u"Large");
+    CHECK(test.part<QPushButton>("density")->text() == u"Compact");
+    CHECK(test.part<QScrollArea>("page")->viewport()->grab().toImage().pixelColor(5, 5) == coloursOf(true).win);
+    CHECK(test.page->updatesEnabled());
+    checkLook(test.page.get());
+
+    // The theme alone and what only other windows show need nothing new.
+    test.scheme.set(Qt::ColorScheme::Light);
+    test.change([](Appearance& appearance) { appearance.quickEntries = 12; });
+    QTest::qWait(100);
+    CHECK(built.times == 1);
+    CHECK(test.part<QPushButton>("quickEntries")->text() == u"12");
+}
+
+TEST_CASE("Appearance that is not on offer or not saved")
+{
+    AppearanceTest test;
+    {
+        REQUIRE(QDir().mkpath(QFileInfo(test.settingsPath()).path()));
+        QFile file(test.settingsPath());
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        file.write("[appearance]\nquickEntries=50\ntheme=purple\n");
+    }
+    test.openPage();
+    CHECK(test.part<QPushButton>("quickEntries")->text() == u"32");
+    CHECK(test.part<QRadioButton>("themeSystem")->isChecked());
+    CHECK(test.said("notSaved").isEmpty());
+
+    test.setInTheWay();
+    test.choose("density", "Компактная");
+    CHECK(test.values->appearance().density == Density::Compact);
+    CHECK(test.part<QPushButton>("density")->text() == u"Компактная");
+    CHECK(test.said("notSaved") == u"Настройки не удалось сохранить. Они действуют, пока Clip работает.");
+    test.change([](Appearance& appearance) { appearance.language = LanguageChoice::English; });
+    CHECK(eventually([&] { return test.part<QPushButton>("density")->text() == u"Compact"; }));
+    CHECK(test.said("notSaved") == Wording(Language::English)(text::settingsNotSaved));
+}
+
+TEST_CASE("Other pages keep what they offered")
+{
+    AppearanceTest test;
+    prepare(test.file, [](HistoryStore& store) { REQUIRE(store.add(textCopy("a"))); });
+    test.openPage(SettingsPage::Privacy);
+    test.values->exclude({.name = "Notes", .ids = {"org.example.notes"}});
+    const auto isExcluded = [&] { return app::isExcluded(test.values->exclusions(), "org.example.notes"); };
+    REQUIRE(eventually([&] { return test.page->findChild<QPushButton*>("remove:org.example.notes") != nullptr; }));
+    test.part<QPushButton>("remove:org.example.notes")->click();
+    REQUIRE_FALSE(isExcluded());
+    test.part<QPushButton>("moreLimits")->click();
+    const auto limits = [&] {
+        qsizetype shown = 0;
+        for (const QLabel* label : test.page->findChildren<QLabel*>("limit"))
+            shown += label->isVisible() ? 1 : 0;
+        return shown;
+    };
+    const qsizetype all = limits();
+    REQUIRE(all > 0);
+    test.service->failNext(StoreError::DiskFull);
+    test.retention->clear({});
+    REQUIRE(eventually([&] { return test.retention->clearingTrouble().has_value(); }));
+    test.setInTheWay();
+
+    test.change([](Appearance& appearance) { appearance.language = LanguageChoice::English; });
+    test.change([](Appearance& appearance) { appearance.textSize = TextSize::Large; });
+    QTest::qWait(100);
+    const Wording english(Language::English);
+    const auto isEnglish = [&] { return inWrongLanguage(saidIn(*test.page), Language::English) == QStringList(); };
+    CHECK(test.part<QPushButton>("putBack:org.example.notes")->isVisible());
+    CHECK(limits() == all);
+    CHECK(test.said("notSaved") == english(text::settingsNotSaved));
+    CHECK(isEnglish());
+    test.page->showPage(SettingsPage::History);
+    QTest::qWait(50);
+    CHECK(test.said("clearingFailed") == english(text::clearingFailed, english(reasonOf(StoreError::DiskFull))));
+    CHECK(test.said("notSaved") == english(text::settingsNotSaved));
+    CHECK(isEnglish());
+    test.page->showPage(SettingsPage::Privacy);
+
+    SECTION("put back")
+    {
+        test.part<QPushButton>("putBack:org.example.notes")->click();
+        CHECK(isExcluded());
+    }
+    SECTION("closed and opened again")
+    {
+        test.page->close();
+        test.openSettings(SettingsPage::Privacy);
+        CHECK_FALSE(test.page->findChild<QPushButton*>("putBack:org.example.notes"));
+        CHECK(limits() == 0);
+        CHECK(test.said("notSaved") == english(text::settingsNotSaved));
+        test.page->showPage(SettingsPage::History);
+        CHECK(test.said("clearingFailed").isEmpty());
+        CHECK_FALSE(isExcluded());
+    }
+}

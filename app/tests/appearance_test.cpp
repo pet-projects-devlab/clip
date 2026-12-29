@@ -10,14 +10,17 @@
 #include "program_icons.hpp"
 #include "quick_window.hpp"
 #include "recording_window_fixture.hpp"
+#include "settings_window.hpp"
 #include "theme.hpp"
 #include "window_fixture.hpp"
+#include "words_shown.hpp"
 
 #include <QBoxLayout>
 #include <QCalendarWidget>
 #include <QClipboard>
 #include <QDialog>
 #include <QMenu>
+#include <QRadioButton>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QScrollBar>
@@ -82,21 +85,6 @@ TEST_CASE("Text sizes follow the font of the system")
 }
 
 namespace {
-
-// Everything that a user can learn of the parts without seeing them.
-QStringList wordsIn(const QWidget& root)
-{
-    QStringList result;
-    for (const QWidget* widget : root.findChildren<QWidget*>()) {
-        if (!widget->isVisibleTo(&root))
-            continue;
-        const auto* label = qobject_cast<const QLabel*>(widget);
-        const auto* button = qobject_cast<const QAbstractButton*>(widget);
-        result << QStringList{widget->metaObject()->className(), widget->objectName(), widget->accessibleName(), widget->toolTip(),
-                              label ? label->text() : button ? button->text() : QString()}.join(u'|');
-    }
-    return result;
-}
 
 struct PartChoice {
     TextSize size;
@@ -674,45 +662,6 @@ TEST_CASE("Smallest window fits on the screen")
     CHECK(test.window->minimumSize() == QSize(960, 600));
 }
 
-namespace {
-
-bool isRussian(const QString& text)
-{
-    return std::ranges::any_of(text, [](QChar letter) { return letter.script() == QChar::Script_Cyrillic; });
-}
-
-// What the windows say now. The names of the languages themselves are always the same.
-QStringList saidIn(const QWidget& window)
-{
-    QStringList result = wordsIn(window);
-    for (const QWidget* widget : window.findChildren<QWidget*>()) {
-        if (const auto* field = qobject_cast<const QLineEdit*>(widget); field && !widget->isHidden())
-            result << field->placeholderText();
-        if (const auto* view = qobject_cast<const EntryView*>(widget)) {
-            for (int row = 0; row < view->model()->rowCount(); ++row) {
-                for (const int role : {static_cast<int>(Qt::AccessibleTextRole), static_cast<int>(EntryList::HeadingRole)})
-                    result << view->model()->index(row, 0).data(role).toString();
-            }
-        }
-    }
-    result << window.windowTitle();
-    return result;
-}
-
-QStringList inWrongLanguage(const QStringList& said, Language language)
-{
-    QStringList result;
-    for (const QString& words : said) {
-        const bool isWrong = language == Language::English ? isRussian(words)
-                                                           : !isRussian(words) && QStringList{"Copy", "Delete", "Undo", "Menu", "Search history", "Today"}.contains(words);
-        if (isWrong)
-            result << words;
-    }
-    return result;
-}
-
-} // namespace
-
 TEST_CASE("Lasting messages follow the language")
 {
     RecordingWindow test;
@@ -777,6 +726,8 @@ TEST_CASE("Language is changed while Clip runs")
     REQUIRE(clip.start() == ClipApp::Start::Running);
     REQUIRE(eventually([&] { return clip.window().isPreviewUpToDate(); }));
     Settings& settings = clip.retention().settings();
+    clip.openSettings({}, SettingsPage::Appearance);
+    REQUIRE(clip.settingsWindow());
     const auto choose = [&](LanguageChoice language) {
         Appearance appearance = settings.appearance();
         appearance.language = language;
@@ -788,6 +739,9 @@ TEST_CASE("Language is changed while Clip runs")
         const Language language = choice == LanguageChoice::English ? Language::English : Language::Russian;
         INFO((language == Language::English ? "English" : "Russian"));
         CHECK(inWrongLanguage(saidIn(clip.window()), language) == QStringList());
+        CHECK(eventually([&] { return inWrongLanguage(saidIn(*clip.settingsWindow()), language) == QStringList(); }));
+        CHECK(clip.settingsWindow()->findChild<QPushButton*>("language")->text()
+              == (choice == LanguageChoice::System ? "Как в системе" : choice == LanguageChoice::English ? "English" : "Русский"));
         // Qt's own words, if the system has them.
         const QString cancel = QCoreApplication::translate("QPlatformTheme", "Cancel");
         CHECK((language == Language::Russian || cancel == u"Cancel"));
@@ -971,4 +925,13 @@ TEST_CASE("Appearance survives a restart")
     CHECK(listOf(quick).rowCount() == 12);
     CHECK(inWrongLanguage(saidIn(*quick), Language::English) == QStringList());
     CHECK(quick->findChild<QLineEdit*>("quickSearch")->font().pixelSize() == look.font(15).pixelSize());
+    clip.app->openSettings({}, SettingsPage::Appearance);
+    const SettingsWindow* page = clip.app->settingsWindow();
+    REQUIRE(page);
+    CHECK(page->findChild<QRadioButton*>("themeDark")->isChecked());
+    for (const auto& [name, choice] : {std::pair("language", "English"), std::pair("textSize", "Large"), std::pair("density", "Compact"), std::pair("quickEntries", "12")})
+        CHECK(page->findChild<QPushButton*>(QLatin1StringView(name))->text() == QLatin1StringView(choice));
+    for (const char* name : {"rowDetails", "showPreview"})
+        CHECK_FALSE(page->findChild<Switch*>(QLatin1StringView(name))->isChecked());
+    CHECK(inWrongLanguage(saidIn(*page), Language::English) == QStringList());
 }
