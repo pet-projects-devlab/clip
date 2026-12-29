@@ -65,6 +65,7 @@ public:
         int copiedNoticeMs = 2'000;
         int failureNoticeMs = 10'000;
         int undoMs = 10'000;
+        int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
     MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
@@ -83,6 +84,8 @@ public:
     void showSettingsSetAside(const QString& keptFile);
     // Shows the window with an empty search and without filters; one that is already open only comes forward.
     void showFresh();
+    // Is called whenever it is to come to the front, and tells whether somebody else does it.
+    void bringWith(std::function<bool()> bring) { m_bring = std::move(bring); }
     // The same, but in any case with this search and without filters.
     void showWith(const QString& words);
     // Whether the list shows the result for the search and the filters as they are now.
@@ -223,9 +226,12 @@ private:
     QPointer<Recording> m_recording;
     QPointer<Retention> m_retention;
     QPointer<Hotkeys> m_hotkeys;
+    std::function<bool()> m_bring;
     PasteDesktop* m_desktop = nullptr;
     Paste* m_paste = nullptr;
     Choosing m_choosing;
+    bool m_isTurningOn = false; // the extension, until its first answer about the hotkeys
+    bool m_isOlderDismissed = false;
     bool m_isRefusalTold = false;
     bool m_isQtDismissed = false; // until the next start
     enum class Pasting {
@@ -240,6 +246,7 @@ private:
     int m_copying = 0;      // entries asked for and not on the clipboard yet
     bool m_isCopied = false; // the entry that is being pasted
     QString m_closingWords;
+    QTimer m_keySilence; // while Ending
     HeldKeys m_held;
     CopyNotification m_notification;
     bool m_isLastNotTaken = false; // it says that the program has not taken the entry

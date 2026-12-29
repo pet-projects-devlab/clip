@@ -20,7 +20,7 @@ function namesFrom(formats) {
     return [...names];
 }
 
-function textFrom(value) {
+export function textFrom(value) {
     return typeof value === 'string' ? value.toWellFormed().replaceAll('\0', '') : '';
 }
 

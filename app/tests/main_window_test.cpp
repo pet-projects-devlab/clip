@@ -336,6 +336,7 @@ TEST_CASE("Hint for Enter in the main window")
     CHECK(change(std::nullopt) == copies);
     CHECK(keysOnButtons() == QStringList{"Enter", "Shift+Enter"});
     CHECK(change(PlayedPasteDesktop::target("Почта")) == (isRussian ? u"вставить в «Почта»" : u"paste into “Почта”"));
+    CHECK(change(PlayedPasteDesktop::target("")) == (isRussian ? u"вставить" : u"paste")); // nobody knows its name
     CHECK(change(PlayedPasteDesktop::target(), PasteDesktop::Access::Refused) == copies);
     // As long as a name can be, with signs that could mean something.
     const QString name = "A&B <b>длинное</b> имя програ…";
@@ -383,6 +384,24 @@ TEST_CASE("Paste from the main window at every step")
         CHECK(eventually([&] { return one.told() == QStringList{pressCtrlV}; }));
         CHECK_FALSE(one.isOpen());
         CHECK(one.played.desktop.sent.isEmpty());
+    }
+    SECTION("the release of a key never comes")
+    {
+        QTest::keyPress(test.window->windowHandle(), Qt::Key_Return);
+        CHECK(eventually([&] { return one.played.desktop.sent.isEmpty() && one.told() == QStringList{pressCtrlV}; }, 6000));
+        CHECK_FALSE(one.isOpen());
+    }
+    SECTION("a key repeats until it is released")
+    {
+        QTest::keyPress(test.window->windowHandle(), Qt::Key_Return);
+        for (int i = 0; i < 9; ++i) {
+            QTest::qWait(500);
+            QKeyEvent repeated(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r", true);
+            QApplication::sendEvent(test.window->windowHandle(), &repeated);
+        }
+        CHECK(one.isOpen());
+        QTest::keyRelease(test.window->windowHandle(), Qt::Key_Return);
+        CHECK(eventually([&] { return !one.isOpen(); }));
     }
     SECTION("keys until the window closes")
     {

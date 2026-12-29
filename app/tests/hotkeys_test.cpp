@@ -251,7 +251,7 @@ TEST_CASE("Menu names the hotkeys")
         WindowWithHotkeys test(std::move(played));
         hotkeys.quick.works = QKeySequence("Meta+B");
         emit hotkeys.changed();
-        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Вставить без оформления: не задано", "Настройки…", "Завершить Clip"});
+        CHECK(test.menu() == QStringList{"Быстрая вставка: Meta+B", "Вся история: Ctrl+Alt+H", "Вставить без оформления: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"});
         // There is no systemsettings here.
         test.menu(0);
         CHECK(eventually([&] { return test.child("changeFailed")->isVisible(); }));
@@ -267,11 +267,24 @@ TEST_CASE("Menu names the hotkeys")
     }
     SECTION("on GNOME")
     {
+        const bool isConnected = GENERATE(true, false); // to the extension
+        auto played = std::make_unique<PlayedHotkeys>(Hotkeys::Kind::Gnome);
+        if (!isConnected)
+            played->quick = played->history = {};
+        WindowWithHotkeys test(std::move(played));
+        CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
+        CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
+        CHECK(test.menu(0) == (isConnected ? QStringList{"Быстрая вставка: Ctrl+Alt+V", "Вся история: Ctrl+Alt+H", "Скрыть просмотр", "Настройки…", "Завершить Clip"}
+                                           : QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"}));
+        CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
+    }
+    SECTION("in another session of Wayland")
+    {
         WindowWithHotkeys test(std::make_unique<PlayedHotkeys>(Hotkeys::Kind::None));
         static_cast<PlayedHotkeys&>(*test.hotkeys).quick = static_cast<PlayedHotkeys&>(*test.hotkeys).history = {};
         CHECK_FALSE(test.child("hotkeyTaken")->isVisible());
         CHECK_FALSE(test.child("hotkeyHelp")->isVisible());
-        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Настройки…", "Завершить Clip"});
+        CHECK(test.menu(0) == QStringList{"Быстрая вставка: не задано", "Вся история: не задано", "Скрыть просмотр", "Настройки…", "Завершить Clip"});
         CHECK(test.child("hotkeyHelp")->isVisible());
         CHECK(test.label("hotkeyHelp") == u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду clip --quick.");
     }
@@ -498,6 +511,24 @@ TEST_CASE("Start does not wait for Plasma's hotkeys")
     const KWin later(plasma);
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::Quick)) == QStringList{"org.clip.Clip"}; }, 10'000));
     CHECK(eventually([&] { return ownersOf(defaultHotkey(Function::History)) == QStringList{"org.clip.Clip"}; })); // a moment later
+}
+
+TEST_CASE("Words when the extension has been turned on")
+{
+    PlayedHotkeys hotkeys(Hotkeys::Kind::Gnome);
+    const auto says = [&](const char* russian, const char* english) {
+        CHECK(readyText(hotkeys, Wording(Language::Russian)) == QString::fromUtf8(russian));
+        CHECK(readyText(hotkeys, Wording(Language::English)) == QString::fromUtf8(english));
+    };
+    const HotkeyState taken{{}, true, {}};
+    says("Готово: Ctrl+Alt+V — быстрая вставка, Ctrl+Alt+H — вся история", "Ready: Ctrl+Alt+V is quick paste, Ctrl+Alt+H the whole history");
+    hotkeys.history = taken;
+    says("Готово: Ctrl+Alt+V — быстрая вставка", "Ready: Ctrl+Alt+V is quick paste");
+    hotkeys.quick = taken;
+    says("", "");
+    hotkeys.history = {defaultHotkey(Function::History), false, {}};
+    says("Готово: Ctrl+Alt+H — вся история", "Ready: Ctrl+Alt+H is the whole history");
+
 }
 
 TEST_CASE("What a combination in Plasma means")

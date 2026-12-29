@@ -250,6 +250,24 @@ QString GeneralPage::recordingFact() const
     return m_wording(text::recordingFactUnsupported);
 }
 
+GeneralPage::Extension GeneralPage::extension() const
+{
+    if (m_sources.hotkeys.kind() != Hotkeys::Kind::Gnome || !m_sources.recording)
+        return Extension::NotNeeded;
+    if (const auto reason = m_sources.recording->extensionTrouble()) {
+        switch (reason->trouble) {
+        case GnomeExtension::Trouble::Missing:
+        case GnomeExtension::Trouble::Off:
+        case GnomeExtension::Trouble::AllOff: return Extension::Missing;
+        case GnomeExtension::Trouble::New:
+        case GnomeExtension::Trouble::Updated:
+        case GnomeExtension::Trouble::Error: return Extension::AfterLogin;
+        case GnomeExtension::Trouble::Version: return Extension::AfterUpdate;
+        }
+    }
+    return m_sources.recording->isExtensionOlder() ? Extension::AfterLogin : Extension::Works;
+}
+
 QString GeneralPage::hotkeysFact() const
 {
     if (m_sources.hotkeys.kind() == Hotkeys::Kind::None)
@@ -264,12 +282,31 @@ QString GeneralPage::hotkeysFact() const
     }
     if (!taken.isEmpty())
         return m_wording(text::hotkeysFactTaken, taken.join(QStringLiteral(", ")));
-    return m_wording(isSomeSet ? text::hotkeysFactOn : text::hotkeysFactNone);
+    if (isSomeSet)
+        return m_wording(text::hotkeysFactOn);
+    switch (extension()) {
+    case Extension::Missing: return m_wording(text::hotkeysFactExtension);
+    case Extension::AfterLogin: return m_wording(text::hotkeysFactNewLogin);
+    case Extension::AfterUpdate: return m_wording(text::hotkeysFactUpdate);
+    case Extension::Works: return m_wording(text::hotkeysFactPending); // nobody can give them up on GNOME
+    case Extension::NotNeeded: break;
+    }
+    return m_wording(text::hotkeysFactNone);
 }
 
 QString GeneralPage::pasteFact() const
 {
-    switch (m_sources.paste.access()) {
+    const PasteDesktop::Access access = m_sources.paste.access();
+    if (access != PasteDesktop::Access::Ready) {
+        switch (extension()) {
+        case Extension::Missing: return m_wording(text::pasteFactExtension);
+        case Extension::AfterLogin: return m_wording(text::pasteFactNewLogin);
+        case Extension::AfterUpdate: return m_wording(text::pasteFactUpdate);
+        case Extension::Works: return m_wording(text::pasteFactPending);
+        case Extension::NotNeeded: break;
+        }
+    }
+    switch (access) {
     case PasteDesktop::Access::Ready: return m_wording(text::pasteFactOn);
     case PasteDesktop::Access::Pending: return m_wording(text::pasteFactPending);
     case PasteDesktop::Access::Refused: return m_wording(text::pasteFactRefused);

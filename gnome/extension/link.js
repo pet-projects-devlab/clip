@@ -5,13 +5,7 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import GLibUnix from 'gi://GLibUnix';
 
-const NAME = 'org.clip.Recorder';
-const PATH = '/org/clip/Recorder';
-const INTERFACE = 'org.clip.Recorder1';
-// Changes only if recording between an older and a newer side would break. New methods do not change it.
-const INTERFACE_NUMBER = 1;
-const TRIES = 5;
-const NEVER = 0x7fffffff; // a call without a time limit
+import {Channel} from './channel.js';
 
 const EXTENSION = `<node><interface name="org.clip.Extension1">
   <method name="Read"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="s" direction="out"/></method>
@@ -31,23 +25,34 @@ function closeAll(fds) {
 export class Link {
     // `transfer(format, stream, cancellable, done)` pours a format of the clipboard into the stream and then calls
     // done(error or null), or never.
-    constructor({watcher, transfer, version, log, retryMs = 1000}) {
+    constructor({watcher, transfer, version, log, retryMs}) {
         this._watcher = watcher;
         this._transfer = transfer;
-        this._version = version;
         this._log = log;
-        this._retryMs = retryMs;
-        this._nameWatch = 0;
-        this._retry = 0;
-        this._cancellable = null; // of what belongs to the present recorder
-        this._connection = null;
-        this._closed = 0; // the handler of the connection's signal
-        this._object = null;
+        this._channel = new Channel({
+            name: 'org.clip.Recorder', socket: 'extension.sock', who: 'clip-recorder', version, log, retryMs,
+            theirs: {path: '/org/clip/Recorder', iface: 'org.clip.Recorder1'},
+            ours: {path: '/org/clip/Extension', xml: EXTENSION, object: {
+                ReadAsync: (values, invocation) => this._read(values, invocation),
+                CancelAsync: (_values, invocation) => {
+                    this._endTransfer('cancelled');
+                    invocation.return_value(null);
+                },
+            }},
+            onWelcome: () => {
+                const present = this._watcher.present();
+                if (present)
+                    this._report(present, this._watcher.serial);
+            },
+            onEnd: () => {
+                this._endTransfer('cancelled');
+                this._reset();
+            },
+        });
         this._reset();
     }
 
     _reset() {
-        this._isWelcome = false; // the recorder has the same interface
         this._isUnanswered = false; // a report
         this._waiting = null; // the next one, as {change, serial}
         this._known = {serial: -1, formats: []}; // the last report that the recorder has answered
@@ -57,121 +62,19 @@ export class Link {
     start() {
         this._watcher.onChange = (change, serial) => this._report(change, serial);
         this._watcher.onOwner = isNew => this._ownerChanged(isNew);
-        this._nameWatch = Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
-            this._guarded(() => {
-                this._drop();
-                this._connect(TRIES);
-            }),
-            this._guarded(() => this._drop()));
+        this._channel.start();
     }
 
     stop() {
-        if (this._nameWatch)
-            Gio.bus_unwatch_name(this._nameWatch);
-        this._nameWatch = 0;
-        this._drop();
+        this._channel.stop();
     }
 
     get isActive() {
-        return this._nameWatch !== 0 || this._retry !== 0 || this._connection !== null || this._cancellable !== null;
-    }
-
-    _connect(tries) {
-        const cancellable = new Gio.Cancellable();
-        this._cancellable = cancellable;
-        const socket = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clip', 'extension.sock']);
-        Gio.DBusConnection.new_for_address(`unix:path=${Gio.dbus_address_escape_value(socket)}`,
-            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT, null, cancellable, this._guarded((_object, result) => {
-                let connection;
-                try {
-                    connection = Gio.DBusConnection.new_for_address_finish(result);
-                } catch (error) {
-                    if (!cancellable.is_cancelled())
-                        this._tryAgain(tries, error);
-                    return;
-                }
-                if (cancellable.is_cancelled())
-                    connection.close(null, null);
-                else
-                    this._connected(connection, cancellable);
-            }));
-    }
-
-    _tryAgain(tries, error) {
-        this._drop();
-        if (tries <= 1) {
-            this._log(`no connection to clip-recorder: ${error.message}`);
-            return;
-        }
-        this._retry = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._retryMs, this._guarded(() => {
-            this._retry = 0;
-            this._connect(tries - 1);
-            return GLib.SOURCE_REMOVE;
-        }));
-    }
-
-    _connected(connection, cancellable) {
-        this._connection = connection;
-        this._closed = connection.connect('closed', this._guarded(() => {
-            this._drop();
-            this._connect(TRIES); // if the recorder has gone, its name goes too and ends this
-        }));
-        this._object = Gio.DBusExportedObject.wrapJSObject(EXTENSION, {
-            ReadAsync: (values, invocation) => this._read(values, invocation),
-            CancelAsync: (_values, invocation) => {
-                this._endTransfer('cancelled');
-                invocation.return_value(null);
-            },
-        });
-        this._object.export(connection, '/org/clip/Extension');
-        this._call('Hello', new GLib.Variant('(us)', [INTERFACE_NUMBER, this._version]), cancellable, answer => {
-            this._isWelcome = answer.deepUnpack()[0] === INTERFACE_NUMBER;
-            if (!this._isWelcome)
-                return;
-            const present = this._watcher.present();
-            if (present)
-                this._report(present, this._watcher.serial);
-        });
-    }
-
-    // Everything of the present connection, or of the one that is being made.
-    _drop() {
-        if (this._retry)
-            GLib.source_remove(this._retry);
-        this._retry = 0;
-        this._endTransfer('cancelled');
-        this._cancellable?.cancel();
-        this._cancellable = null;
-        const connection = this._connection;
-        this._connection = null;
-        if (connection) {
-            connection.disconnect(this._closed);
-            this._object.unexport();
-            this._object = null;
-            if (!connection.is_closed())
-                connection.close(null, null); // without waiting for what is still to be sent
-        }
-        this._reset();
-    }
-
-    _call(method, values, cancellable, answered) {
-        this._connection.call(null, PATH, INTERFACE, method, values, null, Gio.DBusCallFlags.NONE, NEVER, cancellable,
-            this._guarded((connection, result) => {
-                let answer;
-                try {
-                    answer = connection.call_finish(result);
-                } catch (error) {
-                    if (!cancellable.is_cancelled() && !connection.is_closed())
-                        this._log(`clip-recorder refused ${method}: ${error.message}`);
-                    return;
-                }
-                if (!cancellable.is_cancelled())
-                    answered(answer);
-            }));
+        return this._channel.isActive;
     }
 
     _report(change, serial) {
-        if (!this._isWelcome)
+        if (!this._channel.isWelcome)
             return;
         if (this._isUnanswered) {
             const changes = change.changes + (this._waiting?.change.changes ?? 0);
@@ -180,15 +83,14 @@ export class Link {
         }
         this._isUnanswered = true;
         const {changes, present, refill, formats, programId, programName, recentIds} = change;
-        this._call('Changed', new GLib.Variant('(ubbasssas)', [changes, present, refill, formats, programId, programName, recentIds]),
-            this._cancellable, () => {
-                this._isUnanswered = false;
-                this._known = {serial, formats};
-                const next = this._waiting;
-                this._waiting = null;
-                if (next)
-                    this._report(next.change, next.serial);
-            });
+        this._channel.call('Changed', new GLib.Variant('(ubbasssas)', [changes, present, refill, formats, programId, programName, recentIds]), () => {
+            this._isUnanswered = false;
+            this._known = {serial, formats};
+            const next = this._waiting;
+            this._waiting = null;
+            if (next)
+                this._report(next.change, next.serial);
+        });
     }
 
     // If the program goes before the end, the rest is missing. If another one copies meanwhile, it goes on delivering.
@@ -225,7 +127,7 @@ export class Link {
         }
         const transfer = {answer, stream, cancellable: new Gio.Cancellable()};
         this._running = transfer;
-        const done = this._guarded(error => {
+        const done = this._channel.guarded(error => {
             this._close(stream);
             if (this._running === transfer)
                 this._endTransfer(transfer.isCut ? 'gone' : error ? 'failed' : 'done');
@@ -259,17 +161,5 @@ export class Link {
                 // The descriptor is closed all the same, or will be.
             }
         });
-    }
-
-    // For everything that the Shell or GLib calls: a fault here must not reach them.
-    _guarded(action) {
-        return (...values) => {
-            try {
-                return action(...values);
-            } catch (error) {
-                this._log(`${error?.message ?? error}`);
-                return undefined;
-            }
-        };
     }
 }

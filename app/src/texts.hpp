@@ -23,6 +23,16 @@ namespace text {
 inline constexpr Text searchHistory{u"Поиск по истории", u"Search history"};
 inline constexpr Text clearSearch{u"Очистить поиск", u"Clear search"};
 inline constexpr Text quickTitle{u"Clip, быстрая вставка", u"Clip, quick paste"};
+inline constexpr Text hotkeysReady{u"Готово: %1 — быстрая вставка, %2 — вся история", u"Ready: %1 is quick paste, %2 the whole history"};
+inline constexpr Text quickReady{u"Готово: %1 — быстрая вставка", u"Ready: %1 is quick paste"};
+inline constexpr Text historyReady{u"Готово: %1 — вся история", u"Ready: %1 is the whole history"};
+inline constexpr Text plainOnGnome{u"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Shift+Enter.",
+                                   u"GNOME does not allow pasting without formatting by one key. Open Clip and press Shift+Enter."};
+inline constexpr Text plainByEnterOnGnome{u"GNOME не даёт вставлять без оформления одной клавишей. Откройте Clip и нажмите Enter.",
+                                          u"GNOME does not allow pasting without formatting by one key. Open Clip and press Enter."};
+inline constexpr Text extensionOlder{
+    u"Clip обновлён. Горячие клавиши и вставка заработают после следующего входа в систему. Запись продолжается.",
+    u"Clip was updated. Hotkeys and pasting will work after the next login. Recording goes on."};
 inline constexpr Text hotkeyTakenBy{
     u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
     u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
@@ -125,6 +135,12 @@ inline constexpr Text copiedPress{u"Скопировано. Нажмите %1", 
 inline constexpr Text copiedOwnCommand{u"Скопировано. Вставьте командой самой программы", u"Copied. Paste with the program's own command"};
 inline constexpr Text picturesNotTaken{u"Скопировано. Похоже, программа не принимает картинки", u"Copied. The program does not seem to take pictures"};
 inline constexpr Text filesNotTaken{u"Скопировано. Похоже, программа не принимает файлы", u"Copied. The program does not seem to take files"};
+inline constexpr Text textUnsure{u"Если текст не появился, нажмите %1", u"If the text did not appear, press %1"};
+inline constexpr Text entryUnsure{u"Если запись не появилась, нажмите %1", u"If the entry did not appear, press %1"};
+inline constexpr Text textElsewhere{u"Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                                    u"The text may have gone to another window. Check before you paste again"};
+inline constexpr Text entryElsewhere{u"Запись могла попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                                     u"The entry may have gone to another window. Check before you paste again"};
 inline constexpr Text pasteKeyTaken{u"Скопировано. Clip не может вставить: сочетание %1 занято в системе",
                                     u"Copied. Clip cannot paste: %1 is taken by a global shortcut"};
 inline constexpr Text clipboardLost{u"Не вставлено: буфер обмена изменила другая программа",
@@ -418,11 +434,22 @@ inline constexpr Text pasteFactOn{u"Вставка в программы: раб
 inline constexpr Text pasteFactPending{u"Вставка в программы: проверяется.", u"Pasting into programs: is being checked."};
 inline constexpr Text pasteFactRefused{u"Вставка в программы: рабочий стол её не разрешает, Clip копирует.",
                                        u"Pasting into programs: the desktop does not allow it, Clip copies."};
+inline constexpr Text pasteFactExtension{u"Вставка в программы: нужно расширение Clip для GNOME, пока Clip копирует.",
+                                         u"Pasting into programs: needs Clip's extension for GNOME, until then Clip copies."};
+inline constexpr Text pasteFactNewLogin{u"Вставка в программы: заработает после следующего входа в систему, пока Clip копирует.",
+                                        u"Pasting into programs: will work after the next login, until then Clip copies."};
+inline constexpr Text pasteFactUpdate{u"Вставка в программы: заработает после обновления Clip, пока Clip копирует.",
+                                      u"Pasting into programs: will work after an update of Clip, until then Clip copies."};
 inline constexpr Text pasteFactPackage{u"Вставка в программы: нужен новый пакет Clip, пока Clip копирует.",
                                        u"Pasting into programs: needs a new package of Clip, until then Clip copies."};
 inline constexpr Text pasteFactUnsupported{u"Вставка в программы: на этом рабочем столе недоступна, Clip копирует.",
                                            u"Pasting into programs: not available on this desktop, Clip copies."};
 inline constexpr Text hotkeysFactOn{u"Горячие клавиши: работают.", u"Hotkeys: work."};
+inline constexpr Text hotkeysFactPending{u"Горячие клавиши: проверяются.", u"Hotkeys: are being checked."};
+inline constexpr Text hotkeysFactExtension{u"Горячие клавиши: нужно расширение Clip для GNOME.", u"Hotkeys: need Clip's extension for GNOME."};
+inline constexpr Text hotkeysFactNewLogin{u"Горячие клавиши: заработают после следующего входа в систему.",
+                                          u"Hotkeys: will work after the next login."};
+inline constexpr Text hotkeysFactUpdate{u"Горячие клавиши: заработают после обновления Clip.", u"Hotkeys: will work after an update of Clip."};
 inline constexpr Text hotkeysFactNone{u"Горячие клавиши: не заданы.", u"Hotkeys: none is set."};
 inline constexpr Text hotkeysFactTaken{u"Горячие клавиши: занято %1.", u"Hotkeys: %1 is taken."};
 inline constexpr Text hotkeysFactUnsupported{u"Горячие клавиши: на этом рабочем столе недоступны.", u"Hotkeys: not available on this desktop."};

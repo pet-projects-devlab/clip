@@ -395,6 +395,7 @@ void MainWindow::attach(Recording& recording)
             recording.dismissLoop();
     });
     connect(m_notices, &Notices::dismissed, this, [this](Notices::Kind kind) {
+        m_isOlderDismissed = m_isOlderDismissed || kind == Notices::Kind::ExtensionOlder;
         m_isQtDismissed = m_isQtDismissed || kind == Notices::Kind::OtherQt;
     });
     for (QWidget* widget : std::initializer_list<QWidget*>{m_pause, m_menu, m_recordingState})
@@ -429,6 +430,13 @@ void MainWindow::attach(PasteDesktop& desktop, Paste& paste)
             m_notification.withdraw();
     });
     connect(&m_held, &HeldKeys::released, this, &MainWindow::closeIfDone);
+    // The release of a key can get lost on its way through the desktop. Seen once on GNOME; the window stayed for good.
+    m_keySilence.setSingleShot(true);
+    m_keySilence.setInterval(m_timings.silentKeyMs);
+    connect(&m_keySilence, &QTimer::timeout, this, [this] {
+        if (m_pasting == Pasting::Ending && !m_held.forget())
+            m_keySilence.start();
+    });
     showPasting();
 }
 
@@ -477,6 +485,19 @@ void MainWindow::showPasting()
 
 void MainWindow::showHotkeys()
 {
+    const auto isAnswered = [this](Function function) {
+        const HotkeyState state = m_hotkeys->state(function);
+        return state.isTaken || !state.works.isEmpty();
+    };
+    if (m_isTurningOn && (isAnswered(Function::Quick) || isAnswered(Function::History))) {
+        m_isTurningOn = false;
+        if (const QString ready = readyText(*m_hotkeys, m_wording); !ready.isEmpty()) {
+            m_notices->show(Notices::Kind::HotkeysReady, [this, ready] {
+                const QString now = m_hotkeys ? readyText(*m_hotkeys, m_wording) : QString();
+                return now.isEmpty() ? ready : now; // the keys may be gone when the language changes
+            });
+        }
+    }
     const auto taken = [this] { return m_hotkeys && !m_hotkeys->isReportDismissed() ? takenText(*m_hotkeys, m_wording) : QString(); };
     if (taken().isEmpty()) {
         m_notices->hide(Notices::Kind::HotkeyTaken);
@@ -579,11 +600,18 @@ void MainWindow::showRecording()
     if (const auto extension = m_recording->extensionTrouble()) {
         Notices::Action action;
         if (extension->trouble == GnomeExtension::Trouble::Off)
-            action = {&text::turnOnExtension, {}, [this] { m_recording->turnOnExtension(); }};
+            action = {&text::turnOnExtension, {}, [this] {
+                m_isTurningOn = true;
+                m_recording->turnOnExtension();
+            }};
         m_notices->show(Notices::Kind::Extension, [this, reason = *extension] { return extensionText(reason, m_wording); }, action);
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
+    if (m_recording->isExtensionOlder() && !m_isOlderDismissed)
+        m_notices->show(Notices::Kind::ExtensionOlder, [this] { return m_wording(text::extensionOlder); });
+    else
+        m_notices->hide(Notices::Kind::ExtensionOlder);
     showNameless();
     const Recording::Report report = m_recording->report();
     if (reportText(report, m_wording).isEmpty())
@@ -602,8 +630,8 @@ void MainWindow::openMenu()
     menu->setAttribute(Qt::WA_DeleteOnClose);
     if (m_hotkeys) {
         QList<Function> functions{Function::Quick, Function::History};
-        if (m_hotkeys->kind() != Hotkeys::Kind::None)
-            functions << Function::Plain; // elsewhere Clip cannot paste
+        if (const auto kind = m_hotkeys->kind(); kind != Hotkeys::Kind::None && kind != Hotkeys::Kind::Gnome)
+            functions << Function::Plain; // elsewhere it does not exist
         for (const Function function : std::as_const(functions)) {
             connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
                 if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
@@ -805,8 +833,10 @@ void MainWindow::showFresh()
     }
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
-    raise();
-    activateWindow();
+    if (!m_bring || !m_bring()) {
+        raise();
+        activateWindow();
+    }
     showPasting();
     showLargeSize();
 }
@@ -1456,6 +1486,7 @@ void MainWindow::pasteFinished(Outcome outcome)
     if (m_pasting == Pasting::Choosing) {
         m_pasting = Pasting::Ending;
         m_closingWords = words;
+        m_keySilence.start();
         closeIfDone();
         return;
     }
@@ -1680,8 +1711,11 @@ void MainWindow::select(int row)
 
 bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 {
-    if (isPastingHere())
+    if (isPastingHere()) {
+        if (m_keySilence.isActive())
+            m_keySilence.start();
         return true;
+    }
     const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
     const bool isInSearchText = origin == m_search, isInFiles = qobject_cast<FileList*>(origin);
     if (modifiers == Qt::NoModifier) {
@@ -1830,6 +1864,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         m_pasting = Pasting::No;
     }
     m_notices->hide(Notices::Kind::PasteRefused); // once is enough
+    m_notices->hide(Notices::Kind::HotkeysReady);
     endOffer();
     m_actions.cancel();
     m_preview->setWaiting(false);

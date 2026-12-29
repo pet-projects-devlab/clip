@@ -40,7 +40,8 @@ int windowsOf(qint64 pid);
 // with those of tests that run at the same time.
 class RunningClip {
 public:
-    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter.
+    // Quitting is this test program in the part of clip: the same, but it quits when it reads a letter,
+    // and tells what its window shows.
     enum Program { Real, Quitting };
 
     explicit RunningClip(Program program = Real, const QStringList& settings = {}, const QString& installedIn = {})
@@ -82,7 +83,7 @@ public:
         process.waitForFinished();
     }
 
-    void start()
+    void start(const QStringList& arguments = {"--background"})
     {
         process.setProcessEnvironment(environment);
         process.setChildProcessModifier([] { // as in a system where crash dumps are off, but not for good
@@ -91,7 +92,7 @@ public:
         });
         // A file, because a pipe would end with this process, and with it a clip that the recorder starts and that writes to it.
         process.setStandardErrorFile(m_folder.filePath("errors"), QIODevice::Append);
-        process.start(clipProgram(), {"--background"});
+        process.start(clipProgram(), arguments);
         const bool isUp = eventually([&] { return isRecording(); }, 10'000);
         INFO("clip: " << clips().size() << ", clip-recorder: " << recorders().size() << ", said: " << errors().toStdString());
         REQUIRE(isUp);
@@ -109,7 +110,7 @@ public:
         // Qt gives the socket its final name only after it is open, and the system lists the first one.
         const QByteArray folder = ' ' + QFile::encodeName(environment.value("XDG_RUNTIME_DIR") + "/clip/");
         for (const QByteArray& line : bytesOf("/proc/net/unix").split('\n'))
-            connections += line.contains(folder) && !line.contains("extension.sock") && line.simplified().split(' ').value(5) == "03";
+            connections += line.contains(folder) && !line.contains("extension.sock") && !line.contains("window.sock") && line.simplified().split(' ').value(5) == "03";
         return connections == 1 && clips().size() == 1 && recorders().size() == 1;
     }
 

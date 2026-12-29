@@ -1221,6 +1221,27 @@ TEST_CASE("Another window becomes active just before the paste")
     CHECK(played.desktop.activated == (isOther ? 0 : 1)); // the user's window keeps the keyboard
 }
 
+TEST_CASE("Release of a key never comes in the small window")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    const bool pastes = GENERATE(true, false);
+    INFO((pastes ? "paste" : "copy"));
+    if (pastes)
+        played.desktop.below = PlayedPasteDesktop::target();
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    QTest::keyPress(QApplication::focusWidget(), Qt::Key_Return);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+    CHECK(test.quick->isVisible());
+    CHECK(eventually([&] { return !test.quick->isVisible(); }, 6'000));
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(played.desktop.sent.isEmpty());
+}
+
 TEST_CASE("Nothing is called copied before it is")
 {
     PlayedNotifications notifications;
@@ -1628,21 +1649,28 @@ TEST_CASE("Small window in every text size")
 {
     const TextSize size = GENERATE(TextSize::Small, TextSize::Normal, TextSize::Large);
     const Language language = GENERATE(Language::Russian, Language::English);
-    INFO("size " << static_cast<int>(size) << (language == Language::Russian ? ", Russian" : ", English"));
+    // The other one is what a screen of 1920 x 1080 has left at 200 percent.
+    const QSize screen = GENERATE(QSize(1'280, 800), QSize(960, 490));
+    INFO("size " << static_cast<int>(size) << (language == Language::Russian ? ", Russian" : ", English") << ", screen " << screen.height());
+    PlayedPaste played;
+    played.desktop.below = PlayedPasteDesktop::target();
     QuickTest test;
     prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 40); });
     test.language = language;
     test.scheme.choose({.textSize = size});
     test.build();
-    test.quick->setScreenSize({1'280, 800});
+    test.quick->setScreenSize(screen);
+    test.quick->pasteWith(played.desktop, played.paste);
     test.window->openHistory();
-    for (const bool isPlain : {false, true}) {
-        test.quick->setChoosing({.pastes = false, .isPlain = isPlain}); // the longest words
+    for (const Choosing& choosing : {Choosing{.pastes = false, .isPlain = false}, Choosing{.pastes = false, .isPlain = true}, // the longest words
+                                     Choosing{.pastes = true, .isPlain = false}, Choosing{.pastes = true, .isPlain = true}}) {
+        test.quick->setChoosing(choosing);
         test.show();
         const int height = test.rows()->visualRect(test.listed().index(0)).height();
         CHECK(test.rows()->viewport()->height() % height == 0); // only whole rows
-        CHECK(test.rows()->rowsInView().size() >= 8);
-        CHECK(test.quick->height() <= 720);
+        CHECK(test.rows()->rowsInView().size() >= (screen.height() == 800 ? 8 : 5));
+        CHECK(test.quick->height() <= screen.height() * 9 / 10);
+        CHECK(test.quick->width() <= screen.width());
         for (const char* name : {"quickEnter", "quickShiftEnter"}) {
             const auto* label = test.part<QLabel>(name);
             CHECK(label->isVisible());

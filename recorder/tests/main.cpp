@@ -2,22 +2,49 @@
 
 #include <catch2/catch_session.hpp>
 
+#include <QAbstractButton>
 #include <QApplication>
+#include <QLabel>
 #include <QSocketNotifier>
 #include <QTemporaryDir>
+
+#include <cstdio>
 
 #include <unistd.h>
 
 namespace {
+
+// "?NAME" prints what this label says to the user, "!NAME" clicks on this button.
+void answer(char letter)
+{
+    QByteArray name;
+    for (char next = 0; ::read(0, &next, 1) == 1 && next != '\n';)
+        name += next;
+    for (QWidget* widget : QApplication::allWidgets()) {
+        if (!widget->isVisible() || widget->objectName().toUtf8() != name)
+            continue;
+        if (auto* button = qobject_cast<QAbstractButton*>(widget); button && letter == '!')
+            button->click();
+        if (const auto* label = qobject_cast<QLabel*>(widget); label && letter == '?')
+            std::printf("%s", label->text().toUtf8().constData());
+    }
+    std::printf("\n");
+    std::fflush(stdout);
+}
 
 int runAsQuittingClip(int argc, char** argv)
 {
     return clip::app::runClip(argc, argv, [](clip::app::ClipApp& program) {
         auto* input = new QSocketNotifier(0, QSocketNotifier::Read, &program);
         QObject::connect(input, &QSocketNotifier::activated, &program, [&program, input] {
-            input->setEnabled(false);
             char letter = 0;
-            if (::read(0, &letter, 1) == 1) // not at the end of the input, as in one that was started again
+            const bool isThere = ::read(0, &letter, 1) == 1; // not at the end of the input, as in one that was started again
+            if (isThere && (letter == '?' || letter == '!')) {
+                answer(letter);
+                return;
+            }
+            input->setEnabled(false);
+            if (isThere)
                 program.quit();
         });
     });

@@ -360,6 +360,7 @@ Offer KguiSource::offer()
     for (const QString& name : formats)
         offer.names << name.toUtf8();
     m_x11Copies = m_x11Mark ? m_x11Mark->copies() : 0;
+    m_x11Repeats = m_x11Mark ? m_x11Mark->repeats() : 0;
     if (m_x11Mark && m_x11Change == m_changes && !offer.names.contains(passwordMark)) {
         const X11Mark::State mark = m_x11Mark->state();
         if (mark == X11Mark::State::NoAnswer)
@@ -408,6 +409,16 @@ Content KguiSource::read(const QByteArray& name, qint64 maxBytes, QDeadlineTimer
         if (!hasChanged())
             return {Outcome::Gone, {}};
         mayBeNext = true;
+    }
+    if (m_x11Mark && m_x11Change == m_offered && m_x11Mark->repeats() != m_x11Repeats) {
+        // KWin has taken that clipboard: for this copy, if it is of a Wayland program, else for the next one.
+        if (wl_display* const display = waylandConnection())
+            wl_display_roundtrip(display);
+        const bool isNextTold = hasChanged();
+        const QMimeData* next = m_clipboard->mimeData(QClipboard::Clipboard);
+        if (isNextTold ? !next || next->formats().contains(QLatin1StringView(passwordMark)) : next != m_offeredData.data())
+            return {Outcome::Gone, {}};
+        mayBeNext = mayBeNext || isNextTold;
     }
     if (m_x11Mark && !m_isMarkedOnX11 && m_x11Mark->hasNewCopy() && m_x11Mark->state() != X11Mark::State::None)
         return {Outcome::Gone, {}}; // the same through KWin, which asks whoever has the clipboard of the X11 programs

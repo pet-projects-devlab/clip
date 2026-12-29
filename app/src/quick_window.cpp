@@ -54,6 +54,13 @@ QuickWindow::QuickWindow(HistoryService& service, AppearanceSource& scheme, cons
     m_searchDelay.setSingleShot(true);
     m_searchDelay.setInterval(m_timings.searchDelayMs);
     connect(&m_searchDelay, &QTimer::timeout, this, &QuickWindow::startSearch);
+    m_keySilence.setSingleShot(true);
+    m_keySilence.setInterval(m_timings.silentKeyMs);
+    connect(&m_keySilence, &QTimer::timeout, this, [this] {
+        if (!isAnyKeyDownOnX11(m_pressed))
+            m_pressed.clear();
+        closeIfDone();
+    });
     m_searchingNotice.setSingleShot(true);
     m_searchingNotice.setInterval(m_timings.searchingNoticeMs);
     connect(&m_searchingNotice, &QTimer::timeout, this, [this] {
@@ -327,6 +334,7 @@ void QuickWindow::openOver(const std::optional<Target>& target)
     m_isTouched = m_isBusy = m_isCopied = m_hasNews = m_wasActive = false;
     m_waiting.clear();
     m_pressed.clear();
+    m_keySilence.stop();
     m_failure->hide();
     {
         const QSignalBlocker blocker(m_search);
@@ -345,7 +353,7 @@ void QuickWindow::openOver(const std::optional<Target>& target)
     } // else it is just being opened, and the signal follows
     updateKeys();
     m_search->setFocus();
-    m_place.show();
+    m_place.show(m_bring && m_bring());
 }
 
 void QuickWindow::dismiss()
@@ -670,6 +678,8 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return false;
     }
+    if (m_keySilence.isActive())
+        m_keySilence.start();
     if (!key.isAutoRepeat())
         m_pressed.insert(place);
     return handleKey(key);
@@ -678,8 +688,12 @@ bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
 // A key that is still held would go on typing into the program below.
 void QuickWindow::closeIfDone()
 {
-    if (m_isCopied && m_pasting == 0 && m_pressed.empty())
+    if (!m_isCopied || m_pasting != 0)
+        return;
+    if (m_pressed.empty())
         close();
+    else if (!m_keySilence.isActive())
+        m_keySilence.start(); // the release can have got lost
 }
 
 void QuickWindow::closeForPaste()

@@ -750,3 +750,80 @@ TEST_CASE("Focus ring stays with its control in a low preview")
     low.preview->verticalScrollBar()->setValue(0);
     CHECK(eventually([&] { return ring->isVisible() && shown().boundingRect() == ring->geometry(); }));
 }
+
+// What Clip says about the keys and the extension, in the smallest window that a screen of 1920 x 1080 at 200 percent leaves.
+TEST_CASE("Words about GNOME fit in every size")
+{
+    const Language language = GENERATE(Language::Russian, Language::English);
+    const TextSize textSize = GENERATE(TextSize::Small, TextSize::Normal, TextSize::Large);
+    INFO("language " << int(language) << ", text size " << int(textSize));
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
+    font.setPixelSize(15);
+    QApplication::setFont(font);
+    AppearanceTest test;
+    test.settings.olderMs = 50;
+    test.isGnome = true;
+    test.isPlasmaWayland = false;
+    test.language = language;
+    test.scheme.choose({.textSize = textSize});
+    prepare(test.file, [](HistoryStore& store) { fillWithEachKind(store); });
+    test.open();
+    const auto shrink = [&](QWidget* window, double width, double height) {
+        const QSize smallest = leastWindowSize(test.scheme.look(), width, height, QSize(900, 490));
+        window->setMinimumSize(smallest);
+        window->resize(smallest);
+        REQUIRE(eventually([&] { return window->size() == smallest; }));
+        QTest::qWait(50);
+    };
+    shrink(test.window.get(), 800, 500);
+    auto* notices = test.window->findChild<Notices*>();
+    const Wording& wording = *test.wording;
+    const auto fits = [&](Notices::Kind kind, const Notices::Words& words, const Notices::Action& action = {}) {
+        INFO(words().toStdString());
+        notices->show(kind, words, action);
+        if (!eventually([&] { return notices->isShown(kind) && cutOffInMain(*test.window).isEmpty(); }, 1'000))
+            CHECK(cutOffInMain(*test.window) == QStringList());
+        if (action.label && textSize == TextSize::Large)
+            test.window->grab().save(language == Language::Russian ? "gnome-words.png" : "gnome-words-english.png");
+        notices->hide(kind);
+    };
+    for (const Outcome outcome : {Outcome::NotSent, Outcome::KeyTaken, Outcome::ClipboardLost, Outcome::NotTaken, Outcome::Unsure, Outcome::MaybeElsewhere}) {
+        for (const EntryType type : {EntryType::Text, EntryType::Files})
+            fits(Notices::Kind::Copied, [&] { return pasteWords(outcome, type, PasteKeys::CtrlShiftInsert, wording); });
+    }
+    fits(Notices::Kind::Extension, [&] { return wording(text::extensionOff); }, {&text::turnOnExtension, {}, [] {}});
+    fits(Notices::Kind::HotkeysReady, [&] { return readyText(test.hotkeys, wording); });
+    test.connectRecorder();
+    test.recording->setDesktopConnected(false);
+    REQUIRE(eventually([&] { return test.child("extensionOlder")->isVisible(); }));
+    QTest::qWait(30);
+    CHECK(cutOffInMain(*test.window) == QStringList());
+    CHECK(test.label("extensionOlder") == wording(text::extensionOlder));
+
+    // The page "Общие" with what it says about the hotkeys there.
+    test.hotkeys.present = Hotkeys::Kind::Gnome;
+    test.openSettings(SettingsPage::General);
+    shrink(test.page.get(), 760, 480);
+    const auto pageFits = [&](const HotkeyState& state) {
+        test.hotkeys.set(state, state);
+        QTest::qWait(30);
+        INFO(test.said("hotkeysFact").toStdString());
+        const auto* area = test.part<QScrollArea>("page");
+        CHECK(cutOff(*area->widget()) == QStringList());
+        CHECK(area->widget()->width() <= area->viewport()->width());
+    };
+    pageFits({}); // after the next login
+    pageFits({.works = {}, .isTaken = true, .owner = "Other"});
+    test.recording->setDesktopConnected(true);
+    pageFits({});
+    pageFits({.works = defaultHotkey(Function::Quick), .isTaken = false, .owner = {}});
+
+    // Said in the other language at once.
+    const Language other = language == Language::Russian ? Language::English : Language::Russian;
+    test.recording->setDesktopConnected(false);
+    REQUIRE(eventually([&] { return test.child("extensionOlder")->isVisible(); }));
+    test.wording->setLanguage(other);
+    CHECK(test.label("extensionOlder") == Wording(other)(text::extensionOlder));
+}

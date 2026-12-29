@@ -179,4 +179,26 @@ public:
     const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
 };
 
+inline void copyWith(const X11Client& program)
+{
+    xcb_set_selection_owner(program.x, program.window(), program.atom("CLIPBOARD"), XCB_CURRENT_TIME);
+    program.finish(0);
+}
+
+// Says that it is the window manager, and takes the clipboard of the X11 programs as KWin does after each copy of a Wayland program.
+class Manager {
+public:
+    Manager() { m_program.set(m_program.root, name, XCB_ATOM_WINDOW, m_program.window()); }
+    ~Manager()
+    {
+        xcb_delete_property(m_program.x, m_program.root, m_program.atom(name));
+        m_program.finish(0);
+    }
+    void copy() const { copyWith(m_program); }
+
+private:
+    static constexpr const char* name = "_NET_SUPPORTING_WM_CHECK";
+    X11Client m_program;
+};
+
 } // namespace clip::test

@@ -6,7 +6,7 @@
 
 namespace clip::app {
 
-// An entry on the clipboard. It tells when somebody asks for its data, before they go out.
+// An entry on the clipboard. It tells when somebody asks for its data, before they go out. Who gets nothing does not count.
 class OfferedEntry : public QMimeData {
     Q_OBJECT
 public:
@@ -19,7 +19,7 @@ public:
     static void offer(std::unique_ptr<QMimeData> entry);
 
 signals:
-    void asked(qint64 bytes) const;
+    void asked(qint64 bytes, bool isForFiles) const;
 
 protected:
     QVariant retrieveData(const QString& format, QMetaType type) const override;

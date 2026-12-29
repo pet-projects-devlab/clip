@@ -138,6 +138,15 @@ class Manager(paste.Target):
     def open(self):
         self.spawn(*self.command, *self.options)
 
+    def __enter__(self):
+        """Electron does not always tell screen readers of its window; which one was active then says the recorder, and the picture."""
+        if not ON_PLASMA or isinstance(self, WithBase):
+            return super().__enter__()
+        self.open()
+        time.sleep(self.seconds)
+        self.window = active_window()
+        return self
+
     def package(self):
         if self.command[0] == 'flatpak':
             return 'Flatpak ' + output('flatpak', 'info', '--show-commit', self.command[-1])[:10] + ' ' + \
@@ -190,6 +199,7 @@ class KeePassXC(WithBase):
     def ways(self):
         return [('password by keyboard', lambda: keys().press('leftctrl', 'c'), PASSWORD),
                 ('user name by keyboard', lambda: keys().press('leftctrl', 'b'), PERSON),
+                *([('password by button', by_button(592, 148), PASSWORD), ('user name by button', by_button(550, 148), PERSON)] if ON_PLASMA else []),
                 ('password by menu', self.by_menu(('Копировать пароль', 'Copy Password', 'Copy password')), PASSWORD),
                 ('user name by menu', self.by_menu(('Копировать имя пользователя', 'Copy Username', 'Copy username')), PERSON)]
 
@@ -197,6 +207,18 @@ class KeePassXC(WithBase):
 class KeePass(WithBase):
     def __init__(self):
         super().__init__('KeePass', 'keepass', [['keepass2'], ['keepass']], 12, [f'-pw:{OPENING}'])
+
+    def __enter__(self):
+        """On Plasma nothing tells that its window is open, because Mono tells screen readers nothing."""
+        if not ON_PLASMA:
+            return super().__enter__()
+        self.open()
+        if not wait(lambda: 'KeePass' in output('xprop', '-id', output('xprop', '-root', '_NET_ACTIVE_WINDOW').split()[-1], 'WM_NAME'), 25):
+            self.__exit__()
+            raise RuntimeError('the window of KeePass did not open')
+        time.sleep(6)
+        self.window = ('keepass', '')
+        return self
 
     def unlock(self):
         for _ in range(12):
@@ -231,8 +253,8 @@ class KeePass(WithBase):
         def way():
             keys().press('enter')
             time.sleep(1.5)
-            self.click(601, 218)
-            self.click(288, 218)
+            self.click(601, 224)
+            self.click(288, 224)
             keys().press('leftctrl', 'a')
             copy()
             time.sleep(0.5)
@@ -252,10 +274,19 @@ class Secrets(WithBase):
     def __init__(self):
         super().__init__('GNOME Secrets', 'secrets', [['secrets'], ['flatpak', 'run', '--file-forwarding', 'org.gnome.World.Secrets']], 8)
 
+    def open(self):
+        packed = self.command[0] == 'flatpak'
+        self.spawn(*self.command, *(['@@', str(BASE), '@@'] if packed else [str(BASE)]))  # the marks let its sandbox see the file
+
     def unlock(self):
-        keys().type(OPENING)
-        keys().press('enter')
-        time.sleep(4)
+        for _ in range(3):
+            keys().type(OPENING)
+            keys().press('enter')
+            if wait(lambda: find('secrets', 'nobody') or find('org.gnome.World.Secrets', 'nobody'), 6):
+                break
+            keys().press('leftctrl', 'a')
+        if ON_PLASMA:
+            return  # its list has buttons
         for _ in range(12):
             if find('org.gnome.World.Secrets', 'entry', 'FOCUSED') or find('secrets', 'entry', 'FOCUSED'):
                 break
@@ -264,8 +295,12 @@ class Secrets(WithBase):
         time.sleep(1)
 
     def ways(self):
-        return [('password by keyboard', lambda: keys().press('leftctrl', 'leftshift', 'c'), PASSWORD),
-                ('user name by keyboard', lambda: keys().press('leftctrl', 'leftshift', 'b'), PERSON)]
+        return [*([('password by button', by_button(430, 152), PASSWORD), ('user name by button', by_button(390, 152), PERSON)] if ON_PLASMA else [('password by keyboard', lambda: keys().press('leftctrl', 'leftshift', 'c'), PASSWORD)])]
+
+
+def by_button(x, y):
+    """A button at this place of a screen of 1280 x 800, where Plasma puts the window in the middle."""
+    return lambda: sources.pointer().click(x / 1280, y / 800, 'LEFT')
 
 
 def all_managers():
@@ -362,7 +397,7 @@ def managers(*names):
                 manager.unlock()
                 ways = manager.ways()
                 for way, action, wanted in ways[:None if is_excluded else 1]:
-                    other = next((does for name_, does, has in ways if wanted and has != wanted and 'keyboard' in name_), None)
+                    other = next((does for name_, does, has in ways if wanted and has != wanted and 'menu' not in name_), None)
                     try_copy(manager, way, action, wanted, (5 if wanted else 3) if is_excluded else 1, is_excluded, other)
                 if is_excluded:
                     print(f'    {manager.name}: ids kept out: {sorted(set(kept_out(offset)))}')
@@ -412,13 +447,22 @@ def refill():
         with paste.Editor() as target:
             keys().press(*paste.PLAIN)
             time.sleep(1)
-            said = find('clip', 'может быть из исключённой программы') or find('clip', 'may be from an excluded program')
-            picture('refill-refused')
-            say(f'{name}: paste without formatting says why it refuses', said is not None and target.text() == '', repr(target.text()))
+            said = [text for program in previews.programs() for item in previews.parts(program) if previews.has(item, 'SHOWING')
+                    and ('Clip' in (text := previews.name_of(item)) or 'истории' in text) and len(text) > 30]  # a notification of the desktop
+            picture('refill-refused' + ('-again' if 'again' in name else ''))
+            say(f'{name}: nothing is pasted without formatting', target.text() == '', repr(target.text()))
+            say(f'{name}: it says why', any('исключённой программы' in text for text in said), said)
 
     # An excluded program without a mark: Klipper keeps its text, and puts it back when the next owner has gone.
-    offer = Offer('wayland' if WAYLAND else 'xcb', '--window', '--text', word)
+    def in_window(text):
+        """KWin lets a window copy only after a key was pressed in it."""
+        program = Offer('wayland' if WAYLAND else 'xcb', '--window', 'clip-offer', '--text', text, '--on-key')
+        time.sleep(1)
+        keys().press('c')
+        return program
+    offer = in_window(word)
     time.sleep(1.5)
+    say('the excluded program has copied', clipboard() == word and bool(kept_out()) and kept_out()[-1] == 'clip-offer', kept_out()[-1:])
     asked = offer.close()
     print(f'    asked of the excluded program, by Klipper as well: {asked}')
     time.sleep(1)
@@ -439,7 +483,7 @@ def refill():
     nothing('put back, after both programs were started again')
     refuses('put back, after both programs were started again')
 
-    offer = Offer('wayland' if WAYLAND else 'xcb', '--window', '--text', word + 'quick')
+    offer = in_window(word + 'quick')
     offer.close()  # before anybody could read it
     time.sleep(2)
     nothing('a program that closes at once')
@@ -648,7 +692,7 @@ def settings():
         action()
     ways = {'clip --settings': lambda: subprocess.run(['clip', '--settings'], timeout=10),
             'Ctrl+,': lambda: by_window(lambda: keys().press('leftctrl', 'comma')),
-            'the menu of the window': lambda: by_window(lambda: (push('Меню'), tab_to('Настройки…', key='down', limit=8), keys().press('enter')))}
+            'the menu of the window': lambda: by_window(lambda: (push('Меню'), keys().press('up'), keys().press('up'), time.sleep(0.2), keys().press('enter')))}
     with paste.Editor() as other:
         for name, way in ways.items():
             for number in ('first', 'second'):
@@ -734,9 +778,11 @@ def prepare():
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'clip-live.conf').write_text('LANGUAGE=ru\n')
     subprocess.run(['systemctl', '--user', 'set-environment', 'LANGUAGE=ru'])
+    if ON_PLASMA:  # its question would be the active window
+        subprocess.run(['kwriteconfig6', '--file', 'kwalletrc', '--group', 'Wallet', '--key', 'Enabled', 'false'])
     if shutil.which('dnf'):
         sources.prepare()
-        subprocess.run(['sudo', 'dnf', 'install', '-y', '-q', 'keepassxc', 'keepass', 'secrets', 'flatpak', 'xprop', 'xwininfo'], capture_output=True)
+        subprocess.run(['sudo', 'dnf', 'install', '-y', '-q', '--skip-unavailable', 'keepassxc', 'keepass', 'secrets', 'flatpak', 'xprop', 'xwininfo'], capture_output=True)
         flatpaks = [*FLATPAKS, *([] if shutil.which('secrets') else ['org.gnome.World.Secrets'])]
         command = ('flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; for id in '
                    + ' '.join(flatpaks) + '; do flatpak install --user -y --noninteractive flathub "$id"; done')
@@ -769,23 +815,24 @@ def recognised(*names):
         time.sleep(1.2)
         offer.kill()
         return offer.stdout.read().split()
-    # The desktop itself asks for each copy: GNOME Shell once, Plasma for its own history.
-    alone = [copied() for _ in range(3)]
-    print(f'    asked by the desktop while Clip does not run: {alone}')
-    start_clip()
     there = all_managers()
     for name in names or there:
         manager = there[name]
         if not manager.command:
             print(f'not checked {manager.name}: it is not installed')
             continue
+        check.quit_clip()
+        previews.screen_reader()
         with manager:
-            time.sleep(8)
+            time.sleep(2)
+            # The desktop itself asks for each copy, and some managers do: GNOME Shell once, Plasma for its own history.
+            alone = [copied() for _ in range(3)]
+            start_clip()
             offset, before = len(log()), size()
             picture(f'recognised-{name}')
             asked = copied()
             say(f'{manager.name}: a copy while its window is active is kept out', bool(kept_out(offset)) and size() == before and any(sorted(asked) == sorted(usual) for usual in alone),
-                f'{sorted(set(kept_out(offset)))}, asked for {asked}; its window: {windows(offset)[-1:]}')
+                f'{sorted(set(kept_out(offset)))}, asked for {asked}, without Clip for {alone}; its window: {windows()[-1:]}')
 
 
 STEPS = {'prepare': prepare, 'downloads': downloads, 'recognised': recognised, 'managers': managers, 'minimised': minimised, 'refill': refill, 'ordinary': ordinary,

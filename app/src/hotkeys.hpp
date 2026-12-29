@@ -9,6 +9,8 @@
 
 namespace clip::app {
 
+class GnomeDesktop;
+
 // What can be called from any program by a key combination.
 enum class Function {
     Quick,
@@ -32,14 +34,18 @@ public:
     enum class Kind {
         Plasma, // the user sees and changes them in the system settings
         X11,
+        Gnome, // held by the extension
         None // the desktop gives a program no way to have some
     };
 
-    // Those of this session. The start does not wait for the desktop: what works comes with changed().
-    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording);
+    // Those of this session. The start does not wait for the desktop: what works comes with changed(). `gnome`: in a
+    // session of GNOME on Wayland.
+    static std::unique_ptr<Hotkeys> forDesktop(const Wording& wording, GnomeDesktop* gnome);
 
     virtual Kind kind() const = 0;
     virtual HotkeyState state(Function function) const = 0;
+    // The user looks at them now: what the desktop has not answered yet is asked for again.
+    virtual void askAgain() {}
 
     // The user has read that a combination is taken, and is not told again before Clip starts anew.
     void dismissReport() { m_isReportDismissed = true; }
@@ -56,10 +62,12 @@ private:
 // For the message about taken combinations and for the menu.
 QString takenText(const Hotkeys& hotkeys, const Wording& wording); // empty if none is taken
 QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording);
+QString readyText(const Hotkeys& hotkeys, const Wording& wording); // after the extension was turned on; empty if none works
 QString helpText(Function function, const Wording& wording); // how to set one by hand
 
 std::unique_ptr<Hotkeys> makePlasmaHotkeys(const Wording& wording);
 std::unique_ptr<Hotkeys> makeX11Hotkeys();
+std::unique_ptr<Hotkeys> makeGnomeHotkeys(GnomeDesktop& desktop, int againMs = 1'000);
 
 // What Clip remembers of a combination on Plasma, because an empty one there may be taken or removed by the user.
 enum class HotkeyNote { Never, Works, Taken };

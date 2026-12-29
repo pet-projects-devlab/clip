@@ -1,4 +1,4 @@
-// Plays the recorder for the extension: the bus name, the socket and the two sides of the interface.
+// Plays the recorder and `clip` for the extension: the bus name, the socket and the two sides of each interface.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -12,16 +12,14 @@ const RECORDER = `<node><interface name="org.clip.Recorder1">
   </method>
 </interface></node>`;
 
-export const socketFolder = `${GLib.get_user_runtime_dir()}/clip`;
-export const socketPath = `${socketFolder}/extension.sock`;
+const WINDOW = `<node><interface name="org.clip.Window1">
+  <method name="Hello"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="out"/></method>
+  <method name="Pressed"><arg type="s" direction="in"/><arg type="(tisssbb)" direction="in"/></method>
+  <method name="Active"><arg type="(tisssbb)" direction="in"/></method>
+  <method name="Gone"><arg type="t" direction="in"/></method>
+</interface></node>`;
 
-function removeSocket() {
-    try {
-        Gio.File.new_for_path(socketPath).delete(null);
-    } catch {
-        // There is none.
-    }
-}
+const socketFolder = `${GLib.get_user_runtime_dir()}/clip`;
 
 // A pipe as [reading stream, writing stream]. Both ends block, as those of a careless program do.
 let pipes = 0;
@@ -35,11 +33,12 @@ export function pipe() {
     return ends;
 }
 
-export class Partner {
-    constructor({interfaceNumber = 1} = {}) {
-        this.interfaceNumber = interfaceNumber;
+// One end of a private connection: `name` on the bus, its socket, and what it offers at `path`. `theirs` are the path and
+// the interface of the extension there.
+class Peer {
+    constructor({name, socket, xml, path, theirs, interfaceNumber = 1}) {
+        Object.assign(this, {busName: name, socketPath: `${socketFolder}/${socket}`, xml, path, theirs, interfaceNumber});
         this.hellos = [];
-        this.reports = []; // as objects
         this.closed = 0;
         this.holdsBack = false; // reports are not answered
         this.unanswered = [];
@@ -47,34 +46,41 @@ export class Partner {
 
     listen() {
         GLib.mkdir_with_parents(socketFolder, 0o700);
-        removeSocket();
-        this.server = Gio.DBusServer.new_sync(`unix:path=${Gio.dbus_address_escape_value(socketPath)}`, Gio.DBusServerFlags.NONE, Gio.dbus_generate_guid(), null, null);
+        this.removeSocket();
+        this.server = Gio.DBusServer.new_sync(`unix:path=${Gio.dbus_address_escape_value(this.socketPath)}`, Gio.DBusServerFlags.NONE, Gio.dbus_generate_guid(), null, null);
         this.server.connect('new-connection', (_server, connection) => {
             this.connection = connection;
-            this.object = Gio.DBusExportedObject.wrapJSObject(RECORDER, this);
-            this.object.export(connection, '/org/clip/Recorder');
+            this.object = Gio.DBusExportedObject.wrapJSObject(this.xml, this);
+            this.object.export(connection, this.path);
             connection.connect('closed', () => ++this.closed);
             return true;
         });
         this.server.start();
     }
+    removeSocket() {
+        try {
+            Gio.File.new_for_path(this.socketPath).delete(null);
+        } catch {
+            // There is none.
+        }
+    }
     takeName() {
-        this.name = Gio.bus_own_name(Gio.BusType.SESSION, 'org.clip.Recorder', Gio.BusNameOwnerFlags.NONE, null, null, null);
+        this.name = Gio.bus_own_name(Gio.BusType.SESSION, this.busName, Gio.BusNameOwnerFlags.NONE, null, null, null);
     }
     static async started(options) {
-        const partner = new Partner(options);
-        partner.listen();
-        partner.takeName();
-        await until(() => partner.hellos.length === 1, 'the extension says hello');
-        return partner;
+        const peer = new this(options);
+        peer.listen();
+        peer.takeName();
+        await until(() => peer.hellos.length === 1, 'the extension says hello');
+        return peer;
     }
-    // As if the recorder had been killed.
+    // As if the program had been killed.
     async stop() {
         if (this.name)
             Gio.bus_unown_name(this.name);
         this.name = 0;
         this.server.stop();
-        removeSocket();
+        this.removeSocket();
         if (this.connection && !this.connection.is_closed())
             await call(this.connection, 'close', 'close_finish', null);
     }
@@ -83,8 +89,8 @@ export class Partner {
         this.hellos.push([number, version]);
         invocation.return_value(new GLib.Variant('(u)', [this.interfaceNumber]));
     }
-    ChangedAsync([changes, present, refill, formats, programId, programName, recentIds], invocation) {
-        this.reports.push({changes, present, refill, formats, programId, programName, recentIds});
+    // Answers a report, or keeps it until answer().
+    reported(invocation) {
         if (this.holdsBack)
             this.unanswered.push(invocation);
         else
@@ -96,18 +102,12 @@ export class Partner {
             invocation.return_value(null);
     }
 
-    // The next report after those that were there.
-    async next(before = this.reports.length, ms = 5000) {
-        await until(() => this.reports.length > before, 'another report', ms);
-        return this.reports.at(-1);
-    }
-
     // Calls a method of the extension with file descriptors and gives its result as a list.
     async ask(method, args = null, fds = []) {
         const list = Gio.UnixFDList.new_from_array(fds); // takes them over
         try {
             const [result] = await new Promise((resolve, reject) => this.connection.call_with_unix_fd_list(
-                null, '/org/clip/Extension', 'org.clip.Extension1', method, args, null, Gio.DBusCallFlags.NONE, 30000, list, null,
+                null, this.theirs.path, this.theirs.iface, method, args, null, Gio.DBusCallFlags.NONE, 30000, list, null,
                 (connection, answer) => {
                     try {
                         resolve(connection.call_with_unix_fd_list_finish(answer));
@@ -121,6 +121,26 @@ export class Partner {
                 GLib.close(fd);
         }
     }
+}
+
+export class Partner extends Peer {
+    constructor({interfaceNumber} = {}) {
+        super({name: 'org.clip.Recorder', socket: 'extension.sock', xml: RECORDER, path: '/org/clip/Recorder',
+            theirs: {path: '/org/clip/Extension', iface: 'org.clip.Extension1'}, interfaceNumber});
+        this.reports = []; // as objects
+    }
+
+    ChangedAsync([changes, present, refill, formats, programId, programName, recentIds], invocation) {
+        this.reports.push({changes, present, refill, formats, programId, programName, recentIds});
+        this.reported(invocation);
+    }
+
+    // The next report after those that were there.
+    async next(before = this.reports.length, ms = 5000) {
+        await until(() => this.reports.length > before, 'another report', ms);
+        return this.reports.at(-1);
+    }
+
     // Begins to read a format into a pipe; gives the promise of the result and the stream with the content.
     begin(format, spare = 0) {
         const [reading, writing] = pipe();
@@ -135,6 +155,21 @@ export class Partner {
         const memory = Gio.MemoryOutputStream.new_resizable();
         await call(memory, 'splice_async', 'splice_finish', reading, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET, 0, null);
         return {result: await result, data: memory.steal_as_bytes()};
+    }
+}
+
+// The end of `clip`.
+export class PlayedClip extends Peer {
+    constructor({interfaceNumber} = {}) {
+        super({name: 'org.clip.Clip', socket: 'window.sock', xml: WINDOW, path: '/org/clip/Window',
+            theirs: {path: '/org/clip/Desktop', iface: 'org.clip.Desktop1'}, interfaceNumber});
+        this.said = []; // every message after the first, as {method, values}
+        for (const method of ['Pressed', 'Active', 'Gone']) {
+            this[`${method}Async`] = (values, invocation) => {
+                this.said.push({method, values});
+                this.reported(invocation);
+            };
+        }
     }
 }
 

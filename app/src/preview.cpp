@@ -71,7 +71,7 @@ PreviewPane::PreviewPane(const Wording& wording, ProgramIcons& icons, QWidget* p
     m_scroll->setProperty(FocusRing::wanted, true);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setLeastSize(m_scroll, 0, 60);
+    setLeastSize(m_scroll, 0, 36); // so that a long message below still has room on a low screen
     setLeastSize(this, 404, 0); // the four buttons for files need two rows then
 
     // A long name must not make the pane wider.

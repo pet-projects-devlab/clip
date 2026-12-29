@@ -36,6 +36,7 @@ public:
         int adoptMs = handover::timeFor("adopt", 1'000);        // for a recorder that is still running
         int saveAgainMs = 5'000;
         int answerMs = 1'000; // for the question what is on the clipboard now
+        int olderMs = handover::timeFor("older", 10'000); // until an extension that reports copies but offers nothing else is an older one
         int replaceMs = 120'000; // until a damaged history is replaced although the window is open
         int namesMissingMs = 10'000; // until the user is told that programs cannot be named
         int pauseCheckMs = 5'000; // at most between two looks at the clock while a pause has an end
@@ -115,6 +116,10 @@ public:
     // On GNOME: why the extension does not work.
     std::optional<GnomeExtension::Reason> extensionTrouble() const { return m_extension.reason(); }
     void turnOnExtension() { m_extension.turnOn(); }
+    // On GNOME: whether the extension has connected for hotkeys and pasting.
+    void setDesktopConnected(bool on);
+    // It has not, although it reports copies: GNOME still runs the one from before an update of Clip.
+    bool isExtensionOlder() const { return m_isExtensionOlder; }
 
     struct Present {
         std::optional<qint64> entry;
@@ -181,6 +186,7 @@ private:
     void noteForNext();
 
     void tryFailed();
+    void judgeExtension();
 
     void take(const handover::Message& message);
     void take(const handover::Hello& hello);
@@ -222,6 +228,10 @@ private:
     bool m_isGivenUp = false;
     bool m_isAfterUpdate = false;
     bool m_isUnsupported = false;
+    std::optional<bool> m_isDesktopConnected; // none: not on GNOME
+    bool m_isExtensionThere = false;          // and reports to the recorder
+    bool m_isExtensionOlder = false;
+    QTimer m_older; // until it is
     bool m_doesNotFitQt = false;
     QDeadlineTimer m_quiet{0}; // more copies may follow the last one
     bool m_isOutdated = false; // it has another version

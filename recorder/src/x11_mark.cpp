@@ -59,14 +59,29 @@ void X11Mark::connect()
     m_targets = atom(x, "TARGETS");
     m_mark = atom(x, passwordMark);
     m_property = atom(x, "CLIP_PASSWORD_MARK");
+    m_managerCheck = atom(x, "_NET_SUPPORTING_WM_CHECK");
     m_window = xcb_generate_id(x);
     xcb_create_window(x, XCB_COPY_FROM_PARENT, m_window, xcb_setup_roots_iterator(xcb_get_setup(x)).data->root, 0, 0, 1, 1, 0,
                       XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
     xcb_xfixes_select_selection_input(x, m_window, m_clipboard, XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER);
     // Who copied before cannot be known, so the present content counts as the X11 program's.
     const auto owner = owned(xcb_get_selection_owner_reply(x, xcb_get_selection_owner(x, m_clipboard), nullptr));
-    m_isNew = owner && owner->owner != XCB_NONE;
+    m_isNew = owner && owner->owner != XCB_NONE && !isCompositor(owner->owner);
     m_sinceCopy.invalidate();
+}
+
+// KWin repeats every copy of a Wayland program for the X11 programs, a moment later and in its own name. As the window
+// manager it names one of its windows on the root window; all windows of a program have the same first bits.
+bool X11Mark::isCompositor(uint32_t owner)
+{
+    xcb_connection_t* x = m_x.get();
+    const xcb_setup_t* setup = xcb_get_setup(x);
+    const uint32_t root = xcb_setup_roots_iterator(setup).data->root;
+    const auto reply = owned(xcb_get_property_reply(x, xcb_get_property(x, 0, root, m_managerCheck, XCB_ATOM_WINDOW, 0, 1), nullptr));
+    if (!reply || reply->format != 32 || reply->value_len != 1)
+        return false;
+    const uint32_t manager = *static_cast<const uint32_t*>(xcb_get_property_value(reply.get()));
+    return ((owner ^ manager) & ~setup->resource_id_mask) == 0;
 }
 
 void X11Mark::take(const void* event)
@@ -74,6 +89,10 @@ void X11Mark::take(const void* event)
     const int type = *static_cast<const uint8_t*>(event) & 0x7f;
     if (type == m_ownerEvent) {
         const auto& change = *static_cast<const xcb_xfixes_selection_notify_event_t*>(event);
+        if (change.owner != XCB_NONE && isCompositor(change.owner)) {
+            ++m_repeats; // no copy of an X11 program
+            return;
+        }
         m_isNew = change.owner != XCB_NONE;
         m_state = State::None;
         m_copies += m_isNew ? 1 : 0;
@@ -143,6 +162,13 @@ quint64 X11Mark::copies()
     if (m_x)
         takeEvents();
     return m_copies;
+}
+
+quint64 X11Mark::repeats()
+{
+    if (m_x)
+        takeEvents();
+    return m_repeats;
 }
 
 X11Mark::State X11Mark::state()
