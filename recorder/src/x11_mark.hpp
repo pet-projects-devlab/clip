@@ -21,6 +21,7 @@ public:
     // Whether an X11 program has copied just now. To be asked at each change on Wayland, which follows at once.
     bool hasNewCopy();
     quint64 copies(); // of X11 programs until now
+    quint64 repeats(); // of the copies of Wayland programs, by KWin
 
     enum class State { None, Offered, NoAnswer };
     State state(); // of what X11 programs find on the clipboard, which stays when a Wayland program copies
@@ -48,6 +49,7 @@ private:
     State m_state = State::None;
     QElapsedTimer m_sinceCopy;
     quint64 m_copies = 0;
+    quint64 m_repeats = 0;
     uint32_t m_requested = 0;
     bool m_hasAnswer = false;
     uint32_t m_answer = 0; // the property
