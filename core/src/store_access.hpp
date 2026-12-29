@@ -72,7 +72,7 @@ void syncFile(const QString& path, const std::stop_token& stop);
 enum class RewriteStep { Copied, Checked, Synced, LeavingLog, LogLeft, Closed, Renamed, Reopened };
 
 // Moments of erasing in pieces that the tests look at.
-enum class EraseStep { Begun, BeforeCommit, Committed, Vacuumed, WrittenBack };
+enum class EraseStep { Begun, TextsDeleted, BeforeCommit, Committed, Vacuumed, WrittenBack };
 
 // Moments of the replacement by an empty history that the tests look at.
 enum class ReplacementStep { NewMade, LogLeft, OldMoved, LogMoved, KeptMoved, NewInPlace };

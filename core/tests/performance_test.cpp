@@ -323,6 +323,7 @@ TEST_CASE("Erasing stops quickly with 100000 entries")
 
     const Run anew = [&](std::stop_token stop) { return store->eraseTexts(stop).ok(); };
     // A stopped run changes nothing, so the texts still wait at the next moment until a run comes to its end.
+    askToStop("emptying the index", anew, EraseStep::TextsDeleted, 400, 8);
     askToStop("indexing anew with the texts to erase", anew, EraseStep::Begun, 2'400, 24);
     const auto [times, whole] = timesOf(anew);
     askToStop("indexing anew", anew, EraseStep::Begun, whole, 16);
