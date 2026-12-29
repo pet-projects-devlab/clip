@@ -10,6 +10,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import check
@@ -510,8 +511,10 @@ def locked():
             gnome_quick.close_history()
 
 
-def stops(times='20'):
-    """The screen is locked, and the extension switched off, 0 to 150 ms after a choice, while its keys go out."""
+def stops(option='20'):
+    """The screen is locked, and the extension switched off, around a choice, while its keys go out. Option: times:first:last, the
+    milliseconds from Enter to the command; before about 120 the command comes before the paste, later after it."""
+    times, first_ms, last_ms = (option.split(':') + ['50', '150'])[:3]
     shell = lambda: output('pgrep', '-xo', '-u', str(os.getuid()), 'gnome-shell')
     first, since = shell(), time.strftime('%Y-%m-%d %H:%M:%S')
     gnome_quick.setting('set', 'org.gnome.desktop.lockdown', 'disable-lock-screen', 'false')
@@ -534,9 +537,13 @@ def stops(times='20'):
                     back()
                     continue
                 keys().press('down')
+                delay = (int(first_ms) + (int(last_ms) - int(first_ms)) * turn / max(1, int(times) - 1)) / 1000
+                said = len(paste.told())
+                stop = threading.Timer(max(0, delay), stopping.communicate, (b'\n',))
+                stop.start()
+                time.sleep(max(0, -delay))
                 keys().press('enter')
-                time.sleep(0.15 * turn / max(1, int(times) - 1))
-                stopping.communicate(b'\n', timeout=10)
+                stop.join(10)
                 time.sleep(1.5)
                 if turn == 0:
                     picture(f'stops-{name.replace(" ", "-")}')
@@ -549,7 +556,9 @@ def stops(times='20'):
                 time.sleep(0.4)
                 now = target.text()
                 arrived += text in before
-                fine = before.strip() in ('', text) and now == before + 'b'
+                print(f'    {name}, {delay * 1000:.0f} ms: {"pasted" if text in before else "not pasted"}; {[each[1] for each in paste.told()[said:]]}')
+                false = 'arrived' in [each[1] for each in paste.told()[said:]] and text not in before
+                fine = before.strip() in ('', text) and now == before + 'b' and not false
                 good += fine
                 if not fine:
                     print(f'    {name}, turn {turn}: {before!r}, then {now!r}')
