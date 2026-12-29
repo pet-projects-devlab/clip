@@ -1,4 +1,5 @@
 #include "help_text.hpp"
+#include "clip/text_match.hpp"
 
 #include <QFile>
 #include <QHash>
@@ -319,6 +320,23 @@ QList<HelpPart> shownHelp(const HelpText& help, const HelpFacts& facts, bool isF
             part.blocks << block;
         }
         result << part;
+    }
+    return result;
+}
+
+QList<HelpPart> partsWith(const QList<HelpPart>& parts, const QString& words)
+{
+    const QStringList wanted = words.simplified().split(u' ', Qt::SkipEmptyParts);
+    QList<HelpPart> result;
+    for (const HelpPart& part : parts) {
+        QString text = part.title;
+        for (const HelpBlock& block : part.blocks) {
+            text += u'\n';
+            for (const HelpRun& run : block.runs)
+                text += run.text;
+        }
+        if (std::ranges::all_of(wanted, [&](const QString& word) { return !matches(text, word).isEmpty(); }))
+            result << part;
     }
     return result;
 }

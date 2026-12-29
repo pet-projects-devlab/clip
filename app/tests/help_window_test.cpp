@@ -306,9 +306,9 @@ TEST_CASE("Search finds a part")
 
     // Far down in the first one of several.
     help.search()->clear();
-    typeInto(help.search(), "backspace");
+    typeInto(help.search(), "ctrl+f");
     CHECK(help.title() == u"Сочетания клавиш");
-    CHECK(help.marks() == QStringList{"Backspace"});
+    CHECK(help.marks() == QStringList{"Ctrl+F"});
     CHECK(help.isFirstMarkInView());
     CHECK(help.scrolled() > 0);
     const int place = help.scrolled();
@@ -371,7 +371,6 @@ TEST_CASE("Search without a result")
 
 TEST_CASE("Texts for all desktops")
 {
-    AppearanceSource scheme;
     {
         HelpTest help;
         const QStringList before = help.parts();

@@ -8,6 +8,7 @@
 
 #include <memory>
 
+class QLineEdit;
 class QTextDocument;
 
 namespace clip::app {
@@ -19,7 +20,7 @@ class HelpList : public QListWidget, public Themed {
     Q_OBJECT
 public:
     explicit HelpList(QWidget* parent = nullptr);
-    void show(const QList<HelpPart>& parts);
+    void setParts(const QList<HelpPart>& parts);
     void choose(const QString& id); // without a signal; nothing if it is not there
     QString chosen() const;
 
@@ -50,19 +51,24 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void choose(); // what applies
-    void draw(); // the part
+    QWidget* buildSide();
+    // What applies and has the words. The part that is shown stays, if it is still there and no other one is wanted.
+    void choose(bool isSearchNew = false);
+    void draw(const HelpPart& part);
     void updateLook();
     void updateWords();
-    bool handleKey(const QKeyEvent& event);
+    bool handleKey(const QKeyEvent& event, const QObject* origin);
 
     HelpFacts m_facts;
     AppearanceSource& m_scheme;
     const Wording m_wording;
     Look m_look;
-    QList<HelpPart> m_parts; // that are shown
-    QString m_part;
+    QList<HelpPart> m_parts; // in the list
+    QString m_part; // the one being read; kept while nothing is found
+    QLineEdit* m_search;
     HelpList* m_list;
+    Label* m_allLabel;
+    Switch* m_all;
     HelpView* m_text;
     std::unique_ptr<QTextDocument> m_document;
 };

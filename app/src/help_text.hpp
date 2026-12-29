@@ -46,7 +46,7 @@ struct HelpBlock {
 };
 
 struct HelpPart {
-    QString id, title, group;
+    QString id = {}, title = {}, group = {};
     HelpCondition condition = {};
     QList<HelpBlock> blocks = {};
     QList<HelpDesktop> desktops = {}; // as for a block
@@ -86,5 +86,8 @@ QString gnomeVersions(const Wording& wording); // for which the extension was ma
 // The parts that apply, with the values in their places and the steps numbered as they are shown. For all desktops: also what
 // is only for others.
 QList<HelpPart> shownHelp(const HelpText& help, const HelpFacts& facts, bool isForAllDesktops);
+
+// Those that have each of the words in their title or text, by the rules of the history. Without a word: all.
+QList<HelpPart> partsWith(const QList<HelpPart>& parts, const QString& words);
 
 } // namespace clip::app

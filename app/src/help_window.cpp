@@ -5,8 +5,8 @@
 #include <QBoxLayout>
 #include <QCloseEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QPainter>
-#include <QScrollBar>
 #include <QStyledItemDelegate>
 
 namespace clip::app {
@@ -78,7 +78,7 @@ HelpList::HelpList(QWidget* parent) : QListWidget(parent)
     });
 }
 
-void HelpList::show(const QList<HelpPart>& parts)
+void HelpList::setParts(const QList<HelpPart>& parts)
 {
     const QSignalBlocker quiet(this);
     clear();
@@ -137,20 +137,16 @@ void HelpList::scrollTo(const QModelIndex& index, ScrollHint hint)
 }
 
 HelpWindow::HelpWindow(const HelpFacts& facts, AppearanceSource& scheme, const Wording& wording)
-    : m_facts(facts), m_scheme(scheme), m_wording(wording), m_look(scheme.look()), m_list(new HelpList), m_text(new HelpView)
+    : m_facts(facts), m_scheme(scheme), m_wording(wording), m_look(scheme.look()), m_search(new QLineEdit), m_list(new HelpList),
+      m_allLabel(new Label(QStringLiteral("forAllDesktopsLabel"), 14, &Colours::ink)), m_all(new Switch(QStringLiteral("forAllDesktops"))),
+      m_text(new HelpView)
 {
     setObjectName(QStringLiteral("help"));
     setWindowIcon(programIcon());
     auto* columns = new QHBoxLayout(this);
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(0);
-
-    auto* side = new Area(&Colours::side);
-    side->setObjectName(QStringLiteral("side"));
-    auto* rows = new QVBoxLayout(side);
-    setMeasures(rows, {10, 14, 0, 10}, 10);
-    rows->addWidget(m_list, 1);
-    columns->addWidget(side);
+    columns->addWidget(buildSide());
     auto* line = new Area(&Colours::line);
     line->setFixedWidth(1);
     columns->addWidget(line);
@@ -162,54 +158,124 @@ HelpWindow::HelpWindow(const HelpFacts& facts, AppearanceSource& scheme, const W
     inner->addWidget(m_text);
     columns->addWidget(page, 1);
 
-    for (QWidget* widget : std::initializer_list<QWidget*>{m_list, m_text})
+    setTabOrder({m_search, m_list, m_all, m_text}); // as they are seen
+    for (QWidget* widget : std::initializer_list<QWidget*>{m_search, m_list, m_all, m_text})
         widget->installEventFilter(this);
+    connect(m_search, &QLineEdit::textChanged, this, [this] { choose(true); });
     connect(m_list, &HelpList::chosenByUser, this, &HelpWindow::showPart);
+    connect(m_all, &Switch::toggled, this, [this] { choose(); });
     connect(m_text, &QTextBrowser::anchorClicked, this, [this](const QUrl& link) { showPart(link.fragment()); });
     new FocusRing(this);
 
-    choose();
     updateWords();
     connect(&m_scheme, &AppearanceSource::changed, this, &HelpWindow::updateLook);
     updateLook();
     resize(leastWindowSize(m_look, 1'000, 640, roomFor(*this)));
-    m_list->setFocus();
+    m_search->setFocus();
 }
 
 HelpWindow::~HelpWindow() { delete m_text; } // it uses the document until its end
 
-void HelpWindow::choose()
+QWidget* HelpWindow::buildSide()
 {
-    m_parts = shownHelp(builtInHelp(m_wording.language()), m_facts, false);
-    m_list->show(m_parts);
-    if (indexOf(m_parts, m_part) < 0)
-        m_part = m_parts.isEmpty() ? QString() : m_parts.first().id;
+    auto* side = new Area(&Colours::side);
+    side->setObjectName(QStringLiteral("side"));
+    auto* rows = new QVBoxLayout(side);
+    setMeasures(rows, {10, 14, 0, 14}, 10); // the list goes to the edge, where its scroll bar is
+
+    auto* field = new FieldFrame;
+    setLeastSize(field, 0, 38);
+    m_search->setObjectName(QStringLiteral("helpSearch"));
+    m_search->setFrame(false);
+    m_search->setMaxLength(1'000);
+    field->setField(m_search);
+    auto* inField = new QHBoxLayout(field);
+    setMeasures(inField, {14, 2, 14, 2}, 10);
+    inField->addWidget(new Symbol(Icon::Search, &Colours::ink));
+    inField->addWidget(m_search, 1);
+    auto* top = new QHBoxLayout;
+    setMeasures(top, {0, 0, 10, 0}, 0);
+    top->addWidget(field);
+    rows->addLayout(top);
+
+    rows->addWidget(m_list, 1);
+
+    auto* bottom = new QVBoxLayout;
+    setMeasures(bottom, {0, 0, 10, 0}, 12);
+    auto* line = new Area(&Colours::line);
+    line->setFixedHeight(1);
+    bottom->addWidget(line);
+    auto* all = new QHBoxLayout;
+    setMeasures(all, {12, 0, 12, 0}, 10);
+    all->addWidget(m_allLabel, 1);
+    all->addWidget(m_all);
+    bottom->addLayout(all);
+    rows->addLayout(bottom);
+    return side;
+}
+
+void HelpWindow::choose(bool isSearchNew)
+{
+    const HelpText& help = builtInHelp(m_wording.language());
+    const QString words = m_search->text();
+    const bool isSearching = !words.trimmed().isEmpty();
+    const QList<HelpPart> all = shownHelp(help, m_facts, m_all->isChecked());
+    m_parts = partsWith(all, words);
+    m_list->setParts(m_parts);
+    if (m_parts.isEmpty()) {
+        HelpPart nothing{.title = m_wording(text::nothingFound)};
+        if (!m_all->isChecked() && !partsWith(shownHelp(help, m_facts, true), words).isEmpty())
+            nothing.blocks << HelpBlock{.runs = {{.text = m_wording(text::foundForOthers)}}};
+        draw(nothing);
+        return;
+    }
+
+    const bool isAnother = (isSearching && isSearchNew) || indexOf(m_parts, m_part) < 0;
+    const HelpView::Place place = m_text->place();
+    if (isAnother)
+        m_part = m_parts.first().id;
     m_list->choose(m_part);
+    draw(m_parts[indexOf(m_parts, m_part)]);
+    m_text->mark(words);
+    if (!isAnother)
+        m_text->goTo(place);
+    else if (isSearching)
+        m_text->goToFirstMark();
+    else
+        m_text->goTo({});
 }
 
 void HelpWindow::showPart(const QString& id)
 {
     if (indexOf(m_parts, id) < 0)
+        m_search->clear(); // it was not found, and the list has to show where one is
+    const qsizetype at = indexOf(m_parts, id);
+    if (at < 0)
         return;
     m_part = id;
     m_list->choose(id);
-    draw();
-    m_text->verticalScrollBar()->setValue(0);
+    draw(m_parts[at]);
+    m_text->mark(m_search->text());
+    m_text->goTo({});
 }
 
-void HelpWindow::draw()
+void HelpWindow::draw(const HelpPart& part)
 {
-    const qsizetype at = indexOf(m_parts, m_part);
-    auto document = helpDocument(at < 0 ? HelpPart() : m_parts[at], m_look, m_wording);
+    auto document = helpDocument(part, m_look, m_wording);
+    m_text->setExtraSelections({}); // the marks belong to the document before
     m_text->setDocument(document.get());
     m_document = std::move(document); // the one before was in use until now
-    m_text->setAccessibleName(at < 0 ? QString() : m_parts[at].title);
+    m_text->setAccessibleName(part.title);
 }
 
 void HelpWindow::updateWords()
 {
     setWindowTitle(m_wording(text::helpTitle));
+    m_search->setPlaceholderText(m_wording(text::searchHelp));
+    m_search->setAccessibleName(m_wording(text::searchHelp));
     m_list->setAccessibleName(m_wording(text::helpParts));
+    m_allLabel->setText(m_wording(text::forAllDesktops));
+    m_all->setAccessibleName(m_wording(text::forAllDesktops));
 }
 
 void HelpWindow::updateLook()
@@ -222,7 +288,7 @@ void HelpWindow::updateLook()
     findChild<QWidget*>(QStringLiteral("side"))->setFixedWidth(m_look.px(290));
     applyLook(this, m_look);
     m_text->setLook(m_look);
-    draw();
+    choose();
 }
 
 void HelpWindow::showEvent(QShowEvent* event)
@@ -237,18 +303,41 @@ void HelpWindow::closeEvent(QCloseEvent* event)
     emit closed();
 }
 
-bool HelpWindow::handleKey(const QKeyEvent& event)
+bool HelpWindow::handleKey(const QKeyEvent& event, const QObject* origin)
 {
-    if (event.key() == Qt::Key_Escape && event.modifiers() == Qt::NoModifier) {
-        close();
+    const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
+    if (modifiers == Qt::ControlModifier && event.key() == Qt::Key_F) {
+        m_search->setFocus();
+        m_search->selectAll();
         return true;
     }
-    return false;
+    if (modifiers != Qt::NoModifier)
+        return false;
+    switch (event.key()) {
+    case Qt::Key_Escape:
+        if (m_search->text().isEmpty())
+            close();
+        else
+            m_search->clear();
+        return true;
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+        if (origin == m_search) {
+            QKeyEvent copy(event.type(), event.key(), event.modifiers(), event.text(), event.isAutoRepeat());
+            QApplication::sendEvent(m_list, &copy);
+            return true;
+        }
+        return false;
+    default:
+        return false;
+    }
 }
 
 bool HelpWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::KeyPress && handleKey(*static_cast<QKeyEvent*>(event)))
+    if (event->type() == QEvent::KeyPress && handleKey(*static_cast<QKeyEvent*>(event), watched))
         return true;
     return QWidget::eventFilter(watched, event);
 }

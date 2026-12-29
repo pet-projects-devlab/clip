@@ -1,9 +1,12 @@
 #include "help_document.hpp"
+#include "clip/text_match.hpp"
 #include "controls.hpp"
 
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QFontMetricsF>
 #include <QMimeData>
+#include <QScrollBar>
 #include <QTextBlock>
 #include <QTextList>
 #include <QTextTable>
@@ -245,6 +248,63 @@ void HelpView::resizeEvent(QResizeEvent* event)
 {
     setMargins();
     QTextBrowser::resizeEvent(event);
+}
+
+HelpView::Place HelpView::place() const
+{
+    const int top = verticalScrollBar()->value();
+    if (top == 0)
+        return {};
+    const auto* layout = document()->documentLayout();
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        const QRectF area = layout->blockBoundingRect(block);
+        if (block.userState() >= 0 && area.bottom() > top)
+            return {block.userState(), area.height() > 0 ? (top - area.top()) / area.height() : 0};
+    }
+    return {};
+}
+
+void HelpView::goTo(const Place& place)
+{
+    int top = 0;
+    if (place.block >= 0) {
+        const auto* layout = document()->documentLayout();
+        for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+            if (block.userState() < place.block)
+                continue;
+            const QRectF area = layout->blockBoundingRect(block);
+            top = qRound(area.top() + (block.userState() == place.block ? place.above * area.height() : 0));
+            break;
+        }
+    }
+    verticalScrollBar()->setValue(top);
+}
+
+void HelpView::mark(const QString& words)
+{
+    QList<ExtraSelection> marks;
+    // The raw text has the same positions as the document.
+    for (const Match& match : matches(document()->toRawText(), words)) {
+        ExtraSelection mark;
+        mark.cursor = QTextCursor(document());
+        mark.cursor.setPosition(static_cast<int>(match.start));
+        mark.cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
+        mark.format.setBackground(m_look.colours().mark);
+        mark.format.setForeground(m_look.colours().ink); // also on a link and in a box
+        marks << mark;
+    }
+    setExtraSelections(marks);
+}
+
+void HelpView::goToFirstMark()
+{
+    verticalScrollBar()->setValue(0);
+    if (extraSelections().isEmpty())
+        return;
+    const QRect first = cursorRect(extraSelections().constFirst().cursor);
+    // Not at the very edge, so that one sees what is around it.
+    if (!viewport()->rect().contains(first))
+        verticalScrollBar()->setValue(first.center().y() - viewport()->height() / 2);
 }
 
 QMimeData* HelpView::createMimeDataFromSelection() const

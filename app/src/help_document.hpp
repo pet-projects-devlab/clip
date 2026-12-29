@@ -21,6 +21,17 @@ public:
     explicit HelpView(QWidget* parent = nullptr);
     void setLook(const Look& look);
 
+    // What stands at the top: a block by its user state, and how much of it is above, as a part of its height.
+    struct Place {
+        int block = -1;
+        double above = 0;
+    };
+    Place place() const;
+    void goTo(const Place& place); // or to the next block, if that one is not there
+    // Marks the words of a search.
+    void mark(const QString& words);
+    void goToFirstMark();
+
 protected:
     QVariant loadResource(int, const QUrl&) override { return {}; }
     QMimeData* createMimeDataFromSelection() const override;
