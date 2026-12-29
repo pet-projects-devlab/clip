@@ -530,6 +530,37 @@ TEST_CASE("First start of Clip with its small window on GNOME")
     CHECK(hasArrived);
 }
 
+TEST_CASE("User goes on while the first window waits for the extension")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {"alpha"}, RunningClip::Real, {"CLIP_TEST_TIMES=first-window=10000"});
+    REQUIRE(user.hasHotkeys());
+    shell.switchExtension(false);
+    clip.end();
+    QElapsedTimer waiting;
+    waiting.start();
+    SECTION("the main window is opened by hand and closed")
+    {
+        clip.start({"--quick"});
+        clip.command();
+        REQUIRE(user.sees(mainTitle));
+        user.press({Alt, F4});
+        REQUIRE(user.isGone(mainTitle));
+    }
+    SECTION("the small window is called again, as if it was open")
+    {
+        clip.start({"--quick"});
+        clip.command({"--quick"});
+    }
+    REQUIRE_FALSE(waiting.hasExpired(9'000)); // else it proves nothing
+    QTest::qWait(static_cast<int>(12'000 - waiting.elapsed()));
+    CHECK_FALSE(user.isThere(quickTitle));
+    CHECK_FALSE(user.isThere(mainTitle));
+    clip.command({"--quick"});
+    CHECK(eventually([&] { return user.isThere(quickTitle); }));
+}
+
 TEST_CASE("Second start of Clip on GNOME")
 {
     const GnomeShell shell;

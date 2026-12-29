@@ -89,8 +89,10 @@ void X11Mark::take(const void* event)
     const int type = *static_cast<const uint8_t*>(event) & 0x7f;
     if (type == m_ownerEvent) {
         const auto& change = *static_cast<const xcb_xfixes_selection_notify_event_t*>(event);
-        if (change.owner != XCB_NONE && isCompositor(change.owner))
-            return; // no copy of an X11 program
+        if (change.owner != XCB_NONE && isCompositor(change.owner)) {
+            ++m_repeats; // no copy of an X11 program
+            return;
+        }
         m_isNew = change.owner != XCB_NONE;
         m_state = State::None;
         m_copies += m_isNew ? 1 : 0;
@@ -160,6 +162,13 @@ quint64 X11Mark::copies()
     if (m_x)
         takeEvents();
     return m_copies;
+}
+
+quint64 X11Mark::repeats()
+{
+    if (m_x)
+        takeEvents();
+    return m_repeats;
 }
 
 X11Mark::State X11Mark::state()

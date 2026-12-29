@@ -35,6 +35,11 @@ public:
         if (m_kwin)
             m_kwin->useX11();
     }
+    void useWayland() const
+    {
+        if (m_kwin)
+            m_kwin->useWayland();
+    }
     void activate(const QByteArray& id, int ms = 1'000)
     {
         if (m_kwin) {
@@ -535,6 +540,57 @@ TEST_CASE("Excluded program copies while another copy is read")
         QTest::qWait(20);
         CHECK(reading.results == QList<ReadingResult>(2, ReadingResult::Taken));
     }
+}
+
+TEST_CASE("Copies that KWin repeats for X11 programs")
+{
+    Desk desk(true);
+    const Installed program(secret), another("org.example.other");
+    Excluding reading({secret});
+    const auto repeat = [](const Manager& manager) {
+        for (int i = 0; i < 40; ++i) {
+            manager.copy();
+            QTest::qWait(5);
+        }
+    };
+    SECTION("of an excluded program")
+    {
+        const Manager manager;
+        Offering password(window(secret, "hunter2"));
+        desk.activate(secret.toUtf8());
+        manager.copy();
+        password.copy();
+        repeat(manager);
+        CHECK(reading.resultsAre({ReadingResult::KeptOut}));
+        CHECK(password.requests() == QByteArrayList{});
+    }
+    SECTION("of an excluded program, while a copy of an X11 program is read")
+    {
+        desk.useX11();
+        Offering slow({"--window", "org.example.other", "--text", "slow", "--on-key", "--silent", textName});
+        desk.activate("org.example.other");
+        slow.copy();
+        REQUIRE(eventually([&] { return slow.requests().contains(textName); }));
+        desk.useWayland();
+        const Offering active(window(secret, "unused"));
+        desk.activate(secret.toUtf8(), 100);
+        Offering password({"--text", "hunter2"}); // KWin takes a copy without a key press only from a program without a window
+        CHECK(reading.resultsAre({ReadingResult::Failed, ReadingResult::KeptOut}));
+        CHECK(password.requests() == QByteArrayList{});
+    }
+    SECTION("of another program")
+    {
+        const Manager manager;
+        for (int i = 0; i < 5; ++i) {
+            manager.copy();
+            const QString text = "text " + QString::number(i);
+            const Offering offer({"--text", text});
+            repeat(manager);
+            CHECK(reading.titles().value(0) == text);
+        }
+        CHECK(reading.problems.isEmpty());
+    }
+    CHECK_FALSE(reading.titles().contains("hunter2"));
 }
 
 TEST_CASE("Program with a desktop entry of another name")

@@ -235,6 +235,7 @@ bool ClipApp::isForNext(Show show)
 
 void ClipApp::endNow()
 {
+    dropFirst();
     m_takeOver.reset();
     m_isTakingOver = false;
     endPaste();
@@ -335,6 +336,7 @@ void ClipApp::activate(const QString& token)
     takeToken(token);
     if (isForNext(Show::Window))
         return;
+    dropFirst();
     m_window->showFresh();
 }
 
@@ -354,6 +356,8 @@ void ClipApp::openSettings(const QString& token, std::optional<SettingsPage> pag
     takeToken(token);
     if (isForNext(Show::Settings))
         return;
+    dropFirst();
+    m_hotkeys->askAgain();
     if (!m_settingsWindow) {
         const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
         const bool isWayland = KWindowSystem::isPlatformWayland();
@@ -378,7 +382,7 @@ void ClipApp::toggleQuick(const QString& token)
 {
     if (!m_quick->isVisible())
         takeToken(token);
-    if (!isForNext(Show::Quick))
+    if (!isForNext(Show::Quick) && dropFirst() != Show::Quick) // called again before it was there
         m_quick->toggle();
 }
 
@@ -386,6 +390,7 @@ void ClipApp::pastePlain()
 {
     if (isForNext(Show::PastePlain))
         return;
+    dropFirst();
     if (m_plain)
         m_plain->start();
     else
@@ -406,6 +411,7 @@ void ClipApp::hotkeyPressed(Function function)
     }
     if (isForNext(Show::Window))
         return;
+    dropFirst();
     m_window->showFresh();
     if (m_gnome)
         return;
@@ -428,32 +434,37 @@ void ClipApp::applyGeneral()
 // does the list of the installed programs.
 void ClipApp::openFirst(Show show)
 {
-    const auto open = [this, show] {
-        if (show == Show::Window)
-            m_window->showFresh();
-        else if (show == Show::Quick)
-            m_quick->open();
-        else if (show == Show::PastePlain)
-            pastePlain(); // nothing is known of the present copy, and that is said
-        else if (show == Show::Settings)
-            openSettings();
-    };
+    m_first = show;
     const auto isPending = [this] { return m_pasteDesktop->access() == PasteDesktop::Access::Pending; };
     if (!m_gnome || !isPending() || show == Show::Nothing) {
-        open();
+        openNow();
         return;
     }
-    auto* const wait = new QTimer(this);
-    wait->setSingleShot(true);
-    connect(wait, &QTimer::timeout, this, [wait, open] {
-        wait->deleteLater();
-        open();
+    m_firstWait.setSingleShot(true);
+    connect(&m_firstWait, &QTimer::timeout, this, &ClipApp::openNow);
+    connect(m_pasteDesktop.get(), &PasteDesktop::changed, &m_firstWait, [this, isPending] {
+        if (m_firstWait.isActive() && !isPending())
+            m_firstWait.start(0);
     });
-    connect(m_pasteDesktop.get(), &PasteDesktop::changed, wait, [wait, isPending] {
-        if (!isPending())
-            wait->start(0);
-    });
-    wait->start(3'000);
+    m_firstWait.start(handover::timeFor("first-window", 3'000));
+}
+
+void ClipApp::openNow()
+{
+    switch (dropFirst()) {
+    case Show::Window: m_window->showFresh(); break;
+    case Show::Quick: m_quick->open(); break;
+    case Show::PastePlain: pastePlain(); break; // nothing is known of the present copy, and that is said
+    case Show::Settings: openSettings(); break;
+    default: break;
+    }
+}
+
+// Whatever the user does next counts instead.
+ClipApp::Show ClipApp::dropFirst()
+{
+    m_firstWait.stop();
+    return std::exchange(m_first, Show::Nothing);
 }
 
 // GNOME would only tell that Clip is ready.
@@ -472,6 +483,7 @@ void ClipApp::openFromTray()
 {
     if (isForNext(Show::Window))
         return;
+    dropFirst();
     m_window->showFresh();
     bringForward(*m_window);
 }
@@ -485,6 +497,7 @@ void ClipApp::bringForward(QWidget& window)
 
 void ClipApp::quit()
 {
+    dropFirst();
     m_takeOver.reset();
     m_isTakingOver = false;
     m_paste->end(); // no key stays down

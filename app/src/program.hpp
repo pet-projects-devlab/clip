@@ -16,6 +16,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -76,6 +77,8 @@ private:
     void watchForUpdate();
     bool isForNext(Show show); // it opens there, because this Clip is just ending
     void openFirst(Show show);
+    void openNow();
+    Show dropFirst(); // what was waited with
     void openFromTray();
     void applyGeneral(); // the settings of that page
     void sendRules(); // to the recording
@@ -110,6 +113,8 @@ private:
     std::unique_ptr<TakeOver> m_takeOver; // while it runs
     bool m_isTakingOver = false;
     Show m_next = Show::Nothing;
+    Show m_first = Show::Nothing; // waits for the extension
+    QTimer m_firstWait;
     bool m_isRunning = false;
     bool m_isRefusalNoted = false; // in the error output
 };
