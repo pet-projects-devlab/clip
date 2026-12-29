@@ -983,7 +983,7 @@ TEST_CASE("Paste on GNOME")
             const auto isPortals = [](const QByteArray& line) { return line.startsWith("pasted application/vnd.portal.filetransfer "); };
             const auto lines = target.lines();
             CHECK(target.count(content) - (content == files ? std::ranges::count_if(lines, isPortals) : 0) == 1);
-            CHECK(user.told().isEmpty());
+            CHECK(user.told() == QStringList());
         }
     }
     {
@@ -991,7 +991,7 @@ TEST_CASE("Paste on GNOME")
         user.choose(manager, {Alt, One});
         CHECK(manager.gets(files));
         QTest::qWait(1'200);
-        CHECK(user.told().isEmpty());
+        CHECK(user.told() == QStringList());
     }
     GnomeTarget old(shell, {"--class", "Example", "--takes", "text"}, GnomeTarget::X11); // of the two names of a text there only one
     for (const char* layout : {"ru", "us"}) {
