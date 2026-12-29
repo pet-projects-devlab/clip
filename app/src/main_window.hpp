@@ -35,8 +35,6 @@ namespace clip::app {
 
 struct CopyOutcome;
 
-bool openPlasmaHotkeys();
-
 // What the window needs from outside. Tests and `clip-sample` replace parts of it.
 struct Outside {
     QString markFolder = runtimeFolder();
@@ -51,7 +49,6 @@ struct Outside {
     WriteSome write = writeSome;
     Examine examine = examineFile;
     int fileManagerMs = 10'000;
-    std::function<bool()> openHotkeySettings = openPlasmaHotkeys; // whether it could be started
     ProgramIcons::Read readPrograms = [] { return recorder::DesktopEntries::read(); };
 };
 
@@ -216,7 +213,6 @@ private:
     void showHotkeys();
     void showPasting();
     void showHint();
-    void openHotkeySettings();
     void showPage();
     void select(int row);
     bool m_isPassingKey = false; // to the list, which hands it back if it has no use for it
@@ -261,7 +257,6 @@ private:
     RowContents m_contents;
     FileActions m_actions;
     const ChooseFile m_chooseFile;
-    const std::function<bool()> m_openHotkeySettings;
     PictureSaver m_saver;
     QString m_saveFolder; // the last one the user chose
 

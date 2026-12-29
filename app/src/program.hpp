@@ -90,6 +90,7 @@ private:
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
+    void turnPause();
     bool bringOnGnome(QWidget& window, bool isCentred); // false if there is no extension that could
     bool isWindowVisible() const; // one of them
 
@@ -118,6 +119,7 @@ private:
     std::unique_ptr<Recording> m_recording;
     std::unique_ptr<PlainPaste> m_plain; // not on GNOME
     CopyNotification m_refusal; // there
+    CopyNotification m_pauseNotice;
     const QString m_settingsPath;
     std::unique_ptr<Settings> m_settings; // these two while it runs
     std::unique_ptr<Retention> m_retention;

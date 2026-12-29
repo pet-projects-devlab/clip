@@ -14,7 +14,6 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
-#include <QProcess>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QScreen>
@@ -26,11 +25,6 @@
 
 namespace clip::app {
 
-bool openPlasmaHotkeys()
-{
-    return QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_keys")});
-}
-
 MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const Wording& wording, const Clock& clock, const Timings& timings,
                        const Outside& outside)
     : m_service(service), m_scheme(scheme), m_wording(wording), m_timings(timings),
@@ -38,7 +32,7 @@ MainWindow::MainWindow(HistoryService& service, AppearanceSource& scheme, const 
       m_icons(outside.readPrograms), m_pictures(outside.markFolder, outside.decode, outside.freeMemory, outside.decodingLimitMs),
       m_files(outside.lookUp, outside.drives, outside.slowMs), m_contents(service, m_pictures, m_files, outside.staleMs),
       m_actions(m_files, outside.examine, outside.fileManagerMs),
-      m_chooseFile(outside.chooseFile), m_openHotkeySettings(outside.openHotkeySettings), m_saver(outside.write),
+      m_chooseFile(outside.chooseFile), m_saver(outside.write),
       m_list(new EntryList(wording, clock, this)),
       m_delegate(new EntryDelegate(m_look, this))
 {
@@ -485,11 +479,7 @@ void MainWindow::showPasting()
 
 void MainWindow::showHotkeys()
 {
-    const auto isAnswered = [this](Function function) {
-        const HotkeyState state = m_hotkeys->state(function);
-        return state.isTaken || !state.works.isEmpty();
-    };
-    if (m_isTurningOn && (isAnswered(Function::Quick) || isAnswered(Function::History))) {
+    if (m_isTurningOn && m_hotkeys->canBeSet()) {
         m_isTurningOn = false;
         if (const QString ready = readyText(*m_hotkeys, m_wording); !ready.isEmpty()) {
             m_notices->show(Notices::Kind::HotkeysReady, [this, ready] {
@@ -503,16 +493,7 @@ void MainWindow::showHotkeys()
         m_notices->hide(Notices::Kind::HotkeyTaken);
         return;
     }
-    Notices::Action action;
-    if (m_hotkeys->kind() == Hotkeys::Kind::Plasma)
-        action = {&text::openSettings, {}, [this] { openHotkeySettings(); }};
-    m_notices->show(Notices::Kind::HotkeyTaken, taken, action);
-}
-
-void MainWindow::openHotkeySettings()
-{
-    if (!m_openHotkeySettings())
-        m_notices->showFor(m_timings.failureNoticeMs, Notices::Kind::ChangeFailed, m_wording(text::settingsNotOpened));
+    m_notices->show(Notices::Kind::HotkeyTaken, taken, {&text::chooseAnother, {}, [this] { emit settingsWanted(SettingsPage::Hotkeys); }});
 }
 
 void MainWindow::attach(Retention& retention)
@@ -628,20 +609,6 @@ void MainWindow::openMenu()
 {
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    if (m_hotkeys) {
-        QList<Function> functions{Function::Quick, Function::History};
-        if (const auto kind = m_hotkeys->kind(); kind != Hotkeys::Kind::None && kind != Hotkeys::Kind::Gnome)
-            functions << Function::Plain; // elsewhere it does not exist
-        for (const Function function : std::as_const(functions)) {
-            connect(menu->addAction(menuText(*m_hotkeys, function, m_wording)), &QAction::triggered, this, [this, function] {
-                if (m_hotkeys && m_hotkeys->kind() == Hotkeys::Kind::Plasma)
-                    openHotkeySettings();
-                else
-                    m_notices->show(Notices::Kind::HotkeyHelp, [this, function] { return helpText(function, m_wording); });
-            });
-        }
-        menu->addSeparator();
-    }
     QAction* preview = menu->addAction(m_wording(m_isPreviewShown ? text::hidePreview : text::showPreview));
     preview->setObjectName(QStringLiteral("preview"));
     preview->setShortcut(Qt::Key_F9); // like the next one

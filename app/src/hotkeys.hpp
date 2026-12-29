@@ -106,11 +106,10 @@ private:
     bool m_isReportDismissed = false;
 };
 
-// For the message about taken combinations and for the menu.
+QString nameOf(Function function, const Wording& wording); // as the user reads it
+// For the messages of the main window.
 QString takenText(const Hotkeys& hotkeys, const Wording& wording); // empty if none is taken
-QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording);
 QString readyText(const Hotkeys& hotkeys, const Wording& wording); // after the extension was turned on; empty if none works
-QString helpText(Function function, const Wording& wording); // how to set one by hand
 
 // A program in Plasma that has a combination.
 struct HotkeyOwner {

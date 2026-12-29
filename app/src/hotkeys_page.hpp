@@ -51,7 +51,6 @@ private:
     void change(const Combinations& wanted);
     void show(); // the state as it is now
     QString reasonFor(Function function, const HotkeyState& state) const;
-    QString nameOf(Function function) const;
 
     HotkeysPageState& m_state;
     Hotkeys& m_hotkeys;

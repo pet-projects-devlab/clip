@@ -16,7 +16,7 @@ class Notices : public QWidget {
 public:
     enum class Kind {
         SetAside, SettingsSetAside, HistoryLarge, DamageFound, RecorderGone, Extension, ExtensionOlder, ProgramsNameless, OtherQt, Updated, HotkeysReady,
-        HotkeyTaken, PasteRefused, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved, HotkeyHelp
+        HotkeyTaken, PasteRefused, Unrecorded, CopiedTooOften, ReadFailed, ChangeFailed, UndoOffer, Copied, Saved
     };
 
     // Asked again after a change of the language.

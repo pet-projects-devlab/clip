@@ -5,6 +5,7 @@
 #include "paste_x11.hpp"
 #include "offered_entry.hpp"
 #include "plain_paste.hpp"
+#include "recording_text.hpp"
 
 #include "process.hpp"
 
@@ -436,8 +437,10 @@ void ClipApp::hotkeyPressed(Function function)
         pastePlain();
         return;
     }
-    if (function == Function::Pause)
+    if (function == Function::Pause) {
+        turnPause();
         return;
+    }
     if (isForNext(Show::Window))
         return;
     dropFirst();
@@ -448,6 +451,20 @@ void ClipApp::hotkeyPressed(Function function)
         KX11Extras::forceActiveWindow(m_window->winId());
     else
         m_plasmaWindows.activateOwn();
+}
+
+void ClipApp::turnPause()
+{
+    // No window need be open, so the user is told.
+    if (m_recording->state() == Recording::State::Unsupported) {
+        m_pauseNotice.show(recordingText(*m_recording, m_wording));
+        return;
+    }
+    m_recording->setPaused(!m_recording->isPaused());
+    if (m_recording->isPaused())
+        m_pauseNotice.show(m_wording(text::recordingPaused));
+    else
+        m_pauseNotice.show(m_recording->state() == Recording::State::NotWorking ? recordingText(*m_recording, m_wording) : m_wording(text::recordingResumed));
 }
 
 void ClipApp::applyAppearance()

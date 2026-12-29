@@ -30,7 +30,6 @@ Notices::Notices(const Wording& wording, QWidget* parent) : QWidget(parent), m_w
     add(Kind::UndoOffer, QStringLiteral("undoOffer"), false, false);
     add(Kind::Copied, QStringLiteral("copied"), false, false);
     add(Kind::Saved, QStringLiteral("saved"), false, true);
-    add(Kind::HotkeyHelp, QStringLiteral("hotkeyHelp"), false, true);
     m_wording.onChange(this, [this] {
         for (const auto& [kind, row] : m_rows)
             showWords(row);

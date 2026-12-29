@@ -83,7 +83,7 @@ Label* HotkeysPage::addLine(const char* name, QColor Colours::* colour)
 
 void HotkeysPage::addRow(Function function)
 {
-    const QString id = idOf(function), name = nameOf(function);
+    const QString id = idOf(function), name = nameOf(function, m_wording);
     Row row{.whole = new QWidget, .toDefault = new Button(Button::Kind::IconOnly, id + QStringLiteral("ToDefault")),
             .field = new HotkeyField(id + QStringLiteral("Keys"), m_wording, [hotkeys = QPointer(&m_hotkeys)](QWidget* field) {
                 return std::make_unique<ShortcutHold>(field, hotkeys->kind(), [hotkeys](bool isResting) {
@@ -212,7 +212,7 @@ void HotkeysPage::show()
         row.field->setVisible(canBeSet);
         const QString back = usual.isEmpty() ? m_wording(text::hotkeyToNone) : m_wording(text::hotkeyToDefault, hotkeyText(usual));
         row.toDefault->setToolTip(back);
-        row.toDefault->setAccessibleName(nameOf(function) + QStringLiteral(": ") + back);
+        row.toDefault->setAccessibleName(nameOf(function, m_wording) + QStringLiteral(": ") + back);
         if (!isChanged && row.toDefault->hasFocus())
             row.field->setFocus();
         row.toDefault->setVisible(isChanged);
@@ -244,28 +244,17 @@ QString HotkeysPage::reasonFor(Function function, const HotkeyState& state) cons
         if (!refused.isTaken)
             return m_wording(text::hotkeyFailed, attempt->keys);
         if (refused.holder)
-            return m_wording(text::hotkeyOfClip, attempt->keys, nameOf(*refused.holder));
+            return m_wording(text::hotkeyOfClip, attempt->keys, nameOf(*refused.holder, m_wording));
         return refused.owner.isEmpty() ? m_wording(text::hotkeyOfOther, attempt->keys)
                                        : m_wording(text::hotkeyOfProgram, attempt->keys, refused.owner, refused.ownerFunction);
     }
     const QString keys = hotkeyText(state.wanted);
     if (state.isTaken) {
         if (state.holder)
-            return m_wording(text::hotkeyOfClip, keys, nameOf(*state.holder));
+            return m_wording(text::hotkeyOfClip, keys, nameOf(*state.holder, m_wording));
         return state.owner.isEmpty() ? m_wording(text::hotkeyTakenNow, keys) : m_wording(text::hotkeyTakenNowBy, keys, state.owner);
     }
     return state.owner.isEmpty() ? QString() : m_wording(text::hotkeyShared, keys, state.owner);
-}
-
-QString HotkeysPage::nameOf(Function function) const
-{
-    switch (function) {
-    case Function::Quick: return m_wording(text::quickPaste);
-    case Function::History: return m_wording(text::openWholeHistory);
-    case Function::Plain: return m_wording(text::pastePlain);
-    case Function::Pause: return m_wording(text::pauseOrResume);
-    }
-    Q_UNREACHABLE_RETURN({});
 }
 
 } // namespace clip::app

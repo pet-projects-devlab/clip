@@ -33,17 +33,10 @@ inline constexpr Text plainByEnterOnGnome{u"GNOME не даёт вставлят
 inline constexpr Text extensionOlder{
     u"Clip обновлён. Горячие клавиши и вставка заработают после следующего входа в систему. Запись продолжается.",
     u"Clip was updated. Hotkeys and pasting will work after the next login. Recording goes on."};
-inline constexpr Text hotkeyTakenBy{
-    u"Сочетание %1 («%2») уже занято программой «%3». Выберите другое в настройках системы или назначьте сами сочетание для команды %4.",
-    u"%1 (“%2”) is already used by “%3”. Choose another one in the system settings, or bind a key of your own to the command %4."};
-inline constexpr Text hotkeyTaken{
-    u"Сочетание %1 («%2») уже занято другой программой. Назначьте в настройках системы своё сочетание для команды %3.",
-    u"%1 (“%2”) is already used by another program. In the system settings bind a key of your own to the command %3."};
-inline constexpr Text hotkeyByHand{u"Clip можно открыть своим сочетанием: в настройках клавиатуры добавьте команду %1.",
-                                   u"You can open Clip by a key of your own: add the command %1 in the keyboard settings."};
-inline constexpr Text plainByHand{u"Вставлять без оформления можно своим сочетанием: в настройках клавиатуры добавьте команду %1.",
-                                  u"You can paste without formatting by a key of your own: add the command %1 in the keyboard settings."};
-inline constexpr Text hotkeyOf{u"%1: %2", u"%1: %2"};
+inline constexpr Text hotkeyTaken{u"Сочетание %1 («%2») занято другой программой.", u"%1 (“%2”) is taken by another program."};
+inline constexpr Text hotkeyTakenBy{u"Сочетание %1 («%2») занято программой «%3».", u"%1 (“%2”) is taken by “%3”."};
+inline constexpr Text hotkeyTakenByClip{u"Сочетание %1 («%2») занято: в Clip это «%3».", u"%1 (“%2”) is taken: in Clip it is “%3”."};
+inline constexpr Text chooseAnother{u"Выбрать другое", u"Choose another"};
 inline constexpr Text hotkeyNotSet{u"Не задано", u"Not set"};
 inline constexpr Text hotkeyPress{u"Нажмите сочетание…", u"Press the keys…"};
 inline constexpr Text hotkeyNeedsModifier{u"Добавьте Win или Ctrl+Alt: без них клавиша нужна программам.",
@@ -88,9 +81,6 @@ inline constexpr Text hotkeysImpossible{u"На этом рабочем стол�
 inline constexpr Text hotkeysNeedExtension{
     u"Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду %1.",
     u"Hotkeys need Clip's extension for GNOME. Without it, assign the command %1 in GNOME's settings."};
-inline constexpr Text notSet{u"не задано", u"not set"};
-inline constexpr Text openSettings{u"Открыть настройки", u"Open settings"};
-inline constexpr Text settingsNotOpened{u"Не удалось открыть настройки системы.", u"The system settings could not be opened."};
 inline constexpr Text quickPaste{u"Быстрая вставка", u"Quick paste"};
 inline constexpr Text pastePlain{u"Вставить без оформления", u"Paste without formatting"};
 inline constexpr Text pauseOrResume{u"Приостановить или возобновить запись", u"Pause or resume recording"};
@@ -310,6 +300,7 @@ inline constexpr Text recordingPaused{u"Запись приостановлен�
 inline constexpr Text recordingPausedUntil{u"Запись приостановлена до %1", u"Recording is paused until %1"};
 inline constexpr Text recordingFails{u"Запись не работает: %1", u"Recording does not work: %1"};
 inline constexpr Text recordingStarts{u"Запись запускается", u"Recording is starting"};
+inline constexpr Text recordingResumed{u"Запись возобновлена", u"Recording goes on"};
 inline constexpr Text notOnThisDesktop{u"Запись на этом рабочем столе не поддерживается", u"Recording is not supported on this desktop"};
 inline constexpr Text reasonRecorder{u"программа записи не запускается", u"the recording program does not start"};
 inline constexpr Text reasonNoExtension{u"нет расширения", u"the extension is missing"};

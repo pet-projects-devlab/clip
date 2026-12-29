@@ -13,49 +13,35 @@ public:
     HotkeyState state(Function) const override { return {}; }
 };
 
+} // namespace
+
 QString nameOf(Function function, const Wording& wording)
 {
     switch (function) {
     case Function::Quick: return wording(text::quickPaste);
-    case Function::History: return wording(text::wholeHistory);
+    case Function::History: return wording(text::openWholeHistory);
     case Function::Plain: return wording(text::pastePlain);
     case Function::Pause: return wording(text::pauseOrResume);
     }
-    return {};
+    Q_UNREACHABLE_RETURN({});
 }
-
-QString commandOf(Function function)
-{
-    switch (function) {
-    case Function::Quick: return QStringLiteral("clip --quick");
-    case Function::History: return QStringLiteral("clip");
-    case Function::Plain: return QStringLiteral("clip --paste-plain");
-    case Function::Pause: break;
-    }
-    return {};
-}
-
-} // namespace
 
 QString takenText(const Hotkeys& hotkeys, const Wording& wording)
 {
     QStringList sentences;
-    for (const Function function : {Function::Quick, Function::History}) {
+    for (const Function function : hotkeys.functions()) {
         const HotkeyState state = hotkeys.state(function);
         if (!state.isTaken)
             continue;
-        const QString keys = hotkeyText(state.wanted);
-        sentences << (state.owner.isEmpty()
-                          ? wording(text::hotkeyTaken, keys, nameOf(function, wording), commandOf(function))
-                          : wording(text::hotkeyTakenBy, keys, nameOf(function, wording), state.owner, commandOf(function)));
+        const QString keys = hotkeyText(state.wanted), name = nameOf(function, wording);
+        if (state.holder)
+            sentences << wording(text::hotkeyTakenByClip, keys, name, nameOf(*state.holder, wording));
+        else if (state.owner.isEmpty())
+            sentences << wording(text::hotkeyTaken, keys, name);
+        else
+            sentences << wording(text::hotkeyTakenBy, keys, name, state.owner);
     }
     return sentences.join(u'\n');
-}
-
-QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wording)
-{
-    const QKeySequence keys = hotkeys.state(function).works;
-    return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : hotkeyText(keys));
 }
 
 QString readyText(const Hotkeys& hotkeys, const Wording& wording)
@@ -65,11 +51,6 @@ QString readyText(const Hotkeys& hotkeys, const Wording& wording)
     if (quick.isEmpty())
         return history.isEmpty() ? QString() : wording(text::historyReady, history);
     return history.isEmpty() ? wording(text::quickReady, quick) : wording(text::hotkeysReady, quick, history);
-}
-
-QString helpText(Function function, const Wording& wording)
-{
-    return wording(function == Function::Plain ? text::plainByHand : text::hotkeyByHand, commandOf(function));
 }
 
 QKeySequence defaultHotkey(Function function)
