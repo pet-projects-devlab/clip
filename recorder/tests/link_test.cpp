@@ -92,6 +92,45 @@ TEST_CASE("Copies while clip is away are handed over once")
     CHECK(clip.copies.size() == 3);
 }
 
+TEST_CASE("Recorder that never reaches Clip ends")
+{
+    SECTION("no Clip is there")
+    {
+        const QTemporaryDir folder; // without clip, or it could be started
+        const QString program = folder.filePath("clip-recorder");
+        REQUIRE(QFile::copy(QStringLiteral(CLIP_RECORDER), program));
+        QProcess recorder;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("XDG_RUNTIME_DIR", folder.path());
+        environment.insert("CLIP_TEST_TIMES", "alone=1000");
+        recorder.setProcessEnvironment(environment);
+        recorder.start(program, QStringList());
+        REQUIRE(recorder.waitForStarted());
+        QTest::qWait(500);
+        CHECK(recorder.state() == QProcess::Running);
+        const bool hasEnded = eventually([&] { return recorder.state() == QProcess::NotRunning; });
+        CHECK(hasEnded);
+        if (!hasEnded) {
+            recorder.kill();
+            recorder.waitForFinished();
+            return;
+        }
+        CHECK(recorder.exitStatus() == QProcess::NormalExit);
+        CHECK(recorder.exitCode() == 0);
+    }
+    SECTION("Clip was there and comes back")
+    {
+        PlayedClip clip("alone=300");
+        clip.goAway();
+        const Offering offer({"--text", "meanwhile"});
+        QTest::qWait(1'500);
+        CHECK(clip.recorder().state() == QProcess::Running);
+        clip.listen();
+        CHECK(clip.has("meanwhile"));
+        CHECK(clip.starts() == 1);
+    }
+}
+
 TEST_CASE("Recorder names the copy that is on the clipboard")
 {
     PlayedClip clip;

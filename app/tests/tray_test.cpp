@@ -255,6 +255,8 @@ public:
         REQUIRE(program->start() == ClipApp::Start::Running);
         REQUIRE(eventually([&] { return window().isUpToDate() && window().isActiveWindow(); }, 10'000));
     }
+    // One that connects later finds no Clip and holds the output of this program until it gives up.
+    ~RunningClip() { (void)eventually([&] { return !program || program->recording().recorderPid() > 0 || !finished->isEmpty(); }, 10'000); }
     MainWindow& window() const { return program->window(); }
     Recording& recording() const { return program->recording(); }
 
