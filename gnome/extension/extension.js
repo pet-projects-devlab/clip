@@ -5,6 +5,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import System from 'system';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -94,7 +95,7 @@ export default class ClipExtension extends Extension {
             }
         }
         this._ownerHandler = this._appHandler = 0;
-        this._desktop = this._link = this._watcher = this._selection = this._tracker = this._known = null;
+        this._desktop = this._link = this._watcher = this._selection = this._tracker = this._known = this._keyboard = null;
     }
 
     // The name of a program without a desktop entry would be the title of its window, which nobody may learn. The class
@@ -178,10 +179,11 @@ export default class ClipExtension extends Extension {
         this._keyboard.notify_key(GLib.get_monotonic_time(), code, isDown ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
     }
 
-    // The Shell releases what is still held by it.
+    // After a fault: the Shell releases what is still held by the keyboard when nobody needs it any more. Never with
+    // run_dispose(): keys can still wait in the input thread of the Shell, which then crashes, and the session with it.
     _dropKeyboard() {
-        this._keyboard?.run_dispose();
         this._keyboard = null;
+        System.gc();
     }
 
     _transfer(format, stream, cancellable, done) {

@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import System from 'system';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -39,6 +40,7 @@ const TEST = `<node><interface name="org.clip.Test1">
   <method name="Layout"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
   <method name="OnFocus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Delay"><arg type="i" direction="in"/></method>
+  <method name="Hold"><arg type="i" direction="in"/></method>
   <method name="Unasked"><arg type="b" direction="in"/></method>
   <method name="AfterV"><arg type="s" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Timeline"><arg type="as" direction="out"/></method>
@@ -135,25 +137,22 @@ export default class ClipTestHelper extends Extension {
     }
     // The extension's virtual ones.
     _countKeyboards(seat) {
-        this._keyboards = 0;
+        this._keyboards = [];
         this._seat = seat; // kept, or the change would be lost
         const create = seat.create_virtual_device;
         seat.create_virtual_device = type => {
             const keyboard = create.call(seat, type);
             if (isClips()) {
-                ++this._keyboards;
+                this._keyboards.push(new WeakRef(keyboard));
                 keyboard.notify_key = (time, code, state) => {
                     this._note(`${state === Clutter.KeyState.PRESSED ? 'down' : 'up'} ${code}`);
+                    for (let i = 0; i < (this._ahead ?? 0); ++i)
+                        this._pointer.notify_relative_motion(time, 0, 0);
                     const send = () => Clutter.VirtualInputDevice.prototype.notify_key.call(keyboard, time, code, state); // or the one of FailNext
                     if (this._delay)
                         setTimeout(send, this._delay);
                     else
                         send();
-                };
-                const dispose = keyboard.run_dispose;
-                keyboard.run_dispose = () => {
-                    --this._keyboards;
-                    dispose.call(keyboard);
                 };
             }
             return keyboard;
@@ -261,8 +260,12 @@ export default class ClipTestHelper extends Extension {
         else
             GLib.unsetenv('CLIP_TEST_PASTE_GAP');
     }
-    Keyboards() {
-        return this._keyboards;
+    // Those that somebody still has.
+    async KeyboardsAsync(_values, invocation) {
+        System.gc();
+        const {length} = this._keyboards.filter(each => each.deref());
+        await null; // what deref() has given is kept until a promise is dealt with, so the next call would find it again
+        invocation.return_value(new GLib.Variant('(i)', [length]));
     }
     Take(accelerator) {
         const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
@@ -295,6 +298,11 @@ export default class ClipTestHelper extends Extension {
     // The keys of the extension reach the Shell so many ms later, as on a busy computer.
     Delay(ms) {
         this._delay = ms;
+    }
+    // So many events of a mouse wait before each key of the extension, in the part of the Shell that deals with them.
+    Hold(events) {
+        this._pointer ??= this._seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+        this._ahead = events;
     }
     // The Shell does not ask the extension about its combination, and hands it to the window.
     Unasked(isSo) {

@@ -405,13 +405,15 @@ test('Extension stops between the keys', () => withChoice(async ({clip, keys, ch
         keys.length = 0;
         const answer = paste().catch(() => {}); // the connection ends
         await until(() => keys.at(-1) === last, `the keys ${what}`);
+        await helper('Hold', '(i)', 5000); // the keys are released, but the Shell has not dealt with that yet
         await setExtension(false);
+        await helper('Hold', '(i)', 0);
         await until(async () => (await helper('Held'))[0] === 0, `nothing is held ${what}`, 100);
         await answer;
         await sleep(600); // when the next key would come
         equal(keys.at(-1), last, `last key ${what}`);
         await typesLetter(what);
-        equal(await helper('Keyboards'), [0], `keyboards of the extension ${what}`);
+        await until(async () => (await helper('Keyboards'))[0] === 0, `no keyboard of the extension ${what}`);
         const before = clip.hellos.length;
         await setExtension(true);
         await until(() => clip.hellos.length > before, 'the extension is back');
@@ -640,7 +642,7 @@ test('Quick paste is switched off and on', () => withChoice(async ({clip, keys, 
     await setExtension(false);
     await until(() => clip.closed === 2, 'the connection is closed');
     equal(await helper('Counts'), [0, 0], 'handlers and timers');
-    equal(await helper('Keyboards'), [0], 'keyboards');
+    await until(async () => (await helper('Keyboards'))[0] === 0, 'no keyboard is left');
     for (const [, accelerator] of [QUICK, HISTORY])
         check(await take(accelerator), `${accelerator} is free`);
     await helper('GiveBack');
