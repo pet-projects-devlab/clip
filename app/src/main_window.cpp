@@ -504,10 +504,12 @@ void MainWindow::showRecording()
     } else {
         m_notices->hide(Notices::Kind::Extension);
     }
-    if (m_recording->isExtensionOlder() && !m_isOlderDismissed)
-        m_notices->show(Notices::Kind::ExtensionOlder, m_wording(text::extensionOlder));
-    else
+    if (m_recording->isExtensionOlder() && !m_isOlderDismissed) {
+        const QString own = GnomeExtension::ownCopy(); // a new login would load it again
+        m_notices->show(Notices::Kind::ExtensionOlder, own.isEmpty() ? m_wording(text::extensionOlder) : m_wording(text::ownCopy, own));
+    } else {
         m_notices->hide(Notices::Kind::ExtensionOlder);
+    }
     showNameless();
     const QString report = reportText(m_recording->report(), m_wording);
     if (report.isEmpty())
