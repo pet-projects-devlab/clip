@@ -820,6 +820,40 @@ TEST_CASE("Hotkey held down")
     CHECK(clip.windows().size() == 1);
 }
 
+TEST_CASE("Combination entered in the settings of Clip")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland, plasma);
+    QuickClip clip(desktop, {"alpha"});
+    const auto beginEntering = [&] {
+        clip.command({"--settings"});
+        REQUIRE(eventually([&] { return clip.windows().size() == 1 && clip.windows().first().isActive; }));
+        desktop.press({"tab", "tab", "space", "tab", "tab", "tab", "space"}); // the page, then its first field
+    };
+    beginEntering();
+    desktop.press({"meta+b"});
+    desktop.press({"esc"});
+    REQUIRE(clip.isOpen(false));
+    for (const char* when : {"at once", "after a restart"}) {
+        INFO(when);
+        CHECK(opens(clip, desktop, "meta+b"));
+        CHECK_FALSE(opens(clip, desktop, "ctrl+alt+v"));
+        CHECK(opens(clip, desktop, "ctrl+alt+h"));
+        clip.end();
+        clip.start();
+    }
+    // It is killed while one is entered.
+    beginEntering();
+    desktop.press({"ctrl+alt+h"});
+    QTest::qWait(300);
+    CHECK(clip.windows().size() == 1);
+    clip.end();
+    clip.start();
+    CHECK(opens(clip, desktop, "meta+b"));
+    CHECK(opens(clip, desktop, "ctrl+alt+h"));
+}
+
 TEST_CASE("Hotkey changed in the system settings")
 {
     Desktop desktop(true, plasma);

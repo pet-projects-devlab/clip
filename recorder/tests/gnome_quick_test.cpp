@@ -40,7 +40,7 @@ const QString copiedPressCtrlV = QStringLiteral("Скопировано. Наж�
 const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Win = 125, J = 36 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -783,6 +783,86 @@ TEST_CASE("One choice for GNOME and X11")
     ChangedInShell clip(shell, "[hotkeys]\nquickKeys=Meta+B\npauseKeys=Meta+B\nplainKeys=Meta+B\n");
     CHECK(clip.hotkeys->state(Function::Pause) == HotkeyState{.isTaken = true, .wanted = winB, .holder = Function::Quick});
     CHECK(clip.presses({Win, B}) == QList{Function::Quick});
+}
+
+TEST_CASE("Combination entered on GNOME")
+{
+    const GnomeShell shell;
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    const auto openPage = [&] {
+        clip.command({"--settings"});
+        REQUIRE(user.sees("Clip — настройки — Clip"));
+        clip.click("hotkeysItem");
+        REQUIRE(clip.says("historyKeys", "Ctrl+Alt+H"));
+    };
+    const auto opensQuick = [&](const QList<Code>& codes) {
+        user.press(codes);
+        const bool isOpen = user.sees(russianTitle, 1'000);
+        if (isOpen)
+            user.press({Esc});
+        CHECK(user.isGone(russianTitle));
+        return isOpen;
+    };
+    openPage();
+    CHECK(clip.label("quickKeys") == u"Ctrl+Alt+V");
+    CHECK(clip.label("pauseKeys") == u"Не задано");
+    CHECK(clip.label("plainKeys").isEmpty());
+    CHECK(clip.label("plainOnGnome") == u"Вставить без оформления можно в окне Clip: Shift+Enter.");
+
+    clip.click("quickKeys");
+    user.key(Win, true);
+    CHECK(clip.says("quickKeys", "Win+…"));
+    user.key(B, true);
+    CHECK(clip.says("quickKeys", "Win+B"));
+    QTest::qWait(1'000); // both are still held
+    CHECK_FALSE(user.isThere(russianTitle));
+    user.key(B, false);
+    user.key(Win, false);
+    REQUIRE_FALSE(user.hasHotkeys(500)); // Ctrl+Alt+V is nobody's now
+    CHECK(opensQuick({Win, B}));
+    // One of GNOME, here the list of its messages, never reaches the field.
+    clip.click("quickKeys");
+    user.press({Win, V});
+    CHECK(clip.says("quickKeys", "Win+B"));
+    CHECK(clip.label("quickReason").isEmpty());
+    user.press({Win, V});
+    REQUIRE(user.sees("Clip — настройки — Clip"));
+    CHECK(opensQuick({Win, B}));
+    // One of Clip itself is named, and does not act.
+    clip.click("quickKeys");
+    user.history();
+    CHECK(clip.says("quickReason", "Ctrl+Alt+H уже занято: в Clip это «Открыть всю историю»."));
+    CHECK_FALSE(user.isThere(mainTitle));
+    user.press({Esc});
+
+    // With the Russian layout. GNOME itself has some of them without Ctrl.
+    user.setLayout("ru");
+    for (const auto& [code, sign] : {std::pair(Comma, ","), {Grave, "`"}, {Slash, "/"}, {V, "V"}}) {
+        INFO(sign);
+        clip.click("quickKeys");
+        user.press({Win, Ctrl, code});
+        CHECK(clip.says("quickKeys", QString("Win+Ctrl+") + sign));
+        QTest::qWait(300);
+        CHECK(opensQuick({Win, Ctrl, code}));
+    }
+    user.setLayout("us");
+    CHECK(opensQuick({Win, Ctrl, V}));
+
+    for (const bool isEntering : {false, true}) { // when it is killed
+        INFO(isEntering);
+        if (isEntering) {
+            openPage();
+            clip.click("quickKeys");
+            CHECK(clip.says("quickKeys", "Нажмите сочетание…"));
+        }
+        clip.end();
+        clip.start();
+        REQUIRE(eventually([&] { return shell.ask("HasAction", {uint{H}}).value(0).toBool(); }));
+        CHECK(opensQuick({Win, Ctrl, V}));
+        CHECK_FALSE(opensQuick({Ctrl, Alt, V}));
+    }
 }
 
 TEST_CASE("Small window in front on GNOME")

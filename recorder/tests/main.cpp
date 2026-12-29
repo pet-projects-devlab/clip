@@ -14,7 +14,7 @@
 
 namespace {
 
-// "?NAME" prints what this label says to the user, "!NAME" clicks on this button.
+// "?NAME" prints what this label or button says to the user, "!NAME" clicks on this button.
 void answer(char letter)
 {
     QByteArray name;
@@ -23,8 +23,12 @@ void answer(char letter)
     for (QWidget* widget : QApplication::allWidgets()) {
         if (!widget->isVisible() || widget->objectName().toUtf8() != name)
             continue;
-        if (auto* button = qobject_cast<QAbstractButton*>(widget); button && letter == '!')
-            button->click();
+        if (auto* button = qobject_cast<QAbstractButton*>(widget)) {
+            if (letter == '!')
+                button->click();
+            else
+                std::printf("%s", button->text().toUtf8().constData());
+        }
         if (const auto* label = qobject_cast<QLabel*>(widget); label && letter == '?')
             std::printf("%s", label->text().toUtf8().constData());
     }

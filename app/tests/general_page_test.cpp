@@ -68,6 +68,9 @@ TEST_CASE("Ways without the icon are true")
     CHECK(test.said("trayWays") == "Без значка Clip открывается из меню приложений." + inWindow);
     test.hotkeys.set(noKeys, history);
     CHECK(test.said("trayWays") == both);
+    test.hotkeys.set(quick, {.works = QKeySequence("Meta+Shift+J")});
+    CHECK(test.said("trayWays") == "Без значка Clip открывается сочетанием Win+Shift+J и из меню приложений." + inWindow);
+    test.hotkeys.set(quick, history);
 
     test.turn("trayIcon");
     CHECK_FALSE(test.values->general().hasTray);
@@ -91,7 +94,7 @@ TEST_CASE("General page with the keyboard alone")
     const auto press = [](Qt::Key key) { QTest::keyClick(QApplication::focusWidget(), key); };
     const auto isOn = [&](const char* name) { return QAccessible::queryAccessibleInterface(test.part(name))->state().checked == 1; };
     CHECK(QApplication::focusWidget() == test.part("generalItem"));
-    for (const char* item : {"generalItem", "historyItem", "privacyItem", "appearanceItem"}) {
+    for (const char* item : {"generalItem", "historyItem", "hotkeysItem", "privacyItem", "appearanceItem"}) {
         CHECK(QApplication::focusWidget() == test.part(item));
         press(Qt::Key_Tab);
     }
@@ -244,6 +247,8 @@ TEST_CASE("Facts about this computer")
         says("hotkeysFact", "Горячие клавиши: занято Ctrl+Alt+V.");
         test.hotkeys.set(takenKeys, takenKeys);
         says("hotkeysFact", "Горячие клавиши: занято Ctrl+Alt+V, Ctrl+Alt+H.");
+        test.hotkeys.set({.isTaken = true, .wanted = QKeySequence("Meta+Ctrl+V")}, history); // one that the user has chosen
+        says("hotkeysFact", "Горячие клавиши: занято Win+Ctrl+V.");
         test.hotkeys.set(noKeys, noKeys);
         says("hotkeysFact", "Горячие клавиши: не заданы.");
         test.hotkeys.set(quick, noKeys);
@@ -289,11 +294,12 @@ TEST_CASE("Facts about GNOME")
     test.settings.extension = {.holdMs = 100, .silenceMs = 400, .askMs = 50};
     test.settings.olderMs = 300;
     const HotkeyState quick = test.hotkeys.quick, history = test.hotkeys.history;
+    const HotkeyState waiting{.wanted = defaultHotkey(Function::Quick)};
     const auto connect = [&](bool on) { // the extension, which holds the hotkeys and pastes
         test.recording->setDesktopConnected(on);
         test.paste.where = on ? PasteDesktop::Access::Ready : PasteDesktop::Access::None;
         test.paste.tellChange();
-        test.hotkeys.set(on ? quick : noKeys, on ? history : noKeys);
+        test.hotkeys.set(on ? quick : waiting, on ? history : waiting);
     };
     const auto say = [&](const QString& hotkeys, const QString& paste) {
         INFO("wanted: " << hotkeys.toStdString() << " " << paste.toStdString());
@@ -304,7 +310,7 @@ TEST_CASE("Facts about GNOME")
         CHECK(isSaid);
     };
     test.hotkeys.present = Hotkeys::Kind::Gnome;
-    test.hotkeys.quick = test.hotkeys.history = noKeys;
+    test.hotkeys.quick = test.hotkeys.history = waiting;
     test.paste.where = PasteDesktop::Access::Pending;
     test.open();
     test.connectRecorder();
@@ -312,8 +318,10 @@ TEST_CASE("Facts about GNOME")
     say("проверяются.", "проверяется."); // the first seconds
     connect(true);
     say("работают.", "работает.");
-    test.hotkeys.set(noKeys, noKeys); // before the answer which ones are free
+    test.hotkeys.set(waiting, waiting); // before the answer which ones are free
     say("проверяются.", "работает.");
+    test.hotkeys.set(noKeys, noKeys); // the user has removed both
+    say("не заданы.", "работает.");
     test.hotkeys.set(takenKeys, history);
     say("занято Ctrl+Alt+V.", "работает.");
 

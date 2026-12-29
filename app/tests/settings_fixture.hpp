@@ -15,7 +15,13 @@ namespace clip::test {
 class ChosenHotkeys : public app::Hotkeys {
 public:
     Kind kind() const override { return present; }
-    app::HotkeyState state(app::Function function) const override { return function == app::Function::Quick ? quick : history; }
+    app::HotkeyState state(app::Function function) const override 
+    {
+        app::HotkeyState result = function == app::Function::Quick ? quick : function == app::Function::History ? history : app::HotkeyState();
+        if (result.wanted.isEmpty())
+            result.wanted = result.isTaken ? app::defaultHotkey(function) : result.works;
+        return result;
+    }
     void set(const app::HotkeyState& forQuick, const app::HotkeyState& forHistory)
     {
         quick = forQuick;
@@ -54,7 +60,7 @@ public:
     void openSettings(app::SettingsPage shown = app::SettingsPage::History)
     {
         page = std::make_unique<app::SettingsWindow>(
-            app::GeneralPage::Sources{.settings = *values, .autostart = autostart, .hotkeys = hotkeys, .recording = recording.get(), .paste = paste,
+            app::GeneralPage::Sources{.settings = *values, .autostart = autostart, .hotkeys = others ? *others : hotkeys, .recording = recording.get(), .paste = paste,
                                       .isGnome = isGnome, .isPlasmaWayland = isPlasmaWayland, .desktop = isGnome ? "GNOME, Wayland" : "KDE Plasma, Wayland"},
             *retention, window->icons(), scheme, *wording, clock);
         page->showPage(shown);
@@ -121,6 +127,7 @@ public:
     }
 
     ChosenHotkeys hotkeys;
+    app::Hotkeys* others = nullptr; // instead of these
     PlayedPasteDesktop paste;
     const app::Autostart autostart{userFolder(), {systemFolder()}};
     bool isGnome = false, isPlasmaWayland = true;

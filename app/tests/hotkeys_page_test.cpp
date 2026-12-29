@@ -3,12 +3,11 @@
 #include "hotkeys_page.hpp"
 #include "played_hotkeys.hpp"
 #include "settings_fixture.hpp"
-#include "settings_file.hpp"
 
 #include <QAccessible>
+#include <QFileInfo>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QVBoxLayout>
 
 using namespace clip::app;
 using namespace clip::test;
@@ -84,44 +83,25 @@ private:
     bool m_isActive = false;
 };
 
-// The page on a desktop that the test plays, in a window as that of the settings.
-class PlayedPage {
+// The page in the window of the settings, on a desktop that the test plays.
+class PlayedPage : public SettingsTest {
 public:
-    explicit PlayedPage(Language spoken = Language::Russian, bool isDark = false, const QFont& font = QApplication::font())
-        : look(isDark, font), language(spoken)
+    explicit PlayedPage(Language spoken = Language::Russian, bool isDark = false)
     {
-        window.setFont(look.font(15));
-        window.setPalette(paletteOf(look.colours()));
-        window.setStyleSheet(styleSheetOf(look));
-        auto* rows = new QVBoxLayout(&window);
-        rows->setContentsMargins(0, 0, 0, 0);
-        rows->addWidget(scroll);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll->setFocusPolicy(Qt::NoFocus);
-        new FocusRing(&window);
-        window.resize(look.px(749), look.px(640));
+        language = spoken;
+        scheme.set(isDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        others = &hotkeys;
     }
+    ~PlayedPage() { page.reset(); }
     void open()
     {
-        page = new HotkeysPage(state, hotkeys, settings, Wording(language), look);
-        applyLook(&window, look);
-        applyLook(page, look);
-        scroll->setWidget(page);
-        window.show();
-        window.activateWindow();
-        REQUIRE(QTest::qWaitForWindowActive(&window));
-        QTest::qWait(20);
+        if (!service)
+            SettingsTest::open();
+        openSettings(SettingsPage::Hotkeys);
     }
+    HotkeysPage* rows() const { return part<HotkeysPage>("hotkeysPage"); }
     template <class T = QWidget>
-    T* part(const QString& name) const
-    {
-        T* found = page->findChild<T*>(name);
-        if (!found)
-            FAIL("no part " << name.toStdString());
-        return found;
-    }
+    T* part(const QString& name) const { return SettingsTest::part<T>(name.toUtf8()); }
     bool isThere(const QString& name) const
     {
         const auto* found = page->findChild<QWidget*>(name);
@@ -146,23 +126,25 @@ public:
     }
     static void tap(Qt::Key key, Qt::KeyboardModifiers held = {})
     {
+        QWidget* const focused = QApplication::focusWidget();
+        REQUIRE(focused);
         for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
             QKeyEvent event(type, key, held);
-            REQUIRE(QApplication::focusWidget());
-            QApplication::sendEvent(QApplication::focusWidget(), &event);
+            QApplication::sendEvent(focused, &event);
         }
     }
     void click(const QString& name) { QTest::mouseClick(part<QPushButton>(name), Qt::LeftButton); }
+    // The next change of a setting cannot be written.
+    void failSaving()
+    {
+        const QString folder = QFileInfo(settingsPath()).path();
+        setMode(folder, 0500);
+        values->setHotkeys({{Function::Quick, QKeySequence("Meta+B")}});
+        setMode(folder, 0700);
+        emit hotkeys.changed();
+    }
 
-    const SettingsFile file;
-    Settings settings{file.path()};
     ChangeableHotkeys hotkeys{quickDefault, historyDefault};
-    HotkeysPageState state;
-    const Look look;
-    const Language language;
-    QWidget window;
-    QScrollArea* scroll = new QScrollArea;
-    HotkeysPage* page = nullptr;
 };
 
 } // namespace
@@ -268,7 +250,7 @@ TEST_CASE("Hotkeys page with its defaults")
     CHECK(test.said("impossible").isEmpty());
     for (const char* name : {"allToDefault", "quickToDefault", "historyToDefault", "pauseToDefault", "quickReason", "historyReason", "pauseReason"})
         CHECK_FALSE(test.isThere(name));
-    test.settings.setGeneral({.choosing = {.isPlain = true}});
+    test.values->setGeneral({.choosing = {.isPlain = true}});
     CHECK(test.said("plainOnGnome") == (isGnome ? u"Вставить без оформления можно в окне Clip: Enter." : u""));
 }
 
@@ -281,7 +263,7 @@ TEST_CASE("Page where hotkeys cannot be had")
     test.open();
     CHECK(test.said("impossible") == (isGnome ? u"Для горячих клавиш нужно расширение Clip для GNOME. Пока его нет, назначьте в настройках GNOME команду clip --quick."
                                               : u"На этом рабочем столе Clip не может задать сочетания сам. Назначьте в его настройках команду clip --quick."));
-    for (const QPushButton* button : test.page->findChildren<QPushButton*>())
+    for (const QPushButton* button : test.rows()->findChildren<QPushButton*>())
         CHECK_FALSE(button->isVisible());
     CHECK_FALSE(test.isThere("whereElse"));
     if (isGnome) { // it is switched on while the page is open
@@ -322,8 +304,16 @@ TEST_CASE("Reasons below a row")
         CHECK(test.shown("quick") == u"Ctrl+Alt+V");
         CHECK(test.hotkeys.has.value(Function::Quick) == quickDefault);
         // It outlives the page, and counts more than what is the matter now.
-        test.open();
-        CHECK(test.said("quickReason").startsWith("Задать Win+B не удалось."));
+        for (const SettingsPage other : {SettingsPage::Privacy, SettingsPage::General}) {
+            test.page->showPage(other);
+            CHECK_FALSE(test.isThere("quickKeys"));
+            test.page->showPage(SettingsPage::Hotkeys);
+            CHECK(test.said("quickReason").startsWith("Задать Win+B не удалось."));
+        }
+        test.wording->setLanguage(Language::English);
+        CHECK(eventually([&] { return test.said("quickReason") == u"Win+B could not be set. The combination of before stays."; }));
+        test.wording->setLanguage(Language::Russian);
+        CHECK(eventually([&] { return test.said("quickReason").startsWith("Задать Win+B не удалось."); }));
         test.hotkeys.shared = {{Function::Quick, "Other"}};
         emit test.hotkeys.changed();
         CHECK(test.said("quickReason").startsWith("Задать Win+B не удалось."));
@@ -331,6 +321,14 @@ TEST_CASE("Reasons below a row")
         test.hotkeys.denied.clear();
         test.enter("quick", wanted);
         CHECK(test.said("quickReason") == u"Win+B есть и у программы «Other». Сработает только одно из двух.");
+        // It is forgotten when the window closes.
+        test.enter("history", QKeySequence("B"));
+        CHECK_FALSE(test.said("historyReason").isEmpty());
+        test.page->close();
+        test.page->showPage(SettingsPage::General);
+        test.page->showPage(SettingsPage::Hotkeys);
+        test.page->show();
+        CHECK(test.said("historyReason").isEmpty());
     }
     SECTION("taken now")
     {
@@ -351,7 +349,7 @@ TEST_CASE("Reasons below a row")
         test.hotkeys.late = [] {};
         test.enter("quick", wanted);
         CHECK(test.shown("quick") == u"Win+B");
-        test.open();
+        test.page->build();
         (*std::exchange(test.hotkeys.late, std::nullopt))();
         CHECK(test.shown("quick") == u"Win+B");
         CHECK(test.said("quickReason").isEmpty());
@@ -409,12 +407,26 @@ TEST_CASE("Combination that cannot be saved")
     PlayedPage test;
     test.open();
     CHECK(test.said("notSaved").isEmpty());
-    REQUIRE(QDir().mkpath(test.file.folder()));
-    setMode(test.file.folder(), 0500);
-    test.settings.setHotkeys({{Function::Quick, QKeySequence("Meta+B")}});
-    emit test.hotkeys.changed();
+    test.failSaving();
     CHECK(test.said("notSaved") == u"Настройки не удалось сохранить. Они действуют, пока Clip работает.");
-    setMode(test.file.folder(), 0700);
+}
+
+TEST_CASE("Keys in the window follow the choices")
+{
+    PlayedPage test;
+    test.open();
+    const auto says = [&](const QString& enter, const QString& shiftEnter) {
+        CHECK(test.said("enterDoes") == enter);
+        CHECK(test.said("shiftEnterDoes") == shiftEnter);
+        CHECK(test.said("pinDoes") == u"Закрепить");
+    };
+    says("Вставить выбранную запись", "Вставить без оформления");
+    test.values->setGeneral({.choosing = {.pastes = false}});
+    says("Скопировать выбранную запись", "Скопировать без оформления");
+    test.values->setGeneral({.choosing = {.pastes = false, .isPlain = true}});
+    says("Скопировать без оформления", "Скопировать с оформлением");
+    test.values->setGeneral({.choosing = {.isPlain = true}});
+    says("Вставить без оформления", "Вставить с оформлением");
 }
 
 TEST_CASE("Hotkeys page with the keyboard alone")
@@ -422,7 +434,10 @@ TEST_CASE("Hotkeys page with the keyboard alone")
     PlayedPage test;
     test.hotkeys.has[Function::Pause] = QKeySequence("Meta+P");
     test.open();
-    test.part("quickKeys")->setFocus();
+    for (const char* item : {"hotkeysItem", "privacyItem", "appearanceItem"}) {
+        CHECK(QApplication::focusWidget() == test.part(item));
+        PlayedPage::tap(Qt::Key_Tab);
+    }
     int lowest = -1;
     for (const auto& [name, spoken] : {std::pair("quickKeys", "Быстрая вставка: Ctrl+Alt+V"), {"historyKeys", "Открыть всю историю: Ctrl+Alt+H"},
                                        {"plainKeys", "Вставить без оформления: Не задано"},
@@ -431,16 +446,17 @@ TEST_CASE("Hotkeys page with the keyboard alone")
         INFO(name);
         QWidget* const control = test.part(name);
         REQUIRE(QApplication::focusWidget() == control);
-        const int place = control->mapTo(test.page, QPoint()).y() * 1'000 + control->mapTo(test.page, QPoint()).x();
+        const int place = control->mapTo(test.rows(), QPoint()).y() * 1'000 + control->mapTo(test.rows(), QPoint()).x();
         CHECK(place > lowest);
         lowest = place;
-        const auto* ring = test.window.findChild<FocusRing*>();
-        CHECK(eventually([&] { return ring->isVisible() && ring->geometry().contains(QRect(control->mapTo(&test.window, QPoint()), control->size())); }));
+        const auto* ring = test.page->findChild<FocusRing*>();
+        CHECK(eventually([&] { return ring->isVisible() && ring->geometry().contains(QRect(control->mapTo(test.page.get(), QPoint()), control->size())); }));
         CHECK(QAccessible::queryAccessibleInterface(control)->text(QAccessible::Name) == spoken);
         QTest::keyClick(control, Qt::Key_Tab);
     }
-    CHECK(QApplication::focusWidget() == test.part("quickKeys"));
+    CHECK(QApplication::focusWidget() == test.part("generalItem"));
 
+    test.part("quickKeys")->setFocus();
     PlayedPage::tap(Qt::Key_Space);
     PlayedPage::tap(Qt::Key_B, Qt::MetaModifier);
     CHECK(test.shown("quick") == u"Win+B");
@@ -453,52 +469,71 @@ TEST_CASE("Hotkeys page with the keyboard alone")
     PlayedPage::tap(Qt::Key_Space);
     CHECK(test.shown("quick") == u"Ctrl+Alt+V");
     CHECK(QApplication::focusWidget() == test.part("quickKeys")); // the button has gone
+    // Esc ends entering first, and then closes the window.
+    PlayedPage::tap(Qt::Key_Space);
+    PlayedPage::tap(Qt::Key_Escape);
+    CHECK(test.page->isVisible());
+    PlayedPage::tap(Qt::Key_Escape);
+    CHECK_FALSE(test.page->isVisible());
 }
 
 TEST_CASE("Hotkeys page in both languages and themes")
 {
-    QFont font = QApplication::font();
+    const QFont before = QApplication::font();
+    const auto restore = qScopeGuard([&] { QApplication::setFont(before); });
+    QFont font = before;
     font.setPixelSize(GENERATE(15, 30));
+    QApplication::setFont(font);
     const Language language = GENERATE(Language::Russian, Language::English);
     const bool isDark = GENERATE(false, true);
     const auto kind = GENERATE(Hotkeys::Kind::Plasma, Hotkeys::Kind::Gnome);
     CAPTURE(font.pixelSize(), language == Language::Russian, isDark, kind == Hotkeys::Kind::Gnome);
-    PlayedPage test(language, isDark, font);
+    PlayedPage test(language, isDark);
     test.hotkeys.present = kind;
     const auto save = [&](const QString& what) { // for people to look at
         QTest::qWait(100);
-        test.window.grab().save(QString("hotkeys-%1-%2-%3-%4-%5.png").arg(what, kind == Hotkeys::Kind::Gnome ? "gnome" : "plasma",
+        test.page->grab().save(QString("hotkeys-%1-%2-%3-%4-%5.png").arg(what, kind == Hotkeys::Kind::Gnome ? "gnome" : "plasma",
                                 language == Language::Russian ? "ru" : "en", isDark ? "dark" : "light").arg(font.pixelSize()));
     };
     test.open();
     save("page");
     // The smallest window with a line below each row, and everything else that can appear.
+    const bool hasPlain = kind != Hotkeys::Kind::Gnome;
+    const QKeySequence denied("Meta+Ctrl+Alt+P");
+    test.hotkeys.denied = {{denied, {.isTaken = true, .owner = "KDE Plasma Workspace", .ownerFunction = "Switch the power profile"}}};
+    test.enter("pause", denied);
+    PlayedPage::tap(Qt::Key_Escape);
+    if (hasPlain) {
+        test.enter("plain", QKeySequence("Ctrl+Shift+V"));
+        PlayedPage::tap(Qt::Key_Escape);
+    }
     test.hotkeys.has = {{Function::Quick, QKeySequence("Meta+Ctrl+Alt+V")}, {Function::History, QKeySequence("Meta+Ctrl+Alt+\\")},
                         {Function::Plain, QKeySequence("Meta+Shift+F12")}, {Function::Pause, QKeySequence("Meta+Ctrl+Alt+M")}};
     test.hotkeys.refused = {{Function::Quick, {.isTaken = true, .owner = "KDE Plasma Workspace"}}};
     test.hotkeys.shared = {{Function::History, "KDE Plasma Workspace"}};
-    test.state.failed = {{Function::Plain, {"Ctrl+Shift+V", Refusal::LayoutSwitch}},
-                         {Function::Pause, {"Meta+Ctrl+Alt+P", Refused{.isTaken = true, .owner = "KDE Plasma Workspace", .ownerFunction = "Switch the power profile"}}}};
-    REQUIRE(QDir().mkpath(test.file.folder()));
-    setMode(test.file.folder(), 0500);
-    test.settings.setHotkeys({{Function::Quick, QKeySequence("Meta+B")}});
-    setMode(test.file.folder(), 0700);
-    test.open();
-    test.window.resize(test.look.px(509), test.look.px(480)); // the smallest settings window without its list of pages
+    test.values->setGeneral({.choosing = {.pastes = false, .isPlain = true}});
+    test.failSaving();
+    test.page->resize(test.scheme.look().px(760), test.scheme.look().px(480)); // on a screen that has room for it
+    QStringList rows{"quick", "history", "pause"};
+    if (hasPlain)
+        rows << "plain";
+    for (const QString& row : rows)
+        CHECK_FALSE(test.said(row + "Reason").isEmpty());
     QTest::qWait(100);
     CHECK_FALSE(test.said("notSaved").isEmpty());
-    checkLook(&test.window);
+    checkLook(test.page.get());
+    const auto* scroll = test.part<QScrollArea>("page");
     for (const auto* field : test.page->findChildren<HotkeyField*>()) {
         INFO(field->text().toStdString());
         CHECK(field->width() >= field->sizeHint().width());
         CHECK(field->height() >= field->sizeHint().height());
         CHECK(field->parentWidget()->rect().contains(field->geometry()));
     }
-    CHECK(test.page->width() <= test.scroll->viewport()->width()); // it only scrolls down
+    CHECK(test.rows()->width() <= scroll->viewport()->width()); // it only scrolls down
     save("everything");
-    auto* bar = test.scroll->verticalScrollBar();
+    auto* bar = scroll->verticalScrollBar();
     CHECK(bar->maximum() > 0);
     bar->setValue(bar->maximum());
-    CHECK(test.page->mapTo(test.scroll->viewport(), QPoint(0, test.page->height())).y() <= test.scroll->viewport()->height());
+    CHECK(test.rows()->mapTo(scroll->viewport(), QPoint(0, test.rows()->height())).y() <= scroll->viewport()->height());
     save("end");
 }
