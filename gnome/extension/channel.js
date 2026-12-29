@@ -9,8 +9,10 @@ const TRIES = 5;
 const NEVER = 0x7fffffff; // a call without a time limit
 
 export class Channel {
-    // `who`: the program, for the log. `theirs`: path and interface of its object. `ours`: path, xml and object, whose
-    // methods are named as for Gio.DBusExportedObject. onWelcome() when the other side has the same interface, onEnd()
+    // `who`: the program, for the log. `theirs`: path and interface of its object. `ours`: path, info and object, whose
+    // methods are named as for Gio.DBusExportedObject. `info`: a Gio.DBusInterfaceInfo that is never given up. gjs has GLib
+    // remember the methods under its address and never forget them; if another one got the same address, its methods would be
+    // missing, and the memory of the Shell would be damaged. onWelcome() when the other side has the same interface, onEnd()
     // when a connection, or the attempt to make one, has ended.
     constructor({name, socket, who, theirs, ours, version, log, retryMs = 1000, onWelcome, onEnd}) {
         this._name = name;
@@ -131,7 +133,7 @@ export class Channel {
             this._drop();
             this._connect(TRIES); // if the program has gone, its name goes too and ends this
         }));
-        this._object = Gio.DBusExportedObject.wrapJSObject(this._ours.xml, this._ours.object);
+        this._object = Gio.DBusExportedObject.wrapJSObject(this._ours.info, this._ours.object);
         this._object.export(connection, this._ours.path);
         this.call('Hello', new GLib.Variant('(us)', [INTERFACE_NUMBER, this._version]), answer => {
             this._isWelcome = answer.deepUnpack()[0] === INTERFACE_NUMBER;

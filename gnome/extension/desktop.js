@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The connection to `clip` itself, for its hotkeys, its windows and pasting. All rules are in `clip`.
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {Channel} from './channel.js';
@@ -11,7 +12,7 @@ const NO_WINDOW = [0, 0, '', '', '', false, false];
 const SHOW_MS = 2000; // for a window to appear
 const CHOICE = 3_000_000; // microseconds in which a choice of the user counts
 
-const DESKTOP = `<node><interface name="org.clip.Desktop1">
+const DESKTOP = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="org.clip.Desktop1">
   <method name="Grab"><arg type="a(ss)" direction="in"/><arg type="as" direction="out"/></method>
   <method name="Show"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
   <method name="Paste">
@@ -19,7 +20,7 @@ const DESKTOP = `<node><interface name="org.clip.Desktop1">
   </method>
   <method name="Cancel"/>
   <method name="ActiveWindow"><arg type="${WINDOW}" direction="out"/></method>
-</interface></node>`;
+</interface></node>`);
 
 export class Desktop {
     // `shell` has display, activeWorkspace(), isOrdinary(window), isX11(window), programOf(window) as {id, name} or null,
@@ -31,7 +32,7 @@ export class Desktop {
         this._channel = new Channel({
             name: 'org.clip.Clip', socket: 'window.sock', who: 'clip', version, log, retryMs,
             theirs: {path: '/org/clip/Window', iface: 'org.clip.Window1'},
-            ours: {path: '/org/clip/Desktop', xml: DESKTOP, object: {
+            ours: {path: '/org/clip/Desktop', info: DESKTOP, object: {
                 GrabAsync: this._method('(as)', ([keys], answer) => answer(this._grab(keys))),
                 ShowAsync: this._method('(b)', ([title, isCentred], answer) => this._show(title, isCentred, answer)),
                 PasteAsync: this._method('(sx)', ([window, keys, msLeft], answer) => this._sequence.paste(window, keys, msLeft, answer)),
