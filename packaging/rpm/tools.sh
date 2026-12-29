@@ -31,7 +31,12 @@ case $ID in
     remove_clip() { zypper remove clip; }
     install_desktop() { zypper install --no-recommends kwin6 wl-clipboard sqlite3 dbus-1-daemon util-linux shadow; }
     # The fonts are only recommended there, and GNOME Shell crashes at its start when the system has none.
-    install_gnome() { zypper install --no-recommends gnome-shell dejavu-fonts xwayland gjs Mesa-dri dbus-1-daemon sqlite3 glib2-tools util-linux shadow; }
+    # On Leap a script of gnome-session-wayland fails in a bare image. 107 says that everything is installed, but a script failed;
+    # that is let through only here, not for the package of Clip.
+    install_gnome() {
+      zypper install --no-recommends gnome-shell dejavu-fonts xwayland gjs Mesa-dri dbus-1-daemon sqlite3 glib2-tools util-linux shadow ||
+        { [ $? = 107 ] && rpm -q gnome-shell xwayland gjs; }
+    }
     ;;
 esac
 gnome_version() { rpm -q --qf '%{VERSION}' gnome-shell; }
