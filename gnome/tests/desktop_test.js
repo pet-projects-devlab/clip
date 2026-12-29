@@ -499,6 +499,8 @@ test('Another window takes the keyboard before the last key arrives', () => with
         for (let line; (line = await other.line()) !== null;)
             others.push(line);
     })();
+    // The releases are late, too: on a busy computer up to a second. A key that stays held is a failure.
+    const released = what => until(async () => (await helper('Held'))[0] === 0, `${what}: modifiers are released`);
     // The key is sent at 0, the keyboard moves at 20 and the key would arrive at 60.
     await helper('Delay', '(i)', 60);
     for (const combination of ['ctrl-v', 'ctrl-shift-v', 'ctrl-shift-insert']) {
@@ -512,7 +514,7 @@ test('Another window takes the keyboard before the last key arrives', () => with
             await sleep(200);
             const isPaste = key => /v$|V$|Insert$/.test(key);
             equal([keys.filter(isPaste), others.filter(isPaste)], [[], []], `${combination}, ${id}: pastes in the two windows`);
-            equal(await helper('Held'), [0], `${combination}, ${id}: modifiers`);
+            await released(`${combination}, ${id}`);
             await scene('desktop');
         }
     }
@@ -522,7 +524,7 @@ test('Another window takes the keyboard before the last key arrives', () => with
     keys.length = 0;
     equal((await paste())[0], 'sent', 'a late key');
     await until(() => keys.includes('Ctrl+v'), 'the late key');
-    await sleep(200); // the release of Ctrl is late, too
+    await released('a late key');
     await helper('Delay', '(i)', 0);
     await typesLetter('afterwards');
     other.end();
