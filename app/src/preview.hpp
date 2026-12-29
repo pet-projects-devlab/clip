@@ -21,6 +21,8 @@ public:
     // What is known now of the files that are shown.
     void setFilesNow(const QList<FileNow>& now);
     std::optional<FileDetails> chosenFile() const;
+    void focusFiles(); // the list of several files
+    bool offersPlain() const; // whether the text can be copied without formatting
     void setWaiting(bool waiting); // for the file that is to be opened or shown
     void clear();
     // Only what the list knows about it, because the rest could not be read.

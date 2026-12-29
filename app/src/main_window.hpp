@@ -4,6 +4,7 @@
 #include "controls.hpp"
 #include "entry_delegate.hpp"
 #include "entry_list.hpp"
+#include "entry_menu.hpp"
 #include "file_actions.hpp"
 #include "filter_bar.hpp"
 #include "held_keys.hpp"
@@ -25,6 +26,7 @@
 #include <map>
 #include <set>
 
+class QContextMenuEvent;
 class QLineEdit;
 class QSplitter;
 class QStackedWidget;
@@ -149,6 +151,8 @@ private:
     void showRowContents();
     void takePage(const ListPage& page, bool isFirst);
     void updatePreview(HistoryService::Sender sender = HistoryService::Sender::User);
+    void setPreviewShown(bool isShown);
+    void turnPreview(); // until the window is closed or the setting is changed
     void showPicture(const EntrySummary& entry, HistoryService::Sender sender);
     void dropPicture();
     void showFileStates();
@@ -156,6 +160,8 @@ private:
     void savePicture();
     void copyPaths();
     void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback)); // on the chosen file
+    void act(void (FileActions::*action)(const FileDetails&, FileActions::Callback), const FileDetails& file);
+    void actOnOnly(void (FileActions::*action)(const FileDetails&, FileActions::Callback), qint64 id); // file of this entry
     void acted(const FileDetails& file, FileActions::Outcome outcome);
     struct Choice {
         Form form = Form::Whole;
@@ -194,6 +200,13 @@ private:
     void showRecording();
     void fitStatus(); // hints go when there is no room for them beside the state, that of Enter last
     void openMenu();
+    bool takeContextMenu(const QContextMenuEvent& event, const QObject* origin);
+    void openEntryMenu(const std::optional<QPoint>& place); // of the selected entry; without a place below its row
+    void actFor(qint64 id, EntryAction action); // if it is still the selected one
+    struct Keys { // that copy the selected entry, for the buttons and the menu
+        QString whole, plain;
+    };
+    Keys copyKeys() const;
     void showHotkeys();
     void showPasting();
     void showHint();
@@ -250,6 +263,10 @@ private:
     };
     Large m_large;
     std::optional<EntrySummary> m_shownFiles; // the entry whose files are shown
+    bool m_isPreviewChosen = true; // in the settings
+    bool m_isPreviewShown = true;
+    bool m_mustFocusFiles = false; // as soon as the preview shows them
+    QPointer<QMenu> m_entryMenu;
 
     State m_state = State::Opening;
     StoreError m_openingFailure = StoreError::Failed;

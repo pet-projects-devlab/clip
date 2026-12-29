@@ -35,6 +35,7 @@ add_library(clip_app STATIC
     src/entry_copy.cpp
     src/entry_delegate.cpp
     src/entry_list.cpp
+    src/entry_menu.cpp
     src/excluded_programs.cpp
     src/history_service.cpp
     src/hotkeys.cpp

@@ -1,5 +1,6 @@
 #include "entry_menu.hpp"
 #include "file_fixture.hpp"
+#include "helpers.hpp"
 #include "picture_view.hpp"
 #include "pictures.hpp"
 #include "played_opening.hpp"

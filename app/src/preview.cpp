@@ -200,6 +200,13 @@ std::optional<FileDetails> PreviewPane::chosenFile() const
     return m_files->isHidden() ? std::nullopt : m_files->chosen();
 }
 
+void PreviewPane::focusFiles()
+{
+    findChild<FileList*>()->setFocus();
+}
+
+bool PreviewPane::offersPlain() const { return !m_copyPlain->isHidden(); }
+
 void PreviewPane::setWaiting(bool waiting)
 {
     m_open->setWaiting(waiting);
@@ -311,6 +318,7 @@ void PreviewPane::clear()
     m_title->clear();
     m_details->clear();
     m_note->hide();
+    m_copyPlain->hide();
 }
 
 void PreviewPane::setPinned(bool pinned)

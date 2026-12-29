@@ -7,6 +7,7 @@
 #include <QBoxLayout>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -193,6 +194,7 @@ QWidget* MainWindow::buildMiddle()
     m_view->setItemDelegate(m_delegate);
     setLeastSize(m_view, 300, 0);
     m_view->installEventFilter(this);
+    m_view->viewport()->installEventFilter(this); // for the mouse
     connect(m_view, &EntryView::moreNeeded, this, &MainWindow::loadMore);
     connect(m_view, &EntryView::rested, this, &MainWindow::showRowContents);
     connect(&m_icons, &ProgramIcons::changed, m_view->viewport(), qOverload<>(&QWidget::update));
@@ -222,6 +224,7 @@ QWidget* MainWindow::buildMiddle()
         if (m_isListFailed && !m_searchDelay.isActive())
             m_isOutdated = false; // the user goes on with the list that is still there
         m_isPreviewOutdated = true;
+        m_mustFocusFiles = false;
         m_previewDelay.start();
     });
     m_splitter->setStretchFactor(0, 0);
@@ -350,6 +353,8 @@ void MainWindow::showLook()
     m_list->setHasDetails(chosen.hasRowDetails);
     m_delegate->set(m_look, {.density = chosen.density, .hasDetails = chosen.hasRowDetails});
     m_icons.refresh(); // the theme of the icons may have changed with the colours
+    if (std::exchange(m_isPreviewChosen, chosen.hasPreview) != chosen.hasPreview)
+        setPreviewShown(chosen.hasPreview);
 }
 
 void MainWindow::attach(Recording& recording)
@@ -420,16 +425,19 @@ void MainWindow::showHint()
     const QString hint = choiceWords(m_choosing, into.has_value(), into ? into->name : QString(), m_wording).enter;
     if (hint == m_enter->text())
         return;
-    // The buttons only copy, so they name Enter only while it does the same.
-    const QString enter = QStringLiteral("Enter"), ctrlC = QStringLiteral("Ctrl+C");
-    if (into)
-        m_preview->setKeys(ctrlC, {});
-    else if (m_choosing.isPlain)
-        m_preview->setKeys(ctrlC, enter);
-    else
-        m_preview->setKeys(enter, QStringLiteral("Shift+Enter"));
+    const Keys keys = copyKeys();
+    m_preview->setKeys(keys.whole, keys.plain);
     m_enter->setText(hint);
     fitStatus();
+}
+
+// Buttons and menu only copy, so they name Enter only while it does the same.
+MainWindow::Keys MainWindow::copyKeys() const
+{
+    const QString enter = QStringLiteral("Enter"), ctrlC = QStringLiteral("Ctrl+C");
+    if (m_choosing.pastes && target())
+        return {ctrlC, {}};
+    return m_choosing.isPlain ? Keys{ctrlC, enter} : Keys{enter, QStringLiteral("Shift+Enter")};
 }
 
 void MainWindow::showPasting()
@@ -580,6 +588,10 @@ void MainWindow::openMenu()
         }
         menu->addSeparator();
     }
+    QAction* preview = menu->addAction(m_wording(m_isPreviewShown ? text::hidePreview : text::showPreview));
+    preview->setObjectName(QStringLiteral("preview"));
+    preview->setShortcut(Qt::Key_F9); // like the next one
+    connect(preview, &QAction::triggered, this, &MainWindow::turnPreview);
     QAction* settings = menu->addAction(m_wording(text::settingsMore));
     settings->setObjectName(QStringLiteral("settings"));
     settings->setShortcut(Qt::CTRL | Qt::Key_Comma); // to be seen; the key is taken in handleKey()
@@ -587,6 +599,77 @@ void MainWindow::openMenu()
     connect(menu->addAction(m_wording(text::quit)), &QAction::triggered, this, &MainWindow::quitWanted);
     const QPoint corner = m_menu->mapToGlobal(QPoint(m_menu->width(), m_menu->height()));
     menu->popup(corner - QPoint(menu->sizeHint().width(), 0));
+}
+
+bool MainWindow::takeContextMenu(const QContextMenuEvent& event, const QObject* origin)
+{
+    if (event.reason() == QContextMenuEvent::Keyboard) {
+        if (origin != m_search && origin != m_view)
+            return false;
+        openEntryMenu({});
+        return true;
+    }
+    if (origin != m_view->viewport())
+        return false; // the search field has a menu of its own
+    const QModelIndex index = m_view->indexAt(event.pos());
+    if (index.isValid() && isUpToDate() && !isPastingHere()) {
+        m_view->setCurrentIndex(index);
+        openEntryMenu(event.globalPos());
+    }
+    return true;
+}
+
+void MainWindow::openEntryMenu(const std::optional<QPoint>& place)
+{
+    const EntrySummary* entry = selected();
+    if (!isUpToDate() || !entry || isPastingHere() || (m_entryMenu && m_entryMenu->isVisible()))
+        return;
+    const Keys keys = copyKeys();
+    const bool isRead = m_isPreviewShown && isPreviewUpToDate();
+    m_entryMenu = makeEntryMenu(*entry, {isRead ? m_preview->offersPlain() : seemsFormatted(*entry), m_isPreviewShown, keys.whole, keys.plain},
+                                m_wording, this, [this, id = entry->id](EntryAction action) { actFor(id, action); });
+    if (place) {
+        m_entryMenu->popup(*place);
+        return;
+    }
+    m_view->scrollTo(m_view->currentIndex());
+    m_entryMenu->popup(m_view->viewport()->mapToGlobal(m_view->visualRect(m_view->currentIndex()).bottomLeft()));
+    m_entryMenu->setActiveAction(m_entryMenu->actions().constFirst());
+}
+
+void MainWindow::actFor(qint64 id, EntryAction action)
+{
+    if (action == EntryAction::TurnPreview) {
+        turnPreview();
+        return;
+    }
+    const EntrySummary* entry = selected();
+    if (!isUpToDate() || !entry || entry->id != id)
+        return; // it has left the list while the menu was open
+    const auto file = [&](void (FileActions::*how)(const FileDetails&, FileActions::Callback)) {
+        if (entry->fileCount == 1)
+            actOnOnly(how, id);
+        else if (isPreviewUpToDate())
+            act(how);
+    };
+    switch (action) {
+    case EntryAction::Copy: copy({}); break;
+    case EntryAction::CopyPlain: copy({Form::Plain}); break;
+    case EntryAction::SavePicture: savePicture(); break;
+    case EntryAction::CopyPaths: copyPaths(); break;
+    case EntryAction::Open: file(&FileActions::open); break;
+    case EntryAction::ShowInFolder: file(&FileActions::show); break;
+    case EntryAction::ChooseFile:
+        if (!m_isPreviewShown)
+            turnPreview();
+        m_mustFocusFiles = !isPreviewUpToDate();
+        if (!m_mustFocusFiles)
+            m_preview->focusFiles();
+        break;
+    case EntryAction::Pin: changePin(); break;
+    case EntryAction::Delete: deleteEntry(); break;
+    case EntryAction::TurnPreview: break;
+    }
 }
 
 void MainWindow::openHistory()
@@ -1022,6 +1105,30 @@ const EntrySummary* MainWindow::selected() const
     return current.isValid() ? &m_list->at(current.row()) : nullptr;
 }
 
+void MainWindow::setPreviewShown(bool isShown)
+{
+    m_mustFocusFiles = false;
+    if (m_isPreviewShown == isShown)
+        return;
+    m_isPreviewShown = isShown;
+    m_isPreviewOutdated = true;
+    if (!isShown) {
+        if (const QWidget* focus = focusWidget(); focus && m_preview->isAncestorOf(focus))
+            m_search->setFocus();
+        dropPicture();
+        m_shownFiles.reset();
+        m_preview->clear();
+    }
+    m_preview->setVisible(isShown);
+}
+
+void MainWindow::turnPreview()
+{
+    setPreviewShown(!m_isPreviewShown);
+    if (isUpToDate())
+        updatePreview();
+}
+
 void MainWindow::updatePreview(HistoryService::Sender sender)
 {
     m_previewDelay.stop();
@@ -1034,7 +1141,9 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         m_contents.select({}, {});
     if (!entry || entry->type != EntryType::Image)
         dropPicture();
-    if (!entry) {
+    // The files of a hidden preview are read for their state, which the list shows too.
+    if (!entry || (!m_isPreviewShown && entry->type != EntryType::Files)) {
+        dropPicture();
         readingWorks(Reading::Preview); // nothing has to be read
         m_shownFiles.reset();
         m_preview->clear();
@@ -1049,6 +1158,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         const EntrySummary* now = selected();
         if (!isVisible() || !now || now->id != id)
             return; // it was on its way when the window was closed or the selection changed
+        if (!m_isPreviewShown && now->type != EntryType::Files)
+            return;
         if (!read) {
             previewFailed(*now, read.error());
             return;
@@ -1059,6 +1170,8 @@ void MainWindow::updatePreview(HistoryService::Sender sender)
         m_shownFiles = summary.type == EntryType::Files ? std::optional(summary) : std::nullopt;
         m_contents.select(summary, read.value().files); // says at once what is known already
         m_isPreviewOutdated = false;
+        if (std::exchange(m_mustFocusFiles, false) && m_shownFiles)
+            m_preview->focusFiles();
     }, sender);
 }
 
@@ -1176,11 +1289,28 @@ void MainWindow::copyPaths()
 
 void MainWindow::act(void (FileActions::*action)(const FileDetails&, FileActions::Callback))
 {
-    const std::optional<FileDetails> file = m_preview->chosenFile();
-    if (!file || m_actions.isBusy())
+    if (const std::optional<FileDetails> file = m_preview->chosenFile())
+        act(action, *file);
+}
+
+void MainWindow::actOnOnly(void (FileActions::*action)(const FileDetails&, FileActions::Callback), qint64 id)
+{
+    m_service.copySource(id, this, [this, action](const Result<Entry>& read) {
+        if (!isVisible())
+            return; // closed meanwhile
+        if (!read)
+            reportFailure(text::readFailed, read.error());
+        else if (read.value().files.size() == 1)
+            act(action, read.value().files.constFirst());
+    });
+}
+
+void MainWindow::act(void (FileActions::*action)(const FileDetails&, FileActions::Callback), const FileDetails& file)
+{
+    if (m_actions.isBusy())
         return;
     m_preview->setWaiting(true);
-    (m_actions.*action)(*file, [this, file = *file](FileActions::Outcome outcome) {
+    (m_actions.*action)(file, [this, file](FileActions::Outcome outcome) {
         m_preview->setWaiting(false);
         acted(file, outcome);
     });
@@ -1538,6 +1668,10 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
             if (!event->isAutoRepeat())
                 choose(false);
             return true;
+        case Qt::Key_F9:
+            if (!event->isAutoRepeat())
+                turnPreview();
+            return true;
         case Qt::Key_Delete:
             if (isInSearchText && (m_search->hasSelectedText() || m_search->cursorPosition() < m_search->text().size()))
                 return false; // it edits the text
@@ -1566,6 +1700,11 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
     if (modifiers == Qt::ShiftModifier && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         if (!event->isAutoRepeat())
             choose(true);
+        return true;
+    }
+    // On Linux Qt makes a menu event only of the menu key.
+    if (modifiers == Qt::ShiftModifier && event->key() == Qt::Key_F10 && (isInSearchText || origin == m_view)) {
+        openEntryMenu({});
         return true;
     }
     if (modifiers != Qt::ControlModifier)
@@ -1604,6 +1743,8 @@ bool MainWindow::handleKey(QKeyEvent* event, QObject* origin)
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent*>(event), watched))
+        return true;
+    if (event->type() == QEvent::ContextMenu && takeContextMenu(*static_cast<QContextMenuEvent*>(event), watched))
         return true;
     return QWidget::eventFilter(watched, event);
 }
@@ -1669,6 +1810,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     m_contents.clear();
     m_previewDelay.stop();
     dropPicture();
+    setPreviewShown(m_isPreviewChosen);
+    if (m_entryMenu)
+        m_entryMenu->close();
     m_isPreviewOutdated = true;
     event->accept();
     emit closed();
