@@ -15,6 +15,7 @@ case $ID in
     install_bare() { dnf install --setopt=install_weak_deps=False "$1"; }        # without recommended packages
     update_to() { install_bare "$1"; }
     install_desktop() { dnf install --setopt=install_weak_deps=False kwin wl-clipboard sqlite dbus-daemon util-linux shadow-utils; }
+    install_gnome() { dnf install --setopt=install_weak_deps=False gnome-shell xorg-x11-server-Xwayland gjs mesa-dri-drivers dbus-daemon sqlite glib2 util-linux shadow-utils; }
     ;;
   *)
     zypper() { command zypper --non-interactive "$@"; }
@@ -29,8 +30,10 @@ case $ID in
     update_to() { install_bare "$1"; }
     remove_clip() { zypper remove clip; }
     install_desktop() { zypper install --no-recommends kwin6 wl-clipboard sqlite3 dbus-1-daemon util-linux shadow; }
+    install_gnome() { zypper install --no-recommends gnome-shell xwayland gjs Mesa-dri dbus-1-daemon sqlite3 glib2-tools util-linux shadow; }
     ;;
 esac
+gnome_version() { rpm -q --qf '%{VERSION}' gnome-shell; }
 list_files() { rpm -ql clip; }
 own_files() { printf '/usr/share/licenses/clip/%s\n' LICENSE NOTICE LGPL-2.1-or-later.txt; }
 requirements() { rpm -q --requires clip; }
