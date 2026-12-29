@@ -5,6 +5,7 @@
 #include "paste.hpp"
 #include "paste_gnome.hpp"
 #include "printing.hpp"
+#include "settings.hpp"
 #include "settings_file.hpp"
 #include "service_fixture.hpp"
 
