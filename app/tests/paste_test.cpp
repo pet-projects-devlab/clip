@@ -61,6 +61,8 @@ protected:
 
 public:
     QSet<PasteKey> ownAtCheck;
+    bool hasLeft = false;
+    bool hasLeftTarget() const override { return hasLeft; }
 
 private:
     void later(const std::function<void()>& answer)
@@ -176,6 +178,15 @@ TEST_CASE("Program ignores the paste")
     QTest::qWait(100);
     CHECK(test.desktop.keys == ctrlV); // once only
     CHECK(test.withdrawals == 0);
+}
+
+TEST_CASE("Program ignores the paste, and the keyboard goes elsewhere")
+{
+    PasteTest test;
+    test.desktop.hasLeft = true;
+    test.choose();
+    CHECK(test.ends(Outcome::Unsure)); // it may read later, so nobody is told to press the keys again
+    CHECK(test.desktop.keys == ctrlV);
 }
 
 TEST_CASE("Program takes the entry late")
@@ -393,6 +404,19 @@ TEST_CASE("Words for what has become of a paste")
                   "Copied. The program does not seem to take pictures"},
              Case{Outcome::NotTaken, EntryType::Files, PasteKeys::CtrlV, "Скопировано. Похоже, программа не принимает файлы",
                   "Copied. The program does not seem to take files"},
+             Case{Outcome::Unsure, EntryType::Text, PasteKeys::CtrlV, "Если текст не появился, нажмите Ctrl+V", "If the text did not appear, press Ctrl+V"},
+             Case{Outcome::Unsure, EntryType::Link, PasteKeys::CtrlShiftV, "Если текст не появился, нажмите Ctrl+Shift+V",
+                  "If the text did not appear, press Ctrl+Shift+V"},
+             Case{Outcome::Unsure, EntryType::Image, PasteKeys::CtrlV, "Если запись не появилась, нажмите Ctrl+V", "If the entry did not appear, press Ctrl+V"},
+             Case{Outcome::Unsure, EntryType::Files, PasteKeys::CtrlV, "Если запись не появилась, нажмите Ctrl+V", "If the entry did not appear, press Ctrl+V"},
+             Case{Outcome::MaybeElsewhere, EntryType::Text, PasteKeys::CtrlV, "Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                  "The text may have gone to another window. Check before you paste again"},
+             Case{Outcome::MaybeElsewhere, EntryType::Link, PasteKeys::CtrlV, "Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                  "The text may have gone to another window. Check before you paste again"},
+             Case{Outcome::MaybeElsewhere, EntryType::Image, PasteKeys::CtrlV, "Запись могла попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                  "The entry may have gone to another window. Check before you paste again"},
+             Case{Outcome::MaybeElsewhere, EntryType::Files, PasteKeys::CtrlV, "Запись могла попасть в другое окно. Проверьте, прежде чем вставлять ещё раз",
+                  "The entry may have gone to another window. Check before you paste again"},
              Case{Outcome::KeyTaken, EntryType::Text, PasteKeys::CtrlShiftV,
                   "Скопировано. Clip не может вставить: сочетание Ctrl+Shift+V занято в системе",
                   "Copied. Clip cannot paste: Ctrl+Shift+V is taken by a global shortcut"},
@@ -443,6 +467,56 @@ TEST_CASE("Request of a program that is known, unknown or still looked for")
         test.paste.requested(10);
         CHECK(test.withdrawals == 0);
         answer(ReaderIs::Target);
+        CHECK(test.withdrawals == 1);
+    }
+}
+
+TEST_CASE("Request that only the time can prove")
+{
+    PasteTest test;
+    ReaderIs reader = ReaderIs::Unproved;
+    bool isProved = false;
+    QList<std::pair<qint64, qint64>> times;
+    test.paste.findReaderWith([](qint64) {}, [&](const std::function<void(ReaderIs)>& answer) { answer(reader); });
+    test.paste.proveWith([&](qint64 askedAt, qint64 pressedAt) {
+        times << std::pair(askedAt, pressedAt);
+        return isProved;
+    });
+    SECTION("it does")
+    {
+        isProved = true;
+        test.takeAt("-V");
+        test.choose();
+        CHECK(test.ends(Outcome::Arrived));
+        REQUIRE(times.size() == 1);
+        CHECK(times.first().first >= times.first().second);
+    }
+    SECTION("it does not")
+    {
+        test.takeAt("-V");
+        test.choose();
+        CHECK(test.ends(Outcome::Unsure));
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 0);
+        CHECK(test.outcomes.size() == 1);
+    }
+    SECTION("before the keys nothing counts")
+    {
+        isProved = true;
+        test.takeAt("+Ctrl");
+        test.choose();
+        CHECK(test.ends(Outcome::NotTaken));
+        CHECK(times.isEmpty());
+    }
+    SECTION("after the limit only the target itself counts")
+    {
+        isProved = true;
+        test.choose();
+        REQUIRE(test.ends(Outcome::NotTaken));
+        test.paste.requested(10);
+        CHECK(test.withdrawals == 0);
+        reader = ReaderIs::Target;
+        test.paste.requested(10);
         CHECK(test.withdrawals == 1);
     }
 }

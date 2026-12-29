@@ -1221,6 +1221,27 @@ TEST_CASE("Another window becomes active just before the paste")
     CHECK(played.desktop.activated == (isOther ? 0 : 1)); // the user's window keeps the keyboard
 }
 
+TEST_CASE("Release of a key never comes in the small window")
+{
+    PlayedNotifications notifications;
+    PlayedPaste played;
+    const bool pastes = GENERATE(true, false);
+    INFO((pastes ? "paste" : "copy"));
+    if (pastes)
+        played.desktop.below = PlayedPasteDesktop::target();
+    QuickTest test;
+    prepare(test.file, [](HistoryStore& store) { addTexts(store, "text", 5); });
+    test.begin();
+    test.quick->pasteWith(played.desktop, played.paste);
+    test.show();
+    QTest::keyPress(QApplication::focusWidget(), Qt::Key_Return);
+    REQUIRE(eventually([] { return QApplication::clipboard()->text() == u"text 5"; }));
+    CHECK(test.quick->isVisible());
+    CHECK(eventually([&] { return !test.quick->isVisible(); }, 6'000));
+    CHECK(eventually([&] { return notifications.told.size() == 1; }));
+    CHECK(played.desktop.sent.isEmpty());
+}
+
 TEST_CASE("Nothing is called copied before it is")
 {
     PlayedNotifications notifications;

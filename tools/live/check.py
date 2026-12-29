@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Runs in the desktop session of the machine under test; started by session.sh, which says what the steps are."""
+import contextlib
 import os
 import pathlib
 import pickle

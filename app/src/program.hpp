@@ -23,6 +23,7 @@
 
 namespace clip::app {
 
+class GnomeDesktop;
 class PlainPaste;
 
 // The one Clip of a user's session: the history, its window and the name on the session bus. Needs a QApplication.
@@ -65,7 +66,7 @@ public:
     void openSettings(const QString& token = {}, std::optional<SettingsPage> page = {}); // else the one that it shows
     // Opens the small window, or closes it if it is open.
     void toggleQuick(const QString& token = {});
-    void pastePlain(); // what is on the clipboard
+    void pastePlain(); // what is on the clipboard; on GNOME it only tells that this cannot be done
     void endPaste(); // before Clip ends
 
 signals:
@@ -74,17 +75,20 @@ signals:
 private:
     void watchForUpdate();
     bool isForNext(Show show); // it opens there, because this Clip is just ending
+    void openFirst(Show show);
     void openFromTray();
     void applyGeneral(); // the settings of that page
     void sendRules(); // to the recording
     static void bringForward(QWidget& window); // after a click on the tray icon
     void hotkeyPressed(Function function);
+    bool bringOnGnome(QWidget& window, bool isCentred); // false if there is no extension that could
     bool isWindowVisible() const; // one of them
 
     ProgramFiles m_files; // first, to notice an update from the beginning
     const bool m_areFilesRefused;
     SchemeSource m_scheme; // follows the desktop
     PlasmaWindows m_plasmaWindows;
+    std::unique_ptr<GnomeDesktop> m_gnome; // only there, on Wayland
     std::unique_ptr<PasteDesktop> m_pasteDesktop;
     std::unique_ptr<ReaderLookup> m_readers; // only on Wayland
     std::unique_ptr<Paste> m_paste; // the windows use it
@@ -92,7 +96,8 @@ private:
     std::unique_ptr<MainWindow> m_window;
     std::unique_ptr<QuickWindow> m_quick; // uses parts of the other one. Nobody else keeps a pointer to it
     std::unique_ptr<Recording> m_recording;
-    std::unique_ptr<PlainPaste> m_plain;
+    std::unique_ptr<PlainPaste> m_plain; // not on GNOME
+    CopyNotification m_refusal; // there
     const Wording m_wording;
     const QString m_settingsPath;
     std::unique_ptr<Settings> m_settings; // these two while it runs

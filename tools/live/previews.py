@@ -33,7 +33,8 @@ def screen_reader():
     global atspi
     if atspi:
         return atspi
-    for name in ('IsEnabled', 'ScreenReaderEnabled'):
+    # On GNOME the second one starts Orca, which takes the Insert key for itself; then Ctrl+Shift+Insert does nothing.
+    for name in ('IsEnabled',) if check.ON_GNOME else ('IsEnabled', 'ScreenReaderEnabled'):
         subprocess.run(['busctl', '--user', 'set-property', 'org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Status', name, 'b', 'true'],
                        capture_output=True)
     import gi

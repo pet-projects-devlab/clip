@@ -36,7 +36,9 @@ add_library(clip_app STATIC
     src/entry_list.cpp
     src/excluded_programs.cpp
     src/history_service.cpp
+    src/late_readers.cpp
     src/hotkeys.cpp
+    src/hotkeys_gnome.cpp
     src/hotkeys_plasma.cpp
     src/hotkeys_x11.cpp
     src/file_actions.cpp
@@ -46,6 +48,7 @@ add_library(clip_app STATIC
     src/filter_bar.cpp
     src/flow_layout.cpp
     src/general_page.cpp
+    src/gnome_desktop.cpp
     src/gnome_extension.cpp
     src/history_page.cpp
     src/privacy_page.cpp
@@ -58,6 +61,7 @@ add_library(clip_app STATIC
     src/offered_entry.cpp
     src/paste.cpp
     src/paste_desktop.cpp
+    src/paste_gnome.cpp
     src/paste_kwin.cpp
     src/paste_rules.cpp
     src/paste_x11.cpp
@@ -83,6 +87,7 @@ add_library(clip_app STATIC
     src/settings.cpp
     src/settings_window.cpp
     src/take_over.cpp
+    src/target_pipes.cpp
     src/theme.cpp
     src/tray.cpp
     src/wording.cpp

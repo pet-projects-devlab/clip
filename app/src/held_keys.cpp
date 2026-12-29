@@ -2,11 +2,14 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QWindow>
 
 #include <xcb/xcb.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
+#include <utility>
 
 namespace clip::app {
 
@@ -21,6 +24,8 @@ bool isKeyDownOnX11(quint32 scanCode)
     return keys && (keys->keys[scanCode / 8] >> (scanCode % 8) & 1) != 0;
 }
 
+bool isAnyKeyDownOnX11(const std::set<quint32>& places) { return std::ranges::any_of(places, isKeyDownOnX11); }
+
 quint32 placeOf(const QKeyEvent& key)
 {
     return key.nativeScanCode() != 0 ? key.nativeScanCode() : static_cast<quint32>(key.key()) | 0x8000'0000U;
@@ -29,10 +34,27 @@ quint32 placeOf(const QKeyEvent& key)
 HeldKeys::HeldKeys(QObject* parent) : QObject(parent)
 {
     qApp->installEventFilter(this);
+    // A key released while the keyboard goes from one window to the next is heard by neither (Qt drops it on Wayland), and
+    // the program stays active all the time. A menu is no other window: the keyboard comes back from it.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](const QWindow* window) {
+        const bool isPopup = window && window->type() == Qt::Popup;
+        if (window && !isPopup && !std::exchange(m_isInPopup, false))
+            m_held.clear();
+        m_isInPopup = m_isInPopup || isPopup;
+    });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive)
             m_held.clear();
     });
+}
+
+bool HeldKeys::forget()
+{
+    if (isAnyKeyDownOnX11(m_held))
+        return false;
+    m_held.clear();
+    emit released();
+    return true;
 }
 
 bool HeldKeys::eventFilter(QObject* watched, QEvent* event)

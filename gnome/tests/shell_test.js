@@ -2,15 +2,13 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {ask, call, check, equal, run, sleep, test, until} from './harness.js';
+import {Program, ask, askShell, call, check, equal, run, setExtension, sleep, test, until} from './harness.js';
 import {Offer, readBack} from './offer.js';
 import {Partner, textOf} from './partner.js';
 
 const UUID = 'clip@devlab.by';
 const bus = Gio.DBus.session;
-const askShell = (iface, method, args) => ask(bus, 'org.gnome.Shell', '/org/gnome/Shell', iface, method, args);
 const askHelper = (method, args) => ask(bus, 'org.gnome.Shell', '/org/clip/Test', 'org.clip.Test1', method, args);
-const setExtension = on => askShell('org.gnome.Shell.Extensions', on ? 'EnableExtension' : 'DisableExtension', new GLib.Variant('(s)', [UUID]));
 
 async function extension() {
     const [info] = await askShell('org.gnome.Shell.Extensions', 'GetExtensionInfo', new GLib.Variant('(s)', [UUID]));
@@ -25,23 +23,6 @@ function openFiles() {
         ++count;
     files.close(null);
     return count;
-}
-
-class Program {
-    constructor(...command) {
-        this.process = Gio.Subprocess.new(command, Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-        this.output = new Gio.DataInputStream({base_stream: this.process.get_stdout_pipe()});
-    }
-    async line() {
-        const [line] = await call(this.output, 'read_line_async', 'read_line_finish_utf8', GLib.PRIORITY_DEFAULT, null);
-        return line;
-    }
-    retitle(title) {
-        this.process.get_stdin_pipe().write_all(`${title}\n`, null);
-    }
-    end() {
-        this.process.get_stdin_pipe().close(null);
-    }
 }
 
 async function withPartner(body) {

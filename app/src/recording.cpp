@@ -112,6 +112,12 @@ Recording::Recording(HistoryService& service, std::function<bool()> isWindowVisi
     m_again.setSingleShot(true);
     m_again.setInterval(m_settings.saveAgainMs);
     connect(&m_again, &QTimer::timeout, this, &Recording::saveNext);
+    m_older.setSingleShot(true);
+    m_older.setInterval(m_settings.olderMs);
+    connect(&m_older, &QTimer::timeout, this, [this] {
+        m_isExtensionOlder = true;
+        emit changed();
+    });
     m_replace.setSingleShot(true);
     m_replace.setInterval(m_settings.replaceMs);
     connect(&m_replace, &QTimer::timeout, this, &Recording::startNewHistory);
@@ -169,6 +175,25 @@ Recording::State Recording::state() const
     if (m_present.paused)
         return State::Paused;
     return m_extension.isMissed() ? State::Starting : State::On;
+}
+
+void Recording::setDesktopConnected(bool on)
+{
+    m_isDesktopConnected = on;
+    judgeExtension();
+}
+
+// Behind the lock screen the extension is gone as a whole, and that is no sign of its age.
+void Recording::judgeExtension()
+{
+    if (m_isDesktopConnected == false && m_isExtensionThere) {
+        if (!m_isExtensionOlder && !m_older.isActive())
+            m_older.start();
+        return;
+    }
+    m_older.stop();
+    if (std::exchange(m_isExtensionOlder, false))
+        emit changed();
 }
 
 void Recording::dismissReport()
@@ -474,6 +499,8 @@ void Recording::disconnected()
 {
     m_connection.release()->deleteLater();
     m_canAnswer = false;
+    m_isExtensionThere = false;
+    judgeExtension();
     m_namesMissing.stop();
     m_areNamesWorking = m_areNamesMissing = false;
     answer([](const Question& question) { return !question.id; }, {});
@@ -546,6 +573,8 @@ void Recording::take(const Goodbye& goodbye)
 void Recording::take(const handover::State& state)
 {
     m_extension.setCode(state.state == RecorderState::NotWorking ? state.reason : QString());
+    m_isExtensionThere = state.state == RecorderState::Recording;
+    judgeExtension();
     const bool isUnsupported = state.state == RecorderState::Unsupported;
     const bool doesNotFitQt = state.state == RecorderState::Recording && state.reason == handover::otherQt;
     if (isUnsupported == m_isUnsupported && doesNotFitQt == m_doesNotFitQt)

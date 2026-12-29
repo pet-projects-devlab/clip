@@ -1,4 +1,6 @@
 #include "program.hpp"
+#include "gnome_desktop.hpp"
+#include "paste_gnome.hpp"
 #include "paste_kwin.hpp"
 #include "paste_x11.hpp"
 #include "offered_entry.hpp"
@@ -20,6 +22,7 @@
 #include <QRegularExpression>
 #include <QSessionManager>
 #include <QThread>
+#include <QTimer>
 #include <QTranslator>
 #include <QWindow>
 
@@ -46,6 +49,13 @@ void takeToken(const QString& token)
 {
     if (!token.isEmpty())
         qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); // Qt takes it from there
+}
+
+// As Qt gives it to the desktop.
+QString titleOnDesktop(const QWidget& window)
+{
+    const QString title = window.windowTitle(), program = QGuiApplication::applicationDisplayName();
+    return title.endsWith(program) ? title : title + QStringLiteral(" — ") + program;
 }
 
 // What a second start calls: the part of the desktops' common interface that Clip needs.
@@ -114,8 +124,15 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
       m_wording(language), m_settingsPath(settingsPath)
 {
     m_scheme.followDesktop();
+    if (KWindowSystem::isPlatformWayland() && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("GNOME")) {
+        m_gnome = std::make_unique<GnomeDesktop>();
+        m_quick->bringWith([this] { return bringOnGnome(*m_quick, true); });
+        m_window->bringWith([this] { return bringOnGnome(*m_window, false); });
+    }
     const auto entries = [this] { return m_window->icons().entries(); };
-    if (KWindowSystem::isPlatformWayland())
+    if (m_gnome)
+        m_pasteDesktop = std::make_unique<PasteGnome>(*m_gnome, entries);
+    else if (KWindowSystem::isPlatformWayland())
         m_pasteDesktop = std::make_unique<PasteKWin>(m_plasmaWindows, entries);
     else if (KWindowSystem::isPlatformX11())
         m_pasteDesktop = std::make_unique<PasteX11>(entries);
@@ -125,7 +142,10 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     connect(m_paste.get(), &Paste::readerUnknown, this, [this] {
         std::fprintf(stderr, "clip: paste into %s: the asking program could not be found\n", qUtf8Printable(m_paste->request().target.program));
     });
-    if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
+    if (auto* gnome = qobject_cast<PasteGnome*>(m_pasteDesktop.get())) {
+        m_paste->findReaderWith([](qint64) {}, [gnome](const std::function<void(ReaderIs)>& answer) { answer(gnome->reader()); });
+        m_paste->proveWith([gnome](qint64 askedAt, qint64 pressedAt) { return gnome->isProvedByTime(askedAt, pressedAt); });
+    } else if (auto* x11 = qobject_cast<PasteX11*>(m_pasteDesktop.get())) {
         m_paste->findReaderWith([](qint64) {}, [x11](const std::function<void(ReaderIs)>& answer) { x11->findReader(answer); });
     } else if (m_pasteDesktop->access() != PasteDesktop::Access::None) {
         m_readers = std::make_unique<ReaderLookup>();
@@ -148,9 +168,15 @@ ClipApp::ClipApp(const QString& historyPath, Language language, const Recording:
     m_window->icons().prepare();
     m_quick->pasteWith(*m_pasteDesktop, *m_paste);
     m_window->attach(*m_pasteDesktop, *m_paste);
-    m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
+    if (!m_gnome)
+        m_plain = std::make_unique<PlainPaste>(*m_service, *m_recording, *m_pasteDesktop, *m_paste, m_wording);
     new Activation(this);
     m_window->attach(*m_recording);
+    if (m_gnome) {
+        connect(m_gnome.get(), &GnomeDesktop::connected, m_recording.get(), [this] { m_recording->setDesktopConnected(true); });
+        connect(m_gnome.get(), &GnomeDesktop::disconnected, m_recording.get(), [this] { m_recording->setDesktopConnected(false); });
+        m_recording->setDesktopConnected(false);
+    }
     connect(m_recording.get(), &Recording::finished, this, &ClipApp::finished);
     connect(m_window.get(), &MainWindow::quitWanted, this, &ClipApp::quit);
     connect(m_window.get(), &MainWindow::settingsWanted, this, [this](SettingsPage page) { openSettings({}, page); });
@@ -176,7 +202,7 @@ bool ClipApp::isWindowVisible() const
 bool ClipApp::isInUse() const
 {
     return m_window->isAtWork() || m_quick->isAtWork() || (m_settingsWindow && m_settingsWindow->isVisible())
-        || QApplication::activeModalWidget() || QApplication::activePopupWidget() || m_paste->isBusy() || m_plain->isAtWork()
+        || QApplication::activeModalWidget() || QApplication::activePopupWidget() || m_paste->isBusy() || (m_plain && m_plain->isAtWork())
         || m_recording->isAtWork() || (m_retention && (m_retention->isDeletingAll() || m_retention->isOverwriting()))
         // What Clip offers goes with it. The first question does not see an entry that was offered without the keyboard.
         || QApplication::clipboard()->ownsClipboard() || OfferedEntry::current();
@@ -225,6 +251,8 @@ ClipApp::~ClipApp()
     m_tray.reset();
     m_plain.reset();
     m_recording.reset(); // its socket goes before the name on the bus, or the next Clip could lose its own
+    if (m_gnome)
+        m_gnome->stop(); // for the same reason
     if (m_isRunning) {
         QDBusConnection bus = QDBusConnection::sessionBus();
         bus.unregisterService(busName);
@@ -245,6 +273,8 @@ ClipApp::Start ClipApp::start(Show show)
             break;
         if (name.value() == QDBusConnectionInterface::ServiceRegistered) {
             m_isRunning = true;
+            if (m_gnome && !m_gnome->listen())
+                std::fputs("clip: the extension cannot connect\n", stderr);
             m_pasteDesktop->releaseLeftKeys();
             // Not earlier: a damaged file is renamed, and it may belong to the Clip that runs.
             m_settings = std::make_unique<Settings>(m_settingsPath);
@@ -267,19 +297,12 @@ ClipApp::Start ClipApp::start(Show show)
             connect(m_notification.get(), &TroubleNotification::openWanted, this, &ClipApp::activate);
             applyGeneral();
             connect(m_settings.get(), &Settings::changed, this, &ClipApp::applyGeneral);
-            m_hotkeys = Hotkeys::forDesktop(m_wording);
+            m_hotkeys = Hotkeys::forDesktop(m_wording, m_gnome.get());
             connect(m_hotkeys.get(), &Hotkeys::pressed, this, &ClipApp::hotkeyPressed);
             m_window->attach(*m_hotkeys);
             m_window->openHistory();
             watchForUpdate();
-            if (show == Show::Window)
-                m_window->showFresh();
-            else if (show == Show::Quick)
-                m_quick->open();
-            else if (show == Show::PastePlain)
-                m_plain->start(); // nothing is known of the present copy, and that is said
-            else if (show == Show::Settings)
-                openSettings();
+            openFirst(show);
             return Start::Running;
         }
         if (show == Show::Nothing) {
@@ -359,8 +382,12 @@ void ClipApp::toggleQuick(const QString& token)
 
 void ClipApp::pastePlain()
 {
-    if (!isForNext(Show::PastePlain))
+    if (isForNext(Show::PastePlain))
+        return;
+    if (m_plain)
         m_plain->start();
+    else
+        m_refusal.show(m_wording(text::plainOnGnome));
 }
 
 void ClipApp::endPaste() { m_paste->end(); }
@@ -378,6 +405,8 @@ void ClipApp::hotkeyPressed(Function function)
     if (isForNext(Show::Window))
         return;
     m_window->showFresh();
+    if (m_gnome)
+        return;
     if (KWindowSystem::isPlatformX11())
         KX11Extras::forceActiveWindow(m_window->winId());
     else
@@ -391,6 +420,50 @@ void ClipApp::applyGeneral()
     m_notification->setTold(!general.hasTray);
     m_window->setChoosing(general.choosing);
     m_quick->setChoosing(general.choosing);
+}
+
+// On GNOME only the extension knows the program below and can give a window the keyboard, and it comes a moment later. So
+// does the list of the installed programs.
+void ClipApp::openFirst(Show show)
+{
+    const auto open = [this, show] {
+        if (show == Show::Window)
+            m_window->showFresh();
+        else if (show == Show::Quick)
+            m_quick->open();
+        else if (show == Show::PastePlain)
+            pastePlain(); // nothing is known of the present copy, and that is said
+        else if (show == Show::Settings)
+            openSettings();
+    };
+    const auto isPending = [this] { return m_pasteDesktop->access() == PasteDesktop::Access::Pending; };
+    if (!m_gnome || !isPending() || show == Show::Nothing) {
+        open();
+        return;
+    }
+    auto* const wait = new QTimer(this);
+    wait->setSingleShot(true);
+    connect(wait, &QTimer::timeout, this, [wait, open] {
+        wait->deleteLater();
+        open();
+    });
+    connect(m_pasteDesktop.get(), &PasteDesktop::changed, wait, [wait, isPending] {
+        if (!isPending())
+            wait->start(0);
+    });
+    wait->start(3'000);
+}
+
+// GNOME would only tell that Clip is ready.
+bool ClipApp::bringOnGnome(QWidget& window, bool isCentred)
+{
+    if (!m_gnome || !m_gnome->isConnected())
+        return false;
+    m_gnome->show(titleOnDesktop(window), isCentred, [window = QPointer(&window)](bool isShown) {
+        if (!isShown && window && window->isVisible() && !window->isActiveWindow())
+            window->activateWindow();
+    });
+    return true;
 }
 
 void ClipApp::openFromTray()

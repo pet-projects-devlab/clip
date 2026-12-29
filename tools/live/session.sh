@@ -18,7 +18,7 @@
 #   x11                   Plasma: from the next login on a session on X11, and log in again
 #   login                 log out and in; what follows is a check of its own, such as "run gnome.py login"
 #   monitor               GNOME: from now on note every 10 s the memory of the Shell and how long it takes to answer
-#   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome.py; check.py, previews.py and sources.py lie beside them in the machine
+#   run FILE [ARGUMENTS]  other checks, such as sources.py and gnome_quick.py; the helpers they use lie beside them in the machine
 #   shots FOLDER          fetch the pictures and the results
 # Every check prints one line: "ok" or "FAILED" and its name. Only invented data; never on somebody's own desktop.
 # Needed in the machine: a login without password into Plasma or GNOME, sudo without password, a user that may write to

@@ -55,6 +55,15 @@ QString menuText(const Hotkeys& hotkeys, Function function, const Wording& wordi
     return wording(text::hotkeyOf, nameOf(function, wording), keys.isEmpty() ? wording(text::notSet) : keys.toString(QKeySequence::NativeText));
 }
 
+QString readyText(const Hotkeys& hotkeys, const Wording& wording)
+{
+    const auto keysOf = [&](Function function) { return hotkeys.state(function).works.toString(QKeySequence::NativeText); };
+    const QString quick = keysOf(Function::Quick), history = keysOf(Function::History);
+    if (quick.isEmpty())
+        return history.isEmpty() ? QString() : wording(text::historyReady, history);
+    return history.isEmpty() ? wording(text::quickReady, quick) : wording(text::hotkeysReady, quick, history);
+}
+
 QString helpText(Function function, const Wording& wording)
 {
     return wording(function == Function::Plain ? text::plainByHand : text::hotkeyByHand, commandOf(function));
@@ -67,8 +76,10 @@ QKeySequence defaultHotkey(Function function)
     return QKeySequence(Qt::CTRL | Qt::ALT | (function == Function::Quick ? Qt::Key_V : Qt::Key_H));
 }
 
-std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording)
+std::unique_ptr<Hotkeys> Hotkeys::forDesktop(const Wording& wording, GnomeDesktop* gnome)
 {
+    if (gnome)
+        return makeGnomeHotkeys(*gnome);
     if (qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"))
         return makePlasmaHotkeys(wording);
     if (QGuiApplication::platformName() == u"xcb")

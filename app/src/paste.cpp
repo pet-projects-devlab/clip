@@ -37,6 +37,8 @@ QString pasteWords(Outcome outcome, EntryType type, PasteKeys keys, const Wordin
         if (type == EntryType::Files)
             return wording(text::filesNotTaken);
         break;
+    case Outcome::Unsure: return wording(type == EntryType::Text || type == EntryType::Link ? text::textUnsure : text::entryUnsure, nameOf(keys));
+    case Outcome::MaybeElsewhere: return wording(type == EntryType::Text || type == EntryType::Link ? text::textElsewhere : text::entryElsewhere);
     case Outcome::NotSent: break;
     }
     return wording(text::copiedPress, nameOf(keys));
@@ -158,6 +160,7 @@ void Paste::sent(const Sent& sent)
     case Sent::Result::NotSent: finish(Outcome::NotSent); return;
     case Sent::Result::ClipboardLost: finish(Outcome::ClipboardLost); return;
     case Sent::Result::KeyTaken: finish(Outcome::KeyTaken); return;
+    case Sent::Result::Unsure: finish(Outcome::MaybeElsewhere); return;
     case Sent::Result::Done: break;
     }
     m_pressedAt = sent.pressedAt;
@@ -225,6 +228,12 @@ void Paste::judge(bool isLimitReached)
     for (const Asked& one : std::as_const(m_asked)) {
         if (one.at < m_pressedAt || one.at > end || one.reader == ReaderIs::Other || (!one.reader && !isLimitReached))
             continue;
+        if (one.reader == ReaderIs::Unproved) {
+            if (m_step == Step::Late)
+                continue; // much too late to prove anything
+            finish(m_prove && m_prove(one.at, m_pressedAt) ? Outcome::Arrived : Outcome::Unsure);
+            return;
+        }
         const bool isUnknown = one.reader != ReaderIs::Target;
         if (m_step == Step::Late) {
             m_step = Step::Idle;
@@ -253,8 +262,8 @@ void Paste::limitReached()
             if (run != m_run || m_step != Step::Proof)
                 return;
             judge(true);
-            if (m_step == Step::Proof)
-                finish(Outcome::NotTaken);
+            if (m_step == Step::Proof) // a program without the keyboard may read later, so nobody is told to press the keys again
+                finish(m_desktop.hasLeftTarget() ? Outcome::Unsure : Outcome::NotTaken);
         };
         m_desktop.askReleased([decide](bool) { decide(); });
         QTimer::singleShot(m_timings.limitMs, this, decide); // if the desktop does not answer

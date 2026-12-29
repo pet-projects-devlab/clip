@@ -3,6 +3,7 @@
 #include <QDeadlineTimer>
 #include <QObject>
 #include <QSocketNotifier>
+#include <QString>
 
 #include <deque>
 
@@ -29,6 +30,11 @@ void noteKeptOut(const QByteArray& login, bool on);
 // What waits in memory must not reach the disk. 1 instead of 0, because with 0 the content would still go to a crash
 // handler that reads from a pipe.
 void switchOffCrashDumps();
+
+// For the private sockets of D-Bus, in Clip's folder among the files of the session. Makes the folder private and removes a
+// socket that a killed program has left; gives the address for the new one.
+QString freePrivateAddress(const QString& socketName);
+void removePrivateSocket(const QString& socketName);
 
 // The name in lists of processes. The system takes it from the file, which may have been started by its number.
 void setProcessName(const char* name);

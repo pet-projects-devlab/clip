@@ -34,6 +34,7 @@ public:
     struct Timings {
         int searchDelayMs = 150;
         int searchingNoticeMs = 300;
+        int silentKeyMs = 2'000; // a key that is really held repeats
     };
 
     // It lists at most so many entries.
@@ -43,6 +44,9 @@ public:
     // From now on a choice is pasted into the program that was active when the window opened. Both must live longer.
     void pasteWith(PasteDesktop& desktop, Paste& paste);
     void setChoosing(const Choosing& choosing); // else a choice is pasted with its formatting
+
+    // Is called whenever the window opens, and tells whether somebody else gives it its place and the keyboard.
+    void bringWith(std::function<bool()> bring) { m_bring = std::move(bring); }
 
     // Always begins anew, unless it is open already.
     void open();
@@ -125,6 +129,7 @@ private:
     EntryList* m_list;
     EntryDelegate* m_delegate;
     QuickPlace m_place;
+    std::function<bool()> m_bring;
     std::optional<QSize> m_screenSize;
 
     bool m_isOutdated = true;
@@ -160,6 +165,7 @@ private:
     QString m_words;         // that the list was asked for with
     std::optional<qint64> m_matches; // if there are more than the list has rows
     QTimer m_searchDelay;
+    QTimer m_keySilence; // while it is open only because a key is held
     QTimer m_searchingNotice;
 
     QVBoxLayout* m_rows;

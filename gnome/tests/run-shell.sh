@@ -3,12 +3,15 @@
 #   run-shell.sh COMMAND...      its exit code, or 1 if the Shell complained about the extension
 #   run-shell.sh --all           every test in this folder that needs no other program
 #   run-shell.sh --tests NAME... these of them
+# CLIP_SHELL_MONITORS=2: with a second screen; --all and --tests have it.
 # CLIP_SHELL_VERSIONS=50,51: the extension names only these versions of GNOME. CLIP_SHELL_OFF=1: it is switched off at the start.
+# CLIP_SHELL_OLDER=1: the extension is as before it had hotkeys and pasting.
 # Everything happens in a temporary home with buses of its own; nothing of the user's session is touched.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
 case ${1-} in
+  --all | --tests) export CLIP_SHELL_MONITORS=2 ;;&
   --all) shift; set -- bash "$here/all-tests.sh" ;;
   --tests) shift; set -- bash "$here/all-tests.sh" "$@" ;;
 esac
@@ -36,6 +39,7 @@ cp -r "$here/../extension" "$extensions/clip@devlab.by"
 sed 's/@PROJECT_VERSION@/test/' "$here/../extension/metadata.json.in" > "$extensions/clip@devlab.by/metadata.json"
 [ -z "${CLIP_SHELL_VERSIONS-}" ] ||
   sed -i "s/\"shell-version\": \[[^]]*\]/\"shell-version\": [\"${CLIP_SHELL_VERSIONS//,/\", \"}\"]/" "$extensions/clip@devlab.by/metadata.json"
+[ -z "${CLIP_SHELL_OLDER-}" ] || sed -i '/this\._desktop\.start();/d' "$extensions/clip@devlab.by/extension.js"
 enabled=()
 [ ! -d "$here/helper" ] || { cp -r "$here/helper" "$extensions/clip-test@localhost"; enabled+=("'clip-test@localhost'"); }
 [ -n "${CLIP_SHELL_OFF-}" ] || enabled+=("'clip@devlab.by'")
@@ -44,7 +48,9 @@ gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
 
 log=$CLIP_SHELL_HOME/shell.log
-gnome-shell --headless --wayland-display=clip-shell --virtual-monitor 1280x800 > "$log" 2>&1 &
+second=()
+[ "${CLIP_SHELL_MONITORS-1}" = 1 ] || second=(--virtual-monitor 1920x1200)
+gnome-shell --headless --wayland-display=clip-shell --virtual-monitor 1280x800 ${second[@]+"${second[@]}"} > "$log" 2>&1 &
 shell=$!
 started=
 for ((i = 0; i < 150; i++)); do
