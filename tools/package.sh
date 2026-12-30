@@ -274,11 +274,12 @@ build_one() {
   mkdir -p "$top" /out/$kind && cp -r /src "$source" && cd "$top" || return
   chmod -R u+w "$source"
   sed -i "s/^project(Clip VERSION [0-9.]*/project(Clip VERSION $version/" "$source/CMakeLists.txt"
-  [ $kind = new ] || sed -i '1s/MIT/ISC/; s/^MIT License$/Licence that was changed for the check/' "$source/LICENSE"
+  [ $kind = new ] || sed -i '1s/^MIT /ISC /; s/^SOFTWARE\.$/Licence that was changed for the check/' "$source/LICENSE"
   [ $kind = new ] || sed -i 's/\(SPDX-FileCopyrightText: \).*/\1Somebody else for the check/' "$source/app/protocols/keystate.xml"
-  # LICENSE: the short name, the text, and after a line "---" what is said about other parts.
-  licence=$(sed -n '1s/^SPDX-License-Identifier: //p' "$source/LICENSE")
-  licence_text=$(sed '1,2d; /^---$/,$d' "$source/LICENSE")
+  # LICENSE holds the text of the licence and nothing else, so that GitHub names the licence; its first line gives the
+  # short name. NOTICE says for the repository which parts have other licences; the packages get the notice made below.
+  licence=$(sed -n '1s/ License$//p' "$source/LICENSE")
+  licence_text=$(cat "$source/LICENSE")
   [ -n "$licence" ] && [ -n "$licence_text" ] || return
   printf '%s\n' "$licence_text" > "$source/packaging/LICENSE"
   # KDE's descriptions of interfaces, from which a part of the programs is generated: the copyright lines as in the files.

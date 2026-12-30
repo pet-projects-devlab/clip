@@ -159,7 +159,7 @@ step_install() {
   else
     fail "Package brings what Clip needs"; return
   fi
-  if quietly update_to "$new" && contents && licence_is "$(sed -n '1s/.*: //p' "$here/../LICENSE")" "MIT License" && parts_are_named /tmp/copyright; then
+  if quietly update_to "$new" && contents && licence_is "$(sed -n '1s/ License$//p' "$here/../LICENSE")" "MIT License" && parts_are_named /tmp/copyright; then
     pass "Package brings what Clip needs"
   else fail "Package brings what Clip needs"; fi
   if has_extension; then pass "Extension is in the package"; else fail "Extension is in the package"; fi

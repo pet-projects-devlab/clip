@@ -1,6 +1,6 @@
 # Clip
 
-**Downloads: [Releases](https://github.com/pet-projects-devlab/clip/releases)**
+**Website: [devlab.by/clip](https://devlab.by/clip)** · **Downloads: [Releases](https://github.com/pet-projects-devlab/clip/releases)** · **Licence: [MIT](LICENSE)**
 
 Clip keeps what you copy on Linux: texts, links, pictures and files. It finds any of it again by words and pastes it into the
 program you are working in. It works on KDE Plasma and on GNOME, in Russian and in English.
@@ -218,7 +218,7 @@ login with a key: `CLIP_TEST_HOST=<user@host> tools/remote-test.sh "Deleted entr
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Two parts have others:
+MIT, see [LICENSE](LICENSE). Two parts have others, as [NOTICE](NOTICE) says:
 
 - The extension for GNOME Shell in `gnome/extension/`: GPL 2 or later ([text](gnome/extension/COPYING)).
 - The descriptions of Wayland interfaces in `app/protocols/`, from which code is generated: those of KDE are under LGPL 2.1 or later

@@ -1,5 +1,3 @@
-SPDX-License-Identifier: MIT
-
 MIT License
 
 Copyright (c) 2026 Pet Projects DevLab
@@ -21,16 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-The GNOME extension in gnome/extension/ is not under this licence but under the
-GNU General Public License, version 2 or later (SPDX: GPL-2.0-or-later).
-
-The descriptions of KDE's Wayland interfaces in app/protocols/ are those of KDE,
-under the licence that each file names (SPDX: LGPL-2.1-or-later); its text is in
-LICENSES/. Clip's programs contain code that is generated from them.
-
-The descriptions in app/protocols/wayland/ come from wayland-protocols, under the
-MIT licence with the copyright that each file names. Clip's programs contain code
-that is generated from them, too.
