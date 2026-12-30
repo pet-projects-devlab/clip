@@ -5,6 +5,11 @@
 Clip keeps what you copy on Linux: texts, links, pictures and files. It finds any of it again by words and pastes it into the
 program you are working in. It works on KDE Plasma and on GNOME, in Russian and in English.
 
+> [!IMPORTANT]
+> **New to Clip? Read the illustrated guide: [clip-guide-ru.pdf](guide/clip-guide-ru.pdf)** (PDF, 17 pages, in Russian). It shows every step
+> in the windows of Clip: installing it, the first start, the two steps on GNOME, pasting, the history and the settings, and what to do
+> when something does not work.
+
 ## What it does
 
 Press **Ctrl+Alt+V** in any program: a small window with your latest copies opens. Choose one with the arrow keys, or type a word of
@@ -49,6 +54,9 @@ Clip works with GNOME 48, 50 and 51, on Wayland and on X11 where the system stil
 sessions.
 
 ## Installation
+
+The same steps **with pictures**, also for the script and for GNOME, are in sections 1 to 3 of the
+[illustrated guide](guide/clip-guide-ru.pdf) (PDF, in Russian).
 
 Download the file for your system from [Releases](https://github.com/pet-projects-devlab/clip/releases) and install it from the
 folder that holds it:
