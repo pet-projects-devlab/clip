@@ -38,6 +38,7 @@ const std::map<std::string, unsigned> keys{
     {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"home", KEY_HOME}, {"end", KEY_END},
     {"pageup", KEY_PAGEUP}, {"pagedown", KEY_PAGEDOWN}, {"ctrl", KEY_LEFTCTRL}, {"shift", KEY_LEFTSHIFT}, {"alt", KEY_LEFTALT},
     {"meta", KEY_LEFTMETA}, {"insert", KEY_INSERT}, {"delete", KEY_DELETE}, {"f4", KEY_F4}, {"dot", KEY_DOT}, {"capslock", KEY_CAPSLOCK}, {"numlock", KEY_NUMLOCK},
+    {"kp0", KEY_KP0}, {"kpdot", KEY_KPDOT}, {"kp1", KEY_KP1}, {"kp3", KEY_KP3}, {"kp7", KEY_KP7}, {"kp9", KEY_KP9}, // of the number pad
 };
 
 [[noreturn]] void refuse(const std::string& why, int code = 64)

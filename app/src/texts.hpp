@@ -45,8 +45,12 @@ inline constexpr Text hotkeyUsedByPrograms{u"%1 используют сами п
 inline constexpr Text hotkeySwitchesLayout{u"Сочетание с %1 может переключить раскладку. Выберите другое.",
                                            u"A combination with %1 can switch the keyboard layout. Choose another one."};
 inline constexpr Text hotkeyOpensConsole{u"%1 открывает текстовую консоль. Выберите другое.", u"%1 opens a text console. Choose another one."};
-inline constexpr Text hotkeyWrongKey{u"Подойдёт буква, цифра, знак или F1–F12.", u"A letter, a digit, a sign or F1 to F12 will do."};
-inline constexpr Text hotkeyShiftNeedsLetter{u"С Win+Shift подойдёт буква или F1–F12.", u"With Win+Shift a letter or F1 to F12 will do."};
+inline constexpr Text hotkeyWrongKey{u"Подойдёт буква, цифра, знак или F1–F12, а с Win ещё Ins, Del, Home, End, PgUp и PgDown.",
+                                    u"A letter, a digit, a sign or F1 to F12 will do, with Win also Ins, Del, Home, End, PgUp and PgDown."};
+inline constexpr Text hotkeyShiftNeedsLetter{u"С Win+Shift подойдёт буква, F1–F12, Ins, Del, Home, End, PgUp или PgDown.",
+                                            u"With Win+Shift a letter, F1 to F12, Ins, Del, Home, End, PgUp or PgDown will do."};
+inline constexpr Text hotkeyNeedsWin{u"%1 подойдёт с Win, Win+Shift, Win+Ctrl или Win+Alt.", u"%1 will do with Win, Win+Shift, Win+Ctrl or Win+Alt."};
+inline constexpr Text hotkeyOnNumberPad{u"Клавиши цифрового блока не подойдут.", u"Keys of the number pad will not do."};
 inline constexpr Text hotkeysPage{u"Горячие клавиши", u"Hotkeys"};
 inline constexpr Text hotkeysPageHint{u"Эти сочетания работают в любой программе.", u"These combinations work in every program."};
 inline constexpr Text hotkeysGroup{u"Во всех программах", u"In every program"};

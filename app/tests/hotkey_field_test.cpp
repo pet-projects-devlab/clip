@@ -246,6 +246,18 @@ TEST_CASE("Combination entered with the Russian layout")
         setKeymap("us");
 }
 
+TEST_CASE("Navigation keys of the number pad")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Entering test(isWayland);
+    test.press({"space", "meta+kp0", "meta+kpdot", "meta+kp7", "meta+kp1", "meta+kp9", "meta+kp3"});
+    CHECK(test.said() == QStringList{"refused Win+Num+Ins", "refused Win+Num+Del", "refused Win+Num+Home", "refused Win+Num+End", "refused Win+Num+PgUp",
+                                     "refused Win+Num+PgDown"});
+    test.press({"numlock", "meta+kp0", "meta+shift+kp0", "numlock", "meta+insert"});
+    CHECK(test.said() == QStringList{"refused NumLock", "refused Win+Num+0", "refused Win+Shift+Num+Ins", "refused NumLock", "chosen Win+Ins"});
+}
+
 TEST_CASE("Space that began entering is still held")
 {
     const bool isWayland = GENERATE(true, false);

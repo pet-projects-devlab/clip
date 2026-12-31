@@ -383,6 +383,34 @@ TEST_CASE("Function that is called again by its own keys")
     }
 }
 
+TEST_CASE("Pasting by a hotkey with Ins")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    Desktop desktop(isWayland, {.hasShortcuts = true});
+    const WrittenSettings settings("hotkeys/plainKeys", "Meta+Ins"); // Plasma keeps its own
+    PastingClip test(desktop, {}, {}, settings.environment());
+    if (isWayland) {
+        QTest::qWait(1'000); // until Clip has registered its functions
+        setInPlasma("paste-plain", QKeySequence("Meta+Ins"));
+    }
+    PasteTarget target(desktop, {"--desktop-file", "org.gnome.Ptyxis", "--insert"});
+    const Offering offer(formatted);
+    REQUIRE(eventually([&] { return test.clip.titles() == QStringList{"bold words"}; }));
+    for (const QStringList& keys : {QStringList{"meta+insert"}, QStringList{"down:meta", "down:insert", "up:meta", "wait:500", "up:insert"}}) {
+        INFO(keys.join(' ').toStdString());
+        target.forget();
+        desktop.press(keys);
+        CHECK(target.gets("bold words"));
+        QTest::qWait(1'200);
+        INFO("keys: " << target.keys().join(", ").toStdString());
+        CHECK(target.count("bold words") == 1);
+        CHECK(target.count("<b>bold words</b>") == 0);
+        CHECK(test.told().isEmpty());
+        QTest::qWait(300);
+    }
+}
+
 TEST_CASE("Function without a running Clip")
 {
     Desktop desktop(false);

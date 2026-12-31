@@ -2,6 +2,8 @@
 
 #include <QHash>
 
+#include <algorithm>
+#include <iterator>
 #include <string_view>
 
 namespace clip::app {
@@ -17,6 +19,16 @@ const QHash<int, QString>& signs() // and their names in xkb
         {Qt::Key_BracketRight, "bracketright"}, {Qt::Key_Backslash, "backslash"}, {Qt::Key_Semicolon, "semicolon"}, {Qt::Key_Apostrophe, "apostrophe"},
         {Qt::Key_Comma, "comma"},         {Qt::Key_Period, "period"},   {Qt::Key_Slash, "slash"}};
     return names;
+}
+
+// Those of the block between the letters and the number pad.
+struct NavigationKey { int key; quint32 place; const char* name; }; // as xkb calls it
+constexpr NavigationKey navigationKeys[]{{Qt::Key_Insert, 118, "Insert"}, {Qt::Key_Delete, 119, "Delete"}, {Qt::Key_Home, 110, "Home"},
+                                         {Qt::Key_End, 115, "End"},       {Qt::Key_PageUp, 112, "Page_Up"}, {Qt::Key_PageDown, 117, "Page_Down"}};
+const NavigationKey* navigationKey(int key)
+{
+    const auto* found = std::ranges::find(navigationKeys, key, &NavigationKey::key);
+    return found == std::end(navigationKeys) ? nullptr : found;
 }
 
 bool isLetter(int key) { return key >= Qt::Key_A && key <= Qt::Key_Z; }
@@ -54,6 +66,8 @@ quint32 usualPlaceOf(int key)
 {
     if (isFunctionKey(key))
         return static_cast<quint32>(key <= Qt::Key_F10 ? 67 + (key - Qt::Key_F1) : 95 + (key - Qt::Key_F11));
+    if (const NavigationKey* navigation = navigationKey(key))
+        return navigation->place;
     for (quint32 place = 10; place <= slashPlace; ++place) {
         if (englishKeyAt(place) == key)
             return place;
@@ -75,13 +89,17 @@ std::optional<Refusal> refusalOf(const QKeySequence& keys)
         return Refusal::WrongKey;
     const Qt::KeyboardModifiers held = keys[0].keyboardModifiers();
     const int key = keys[0].key();
-    const bool isFunction = isFunctionKey(key);
-    if ((held & ~usable) || !(isFunction || isLetter(key) || isDigitOrSign(key)))
+    const bool isFunction = isFunctionKey(key), isNavigation = navigationKey(key);
+    if (held & Qt::KeypadModifier)
+        return Refusal::NumberPad;
+    if ((held & ~usable) || !(isFunction || isNavigation || isLetter(key) || isDigitOrSign(key)))
         return Refusal::WrongKey;
 
     const bool win = held & Qt::MetaModifier, ctrl = held & Qt::ControlModifier, alt = held & Qt::AltModifier, shift = held & Qt::ShiftModifier;
     if (shift && (ctrl || alt))
         return Refusal::LayoutSwitch;
+    if (isNavigation)
+        return win && !(ctrl && alt) ? std::nullopt : std::optional(Refusal::NeedsWin); // Ctrl+Alt+Del belongs to the system
     if (ctrl && alt && isFunction)
         return Refusal::Console;
     if (win && shift && isDigitOrSign(key))
@@ -98,7 +116,7 @@ QString hotkeyText(const QKeySequence& keys)
 
 QString acceleratorOf(const QKeySequence& keys)
 {
-    if (refusalOf(keys) == Refusal::WrongKey)
+    if (const auto refusal = refusalOf(keys); refusal == Refusal::WrongKey || refusal == Refusal::NumberPad)
         return {};
     const Qt::KeyboardModifiers held = keys[0].keyboardModifiers();
     const int key = keys[0].key();
@@ -108,6 +126,8 @@ QString acceleratorOf(const QKeySequence& keys)
         if (held & modifier)
             result += QLatin1String(name);
     }
+    if (const NavigationKey* navigation = navigationKey(key))
+        return result + QLatin1String(navigation->name);
     const QString name = QKeySequence(key).toString(QKeySequence::PortableText);
     return result + (isLetter(key) ? name.toLower() : signs().value(key, name));
 }
@@ -122,6 +142,8 @@ QString refusalText(Refusal refusal, const QString& keys, const Wording& wording
     case Refusal::Console: return wording(text::hotkeyOpensConsole, keys);
     case Refusal::WrongKey: return wording(text::hotkeyWrongKey);
     case Refusal::ShiftNeedsLetter: return wording(text::hotkeyShiftNeedsLetter);
+    case Refusal::NeedsWin: return wording(text::hotkeyNeedsWin, keys.section(u'+', -1));
+    case Refusal::NumberPad: return wording(text::hotkeyOnNumberPad);
     }
     Q_UNREACHABLE_RETURN({});
 }

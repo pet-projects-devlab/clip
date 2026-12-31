@@ -222,6 +222,43 @@ TEST_CASE("Combination entered with the Russian layout works")
         useLayouts("us", 0);
 }
 
+TEST_CASE("Navigation keys as hotkeys on the page")
+{
+    const bool isWayland = GENERATE(true, false);
+    INFO((isWayland ? "KWin" : "X11"));
+    RealPage test(isWayland, "ru,us");
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"-layout", "ru,us"}) == 0);
+    test.press({"space", "meta+insert"});
+    for (int start = 0; start < 2; ++start) {
+        CHECK(test.shows("quick", "Win+Ins"));
+        CHECK(test.acts({"meta+insert"}) == QStringList{"quick"});
+        CHECK(test.acts({"insert", "ctrl+insert", "meta+kp0"}).isEmpty());
+        test.start();
+    }
+    if (!isWayland)
+        REQUIRE(QProcess::execute("setxkbmap", {"-layout", "us"}) == 0);
+}
+
+TEST_CASE("Navigation key that is taken on the page")
+{
+    const bool isWayland = GENERATE(true, false); // KWin itself has it for the window
+    INFO((isWayland ? "KWin" : "X11"));
+    RealPage test(isWayland);
+    std::optional<OtherProgram> other;
+    if (!isWayland) {
+        other.emplace(thisProgram(), QStringList{"--x11-hotkey", "Meta+PgUp"});
+        other->waitForOutput();
+        REQUIRE(other->output() == "has\n");
+    }
+    test.press({"space", "meta+pageup"});
+    CHECK(test.shows("quick", waiting + QString(" | Win+PgUp уже занято") + (isWayland ? ": KWin, «Maximize Window»." : " другой программой или системой.")));
+    test.press({"esc"});
+    CHECK(test.shows("quick", "Ctrl+Alt+V | Win+PgUp уже занято" + QString(isWayland ? ": KWin, «Maximize Window»." : " другой программой или системой.")));
+    CHECK(test.acts({"meta+pageup"}).isEmpty());
+    CHECK(test.acts({"ctrl+alt+v"}) == QStringList{"quick"});
+}
+
 TEST_CASE("Page names who has a combination")
 {
     const bool isWayland = GENERATE(true, false);
@@ -291,6 +328,48 @@ TEST_CASE("Refused combination")
     CHECK(test.said("quickReason").isEmpty());
     CHECK(test.shown("quick") == u"Win+B");
     CHECK(test.hotkeys.has.value(Function::Quick) == QKeySequence("Meta+B"));
+}
+
+TEST_CASE("Ins without Win")
+{
+    PlayedPage test;
+    test.open();
+    for (const char* keys : {"Ins", "Ctrl+Alt+Ins", "Meta+Ctrl+Alt+Ins"}) {
+        INFO(keys);
+        test.enter("quick", QKeySequence("Ctrl+C")); // another line
+        test.enter("quick", QKeySequence(keys));
+        CHECK(test.said("quickReason") == u"Ins подойдёт с Win, Win+Shift, Win+Ctrl или Win+Alt.");
+        CHECK(test.shown("quick") == waiting);
+    }
+    test.page->grab().save("hotkeys-insert-refused.png");
+    test.hotkeys.denied = {{QKeySequence("Meta+PgUp"), {.isTaken = true, .owner = "KWin", .ownerFunction = "Развернуть окно"}}};
+    test.enter("quick", QKeySequence("Meta+PgUp"));
+    CHECK(test.said("quickReason") == u"Win+PgUp уже занято: KWin, «Развернуть окно».");
+    test.page->grab().save("hotkeys-pgup-taken.png");
+    test.enter("quick", QKeySequence("Meta+Ins"));
+    CHECK(test.said("quickReason").isEmpty());
+    CHECK(test.shown("quick") == u"Win+Ins");
+    test.page->grab().save("hotkeys-insert-set.png");
+}
+
+TEST_CASE("Navigation keys only enter")
+{
+    PlayedPage test;
+    test.open();
+    test.page->resize(test.scheme.look().px(760), test.scheme.look().px(400));
+    auto* bar = test.part<QScrollArea>("page")->verticalScrollBar();
+    REQUIRE(eventually([&] { return bar->maximum() > 20; }));
+    QTest::mouseClick(test.part("quickKeys"), Qt::LeftButton);
+    bar->setValue(10);
+    for (const Qt::Key key : {Qt::Key_Delete, Qt::Key_Home, Qt::Key_End, Qt::Key_PageUp, Qt::Key_PageDown, Qt::Key_Insert}) {
+        INFO(QKeySequence(key).toString().toStdString());
+        PlayedPage::tap(key);
+        CHECK(bar->value() == 10);
+        CHECK(QApplication::focusWidget() == test.part("quickKeys"));
+        CHECK(test.shown("quick") == waiting);
+        CHECK(test.said("quickReason").startsWith(QKeySequence(key).toString() + " подойдёт с Win"));
+    }
+    CHECK(test.hotkeys.applied == 0);
 }
 
 TEST_CASE("Reasons below a row")

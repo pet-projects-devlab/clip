@@ -24,6 +24,15 @@ xcb_keysym_t signOf(int key)
 {
     if (key >= Qt::Key_F1 && key <= Qt::Key_F12)
         return firstFunctionSign + static_cast<xcb_keysym_t>(key - Qt::Key_F1);
+    switch (key) { // not those of the number pad, which have signs of their own
+    case Qt::Key_Insert: return 0xff63;
+    case Qt::Key_Delete: return 0xffff;
+    case Qt::Key_Home: return 0xff50;
+    case Qt::Key_End: return 0xff57;
+    case Qt::Key_PageUp: return 0xff55;
+    case Qt::Key_PageDown: return 0xff56;
+    default: break;
+    }
     // Qt has the number of the capital letter, else that of the sign itself.
     return static_cast<xcb_keysym_t>(key >= Qt::Key_A && key <= Qt::Key_Z ? key + ('a' - 'A') : key);
 }

@@ -134,7 +134,7 @@ On GNOME combinations will work once [Clip's extension](#gnome) works.
 ## Change a combination
 1. Open the page **Hotkeys** in the settings and click a combination.
 2. Press the new one. `Esc` keeps the old one, `Backspace` removes the combination.
-A letter, a digit or a sign will do together with `Win` or `Ctrl+Alt`. Press the keys from `F1` to `F12` together with `Win`, `Ctrl` or `Alt`. `Ctrl+Shift` and `Alt+Shift` will not: they can switch the keyboard layout.
+A letter, a digit or a sign will do together with `Win` or `Ctrl+Alt`. Press the keys from `F1` to `F12` together with `Win`, `Ctrl` or `Alt`, and `Ins`, `Del`, `Home`, `End`, `PgUp` and `PgDown` together with `Win` and not on the number pad. `Ctrl+Shift` and `Alt+Shift` will not: they can switch the keyboard layout.
 With the Russian layout the place of the key counts: `Ctrl+Alt+Г` is the same as `Ctrl+Alt+U`.
 If a combination is taken, Clip does not take it away.
 The button **Back to the default combinations** undoes all your changes on this page.

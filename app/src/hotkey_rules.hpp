@@ -25,7 +25,9 @@ enum class Refusal {
     LayoutSwitch,   // Ctrl+Shift and Alt+Shift switch the keyboard layout on many systems
     Console,
     WrongKey,
-    ShiftNeedsLetter
+    ShiftNeedsLetter,
+    NeedsWin, // Ins, Del, Home, End, PgUp, PgDown: programs and the system use them so
+    NumberPad // with Num Lock on it has other keys
 };
 
 // The key as it is on the English keyboard if the layout has no Latin letter or sign there: Win+М is Win+V.

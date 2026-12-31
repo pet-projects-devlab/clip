@@ -40,7 +40,8 @@ const QString copiedPressCtrlV = QStringLiteral("Скопировано. Наж�
 const QString textUnsure = QStringLiteral("Если текст не появился, нажмите Ctrl+V");
 const QString textElsewhere = QStringLiteral("Текст мог попасть в другое окно. Проверьте, прежде чем вставлять ещё раз");
 
-enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Down = 108, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53 };
+enum Code : uint { Esc = 1, One, Two, Three, Four, Five, Tab = 15, E = 18, P = 25, Enter = 28, Ctrl = 29, A = 30, C = 46, H = 35, Shift = 42, L = 38, V = 47, B = 48, T = 20, Alt = 56, F4 = 62, F5 = 63, Down = 108, Win = 125, J = 36, Grave = 41, Comma = 51, Slash = 53,
+                 Home = 102, PgUp = 104, End = 107, PgDown = 109, Insert = 110, Delete = 111, Pad0 = 82 };
 
 // The user in front of GNOME Shell: presses keys and looks at the screen.
 class User {
@@ -747,6 +748,69 @@ TEST_CASE("Combination changed on GNOME")
     REQUIRE(eventually([&] { return result.has_value(); }));
     CHECK(result->isEmpty());
     CHECK(clip.presses({Win, Ctrl, B}) == QList{Function::Quick});
+}
+
+TEST_CASE("Navigation keys as hotkeys on GNOME")
+{
+    const GnomeShell shell;
+    const GnomeWindow program(shell, editor);
+    ChangedInShell clip(shell);
+    const Function functions[]{Function::Quick, Function::History, Function::Pause};
+    std::size_t turn = 0;
+    QStringList taken;
+    for (const auto& [held, codes] : {std::pair(QString("Meta+"), QList<Code>{Win}), {"Meta+Shift+", {Win, Shift}}, {"Meta+Ctrl+", {Win, Ctrl}}, {"Meta+Alt+", {Win, Alt}}}) {
+        for (const auto& [name, code] : {std::pair("Ins", Insert), {"Del", Delete}, {"Home", Home}, {"End", End}, {"PgUp", PgUp}, {"PgDown", PgDown}}) {
+            INFO(held.toStdString() << name);
+            const Function function = functions[turn++ % 3];
+            const QKeySequence keys(held + name);
+            if (const Refusals refusals = clip.changeTo({{function, keys}}); !refusals.isEmpty()) {
+                CHECK(refusals == Refusals{{function, {.isTaken = true}}});
+                CHECK(clip.hotkeys->state(function).works != keys);
+                taken << held + name;
+                continue;
+            }
+            CHECK(clip.hotkeys->state(function) == HotkeyState{.works = keys, .wanted = keys});
+            CHECK(clip.presses(codes + QList<Code>{code}) == QList{function});
+        }
+    }
+    INFO("taken: " << taken.join(' ').toStdString());
+    CHECK(taken == QStringList{"Meta+Home", "Meta+End", "Meta+PgUp", "Meta+PgDown", "Meta+Shift+Home", "Meta+Shift+End", "Meta+Shift+PgUp", "Meta+Shift+PgDown"});
+}
+
+TEST_CASE("Navigation key that is taken on GNOME")
+{
+    const GnomeShell shell;
+    {
+        const GnomeWindow program(shell, editor);
+        ChangedInShell clip(shell, "[hotkeys]\nquickKeys=Meta+PgUp\npauseKeys=Meta+Ins\n");
+        CHECK(clip.hotkeys->state(Function::Quick) == HotkeyState{.isTaken = true, .wanted = QKeySequence("Meta+PgUp")});
+        CHECK(takenText(*clip.hotkeys, Wording(Language::Russian)) == u"Сочетание Win+PgUp («Быстрая вставка») занято другой программой.");
+        CHECK(clip.presses({Win, PgUp}).isEmpty());
+        CHECK(clip.presses({Win, Insert}) == QList{Function::Pause}); // kept, too
+    }
+    // Entered on the page it never comes to Clip.
+    const User user(shell);
+    GnomeClip clip(shell, {}, RunningClip::Quitting, inRussian);
+    REQUIRE(user.hasHotkeys());
+    clip.command({"--settings"});
+    REQUIRE(user.sees("Clip — настройки — Clip"));
+    clip.click("hotkeysItem");
+    REQUIRE(clip.says("historyKeys", "Ctrl+Alt+H"));
+    clip.click("quickKeys");
+    user.press({Win, PgUp});
+    QTest::qWait(500);
+    CHECK(clip.label("quickReason").isEmpty());
+    CHECK_FALSE(clip.label("quickKeys").contains("PgUp"));
+    REQUIRE(user.sees("Clip — настройки — Clip"));
+    clip.click("quickKeys");
+    user.press({Win, Pad0});
+    CHECK(clip.says("quickReason", "Клавиши цифрового блока не подойдут."));
+    user.press({Win, Insert});
+    CHECK(clip.says("quickKeys", "Win+Ins"));
+    CHECK(clip.label("quickReason").isEmpty());
+    QTest::qWait(300);
+    user.press({Win, Insert});
+    CHECK(user.sees(russianTitle));
 }
 
 TEST_CASE("Default is taken on GNOME")

@@ -341,6 +341,89 @@ TEST_CASE("Signs in kept combinations")
     }
 }
 
+namespace {
+
+constexpr std::pair<const char*, const char*> navigation[]{{"Ins", "insert"}, {"Del", "delete"}, {"Home", "home"}, {"End", "end"}, {"PgUp", "pageup"}, {"PgDown", "pagedown"}};
+constexpr std::pair<const char*, const char*> withWin[]{{"Meta+", "meta+"}, {"Meta+Shift+", "meta+shift+"}, {"Meta+Ctrl+", "meta+ctrl+"}, {"Meta+Alt+", "meta+alt+"}};
+constexpr Function all[]{Function::Quick, Function::History, Function::Plain, Function::Pause};
+
+} // namespace
+
+TEST_CASE("Navigation keys as hotkeys")
+{
+    std::size_t turn = 0;
+    SECTION("on X11")
+    {
+        X11Test test;
+        const auto restore = qScopeGuard([] { setKeymap({"-layout", "us"}); });
+        for (const auto& [held, pressed] : withWin) {
+            for (const auto& [key, name] : navigation) {
+                INFO(held << key);
+                const Function function = all[turn++ % 4];
+                const QKeySequence keys(QString(held) + key);
+                CHECK(test.changeTo({{function, keys}}).isEmpty());
+                CHECK(test.presses(QString(pressed) + name) == QList{function});
+                test.startAgain();
+                CHECK(test.state(function) == HotkeyState{.works = keys, .wanted = keys});
+                CHECK(test.presses(QString(pressed) + name) == QList{function});
+            }
+        }
+        CHECK(test.changeTo({{Function::Quick, QKeySequence("Meta+Ins")}}).isEmpty());
+        setKeymap({"-layout", "ru"});
+        CHECK(test.presses("meta+insert") == QList{Function::Quick});
+        CHECK(test.presses("meta+kp0").isEmpty());
+    }
+    SECTION("on KDE Wayland")
+    {
+        PlasmaTest test;
+        QSignalSpy pressed(test.hotkeys.get(), &Hotkeys::pressed);
+        QStringList taken;
+        for (const auto& [held, tokens] : withWin) {
+            for (const auto& [key, name] : navigation) {
+                INFO(held << key);
+                const Function function = all[turn++ % 4];
+                const QKeySequence keys(QString(held) + key);
+                if (!ownersOf(keys).isEmpty()) {
+                    taken << QString(held) + key;
+                    CHECK(test.changeTo({{function, keys}}).value(function).owner == u"KWin");
+                    continue;
+                }
+                CHECK(test.changeTo({{function, keys}}).isEmpty());
+                CHECK(test.state(function) == HotkeyState{.works = keys, .wanted = keys});
+                pressed.clear();
+                test.desktop.press({QString(tokens) + name});
+                CHECK(eventually([&] { return pressed.size() == 1; }, 1'000));
+                CHECK(pressed.value(0).value(0).value<Function>() == function);
+            }
+        }
+        CHECK(taken == QStringList{"Meta+PgUp", "Meta+PgDown"});
+    }
+}
+
+TEST_CASE("Navigation key that is taken")
+{
+    const QKeySequence keys("Meta+PgUp");
+    SECTION("on X11, also when it is kept")
+    {
+        OtherProgram program(thisProgram(), {"--x11-hotkey", "Meta+PgUp"});
+        program.waitForOutput();
+        REQUIRE(program.output() == "has\n");
+        X11Test test("[hotkeys]\nquickKeys=Meta+PgUp\n");
+        CHECK(test.state(Function::Quick) == HotkeyState{.isTaken = true, .wanted = keys});
+        CHECK(test.changeTo({{Function::Pause, keys}}).value(Function::Pause).isTaken);
+        CHECK(test.presses("meta+pageup").isEmpty());
+        CHECK(program.output() == "pressed\n");
+    }
+    SECTION("on KDE Wayland")
+    {
+        PlasmaTest test;
+        const Refused ofKWin{.isTaken = true, .owner = "KWin", .ownerFunction = "Maximize Window"};
+        CHECK(test.changeTo({{Function::Quick, keys}}) == Refusals{{Function::Quick, ofKWin}});
+        CHECK(ownersOf(keys) == QStringList{"kwin"});
+        CHECK(test.state(Function::Quick).works == defaultHotkey(Function::Quick));
+    }
+}
+
 TEST_CASE("Combinations on X11 with the same key")
 {
     X11Test test;

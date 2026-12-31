@@ -8,6 +8,8 @@ namespace {
 constexpr Qt::KeyboardModifiers win = Qt::MetaModifier, ctrl = Qt::ControlModifier, alt = Qt::AltModifier, shift = Qt::ShiftModifier;
 constexpr const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 constexpr const char* digitsAndSigns = "0123456789`-=[]\\;',./";
+constexpr std::pair<int, const char*> navigation[]{{Qt::Key_Insert, "Ins"}, {Qt::Key_Delete, "Del"}, {Qt::Key_Home, "Home"},
+                                                   {Qt::Key_End, "End"}, {Qt::Key_PageUp, "PgUp"}, {Qt::Key_PageDown, "PgDown"}};
 
 // The combination in words, or the reason against it.
 QString answerTo(const Stroke& stroke)
@@ -25,6 +27,8 @@ QString answerTo(const Stroke& stroke)
     case Refusal::Console: return "console";
     case Refusal::WrongKey: return "wrong key";
     case Refusal::ShiftNeedsLetter: return "shift";
+    case Refusal::NeedsWin: return "needs Win";
+    case Refusal::NumberPad: return "number pad";
     }
     return {};
 }
@@ -33,24 +37,24 @@ QString answerTo(const Stroke& stroke)
 
 TEST_CASE("Which combinations suit")
 {
-    struct Row { Qt::KeyboardModifiers held; QString prefix; const char *letter, *sign, *function; }; // "": suits
+    struct Row { Qt::KeyboardModifiers held; QString prefix; const char *letter, *sign, *function, *navigation; }; // "": suits
     for (const Row& row : {
-             Row{{}, "", "no modifier", "no modifier", "no modifier"},
-             Row{shift, "", "no modifier", "no modifier", "no modifier"},
-             Row{ctrl, "Ctrl+", "programs", "programs", ""},
-             Row{alt, "Alt+", "programs", "programs", ""},
-             Row{ctrl | alt, "Ctrl+Alt+", "", "", "console"},
-             Row{ctrl | shift, "", "layout", "layout", "layout"},
-             Row{alt | shift, "", "layout", "layout", "layout"},
-             Row{ctrl | alt | shift, "", "layout", "layout", "layout"},
-             Row{win, "Win+", "", "", ""},
-             Row{win | shift, "Win+Shift+", "", "shift", ""},
-             Row{win | ctrl, "Win+Ctrl+", "", "", ""},
-             Row{win | alt, "Win+Alt+", "", "", ""},
-             Row{win | ctrl | alt, "Win+Ctrl+Alt+", "", "", "console"},
-             Row{win | ctrl | shift, "", "layout", "layout", "layout"},
-             Row{win | alt | shift, "", "layout", "layout", "layout"},
-             Row{win | ctrl | alt | shift, "", "layout", "layout", "layout"},
+             Row{{}, "", "no modifier", "no modifier", "no modifier", "needs Win"},
+             Row{shift, "", "no modifier", "no modifier", "no modifier", "needs Win"},
+             Row{ctrl, "Ctrl+", "programs", "programs", "", "needs Win"},
+             Row{alt, "Alt+", "programs", "programs", "", "needs Win"},
+             Row{ctrl | alt, "Ctrl+Alt+", "", "", "console", "needs Win"},
+             Row{ctrl | shift, "", "layout", "layout", "layout", "layout"},
+             Row{alt | shift, "", "layout", "layout", "layout", "layout"},
+             Row{ctrl | alt | shift, "", "layout", "layout", "layout", "layout"},
+             Row{win, "Win+", "", "", "", ""},
+             Row{win | shift, "Win+Shift+", "", "shift", "", ""},
+             Row{win | ctrl, "Win+Ctrl+", "", "", "", ""},
+             Row{win | alt, "Win+Alt+", "", "", "", ""},
+             Row{win | ctrl | alt, "Win+Ctrl+Alt+", "", "", "console", "needs Win"},
+             Row{win | ctrl | shift, "", "layout", "layout", "layout", "layout"},
+             Row{win | alt | shift, "", "layout", "layout", "layout", "layout"},
+             Row{win | ctrl | alt | shift, "", "layout", "layout", "layout", "layout"},
          }) {
         const auto check = [&](int key, const QString& name, const char* reason) {
             INFO("held " << row.held.toInt() << ", key " << name.toStdString());
@@ -62,16 +66,20 @@ TEST_CASE("Which combinations suit")
             check(*key, QString(QLatin1Char(*key)), row.sign);
         for (int number = 1; number <= 12; ++number)
             check(Qt::Key_F1 + number - 1, QString("F%1").arg(number), row.function);
-        for (const int key : {int(Qt::Key_Insert), int(Qt::Key_Pause), int(Qt::Key_Space), int(Qt::Key_Tab), int(Qt::Key_Left), int(Qt::Key_F13),
+        for (const auto& [key, name] : navigation)
+            check(key, name, row.navigation);
+        for (const int key : {int(Qt::Key_Pause), int(Qt::Key_Space), int(Qt::Key_Tab), int(Qt::Key_Left), int(Qt::Key_F13),
                               int(Qt::Key_VolumeUp), int(Qt::Key_unknown), int(Qt::Key_Exclam)})
             check(key, {}, "wrong key");
     }
-    CHECK(answerTo({win | Qt::KeypadModifier, Qt::Key_5, 84}) == "wrong key"); // on the number pad
-    CHECK(answerTo({win | Qt::KeypadModifier, Qt::Key_Minus, 82}) == "wrong key");
+    CHECK(answerTo({win | Qt::KeypadModifier, Qt::Key_5, 84}) == "number pad"); // on the number pad
+    CHECK(answerTo({win | Qt::KeypadModifier, Qt::Key_Minus, 82}) == "number pad");
+    for (const auto& [key, name] : navigation)
+        CHECK(answerTo({win | Qt::KeypadModifier, key, 90}) == "number pad");
     CHECK(answerTo({win | Qt::GroupSwitchModifier, Qt::Key_V, 55}) == "wrong key"); // AltGr
 
     // Kept ones have no place of a key.
-    CHECK(refusalOf(QKeySequence("Meta+Num+5")) == Refusal::WrongKey);
+    CHECK(refusalOf(QKeySequence("Meta+Num+5")) == Refusal::NumberPad);
     CHECK(refusalOf(QKeySequence("Meta+B, Meta+C")) == Refusal::WrongKey);
     CHECK(refusalOf(QKeySequence("Ctrl+C")) == Refusal::UsedByPrograms);
     CHECK(refusalOf(QKeySequence()) == Refusal::WrongKey);
@@ -112,7 +120,8 @@ TEST_CASE("Key meant in other layouts")
 TEST_CASE("Place of a key on the English keyboard")
 {
     for (const auto& [key, place] : {std::pair(int(Qt::Key_1), 10U), {Qt::Key_V, 55U}, {Qt::Key_QuoteLeft, 49U}, {Qt::Key_Slash, 61U},
-                                     {Qt::Key_F1, 67U}, {Qt::Key_F10, 76U}, {Qt::Key_F11, 95U}, {Qt::Key_F12, 96U}})
+                                     {Qt::Key_F1, 67U}, {Qt::Key_F10, 76U}, {Qt::Key_F11, 95U}, {Qt::Key_F12, 96U}, {Qt::Key_Insert, 118U}, {Qt::Key_Delete, 119U},
+                                     {Qt::Key_Home, 110U}, {Qt::Key_End, 115U}, {Qt::Key_PageUp, 112U}, {Qt::Key_PageDown, 117U}})
         CHECK(usualPlaceOf(key) == place);
 }
 
@@ -127,6 +136,10 @@ TEST_CASE("Names of combinations")
     CHECK(acceleratorOf(QKeySequence("Meta+Ctrl+Alt+Shift+V")) == "<Super><Control><Alt><Shift>v");
     CHECK(acceleratorOf(QKeySequence("Ctrl+Alt+F12")) == "<Control><Alt>F12");
     CHECK(acceleratorOf({}) == "");
+    CHECK(acceleratorOf(QKeySequence("Meta+Num+5")) == "");
+    for (const auto& [keys, name] : {std::pair("Meta+Ins", "<Super>Insert"), {"Meta+Shift+Del", "<Super><Shift>Delete"}, {"Meta+Ctrl+Home", "<Super><Control>Home"},
+                                     {"Meta+Alt+End", "<Super><Alt>End"}, {"Meta+PgUp", "<Super>Page_Up"}, {"Meta+PgDown", "<Super>Page_Down"}})
+        CHECK(acceleratorOf(QKeySequence(keys)) == name);
     const QStringList names{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "grave", "minus", "equal", "bracketleft", "bracketright", "backslash",
                             "semicolon", "apostrophe", "comma", "period", "slash"};
     for (qsizetype i = 0; i < names.size(); ++i)
@@ -138,4 +151,9 @@ TEST_CASE("Names of combinations")
           == "Сочетание с Ctrl+Shift может переключить раскладку. Выберите другое.");
     CHECK(refusalText(Refusal::LayoutSwitch, "Alt+Shift+V", english) == "A combination with Alt+Shift can switch the keyboard layout. Choose another one.");
     CHECK(refusalText(Refusal::Console, "Ctrl+Alt+F2", english) == "Ctrl+Alt+F2 opens a text console. Choose another one.");
+    CHECK(refusalText(Refusal::NeedsWin, "Win+Ctrl+Alt+Del", russian) == "Del подойдёт с Win, Win+Shift, Win+Ctrl или Win+Alt.");
+    CHECK(refusalText(Refusal::NeedsWin, "Ins", english) == "Ins will do with Win, Win+Shift, Win+Ctrl or Win+Alt.");
+    CHECK(refusalText(Refusal::NumberPad, "Win+Num+Ins", russian) == "Клавиши цифрового блока не подойдут.");
+    CHECK(refusalText(Refusal::WrongKey, "Win+Pause", russian) == "Подойдёт буква, цифра, знак или F1–F12, а с Win ещё Ins, Del, Home, End, PgUp и PgDown.");
+    CHECK(refusalText(Refusal::ShiftNeedsLetter, "Win+Shift+5", russian) == "С Win+Shift подойдёт буква, F1–F12, Ins, Del, Home, End, PgUp или PgDown.");
 }
