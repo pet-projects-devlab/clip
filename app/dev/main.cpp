@@ -213,7 +213,7 @@ QPixmap trayLooks()
 HelpFacts helpFacts(HelpDesktop desktop, const Wording& wording)
 {
     return {.desktop = desktop, .quick = QStringLiteral("Ctrl+Alt+V"), .history = QStringLiteral("Ctrl+Alt+H"), .enter = HelpFacts::Enter::Pastes,
-            .hasHotkeys = true, .maxCopy = wording.size(64'000'000), .gnomeVersions = gnomeVersions(wording), .version = QStringLiteral("0.10.0")};
+            .hasHotkeys = true, .maxCopy = wording.size(64'000'000), .gnomeVersions = gnomeVersions(wording), .version = QStringLiteral("0.10.1")};
 }
 
 // The help as a window: on both desktops, with large text, and as small as it gets.
