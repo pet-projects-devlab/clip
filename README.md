@@ -42,9 +42,9 @@ For x86_64 processors:
 
 | System | Desktop | Checked |
 |---|---|---|
-| Fedora 45 | KDE Plasma | by hand in real sessions |
-| Debian 13 | KDE Plasma | by hand in real sessions |
-| Ubuntu 26.04 | GNOME 50 | by hand in real sessions |
+| Fedora 45 | KDE Plasma | in real sessions |
+| Debian 13 | KDE Plasma | in real sessions |
+| Ubuntu 26.04 | GNOME 50 | in real sessions |
 | openSUSE Leap 16.0 and 16.1, openSUSE Tumbleweed, Manjaro, Arch | KDE Plasma, GNOME | only automatically |
 
 "Only automatically" means that the package was installed in a container of that system, where Clip recorded copies beside KWin and
@@ -63,19 +63,19 @@ folder that holds it:
 
 ```bash
 # Ubuntu 26.04
-sudo apt install ./clip_0.10.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./clip_0.10.1-1+ubuntu26.04_amd64.deb
 # Debian 13
-sudo apt install ./clip_0.10.0-1+debian13_amd64.deb
+sudo apt install ./clip_0.10.1-1+debian13_amd64.deb
 # Fedora 45
-sudo dnf install ./clip-0.10.0-1.fc45.x86_64.rpm
+sudo dnf install ./clip-0.10.1-1.fc45.x86_64.rpm
 # openSUSE Leap 16.0
-sudo zypper install --allow-unsigned-rpm ./clip-0.10.0-1.leap16.0.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./clip-0.10.1-1.leap16.0.x86_64.rpm
 # openSUSE Leap 16.1
-sudo zypper install --allow-unsigned-rpm ./clip-0.10.0-1.leap16.1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./clip-0.10.1-1.leap16.1.x86_64.rpm
 # openSUSE Tumbleweed
-sudo zypper install --allow-unsigned-rpm ./clip-0.10.0-1.tw.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./clip-0.10.1-1.tw.x86_64.rpm
 # Manjaro, Arch
-sudo pacman -U ./clip-0.10.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./clip-0.10.1-1-x86_64.pkg.tar.zst
 ```
 
 Then start Clip from the application menu, or log in again. From then on it starts together with the desktop.
