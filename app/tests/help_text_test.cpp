@@ -179,19 +179,29 @@ TEST_CASE("Faulty help text")
     CHECK(outline(readHelp(whole, "x.txt")) == QStringList{"group", "part a []", "block 3 step 1 [plasma x11 & quick] name, key Esc, link a, value quick", "block 4 step 0 [] "});
 }
 
-TEST_CASE("No address in the help")
+TEST_CASE("One address in the help")
 {
     static const QRegularExpression address(QStringLiteral(R"(://|www\.|\S@\S|\b[a-z0-9-]+\.(?:com|org|net|io|dev|ru|by|de|eu|info)\b)"),
                                             QRegularExpression::CaseInsensitiveOption);
     for (const char* sample : {"https://clip", "www.clip", "me@clip.by", "see clip.org."})
         CHECK(QString(sample).contains(address));
+    const QString issues = "https://github.com/pet-projects-devlab/clip/issues";
     for (const char* name : {"ru", "en"}) {
+        INFO(name);
+        QStringList found; // the part, if the address ends the line: a full stop would be copied with it
         for (const HelpPart& part : readHelp(builtIn(name), name).parts) {
             for (const HelpBlock& block : part.blocks) {
-                for (const HelpRun& run : block.runs)
-                    CHECK_FALSE((run.text + run.target).contains(address));
+                for (const HelpRun& run : block.runs) {
+                    QString rest = run.text + run.target;
+                    if (&run == &block.runs.last() && rest.endsWith(' ' + issues)) {
+                        found << part.id;
+                        rest.chop(issues.size());
+                    }
+                    CHECK_FALSE(rest.contains(address));
+                }
             }
         }
+        CHECK(found == QStringList{"about"});
     }
 }
 

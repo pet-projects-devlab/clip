@@ -315,4 +315,5 @@ Copyright (c) 2026 Pet Projects DevLab. MIT licence.
 Clip's extension for GNOME: GPL version 2 or later.
 
 ## If you have found a fault
-Tell the person you got Clip from. Write what you did and what Clip showed. Add what the command `clip --check` prints in a terminal: only version numbers, none of your copies.
+Report it on the Issues page on GitHub: what you did and what Clip showed. Add what the command `clip --check` prints in a terminal: only version numbers, none of your copies.
+Address of the page: https://github.com/pet-projects-devlab/clip/issues

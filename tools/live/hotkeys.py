@@ -568,6 +568,104 @@ def stops(option='20'):
     say('the Shell complains about nothing', not gnome.complaints(since), gnome.complaints(since))
 
 
+# ---- hotkeys with Ins and its neighbours
+
+INS, INS_TEXT = ('leftmeta', 'insert'), 'Win+Ins'
+
+
+def pasted(chord, make, times=5):
+    """The second entry, chosen in the small window that this combination opens, arrives in the program below. Also for the Clip
+    that the session has started, which keeps no log."""
+    with make() as target:
+        good = 0
+        for turn in range(times):
+            text = paste.offer_text()
+            wait(target.is_active, 3)
+            target.clean()
+            keys().press(*chord)
+            if not wait(quick.is_open, 3):
+                print(f'    turn {turn}: the small window did not open')
+                continue
+            if turn == 0:
+                picture(f'navigation-small-{target.name}')
+            keys().press('down')
+            time.sleep(0.1)
+            keys().press('enter')
+            came = wait(target.is_active, 3) and target.got(text)
+            good += came
+            if not came:
+                print(f'    turn {turn}: {active_window()}, {target.text()[:60]!r}')
+        picture(f'navigation-pasted-{target.name}')
+        say(f'{target.name}: opened with {"+".join(chord)}, chosen, pasted {times} times', good == times, f'{good} of {times}')
+
+
+def of_desktop():
+    """Win+PgUp is Plasma's, Win+Home GNOME's: neither becomes one of Clip's."""
+    if not ON_GNOME:
+        got = enter(HISTORY, 'leftmeta', 'pageup')
+        reason = says('Win+PgUp', 'занято')
+        say("Plasma's Win+PgUp is refused, with who has it", got == 'Ctrl+Alt+H' and '«' in reason, f'{got}; {reason}')
+        picture('navigation-refused')
+        return
+    # GNOME acts itself and the page never gets the keys, so there is nothing that it could refuse.
+    say('entering begins', begin(HISTORY))
+    keys().press('leftmeta', 'home')
+    time.sleep(1.5)
+    print(f'    while entering, after Win+Home: active {active_window()}, the field shows {value(HISTORY)!r}')
+    picture('navigation-gnome-own')
+    keys().press('esc')
+    open_page()
+    say("GNOME's own Win+Home: the combination of before stays", value(HISTORY) == 'Ctrl+Alt+H', value(HISTORY))
+
+
+def named_on_gnome():
+    """Win+Home in the settings file of Clip, as if it had been free before: named as taken."""
+    close_windows()
+    file = pathlib.Path(os.environ.get('XDG_CONFIG_HOME', check.HOME / '.config')) / 'clip/clip.conf'
+    say('Clip ends', check.quit_clip())
+    text = file.read_text()
+    file.write_text(text.replace('[hotkeys]\n', '[hotkeys]\nhistoryKeys=Meta+Home\n'))
+    say('Clip runs', start_clip())
+    gnome.open_window()
+    say('the main window names Win+Home as taken', wait(lambda: says('Win+Home', 'занято'), 5), says('Win+Home'))
+    picture('navigation-named')
+    close_windows()
+    open_page()
+    say('the page says that it does not work', bool(says('Win+Home', 'не работает')), says('Win+Home'))
+    picture('navigation-named-page')
+    end()
+
+
+def navigation():
+    say('Clip runs', start_clip())
+    for name in ('ru', 'us'):
+        open_page()
+        to_default()
+        layout(name)
+        got = enter(SMALL, *INS)
+        say(f'{INS_TEXT} entered with the layout {name}', got == INS_TEXT, got)
+    picture('navigation-page')
+    of_desktop()
+    close_windows()
+    used(INS, (Editor, paste.Firefox), 5)
+    pasted(INS, Editor)
+    say('the combination of before opens nothing', quick.opens_nothing(quick.QUICK))
+
+
+def navigation_after():
+    """After a new login, with the Clip that the session has started."""
+    previews.screen_reader()
+    say('Clip runs after the login', wait(lambda: pids('clip') and pids('clip-recorder'), 15))
+    used(INS, (Editor,), 5)
+    pasted(INS, Editor)
+    open_page()
+    say('the page shows it, without a reason', value(SMALL) == INS_TEXT and not says('не работает'), f'{value(SMALL)} {says("не работает")}')
+    picture('navigation-after-login')
+    close_windows()
+    if ON_GNOME:
+        named_on_gnome()
+
+
 # ---- "Live checks" of settings-appearance, and this page looked at in the same way
 
 ORDER = {'Тема': ('Как в системе', 'Светлая', 'Тёмная'), 'Размер текста': ('Мелкий', 'Обычный', 'Крупный'),
@@ -751,7 +849,8 @@ def end():
 
 STEPS = {'start': lambda: say('Clip runs', start_clip()), 'keys': keys_step, 'settings': settings, 'layout': layout_switch, 'after-login': after_login,
          'after-off': after_off, 'after-on': after_on, 'tray': tray, 'look': look, 'large': large, 'users': users, 'users-after': users_now, 'users-end': users_end,
-         'locked': locked, 'stops': stops, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause, 'do': do, 'end': end}
+         'locked': locked, 'stops': stops, 'from-small': from_small, 'pairs': pairs, 'files': files, 'plain': plain_again, 'plain-after-pause': plain_after_pause,
+         'navigation': navigation, 'navigation-after': navigation_after, 'do': do, 'end': end}
 
 if __name__ == '__main__':
     os.environ['LANGUAGE'] = 'ru'
