@@ -1219,7 +1219,7 @@ TEST_CASE("Another window takes the keyboard on GNOME")
         user.press({Enter});
         told << copiedPressCtrlV;
         CHECK(user.isTold(told));
-        CHECK(other.isActive());
+        CHECK(other.becomesActive()); // its own word can come after that of Clip
         for (GnomeTarget* one : {&target, &other}) {
             CHECK(one->pasted().isEmpty());
             CHECK_FALSE(one->keys().contains("down 55"));
